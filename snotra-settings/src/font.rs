@@ -2,8 +2,12 @@
 //!
 //! Regular（`jp_font`）と見出し用 Semibold ファミリ（`SEMIBOLD_FAMILY`）を登録する。
 //! Semibold が無い環境では未登録のまま graceful degrade する（見出しは Regular にフォールバック）。
+//! フォントのバイト列はファイルをメモリマップして持つ（[`snotra_core::font_file`]）。
+
+use std::path::Path;
 
 use eframe::egui;
+use snotra_core::font_file;
 
 /// `FontFamily::Name` key for the Semibold heading family.
 ///
@@ -64,8 +68,8 @@ pub fn configure_fonts(ctx: &egui::Context) -> bool {
 
     let mut found = false;
     for &(path, ref tweak) in jp_font_candidates {
-        if let Ok(font_data) = std::fs::read(path) {
-            let mut data = egui::FontData::from_owned(font_data);
+        if let Some((bytes, _)) = font_file::load(Path::new(path)) {
+            let mut data = egui::FontData::from_blob(bytes, 0);
             data.tweak = tweak.clone();
             fonts.font_data.insert("jp_font".to_owned(), data.into());
             // Append Japanese font as fallback for proportional text
@@ -123,7 +127,7 @@ fn register_semibold_family(fonts: &mut egui::FontDefinitions) -> bool {
 
     let mut names = Vec::new();
     for &(path, index, ref tweak) in semibold_candidates {
-        let Ok(font_data) = std::fs::read(path) else {
+        let Some((bytes, _)) = font_file::load(Path::new(path)) else {
             continue;
         };
         // egui parses every registered font eagerly in `set_fonts` and panics
@@ -131,11 +135,10 @@ fn register_semibold_family(fonts: &mut egui::FontDefinitions) -> bool {
         // face index. Validate the face before inserting so a non-standard font
         // layout (e.g. a `YuGothB.ttc` lacking the Semibold face) degrades to
         // Regular headings instead of aborting the settings process.
-        if !face_index_valid(&font_data, index) {
+        if !face_index_valid((*bytes).as_ref(), index) {
             continue;
         }
-        let mut data = egui::FontData::from_owned(font_data);
-        data.index = index;
+        let mut data = egui::FontData::from_blob(bytes, index);
         data.tweak = tweak.clone();
         let key = format!("semibold_{}", names.len());
         fonts.font_data.insert(key.clone(), data.into());

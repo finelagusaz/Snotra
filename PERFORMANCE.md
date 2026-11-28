@@ -235,7 +235,7 @@ jp_font は元から `from_static` だったが user_font だけ `from_owned` �
 （`FILE_SHARE_READ | FILE_SHARE_DELETE`）で開いてメモリマップし、`FontData::from_blob` で積む。
 メモリマップしない場所（ローカルの固定ドライブでない・クラウドのプレースホルダ）と長さ 0 のファイルは、
 これまでどおり読んで写す。
-仕組みと `unsafe` の根拠の正本は `egui_shell/font_stack.rs` の `map_font_file`。
+仕組みと `unsafe` の根拠の正本は `snotra-core/src/font_file.rs` の `map_font_file`（設定画面と共有するために `egui_shell/font_stack.rs` から移した。「採用: 設定画面のフォントもメモリマップして積む」）。
 
 **測定条件**: 2026-11-17 / 機体 **HAL9000** / release / 基準 `77eb5899`（main）と、この変更を交互に
 2 巡 / 実 config の写しを置いた使い捨てプロファイル（`SNOTRA_CONFIG_DIR`）と実 `index.bin` の写し
@@ -263,6 +263,57 @@ jp_font は元から `from_static` だったが user_font だけ `from_owned` �
 - 代償: Snotra の起動中は、積んだフォントファイルをその場で書き換えられない（削除・名前の変更・
   置き換えはできる）。`FILE_SHARE_READ` だけにして削除まで拒む形は採らなかった——クラッシュの経路
   （中身の書き換え）はこの共有モードでも塞がっており、削除・置き換えを妨げる代償が上乗せされるだけだった
+
+### 採用: 設定画面のフォントもメモリマップして積む
+
+設定画面（`snotra-settings`）は和文フォント 2 本（`YuGothM.ttc` 13.26 MiB・`YuGothB.ttc` 14.05 MiB）を
+`std::fs::read` で丸ごとヒープへ読んでいた。検索ウィンドウと同じ経路（`snotra-core/src/font_file.rs`）で
+メモリマップして積むように替えた。
+
+**測定条件**: 2026-11-29 / 機体 **HAL9000**（GeForce RTX 4060 Ti・ドライバ 32.0.16.2140、GL は `nvoglv64.dll`）/
+release / 基準 `f23634d6`（main）と、この変更を交互に 3 巡（各 exe の初回起動は捨てた）/ 実 config の写しを置いた
+使い捨てプロファイル（`SNOTRA_CONFIG_DIR`）/ 引数なしで起動し操作なし / ウィンドウ 776×599・96 dpi。値は MiB で、
+起動 20 秒後の 1 巡目 / 2 巡目 / 3 巡目。WorkingSetPrivate は `Win32_PerfFormattedData_PerfProc_Process`、
+PrivateBytes は `Get-Process` の `PrivateMemorySize64`。
+
+| 指標 | 基準 | この変更 |
+|---|---:|---:|
+| WorkingSetPrivate | 75.22 / 75.36 / 75.36 | **47.93 / 48.38 / 48.08** |
+| PrivateBytes | 105.98 / 108.00 / 107.91 | **79.46 / 79.64 / 79.17** |
+| WorkingSet | 108.24 / 108.38 / 108.37 | **81.66 / 82.12 / 81.79** |
+
+- 下がった額（約 27.2 MiB）は、フォント 2 本のファイルサイズの和（27.31 MiB）とほぼ一致する
+- 基準でフォントのコピーが 1 本ずつだったことは、プロセスの private 領域を `ttcf` の署名で走査して確かめた（ヒット 2 件）
+- **初回起動は外れ値になる。** ビルドし直した exe の最初の 1 回は、基準で WS 170 MiB（PrivateBytes 160）だった。
+  初回にだけ `apphelp.dll` が読み込まれ、NVIDIA の `GLCache` に起動と同じ時刻の書き込みがあった
+  （シェーダのコンパイルによると推測しているが、キャッシュを消しての再現はしていない）。ウィンドウ位置
+  （`window.bin` の有無）では変わらなかった
+
+#### 残りの内訳（この変更の後）
+
+同じ条件で、計数アロケータを一時的に入れた版（コミットしていない）で測った。
+
+| 区分 | MiB |
+|---|---:|
+| Rust ヒープの live（`Layout::size()` の和） | 2.73（peak 4.41） |
+| private の WS のうち Rust ヒープ以外（GL ドライバ・OS の DLL のヒープなど） | 約 41.9 |
+| DLL・exe の WS のうち、このプロセスだけの分 | 3.66 |
+
+eframe 0.37 + glow で、何も描かない最小アプリを別に作って測った（リポジトリの外）。WorkingSetPrivate は 34.7 MiB で、
+Rust ヒープの live は 3.6 MB だった。設定画面の残りの大半は、この描画の土台が占める。
+
+| 最小アプリの変種（文字を描く・フォントはメモリマップ） | WorkingSetPrivate | PrivateBytes |
+|---|---:|---:|
+| glow（既定: MSAA 0・深度 0・ステンシル 0・vsync あり） | 35.9 | 66.4 |
+| wgpu（既定のアダプタ） | 128.2 | 399.0 |
+| wgpu（`PowerPreference::LowPower`） | 127.1 | 402.5 |
+
+- vsync を外しても WorkingSetPrivate は変わらない（フォントを読んで写す版どうしで 63.27 → 63.27）
+- `HardwareAcceleration::Off` は起動できなかった（exit 1）
+- wgpu は Vulkan と D3D12 の両方のドライバを読み込み、glow の 3 倍を超える
+- **描画の土台を削るには、GPU を使わない描画（検索ウィンドウと同じ CPU ラスタ）へ替えるしかない。**
+  `snotra-egui-runtime` は Tauri のウィンドウへ描く接着層なので、設定画面にはそのまま使えない。winit + softbuffer の
+  別の接着層が要る。この変更では着手していない
 
 ### 索引の常駐（アロケータ実測・38,847 エントリ）
 

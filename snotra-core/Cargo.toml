@@ -23,6 +23,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
+# フォントファイルをメモリマップして積む（#1449・`font_file.rs`）。
+memmap2 = "0.9"
 windows = { version = "0.62.2", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Environment",

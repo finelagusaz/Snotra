@@ -1,9 +1,9 @@
 //! フォント解決（config font_family → システムフォント検索）と `set_fonts` 登録。
 //! 消費者は `view.rs` と `results_view.rs` の両方（main/results は別 Context を持つため
 //! それぞれが自分の Context に対して呼ぶ）——ゆえにどちらにも属させず独立モジュールにする。
-//! フォントのバイト列はファイルをメモリマップして持ち（メモリマップできなければ読んで写す・[`FontFiles`]）、
-//! ファイルのパスごとに 1 回だけ開く（**never-clear**。消すと、次の解決が同じファイルを
-//! もう一度開く）。メモリマップしたページはヒープに無いので、private commit に載らない（#1449）。
+//! フォントのバイト列はファイルをメモリマップして持ち（メモリマップできなければ読んで写す・
+//! [`snotra_core::font_file`]）、ファイルのパスごとに 1 回だけ開く（[`FontFiles`]・**never-clear**。
+//! 消すと、次の解決が同じファイルをもう一度開く）。
 //! フォント登録の分岐は次のとおり（#532・#689）: config font_family が解決し CJK を**カバーしない**なら user_font 先頭 + jp_font fallback（WebView2 CSS スタック parity）、解決し**カバーするなら user_font 単一**（jp_font を積まない・#689）、解決失敗時は jp_font 単一。いずれも index 0 へ `insert` する（#579 の元不変条件）。判定は `font_covers_cjk`。**分岐を列挙するのは、この index 0 の不変条件が分岐ごとに同じであることを一目で見せるためである**（正本の代わりの写しではない）。
 //!
 //! **index 0 を破ると Latin と CJK が混在する行のベースラインがずれる**（2 フォントで積むとずれること自体は
@@ -13,35 +13,11 @@
 //! 変更では `docs/build-commands.md` カテゴリ D の目視スモークを省かない。**
 
 use std::collections::HashMap;
-use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
 use egui::epaint::text::Blob;
-
-/// メモリマップしたフォントファイル。開いたハンドルを、メモリマップと同じ値の中に持つ。
-///
-/// フィールドは `map` を先に置く（drop は宣言順なので、メモリマップを解いてからハンドルを閉じる）。
-struct MappedFont {
-    map: memmap2::Mmap,
-    /// 書き込みを拒む共有モードで開いたハンドル。メモリマップの中身を変えさせない根拠（[`map_font_file`]）。
-    _file: File,
-}
-
-impl AsRef<[u8]> for MappedFont {
-    fn as_ref(&self) -> &[u8] {
-        &self.map
-    }
-}
-
-/// [`FontFiles::load`] がバイト列をどう持ったか。メモリマップの経路を通ったことをテストが確かめるための値。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Loaded {
-    /// ファイルをメモリマップした（[`MappedFont`]）。
-    Mapped,
-    /// メモリマップできず、読んでヒープへ写した。
-    Copied,
-}
+use snotra_core::font_file::{self, Loaded};
 
 /// フォントファイルのキャッシュ。キーは正規化したパスで、**同じファイルは 1 回だけ開く**——
 /// 別名の family が同じファイルへ解決したときも、user_font と jp_font が同じファイルのときも。
@@ -66,10 +42,7 @@ impl FontFiles {
         if let Some(hit) = files.get(&key) {
             return Some(hit.clone());
         }
-        let loaded = match map_font_file(&key) {
-            Some(mapped) => (Arc::new(mapped) as Blob, Loaded::Mapped),
-            None => (Arc::new(std::fs::read(&key).ok()?) as Blob, Loaded::Copied),
-        };
+        let loaded = font_file::load(&key)?;
         files.insert(key, loaded.clone());
         Some(loaded)
     }
@@ -79,81 +52,6 @@ impl FontFiles {
 fn font_files() -> &'static FontFiles {
     static FONT_FILES: OnceLock<FontFiles> = OnceLock::new();
     FONT_FILES.get_or_init(FontFiles::default)
-}
-
-/// `path` を、書き込みを拒む共有モードで開いてメモリマップする。メモリマップしないときは `None`
-/// を返し、呼び出し側が読んで写す。
-fn map_font_file(path: &Path) -> Option<MappedFont> {
-    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-    use windows::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
-
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode((FILE_SHARE_READ | FILE_SHARE_DELETE).0)
-        .open(path)
-        .ok()?;
-    let meta = file.metadata().ok()?;
-    if meta.len() == 0 || !maps_on(drive_type_of(&file)?, meta.file_attributes()) {
-        return None;
-    }
-    // SAFETY: メモリマップの背後のファイルは、`FILE_SHARE_WRITE` を含まない共有モードで開いた `file` が
-    // 生きている間、他のハンドルから書き込みのために開けない（OS が拒む）。書き込みのために開いている
-    // 他のハンドルが既に在れば、`file` の open 自体が共有違反で失敗する。削除と名前の変更は許す。
-    // どちらもディレクトリの項目を外すだけで、メモリマップが指す中身は閉じるまで残る（#1449 で実測）。
-    // `file` はメモリマップと同じ値（`MappedFont`）に入り、メモリマップより先に閉じない。ページの読み込みに失敗しうる
-    // 場所（ネットワーク・クラウドのプレースホルダ）は `maps_on` が除く。
-    let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
-    Some(MappedFont { map, _file: file })
-}
-
-/// 開いたハンドルが指すボリュームの種類（`GetDriveTypeW` の値）。パスの文字列ではなく
-/// ハンドルから引く——ドライブ文字の付け替え・ジャンクション・UNC を綴りでは見分けられないため。
-fn drive_type_of(file: &File) -> Option<u32> {
-    use std::os::windows::io::AsRawHandle;
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::Storage::FileSystem::{
-        GetDriveTypeW, GetFinalPathNameByHandleW, VOLUME_NAME_GUID,
-    };
-
-    let handle = HANDLE(file.as_raw_handle());
-    let mut buf = vec![0u16; 512];
-    loop {
-        // SAFETY: `handle` は `file` が生きている間有効で、`buf` は呼び出しの間だけ貸す。
-        let n = unsafe { GetFinalPathNameByHandleW(handle, &mut buf, VOLUME_NAME_GUID) } as usize;
-        if n == 0 {
-            return None;
-        }
-        if n < buf.len() {
-            buf.truncate(n);
-            break;
-        }
-        // 足りなければ、戻り値が終端を含む必要な長さを示す。
-        buf.resize(n, 0);
-    }
-    // `\\?\Volume{GUID}\…` の、ボリュームのルート（`}\` まで）だけを渡す。
-    let path = String::from_utf16_lossy(&buf);
-    let root_end = path.find("}\\")? + 2;
-    let root: Vec<u16> = path[..root_end].encode_utf16().chain([0]).collect();
-    // SAFETY: `root` は NUL で終わり、呼び出しの間生きている。
-    Some(unsafe { GetDriveTypeW(windows::core::PCWSTR(root.as_ptr())) })
-}
-
-/// メモリマップしてよい場所か。ローカルの固定ドライブで、クラウドのプレースホルダ・オフラインでないこと。
-///
-/// メモリマップのページを読み込めないとプロセスが落ちる（`EXCEPTION_IN_PAGE_ERROR`。release は
-/// panic=abort で捕まえられない）。読み込みが失敗しうる場所を除き、判定できないときもメモリマップしない。
-/// USB で繋いだ外付けのディスクも固定ドライブと報告されることがあり、起動中に抜くと落ちうる（受容する残余）。
-fn maps_on(drive_type: u32, attributes: u32) -> bool {
-    use windows::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
-    };
-    // `DRIVE_FIXED`（`GetDriveTypeW` の値）。定数を持つ feature を有効にしていないので値で書く。
-    const DRIVE_FIXED: u32 = 3;
-    let remote = (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
-        | FILE_ATTRIBUTE_RECALL_ON_OPEN
-        | FILE_ATTRIBUTE_OFFLINE)
-        .0;
-    drive_type == DRIVE_FIXED && attributes & remote == 0
 }
 
 /// user_font が CJK をカバーするかを判定するプローブ文字。**全点に glyph が無ければカバーしているとみなさない**。
@@ -358,8 +256,8 @@ pub(super) fn font_family_from_config(app: &tauri::AppHandle) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Blob, FontFiles, Loaded, font_definitions, maps_on};
-    use std::path::{Path, PathBuf};
+    use super::{Blob, FontFiles, font_definitions};
+    use std::path::PathBuf;
     use std::sync::Arc;
 
     fn blob(bytes: &[u8]) -> Blob {
@@ -470,50 +368,6 @@ mod tests {
     }
 
     #[test]
-    fn mapped_file_refuses_writes_but_survives_delete_and_replace() {
-        // 書き込みを拒む共有モードの帰結（`map_font_file` の SAFETY）。書き込みでは開けず、
-        // 退避・同じ名前での置き換え・削除は通り、そのあともメモリマップの中身は元のままである。
-        let dir = TempDir::new("share");
-        let bytes = sample_bytes();
-        let path = dir.write("font.bin", &bytes);
-        let (loaded, how) = FontFiles::default().load(&path).expect("読める");
-        // **経路を assert する。** 判定が常に「メモリマップしない」を返しても、以下は写しで全部通る。
-        assert_eq!(
-            how,
-            Loaded::Mapped,
-            "ローカルの固定ドライブのファイルはメモリマップする"
-        );
-
-        assert!(
-            std::fs::OpenOptions::new().write(true).open(&path).is_err(),
-            "メモリマップ中のファイルを書き込みのために開けてしまう（中身を書き換えられる）"
-        );
-        let moved = dir.0.join("moved.bin");
-        std::fs::rename(&path, &moved).expect("メモリマップ中でも名前を変えられる");
-        std::fs::write(&path, b"replaced").expect("同じ名前へ新しい中身を書ける");
-        std::fs::remove_file(&moved).expect("メモリマップ中でも削除できる");
-        assert_eq!(
-            (*loaded).as_ref(),
-            &bytes[..],
-            "削除・置き換えの後にメモリマップの中身が変わった"
-        );
-    }
-
-    #[test]
-    fn load_copies_empty_file_and_rejects_missing_path() {
-        let dir = TempDir::new("edge");
-        let path = dir.write("empty.bin", &[]);
-        let (loaded, how) = FontFiles::default().load(&path).expect("長さ 0 も読める");
-        assert_eq!(how, Loaded::Copied, "長さ 0 はメモリマップせず読んで写す");
-        assert!((*loaded).as_ref().is_empty());
-        assert!(
-            FontFiles::default()
-                .load(&dir.0.join("missing.bin"))
-                .is_none()
-        );
-    }
-
-    #[test]
     fn load_opens_the_same_file_once_across_spellings() {
         // fontdb は `C:\WINDOWS\Fonts\…`、jp_font の候補は `C:/Windows/Fonts/…` と綴る。同じファイルなら
         // 同じ Arc を返す。**大文字小文字も変える**——Windows の `PathBuf` は区切りの `\` と `/` を同じに
@@ -526,51 +380,6 @@ mod tests {
         assert_ne!(respelled, path, "綴りを変えられていない");
         let (b, _) = files.load(&respelled).expect("読める");
         assert!(Arc::ptr_eq(&a, &b), "同じファイルを 2 回開いた");
-    }
-
-    #[test]
-    fn maps_on_accepts_only_local_fixed_and_present_files() {
-        use windows::Win32::Storage::FileSystem::{
-            FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-            FILE_ATTRIBUTE_RECALL_ON_OPEN,
-        };
-        // `GetDriveTypeW` の値: 0 不明・1 ルートなし・2 リムーバブル・3 固定・4 リモート・5 CD-ROM・6 RAM ディスク。
-        assert!(maps_on(3, 0));
-        assert!(maps_on(3, FILE_ATTRIBUTE_NORMAL.0));
-        for drive in [0, 1, 2, 4, 5, 6] {
-            assert!(
-                !maps_on(drive, 0),
-                "drive type {drive} をメモリマップしてしまう"
-            );
-        }
-        for attr in [
-            FILE_ATTRIBUTE_OFFLINE,
-            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-            FILE_ATTRIBUTE_RECALL_ON_OPEN,
-        ] {
-            assert!(
-                !maps_on(3, attr.0),
-                "属性 {:#x} のファイルをメモリマップしてしまう",
-                attr.0
-            );
-        }
-    }
-
-    #[test]
-    fn load_maps_japanese_system_font() {
-        // 実フォントでもメモリマップの経路を通ることを見る。不在なら skip する（理由は下の positive 検査と同じ）。
-        let path = Path::new("C:/Windows/Fonts/YuGothM.ttc");
-        let Ok(bytes) = std::fs::read(path) else {
-            eprintln!("skip: YuGothM.ttc が無いためメモリマップの検査を実施していない");
-            return;
-        };
-        let (loaded, how) = FontFiles::default().load(path).expect("読める");
-        assert_eq!(
-            how,
-            Loaded::Mapped,
-            "システムフォントをメモリマップできず写した"
-        );
-        assert_eq!((*loaded).as_ref(), &bytes[..]);
     }
 
     #[test]

@@ -284,6 +284,10 @@ PrivateBytes は `Get-Process` の `PrivateMemorySize64`。
 
 - 下がった額（約 27.2 MiB）は、フォント 2 本のファイルサイズの和（27.31 MiB）とほぼ一致する
 - 基準でフォントのコピーが 1 本ずつだったことは、プロセスの private 領域を `ttcf` の署名で走査して確かめた（ヒット 2 件）
+- 値は操作なしのアイドルである。タブを巡って使うグリフが増えると、メモリマップしたページが WS に乗りうる。
+  そのページはファイルに裏打ちされた共有のページなので、WorkingSetPrivate には載らない
+- 描画は変わらない。egui の画面取得（`Context::request_screenshot`）を一時的に入れた両方の版で、[全般] タブの
+  760×560 を比べ、差は 0 ピクセルだった
 - **初回起動は外れ値になる。** ビルドし直した exe の最初の 1 回は、基準で WS 170 MiB（PrivateBytes 160）だった。
   初回にだけ `apphelp.dll` が読み込まれ、NVIDIA の `GLCache` に起動と同じ時刻の書き込みがあった
   （シェーダのコンパイルによると推測しているが、キャッシュを消しての再現はしていない）。ウィンドウ位置
@@ -299,21 +303,28 @@ PrivateBytes は `Get-Process` の `PrivateMemorySize64`。
 | private の WS のうち Rust ヒープ以外（GL ドライバ・OS の DLL のヒープなど） | 約 41.9 |
 | DLL・exe の WS のうち、このプロセスだけの分 | 3.66 |
 
-eframe 0.37 + glow で、何も描かない最小アプリを別に作って測った（リポジトリの外）。WorkingSetPrivate は 34.7 MiB で、
-Rust ヒープの live は 3.6 MB だった。設定画面の残りの大半は、この描画の土台が占める。
+eframe 0.37 で、ラベルを 20 行描くだけの最小アプリを別に作って測った（リポジトリの外。`eframe = "=0.37.0"` を
+リポジトリの `Cargo.lock` を使わずに解決し、LTO なし・`opt-level = "s"`。起動 15 秒後・各 1 標本。同じ日・同じ機体）。
 
-| 最小アプリの変種（文字を描く・フォントはメモリマップ） | WorkingSetPrivate | PrivateBytes |
-|---|---:|---:|
-| glow（既定: MSAA 0・深度 0・ステンシル 0・vsync あり） | 35.9 | 66.4 |
-| wgpu（既定のアダプタ） | 128.2 | 399.0 |
-| wgpu（`PowerPreference::LowPower`） | 127.1 | 402.5 |
+| 最小アプリの変種（フォントはメモリマップ） | WorkingSetPrivate | PrivateBytes | Rust ヒープの live |
+|---|---:|---:|---:|
+| glow・何も描かない・フォントなし | 34.70 | 64.75 | 3.40 |
+| glow（既定: MSAA 0・深度 0・ステンシル 0・vsync あり） | 35.94 / 35.95 | 66.44 / 65.91 | 3.66 |
+| wgpu・既定（全バックエンドを初期化。Vulkan・D3D12・GL のドライバをすべて読み込む） | 128.22 | 399.00 | 3.08 |
+| wgpu・既定・`PowerPreference::LowPower`（どのアダプタが選ばれたかは確かめていない） | 127.09 | 402.49 | 3.05 |
+| wgpu・`WGPU_BACKEND=dx12`（D3D12 のドライバだけを読み込む） | 135.77 | 344.92 | 2.92 |
 
+- glow の土台だけで、private の WS が約 29 MiB ある（Rust ヒープの外）。設定画面の private の大口 2 つの
+  うち 1 つ（約 28 MiB・常駐 15.8 MiB）は、何も描かない最小アプリにも同じ大きさで現れた
+- MEM_PRIVATE の WS から Rust ヒープの live を引いた値は、設定画面が 44.62 − 2.73 ≒ 41.9 MiB、glow の最小アプリが
+  32.50 − 3.66 ≒ 28.8 MiB で、設定画面が約 13 MiB 多い。この差の持ち主は分けていない（設定画面にだけある、もう 1 つの
+  約 28 MiB の確保・常駐 16.9 MiB が候補だが、確かめていない）
 - vsync を外しても WorkingSetPrivate は変わらない（フォントを読んで写す版どうしで 63.27 → 63.27）
 - `HardwareAcceleration::Off` は起動できなかった（exit 1）
-- wgpu は Vulkan と D3D12 の両方のドライバを読み込み、glow の 3 倍を超える
-- **描画の土台を削るには、GPU を使わない描画（検索ウィンドウと同じ CPU ラスタ）へ替えるしかない。**
-  `snotra-egui-runtime` は Tauri のウィンドウへ描く接着層なので、設定画面にはそのまま使えない。winit + softbuffer の
-  別の接着層が要る。この変更では着手していない
+- wgpu は、DX12 に絞っても glow の 3 倍を超える
+- glow の設定（vsync・ハードウェアアクセラレーション）と wgpu への切り替えでは、土台は減らなかった。
+  GPU を使わない描画（検索ウィンドウと同じ CPU ラスタ）は試していない。`snotra-egui-runtime` は Tauri のウィンドウへ
+  描く接着層なので、設定画面にはそのまま使えず、winit + softbuffer の別の接着層が要る
 
 ### 索引の常駐（アロケータ実測・38,847 エントリ）
 

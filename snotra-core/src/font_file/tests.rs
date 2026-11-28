@@ -1,5 +1,5 @@
 use super::{Loaded, load};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// テストごとの一時ディレクトリ（`%TEMP%` の下。実 `%APPDATA%\Snotra` には触れない）。
 struct TempDir(PathBuf);
@@ -26,6 +26,7 @@ impl Drop for TempDir {
     }
 }
 
+#[cfg(windows)]
 fn sample_bytes() -> Vec<u8> {
     (0..64 * 1024u32).map(|i| (i * 7 + 3) as u8).collect()
 }
@@ -106,7 +107,7 @@ fn maps_on_accepts_only_local_fixed_and_present_files() {
 fn load_maps_japanese_system_font() {
     // 実フォントでもメモリマップの経路を通ることを見る。不在なら skip する（CI の runner には
     // 和文フォントが無いことがある。沈黙させず理由を出す）。
-    let path = Path::new("C:/Windows/Fonts/YuGothM.ttc");
+    let path = std::path::Path::new("C:/Windows/Fonts/YuGothM.ttc");
     let Ok(bytes) = std::fs::read(path) else {
         eprintln!("skip: YuGothM.ttc が無いためメモリマップの検査を実施していない");
         return;

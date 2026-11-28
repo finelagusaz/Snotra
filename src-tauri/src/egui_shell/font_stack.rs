@@ -256,7 +256,7 @@ pub(super) fn font_family_from_config(app: &tauri::AppHandle) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Blob, FontFiles, font_definitions};
+    use super::{Blob, FontFiles, Loaded, font_definitions};
     use std::path::PathBuf;
     use std::sync::Arc;
 
@@ -375,7 +375,13 @@ mod tests {
         let dir = TempDir::new("spell");
         let path = dir.write("font.bin", &sample_bytes());
         let files = FontFiles::default();
-        let (a, _) = files.load(&path).expect("読める");
+        let (a, how) = files.load(&path).expect("読める");
+        // 入口がメモリマップの経路を通ることも見る（キャッシュの手前で読んで写しても、同一性の検査は通る）。
+        assert_eq!(
+            how,
+            Loaded::Mapped,
+            "ローカルの固定ドライブのファイルはメモリマップする"
+        );
         let respelled = PathBuf::from(path.to_string_lossy().replace('\\', "/").to_uppercase());
         assert_ne!(respelled, path, "綴りを変えられていない");
         let (b, _) = files.load(&respelled).expect("読める");

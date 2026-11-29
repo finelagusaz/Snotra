@@ -1,0 +1,11 @@
+[package]
+name = "snotra-egui-raster"
+version.workspace = true
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+egui.workspace = true

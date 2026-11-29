@@ -161,6 +161,10 @@ jobs:
         if: steps.scope.outputs.rust != 'false'
         run: cargo test -p snotra-core
 
+      - name: cargo test (snotra-egui-raster)
+        if: steps.scope.outputs.rust != 'false'
+        run: cargo test -p snotra-egui-raster
+
       - name: cargo test (snotra-egui-runtime)
         if: steps.scope.outputs.rust != 'false'
         run: cargo test -p snotra-egui-runtime

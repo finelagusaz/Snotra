@@ -1,6 +1,6 @@
 # snotra-settings
 
-egui ベースの設定・about バイナリ crate。本体（`src-tauri`）とは別プロセスで動作する。GPU を使わずに描く（winit + egui-winit + `snotra-egui-raster` の CPU ラスタ + softbuffer・`host.rs`）。
+egui ベースの設定・about バイナリ crate。本体（`src-tauri`）とは別プロセスで動作する。GPU を使わずに描く（winit + egui-winit + `snotra-egui-raster` の CPU ラスタ + softbuffer・`host.rs`）。CPU ラスタはカバレッジ AA を持たないので、視覚欠陥を追うときは `snotra-egui-raster/CLAUDE.md`「不変条件」から始める。
 
 各ルールは「**太字 = 守る指示**、後続 = 理由・経緯」の形式。迷ったら太字部分に従えば安全。
 
@@ -201,7 +201,7 @@ wgpu スナップショット比較は評価の結果**採用しない**（フ�
 
 ### ウィンドウタイトルのダーティインジケーター
 - `has_changes()` が true のとき、タイトル末尾に `*` を付加（例: `Snotra 設定*`）
-- 毎フレーム再計算されるため、保存/破棄で即座に消える
+- タイトルは毎フレーム組み立てるが、ウィンドウへ送るのは変わったときだけである（`SettingsApp::sent_title`）。保存/破棄で即座に消える
 
 ## ステータスメッセージ
 

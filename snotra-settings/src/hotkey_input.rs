@@ -3,7 +3,6 @@
 //! 押下されたキーの組み合わせを `HotkeyConfig` として取得し、core の意味 parser で
 //! 受理可否とシステム予約ショートカットを判定する。
 
-use eframe::egui;
 use snotra_core::config::HotkeyConfig;
 
 use crate::i18n::{Tr, TrKey};

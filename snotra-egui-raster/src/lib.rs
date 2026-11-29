@@ -1,7 +1,8 @@
 //! egui の 1 フレームの出力を CPU でラスタライズし、`0x00RRGGBB` のバッファへ描く。
 //!
 //! **依存は egui だけである**（Tauri・winit・softbuffer に依存しない）。バッファの確保と提示
-//! （softbuffer の `Surface`）は呼び出し側が持つ。消費者は `snotra-egui-runtime` の `renderer.rs`。
+//! （softbuffer の `Surface`）は呼び出し側が持つ。消費者は `snotra-egui-runtime` の `renderer.rs`（検索ウィンドウ）と
+//! `snotra-settings` の `host.rs`（設定画面）。
 //!
 //! 1 フレームの手順: [`apply_textures_delta`] でテクスチャを更新し、`egui::Context::tessellate` で
 //! 三角形へ分け、[`rasterize`] でバッファへ描き、提示の後に [`apply_textures_delta`] が返した

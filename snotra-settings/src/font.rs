@@ -6,7 +6,6 @@
 
 use std::path::Path;
 
-use eframe::egui;
 use snotra_core::font_file;
 
 /// `FontFamily::Name` key for the Semibold heading family.

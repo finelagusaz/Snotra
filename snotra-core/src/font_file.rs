@@ -16,7 +16,7 @@ mod tests;
 /// フォントのバイト列。`epaint::text::Blob` と同じ型である。
 pub type FontBytes = Arc<dyn AsRef<[u8]> + Send + Sync>;
 
-/// [`load`] がバイト列をどう持ったか。メモリマップの経路を通ったことをテストが確かめるための値。
+/// [`load`] がバイト列をどう持ったか。メモリマップしたものだけを、呼び出し側が先に読み流す（[`warm_page_cache`]）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Loaded {
     /// ファイルをメモリマップした（[`MappedFont`]）。
@@ -44,22 +44,27 @@ pub fn load(path: &Path) -> Option<(FontBytes, Loaded)> {
 ///
 /// メモリマップしたフォントは、字形を初めて使うときにそのページをファイルから読む。キャッシュが
 /// 冷えていると、その読み込みを UI スレッドがその場で待つ。先に読み流しておけば、その待ちが
-/// キャッシュからの写しに変わる。読み流しはプロセスの working set を増やさない（読み込み用の
-/// バッファは小さく、ページはキャッシュに載るだけである）。時間がかかるので、UI スレッドの外で呼ぶ。
+/// キャッシュからの写しに変わる。ファイルのページはキャッシュに載るだけで、プロセスの working set には
+/// 載らない。時間がかかるので、UI スレッドの外で呼ぶ。
 pub fn warm_page_cache(path: &Path) -> std::io::Result<u64> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
-    let mut buf = vec![0u8; 256 * 1024];
+    drain(std::fs::File::open(path)?)
+}
+
+/// [`drain`] が一度に読む大きさ。
+const WARM_BUF_LEN: usize = 256 * 1024;
+
+/// `reader` を終わりまで読み、読んだバイト数を返す。
+fn drain(mut reader: impl std::io::Read) -> std::io::Result<u64> {
+    let mut buf = vec![0u8; WARM_BUF_LEN];
     let mut total = 0u64;
     loop {
-        let n = file.read(&mut buf)?;
+        let n = reader.read(&mut buf)?;
         if n == 0 {
             return Ok(total);
         }
         total += n as u64;
     }
 }
-
 /// メモリマップしたフォントファイル。開いたハンドルを、メモリマップと同じ値の中に持つ。
 ///
 /// フィールドは `map` を先に置く（drop は宣言順なので、メモリマップを解いてからハンドルを閉じる）。

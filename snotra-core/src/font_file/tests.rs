@@ -121,16 +121,36 @@ fn load_maps_japanese_system_font() {
     assert_eq!((*loaded).as_ref(), &bytes[..]);
 }
 
+/// 読まれたバイト数を数える reader。
+struct Counting<R> {
+    inner: R,
+    consumed: usize,
+}
+
+impl<R: std::io::Read> std::io::Read for Counting<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.consumed += n;
+        Ok(n)
+    }
+}
+
 #[test]
-fn warm_page_cache_reads_the_whole_file() {
-    // 読み込みのバッファ（256 KiB）を跨ぐ大きさで、最後まで読み流すことを見る。
+fn drain_reads_to_the_end_across_buffer_boundaries() {
+    // 一度に読む大きさ（`WARM_BUF_LEN`）を跨ぐ長さで、本当に最後まで読んだかを reader の側で数える
+    // （戻り値だけを見ると、読まずに長さを返す実装でも通る）。
+    let len = super::WARM_BUF_LEN * 2 + 1;
+    let mut reader = Counting {
+        inner: std::io::Cursor::new(vec![7u8; len]),
+        consumed: 0,
+    };
+    let returned = super::drain(&mut reader).expect("読める");
+    assert_eq!(reader.consumed, len, "最後まで読んでいない");
+    assert_eq!(returned, len as u64, "読んだ量と違う値を返した");
+}
+
+#[test]
+fn warm_page_cache_rejects_missing_path() {
     let dir = TempDir::new("warm");
-    let bytes: Vec<u8> = (0..(600 * 1024u32)).map(|i| i as u8).collect();
-    let path = dir.write("font.bin", &bytes);
-    assert_eq!(
-        super::warm_page_cache(&path).expect("読める"),
-        bytes.len() as u64,
-        "ファイルの途中で読み流しをやめた"
-    );
     assert!(super::warm_page_cache(&dir.0.join("missing.bin")).is_err());
 }

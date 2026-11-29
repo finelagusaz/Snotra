@@ -2,8 +2,11 @@
 //!
 //! Regular（`jp_font`）と見出し用 Semibold ファミリ（`SEMIBOLD_FAMILY`）を登録する。
 //! Semibold が無い環境では未登録のまま graceful degrade する（見出しは Regular にフォールバック）。
+//! フォントのバイト列はファイルをメモリマップして持つ（[`snotra_core::font_file`]）。
 
-use eframe::egui;
+use std::path::Path;
+
+use snotra_core::font_file;
 
 /// `FontFamily::Name` key for the Semibold heading family.
 ///
@@ -63,9 +66,13 @@ pub fn configure_fonts(ctx: &egui::Context) -> bool {
     ];
 
     let mut found = false;
+    let mut mapped = Vec::new();
     for &(path, ref tweak) in jp_font_candidates {
-        if let Ok(font_data) = std::fs::read(path) {
-            let mut data = egui::FontData::from_owned(font_data);
+        if let Some((bytes, how)) = font_file::load(Path::new(path)) {
+            if how == font_file::Loaded::Mapped {
+                mapped.push(path);
+            }
+            let mut data = egui::FontData::from_blob(bytes, 0);
             data.tweak = tweak.clone();
             fonts.font_data.insert("jp_font".to_owned(), data.into());
             // Append Japanese font as fallback for proportional text
@@ -89,10 +96,30 @@ pub fn configure_fonts(ctx: &egui::Context) -> bool {
         eprintln!("warning: no Japanese font found; UI text may not render correctly");
     }
 
-    let semibold = register_semibold_family(&mut fonts);
+    let semibold = register_semibold_family(&mut fonts, &mut mapped);
 
     ctx.set_fonts(fonts);
+    warm_in_background(mapped);
     semibold
+}
+
+/// メモリマップしたフォントのファイルを、別スレッドで読み流して OS のファイルキャッシュへ載せる。
+///
+/// 字形を初めて使うとき（モーダルを初めて開いたときなど）、メモリマップのページをファイルから読む。
+/// キャッシュが冷えていると UI スレッドがその読み込みを待ち、初回だけ 1 フレームが 10 ms 前後伸びた
+/// （`PERFORMANCE.md`「採用: 設定画面を CPU 描画へ置き換える」）。先に読み流して、その待ちを無くす。
+/// スレッドを起こせなければ何もしない（初回が遅くなるだけである）。
+fn warm_in_background(paths: Vec<&'static str>) {
+    if paths.is_empty() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("snotra-font-warm".to_string())
+        .spawn(move || {
+            for path in paths {
+                let _ = font_file::warm_page_cache(Path::new(path));
+            }
+        });
 }
 
 /// Register a Semibold [`egui::FontFamily::Name`] for headings (Fluent: headings
@@ -104,7 +131,10 @@ pub fn configure_fonts(ctx: &egui::Context) -> bool {
 /// (in Regular weight) — no missing glyphs. Returns `false` (family not registered)
 /// when no Semibold face is found, so the caller can leave headings on the Regular
 /// family.
-fn register_semibold_family(fonts: &mut egui::FontDefinitions) -> bool {
+fn register_semibold_family(
+    fonts: &mut egui::FontDefinitions,
+    mapped: &mut Vec<&'static str>,
+) -> bool {
     // (path, ttc face index, tweak). A single font for both scripts: Yu Gothic UI
     // Semibold covers Latin + Japanese, so a mixed heading (e.g. "PATH 実行ファイル")
     // shares one baseline. Routing Latin through a separate font (Segoe UI Semibold)
@@ -123,7 +153,7 @@ fn register_semibold_family(fonts: &mut egui::FontDefinitions) -> bool {
 
     let mut names = Vec::new();
     for &(path, index, ref tweak) in semibold_candidates {
-        let Ok(font_data) = std::fs::read(path) else {
+        let Some((bytes, how)) = font_file::load(Path::new(path)) else {
             continue;
         };
         // egui parses every registered font eagerly in `set_fonts` and panics
@@ -131,11 +161,13 @@ fn register_semibold_family(fonts: &mut egui::FontDefinitions) -> bool {
         // face index. Validate the face before inserting so a non-standard font
         // layout (e.g. a `YuGothB.ttc` lacking the Semibold face) degrades to
         // Regular headings instead of aborting the settings process.
-        if !face_index_valid(&font_data, index) {
+        if !face_index_valid((*bytes).as_ref(), index) {
             continue;
         }
-        let mut data = egui::FontData::from_owned(font_data);
-        data.index = index;
+        if how == font_file::Loaded::Mapped {
+            mapped.push(path);
+        }
+        let mut data = egui::FontData::from_blob(bytes, index);
         data.tweak = tweak.clone();
         let key = format!("semibold_{}", names.len());
         fonts.font_data.insert(key.clone(), data.into());

@@ -10,7 +10,6 @@ mod input;
 mod keyboard;
 mod monitor;
 mod proof;
-mod raster;
 mod renderer;
 mod repaint;
 mod runtime;

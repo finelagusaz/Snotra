@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "snotra-core",
+    "snotra-egui-raster",
     "snotra-egui-runtime",
     "src-tauri",
     "snotra-settings",

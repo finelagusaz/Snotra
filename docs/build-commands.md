@@ -27,6 +27,7 @@ cargo fmt --all -- --check                                                      
 cargo check --workspace                                                                # 必須: Rust 全 crate 型チェック
 cargo clippy --workspace --all-targets -- -D warnings                                 # 必須: lint（全 .rs 変更、テストターゲット含む）
 cargo test -p snotra-core                                                              # 必須（snotra-core を変更した場合）: 純ロジック層 TDD
+cargo test -p snotra-egui-raster                                                       # 必須（snotra-egui-raster を変更した場合）: egui の出力の CPU ラスタ
 cargo test -p snotra-egui-runtime                                                      # 必須（snotra-egui-runtime を変更した場合）: 入力・IME・Surface の描画失敗リトライ方針
 cargo test -p snotra                                                                   # 必須（src-tauri を変更した場合）: Tauri 統合層のユニットテスト
 cargo test -p snotra-settings                                                          # 必須（snotra-settings を変更した場合）: 設定 GUI の純ロジックテスト
@@ -81,7 +82,7 @@ npm run smoke:egui          # 必須: egui show/hide スモーク（hotkey 注�
 - WebView2 の E2E（Playwright + tauri-driver）は、#532 SU7 の flip で撤去した。後継は `smoke:egui`（自動回帰の最低線）と、手動の GUI smoke（カテゴリ D）である
 - **「通常の CI が緑」だけで、smoke 済みと読まない**
   - `npm test` は通常の PR CI（`ci.yml`）で自動実行されるが、`smoke:startup` / `smoke:egui` は通常の PR CI では走らない
-  - `src-tauri`・`snotra-egui-runtime`（描画ループを所有する・#701 で追加）・依存の manifest / lockfile などを含む変更では、`Smoke` workflow（`smoke.yml`）が paths によって自動起動し、両 smoke を実行する。paths の外の変更で回したいときは、`workflow_dispatch`（手動実行）を使う
+  - `src-tauri`・`snotra-egui-runtime`（描画ループを所有する・#701 で追加）・`snotra-egui-raster`（その CPU ラスタ）・依存の manifest / lockfile などを含む変更では、`Smoke` workflow（`smoke.yml`）が paths によって自動起動し、両 smoke を実行する。paths の外の変更で回したいときは、`workflow_dispatch`（手動実行）を使う
   - **CI に検証を委ねるなら、その job が実際に何を実行したかを確かめる。** #671 のサイクルでは、`Smoke` が 5 run 続けて緑のまま、results の検証を skip していた。この事例は #686 が `-RequireResults` で機構にし、#804 が「results の検査を無条件に要求する」形へ格上げした（「スモーク運用メモ」節）。それでも、「緑」が「検査が走った」を意味しない形は、ほかにも作れる。委ねる前に、その job のステップと渡す引数を読む
 
 ### D. UI のスタイル・レイアウト・テキスト表示に影響する変更（A／B／C に追加）
@@ -239,11 +240,13 @@ npm run clean:worktrees          # Agent 委譲で残った worktree/ブラン�
 npm run race:boundaries -- --base <分岐元ブランチ>   # /race-check の母集団を列挙（廃止・移行の検査には --include-removed を足す）
 npm run prose:sweep -- --plan workspace/plan.md <語>...  # /plan-review の「変更で偽になる散文」を切り詰めずに全件列挙
 npm run merge:pr -- <PR> --closes <N,...|none> --body-file <path>  # /merge-pr の squash マージ（閉じる issue をマージの前後で照合）
+npm run plan:check               # /implement の入口と /start-issue の承認の記録の後に、workspace/plan.md の入口判定を行う
 ```
 
 - **`race:boundaries` の `--base` は省略できない。** 分岐元が `main` なら、`git fetch` を済ませてから `origin/main` を渡す（起点の選び方は `AGENTS.md`「検証の作法（全タスク共通）」）。別の feature ブランチから切ったブランチでは、その分岐元を渡す。差分と未追跡のファイルがともに空なら、非ゼロで止まる。未コミット分が落ちる素の `git diff` を許さないためである（`..` / `...` の 2 点形が作業ツリーを見ない罠は、「検証の作法」の一般則と同根・#922）。出力の仕様（種別の定義・検出パターン・0 件の明示）は `scripts/race-boundaries.mjs` が SSOT で、候補の読み方と 0 件の意味は `/race-check` が持つ
 - **`prose:sweep` は、失敗を 0 件として印字しない**（`git grep` の失敗は exit 1、引数の誤りは exit 2）。出力の仕様（面の分類・語ごとの 0 件・★未掲載・☆行未掲載）は `scripts/prose-sweep.mjs` が SSOT で、★・☆ の裁き方は `/plan-review` が持つ。PowerShell から打つときは、「PowerShell で npm run へ引数を渡すとき」に従う（#1300 では `--plan` が npm に吸われて黙って消えた）。見出し行に `--plan なし` と出るので、落ちたことは出力で分かる
 - **`merge:pr` は書き込み（マージと、exit 0 の後の本体のローカル `main` の fast-forward）を伴う。** ただし `--dry-run` を付けたときは、マージ前の検査だけを行い、マージせずに止まる（#1318）。人が `/merge-pr` で起動するもので、終了コードの意味と次の一手は `/merge-pr` が、使い方と構造は `scripts/merge-pr.mjs` が持つ
+- **`plan:check` の不成立は exit 3 で、exit 1 ではない。** 0 と 3 以外はすべて「判定できない」と読む（node がロードの前に落ちると 1 になるので、1 を不成立に使うと区別できない）。判定の述語の正本は `scripts/plan-check.mjs` で、結果をどう読むかは `/implement`「1a」と `/start-issue`「5c. 承認」が持つ
 
 ## Windows のみ実行可能（`windows` クレートや Win32 API・実行バイナリに依存）
 
@@ -251,6 +254,7 @@ npm run merge:pr -- <PR> --closes <N,...|none> --body-file <path>  # /merge-pr �
 npm ci                           # 依存インストール（初回セットアップ・CI）
 npm run test:powershell         # Pester（cargo metadata の debug 本体を使用。未ビルド時は先に cargo build -p snotra）
 cargo test -p snotra-core        # ユニットテスト（純ロジック層）
+cargo test -p snotra-egui-raster  # ユニットテスト（egui の出力の CPU ラスタ・テクスチャ更新）
 cargo test -p snotra-egui-runtime # ユニットテスト（egui入力・IME・Surface の描画失敗リトライ方針）
 cargo test -p snotra             # ユニットテスト（Tauri 統合層: state/indexing/config_watcher 等）
 cargo test -p snotra-settings    # ユニットテスト（設定 GUI の純ロジック: font face 検証・TOML エラーローカライズ）
@@ -352,7 +356,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | `npm test`（Vitest: hooks/githooks/scripts） | `ci.yml`（node-check=ubuntu / rust-check=windows） | PR 自動（`skip-ci` を貼ると job ごとスキップ） |
 | `npm run test:powershell`（Pester: 共有 smoke 配管 + 実バイナリ統合） | `ci.yml`（rust-check） | PR 自動（`skip-ci` を貼ると job ごとスキップ） |
 | `cargo fmt --all -- --check`（#858・整形ゲート） | `ci.yml`（rust-check） | PR 自動 |
-| `cargo check` / `cargo test -p snotra-core` / `cargo test -p snotra-egui-runtime` / `cargo test -p snotra` / `cargo test -p snotra-settings` / `cargo clippy` | `ci.yml`（rust-check） | PR 自動 |
+| `cargo check` / `cargo test -p snotra-core` / `cargo test -p snotra-egui-raster` / `cargo test -p snotra-egui-runtime` / `cargo test -p snotra` / `cargo test -p snotra-settings` / `cargo clippy` | `ci.yml`（rust-check） | PR 自動 |
 | `cargo build -p snotra`（Pester 実バイナリ統合テスト用の debug 本体） | `ci.yml`（rust-check） | PR 自動 |
 | `cargo check -p snotra --features heap-trace`（ヒープ計装・既定ビルド外の feature） | `ci.yml`（rust-check） | PR 自動 |
 | `cargo doc --workspace --no-deps --document-private-items`（#562・intra-doc link 検査） | `ci.yml`（rust-check） | PR 自動 |
@@ -369,7 +373,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 - **rust-check は、変更が `.md` だけの PR では、判定の step より後をすべて飛ばし、SUCCESS で早く終わる**（#1508）
   - 判定の正本は `scripts/ci-rust-scope.mjs` である。判定できない PR と main への push では、全部走る
   - 表のトリガー列の「PR 自動」の rust-check の行は、この条件つきである（各行に注記はしない）
-  - `src-tauri/**`・`snotra-egui-runtime/**` の下の `.md` だけの PR では、`Smoke` は今までどおり起動する（`smoke.yml` は `.md` を除かない）
+  - `src-tauri/**`・`snotra-egui-raster/**`・`snotra-egui-runtime/**` の下の `.md` だけの PR では、`Smoke` は今までどおり起動する（`smoke.yml` は `.md` を除かない）
 - `npm test` は、ubuntu（node-check）と windows（rust-check）の両方で走る（#509）。ただし、変更が `.md` だけの PR では windows 側が走らない（上の項目）。実物の `.md` を読む vitest（`scripts/verify-tree.test.mjs` など）の windows 固有の壊れ方は、マージ後の main への push で見える
   - `.githooks` / `.claude/hooks` の selftest は、実運用が Windows でだけ起きるセーフティネットである。hook の実行機構（Git-for-Windows の shebang 経由の sh 起動・パスとクォートの境界）が本番と一致する OS で、回帰を検査する
   - ubuntu 側は、実行ビットと POSIX sh の厳密性を、補う形で担保する

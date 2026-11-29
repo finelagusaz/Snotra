@@ -1,6 +1,6 @@
 # snotra-settings
 
-egui ベースの設定・about バイナリ crate。本体（`src-tauri`）とは別プロセスで動作する。
+egui ベースの設定・about バイナリ crate。本体（`src-tauri`）とは別プロセスで動作する。GPU を使わずに描く（winit + egui-winit + `snotra-egui-raster` の CPU ラスタ + softbuffer・`host.rs`）。
 
 各ルールは「**太字 = 守る指示**、後続 = 理由・経緯」の形式。迷ったら太字部分に従えば安全。
 
@@ -15,8 +15,9 @@ egui ベースの設定・about バイナリ crate。本体（`src-tauri`）と�
 
 責務を持つ個別モジュールの責務宣言は各ファイルの `//!`（module doc）を正本とする（宣言のみの `tabs/mod.rs` は責務を持たず例外）。本節はファイル一覧と、`//!` に収まらない**横断不変条件・チェックリスト**を記す（#562）。
 
-- `main.rs` — エントリポイント・eframe 起動（責務は `//!`）
-- `app.rs` — `eframe::App` 実装・タブ管理（About 含む）・保存/破棄/リセット（責務は `//!`）
+- `main.rs` — エントリポイント・ホストの起動（責務は `//!`）
+- `host.rs` — ウィンドウ・イベントループ・再描画の段取り・CPU 描画と提示（eframe の代わり。責務は `//!`）
+- `app.rs` — `host::HostApp` 実装・タブ管理（About 含む）・保存/破棄/リセット（責務は `//!`）
 - `font.rs` — 日本語フォント読み込みとシステムフォント列挙（責務は `//!`）
 - `hotkey_input.rs` — ホットキーをキャプチャする egui ウィジェット（責務は `//!`）
 - `i18n.rs` — 設定 GUI の翻訳 `Tr(Language)` のテーブル駆動実装（責務は `//!`）。以下はタブとの結線:
@@ -55,12 +56,12 @@ egui の `Modifiers` は `ctrl` / `alt` / `shift` / `mac_cmd` / `command` のみ
 
 ### フレームごとの重い処理を避ける
 
-eframe は毎フレーム `App::ui()`（旧 `update()`。eframe 0.35 で `logic()` / `ui()` に分割）を呼ぶ（60fps）。`list_system_fonts()` のような Win32 API 呼び出しをフレームごとに実行するとパフォーマンスが劣化する。初期化時に一度だけ取得して `SettingsApp` のフィールドにキャッシュする。
+ホスト（`host.rs`）は、入力やアニメーションで再描画を要求されている間、毎フレーム `HostApp::ui()` を呼ぶ（予約による再描画は約 60fps が上限）。`list_system_fonts()` のような Win32 API 呼び出しをフレームごとに実行するとパフォーマンスが劣化する。初期化時に一度だけ取得して `SettingsApp` のフィールドにキャッシュする。
 
 ### フォント登録（`set_fonts`）の注意点
 
 - **複数フォントを1つの `FontFamily` に混ぜると混在テキストでベースラインがずれる。混在スクリプトを描くパーツは、両スクリプトをカバーする単一フォントで統一する**: Latin と CJK を別フォント（例 Segoe UI Semibold + Yu Gothic UI Semibold）で1ファミリに積むと、異なる vertical metrics + `FontTweak` により同一行（混在見出し「PATH 実行ファイル」等）で縦位置がずれる（#399）。**適用範囲**: この欠陥は型チェック・clippy・ユニットテストを検出されず**視覚スモークでのみ顕在化**する
-- **`set_fonts` は登録フォントを起動時に eager parse し、不正データで panic する。フォントを渡す前に `font.rs` の `face_index_valid` で検証する**: ttc の範囲外 face index 等は `set_fonts` 内のパースで panic（release は `panic = "abort"` なので即 abort・`catch_unwind` 不可）。`std::fs::read` の成否だけでは「ファイルは在るが face が無い」を弾けないため、`face_index_valid`（ttc ヘッダの `numFonts` を確認）を挟む。外部リソースの「不在時フォールバック」を書くときは、不在の種類（**ファイル不在 / 存在するが不正 / パース不能**）を分解して各検知点を用意する
+- **`set_fonts` は登録フォントを起動時に eager parse し、不正データで panic する。フォントを渡す前に `font.rs` の `face_index_valid` で検証する**: ttc の範囲外 face index 等は `set_fonts` 内のパースで panic（release は `panic = "abort"` なので即 abort・`catch_unwind` 不可）。ファイルを読めたか（`snotra_core::font_file::load` の成否）だけでは「ファイルは在るが face が無い」を弾けないため、`face_index_valid`（ttc ヘッダの `numFonts` を確認）を挟む。外部リソースの「不在時フォールバック」を書くときは、不在の種類（**ファイル不在 / 存在するが不正 / パース不能**）を分解して各検知点を用意する
 
 ## draft / saved 二重状態モデル
 
@@ -144,10 +145,12 @@ OpenerRule のターゲットは文字列プレフィックスで種別を表現
 
 - **新しい kittest は `Harness::new_ui_state(|ui, app| app.ui_impl(ui), app)` の形で書く**: `SettingsApp`
   を state として載せ、`harness.get_by_label(...).click()` で操作し、`harness.state()` / `state_mut()`
-  で内部状態を観測する。`ui_impl` は `App::ui` から `eframe::Frame` 依存を除いた本体（`ui()` は 1 行委譲）。
-- **`run()` でなく固定ステップ（`settle`）を使う**: この UI は checkbox 等のアニメーションで毎フレーム
-  repaint を要求し、収束前提の `Harness::run()` は `max_steps` 超過で panic する。観測対象は描画の
-  収束ではなく draft の内部状態なので、`step()` を数回回してクリック（press→release）を処理させる。
+  で内部状態を観測する。`ui_impl` は `HostApp::ui` の本体（`ui()` は 1 行委譲）。
+- **操作の検査は固定ステップ（`settle`）で回す**: 観測対象は描画の収束ではなく draft の内部状態なので、
+  `step()` を数回回してクリック（press→release）を処理させる。`Harness::run()`（再描画の要求が止まるまで回す）は
+  アイドルで描き続けないことの検査（`kittest_idle_stops_requesting_repaints`）が使う。
+- **毎フレーム `send_viewport_cmd` を撃たない**: 撃つたびに再描画を要求するので、アイドルでも描き続け、CPU 描画の
+  数 ms を毎フレーム払う。値が変わったときだけ送る（タイトルは `SettingsApp::sent_title`）。検知器は上の検査である
 - **言語は `Language::En` に固定する**: `default_language()` は OS 依存でラベルが非決定的になる。
 - **重複させない——kittest は「実 UI 操作でしか検証できない wiring」に絞る**: dirty-dot 導出
   （`section_table_*`）とモーダル状態機械（`tabs::common::tests`）は純ロジックテスト済みである。

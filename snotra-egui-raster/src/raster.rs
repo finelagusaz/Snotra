@@ -1,7 +1,7 @@
 //! egui の Mesh を CPU 側でラスタライズする純関数群（`0x00RRGGBB` のバッファへ描く中核。提示は呼び出し側）。
 //!
 //! #532 Phase 1 の技術スパイク（採用判断用の検証バイナリ・#660 で撤去）から移植。crate の入口
-//! （[`crate::apply_textures_delta`] と [`crate::rasterize`]）から呼ばれる。入口のテストは `lib.rs` にある。
+//! （[`crate::apply_textures_delta`] と [`crate::rasterize`]）から呼ばれる。
 
 use std::collections::HashMap;
 

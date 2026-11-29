@@ -126,15 +126,16 @@ mod tests {
 
     #[test]
     fn rasterize_rounds_the_clip_rect_to_physical_pixels() {
-        // clip の端を round ではなく floor / ceil にすると、端数の clip で描く列が 1 つずれる。
-        // 全面を覆う白い矩形を、x が 1.6 pt から始まる clip で描く（ppp 1.0）。round なら x = 2 から描く。
+        // clip の 4 端はどれも round で丸める。端ごとに、floor か ceil に替えると結果がずれる端数を与える:
+        // min.x 1.6（floor なら 1）・max.x 6.6（floor なら 6）・min.y 0.4（ceil なら 1）・max.y 2.4（ceil なら 3）。
+        // 全面を覆う白い矩形を描き（ppp 1.0）、round なら x が 2..7、y が 0..2 の画素だけが塗られる。
         let mut mesh = egui::epaint::Mesh::default();
         mesh.add_colored_rect(
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(8.0, 4.0)),
             egui::Color32::WHITE,
         );
         let clipped = [egui::ClippedPrimitive {
-            clip_rect: egui::Rect::from_min_max(egui::pos2(1.6, 0.0), egui::pos2(6.4, 4.0)),
+            clip_rect: egui::Rect::from_min_max(egui::pos2(1.6, 0.4), egui::pos2(6.6, 2.4)),
             primitive: egui::epaint::Primitive::Mesh(mesh),
         }];
         let (width, height) = (8, 4);
@@ -147,11 +148,15 @@ mod tests {
             &TextureStore::new(),
             1.0,
         );
-        let row: Vec<bool> = buffer[..width].iter().map(|&p| p != 0).collect();
-        assert_eq!(
-            row,
-            [false, false, true, true, true, true, false, false],
-            "clip の端を round で丸めていない"
-        );
+        for y in 0..height {
+            for x in 0..width {
+                let expected = (2..7).contains(&x) && (0..2).contains(&y);
+                assert_eq!(
+                    buffer[y * width + x] != 0,
+                    expected,
+                    "clip の端を round で丸めていない（x={x}, y={y}）"
+                );
+            }
+        }
     }
 }

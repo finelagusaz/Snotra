@@ -6,7 +6,6 @@
 //!
 //! 規約とトークンの意図は `SETTINGS-DESIGN.md`（クレート直下）を SSOT とする。
 
-use eframe::egui;
 use egui::Color32;
 
 use crate::i18n::{Tr, TrKey};

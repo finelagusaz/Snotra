@@ -12,8 +12,6 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use eframe::egui;
-
 /// モーダルの動作モード。
 ///
 /// - `Create`: フィールド初期化 → Save で Vec に push

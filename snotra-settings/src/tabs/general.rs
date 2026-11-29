@@ -4,7 +4,6 @@
 //! （`HKCU\...\Run`）の状態を直接読み書きし、Save を経由せず即時に効く。判断と却下した代替案は
 //! `SPEC.md` §7.7、機構は [`snotra_core::autostart`]。
 
-use eframe::egui;
 use snotra_core::autostart::{self, AutostartError};
 use snotra_core::config::{Config, Language};
 

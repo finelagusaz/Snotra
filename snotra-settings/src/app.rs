@@ -1,8 +1,7 @@
-//! `eframe::App` 実装。タブ管理（About 含む）と保存/破棄/リセットロジック。
+//! 設定画面のアプリ（`host::HostApp` の実装）。タブ管理（About 含む）と保存/破棄/リセットロジック。
 //!
 //! 色・余白などの描画は `style` のトークン/ヘルパー経由で行い、各タブに直書きしない。
 
-use eframe::egui;
 use egui::{CornerRadius, Stroke};
 use snotra_core::config::{Config, ConfigError, LoadOutcome};
 use snotra_core::window_data::{self, WindowPlacement};
@@ -152,6 +151,9 @@ struct SettingsApp {
     font_list: Vec<String>,
     hotkey_state: crate::hotkey_input::HotkeyInputState,
     last_position: Option<WindowPlacement>,
+    /// 最後にウィンドウへ送ったタイトル。変わったときだけ送る——`send_viewport_cmd` は送るたびに
+    /// 再描画を要求するので、毎フレーム送ると、何も起きていなくても描き続ける。
+    sent_title: Option<String>,
     tr: Tr,
     sidebar_focused: bool,
     /// 起動時の読み込みが一時的失敗（`ReadFailed`）で既定値表示中か（finding C）。
@@ -201,6 +203,7 @@ impl SettingsApp {
             font_list: crate::font::list_system_fonts(),
             hotkey_state: Default::default(),
             last_position: None,
+            sent_title: None,
             tr,
             sidebar_focused: true,
             loaded_read_failed: load_outcome == LoadOutcome::ReadFailed,
@@ -299,27 +302,23 @@ pub(crate) fn config_error_message(error: &ConfigError, tr: &Tr) -> String {
     }
 }
 
-impl eframe::App for SettingsApp {
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+impl crate::host::HostApp for SettingsApp {
+    fn on_exit(&mut self) {
         if let Some(pos) = self.last_position {
             window_data::save_settings_placement(pos);
         }
     }
 
-    // eframe 0.35: App::update は logic()/ui() に分割された。全レイアウトを ui() が受け取る
-    // ルート Ui 上に置き、各 Panel は show(ui) で描画する（旧 Panel::show(ctx) は 0.35 で削除、
-    // show_inside は show へ改名）。ctx はルート Ui から取得する。
-    // 本体は `ui_impl` に委譲する。egui_kittest の
-    // `Harness::new_ui_state` は `FnMut(&mut Ui, &mut State)` を取り Frame を渡せないため、
-    // Frame 非依存の `ui_impl` を切り出してヘッドレステストから直接呼べるようにしている。
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    // 全レイアウトをルート Ui 上に置き、各 Panel は show(ui) で描画する。ctx はルート Ui から取得する。
+    // 本体は `ui_impl` に委譲する（egui_kittest の `Harness::new_ui_state` から同じ本体を呼ぶため）。
+    fn ui(&mut self, ui: &mut egui::Ui) {
         self.ui_impl(ui);
     }
 }
 
 impl SettingsApp {
-    /// eframe の `App::ui` 本体（`eframe::Frame` 非依存）。本番は `ui()` から、テストは
-    /// egui_kittest の Harness から呼ぶ。egui 描画コードはここに集約する。
+    /// 1 フレームの UI の本体。本番は [`crate::host::HostApp::ui`] から、テストは egui_kittest の
+    /// Harness から呼ぶ。egui 描画コードはここに集約する。
     fn ui_impl(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         // Update window title (language change + dirty indicator)
@@ -328,7 +327,10 @@ impl SettingsApp {
         } else {
             self.tr.t(TrKey::WindowTitle).to_string()
         };
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        if self.sent_title.as_deref() != Some(title.as_str()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.sent_title = Some(title);
+        }
 
         // Sentinel ID: 0-size focusable widget at the top of CentralPanel.
         // Tab order: sidebar (↑↓) → sentinel (transparent) → content widgets → footer buttons
@@ -668,7 +670,7 @@ pub fn run(
     first_run: bool,
     initial_tab: Option<String>,
     load_outcome: LoadOutcome,
-) -> eframe::Result {
+) -> Result<(), crate::host::HostError> {
     let icon = load_icon();
     let title = Tr(config.general.language).t(TrKey::WindowTitle);
     let mut viewport = egui::ViewportBuilder::default()
@@ -681,34 +683,19 @@ pub fn run(
         viewport = viewport.with_position(egui::pos2(pos.x as f32, pos.y as f32));
     }
 
-    let options = eframe::NativeOptions {
-        viewport,
-        ..Default::default()
-    };
-
-    eframe::run_native(
-        title,
-        options,
-        Box::new(move |cc| {
-            let heading_semibold = crate::font::configure_fonts(&cc.egui_ctx);
-            apply_win11_theme(&cc.egui_ctx);
-            style::apply_type_ramp(&cc.egui_ctx, heading_semibold);
-            // **実レジストリと分離プロファイルを観測する唯一の地点。**
-            // 分離プロファイルではレジストリを読まない（普段使いの Snotra の登録は表示の対象ではない・SPEC.md §7.7）。
-            let startup = if Config::isolated_profile_key().is_some() {
-                tabs::general::StartupObservation::IsolatedProfile
-            } else {
-                tabs::general::StartupObservation::Registered(snotra_core::autostart::is_enabled())
-            };
-            Ok(Box::new(SettingsApp::new(
-                config,
-                first_run,
-                initial_tab,
-                load_outcome,
-                startup,
-            )))
-        }),
-    )
+    crate::host::run(viewport, move |ctx| {
+        let heading_semibold = crate::font::configure_fonts(ctx);
+        apply_win11_theme(ctx);
+        style::apply_type_ramp(ctx, heading_semibold);
+        // **実レジストリと分離プロファイルを観測する唯一の地点。**
+        // 分離プロファイルではレジストリを読まない（普段使いの Snotra の登録は表示の対象ではない・SPEC.md §7.7）。
+        let startup = if Config::isolated_profile_key().is_some() {
+            tabs::general::StartupObservation::IsolatedProfile
+        } else {
+            tabs::general::StartupObservation::Registered(snotra_core::autostart::is_enabled())
+        };
+        SettingsApp::new(config, first_run, initial_tab, load_outcome, startup)
+    })
 }
 
 #[cfg(test)]
@@ -840,10 +827,10 @@ mod tests {
     // 実装メモ:
     // - `Harness::new_ui_state` に SettingsApp を state として渡し、Frame 非依存の
     //   `ui_impl` を呼ぶ。`harness.state()` で内部状態（private フィールド含む・同 mod）を観測。
-    // - `run()` は「repaint 要求が止まる」収束前提だが、この UI は checkbox 等の
-    //   アニメーションで毎フレーム repaint を要求し発散する。観測対象は描画の収束ではなく
-    //   draft の内部状態なので、固定ステップ（`settle`）でクリック（press→release）を
-    //   処理させれば十分。wgpu 不要 = GPU なし CI で決定的に回る。
+    // - 観測対象は描画の収束ではなく draft の内部状態なので、固定ステップ（`settle`）で
+    //   クリック（press→release）を処理させれば十分。`run()`（再描画の要求が止まるまで回す）は、
+    //   アイドルで描き続けないことの検査に使う。wgpu 不要 = GPU なし
+    //   CI で決定的に回る。
     // - 言語は En 固定（`default_language()` は OS 依存でラベルが非決定的になるため）。
 
     use egui_kittest::Harness;
@@ -864,8 +851,12 @@ mod tests {
         // **グリフの欠落を許す**（egui_kittest 0.37 は既定で panic する）。ハーネスは日本語
         // フォントを読まず、言語選択肢などの日本語は描けない。kittest が見るのは操作と状態で
         // あって描画ではない（`snotra-settings/CLAUDE.md`「境界（kittest で検証できないもの）」）。
+        // **アクセシビリティの検査は切る。** egui_kittest は `run()` が収束したときに、名前の無い
+        // ウィジェットを数えて panic する。製品は AccessKit を有効にしていない（読み上げ環境へ木を
+        // 出さない）ので、この検査が守るものが製品に無い。
         Harness::builder()
             .allow_missing_glyphs()
+            .with_accessibility_check(false)
             .build_ui_state(|ui, app: &mut SettingsApp| app.ui_impl(ui), app)
     }
 
@@ -915,6 +906,19 @@ mod tests {
             harness
                 .query_by_label(tr.t(TrKey::NoteAutostartIsolatedProfile))
                 .is_none()
+        );
+    }
+
+    // 不変条件: 何も操作しなければ、再描画の要求が止まる（アイドルで描き続けない）。
+    // CPU で描くので、止まらないとアイドルでも毎フレーム数 ms の CPU を使い続ける。毎フレーム
+    // `send_viewport_cmd` を送ると（送るたびに再描画を要求する）、ここが赤になる。
+    #[test]
+    fn kittest_idle_stops_requesting_repaints() {
+        let mut harness = en_harness(en_config());
+        let steps = harness.try_run();
+        assert!(
+            steps.is_ok(),
+            "操作していないのに再描画の要求が止まらない: {steps:?}"
         );
     }
 

@@ -1,4 +1,4 @@
-//! 設定 GUI（`snotra-settings.exe`）のエントリポイント。eframe を起動する。
+//! 設定 GUI（`snotra-settings.exe`）のエントリポイント。ウィンドウのホスト（`host.rs`）を起動する。
 //!
 //! 本体（`src-tauri`）とは別プロセスで動作し、連携は `config.toml` ファイル 1 点のみ。
 
@@ -6,6 +6,7 @@
 
 mod app;
 mod font;
+mod host;
 mod hotkey_input;
 pub(crate) mod i18n;
 mod style;
@@ -13,7 +14,7 @@ mod tabs;
 
 use snotra_core::config::Config;
 
-fn main() -> eframe::Result {
+fn main() -> Result<(), host::HostError> {
     let args: Vec<String> = std::env::args().collect();
     let first_run = args.iter().any(|a| a == "--first-run");
 

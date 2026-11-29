@@ -13,7 +13,7 @@ Snotra/
   snotra-egui-raster/     # egui の出力の CPU ラスタ（egui だけに依存）
   snotra-egui-runtime/    # Tauri native Window向けegui/softbuffer接着層
   src-tauri/              # Tauri v2 バイナリ crate（egui_shell = 検索 UI）
-  snotra-settings/        # egui 設定バイナリ（版数・About はサイドバー表示）
+  snotra-settings/        # egui 設定バイナリ（GPU を使わず CPU で描く。版数・About はサイドバー表示）
   package.json            # node（セーフティネット vitest + @tauri-apps/cli）
 ```
 
@@ -63,7 +63,7 @@ Tauri v2 バイナリ crate（パッケージ名 `snotra`）。検索 UI（`egui
 
 ### snotra-settings（egui 設定 GUI）
 
-独立バイナリ。本体との通信は `config.toml` ファイル経由のみ（IPC なし）。`app.rs` の draft/saved 二重状態モデルを核に、`tabs/` のタブ式設定エディタを構成する egui アプリ。
+独立バイナリ。本体との通信は `config.toml` ファイル経由のみ（IPC なし）。`app.rs` の draft/saved 二重状態モデルを核に、`tabs/` のタブ式設定エディタを構成する egui アプリ。ウィンドウは eframe を使わず `host.rs` が動かす（winit + egui-winit の入力、`snotra-egui-raster` の CPU ラスタ、softbuffer の提示）。GPU を使わないのは、GL ドライバが private の working set を約 30 MiB 使っていたためである（`PERFORMANCE.md`「採用: 設定画面を CPU 描画へ置き換える」）。
 
 → モジュール構成は `snotra-settings/CLAUDE.md`
 
@@ -75,7 +75,7 @@ Tauri wry plugin で Tao イベントを受け、egui 入力・Win32 IME composi
 
 ### snotra-egui-raster（CPU ラスタ）
 
-egui の 1 フレームの出力（テクスチャの更新と三角形）を CPU でラスタライズし、`0x00RRGGBB` のバッファへ描く lib crate。依存は egui だけで、バッファの確保と提示（softbuffer）は呼び出し側が持つ。消費者は `snotra-egui-runtime`。
+egui の 1 フレームの出力（テクスチャの更新と三角形）を CPU でラスタライズし、`0x00RRGGBB` のバッファへ描く lib crate。依存は egui だけで、バッファの確保と提示（softbuffer）は呼び出し側が持つ。消費者は `snotra-egui-runtime`（検索ウィンドウ）と `snotra-settings`（設定画面）。
 
 → モジュール構成は `snotra-egui-raster/CLAUDE.md`
 

@@ -5,7 +5,6 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use eframe::egui;
 use snotra_core::config::{Config, ConfigError};
 
 use crate::app::config_error_message;

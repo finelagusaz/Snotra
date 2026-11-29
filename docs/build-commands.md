@@ -30,7 +30,7 @@ cargo test -p snotra-core                                                       
 cargo test -p snotra-egui-raster                                                       # 必須（snotra-egui-raster を変更した場合）: egui の出力の CPU ラスタ
 cargo test -p snotra-egui-runtime                                                      # 必須（snotra-egui-runtime を変更した場合）: 入力・IME・Surface の描画失敗リトライ方針
 cargo test -p snotra                                                                   # 必須（src-tauri を変更した場合）: Tauri 統合層のユニットテスト
-cargo test -p snotra-settings                                                          # 必須（snotra-settings を変更した場合）: 設定 GUI の純ロジックテスト
+cargo test -p snotra-settings                                                          # 必須（snotra-settings を変更した場合）: 設定 GUI のテスト（純ロジックと egui_kittest のヘッドレス UI テスト）
 cargo doc --workspace --no-deps --document-private-items                               # 必須: intra-doc link 切れ検査（#562・CI 発火／hook 非発火）
 ```
 
@@ -257,7 +257,7 @@ cargo test -p snotra-core        # ユニットテスト（純ロジック層）
 cargo test -p snotra-egui-raster  # ユニットテスト（egui の出力の CPU ラスタ・テクスチャ更新）
 cargo test -p snotra-egui-runtime # ユニットテスト（egui入力・IME・Surface の描画失敗リトライ方針）
 cargo test -p snotra             # ユニットテスト（Tauri 統合層: state/indexing/config_watcher 等）
-cargo test -p snotra-settings    # ユニットテスト（設定 GUI の純ロジック: font face 検証・TOML エラーローカライズ）
+cargo test -p snotra-settings    # ユニットテスト（設定 GUI の純ロジックと、egui_kittest のヘッドレス UI テスト。範囲は snotra-settings/CLAUDE.md「開発ルール」）
 cargo test --release -p snotra-core bench_ -- --ignored --nocapture  # 検索パフォーマンス計測（詳細: PERFORMANCE.md）
 cargo test --release -p snotra-core --test memory_footprint -- --ignored --nocapture --test-threads=1  # 索引の常駐メモリ実測（詳細: PERFORMANCE.md）
 cargo test --release -p snotra-core --test path_query_cost -- --ignored --nocapture --test-threads=1   # パスクエリ全走査のコスト実測（詳細: PERFORMANCE.md）

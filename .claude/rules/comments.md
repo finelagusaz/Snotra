@@ -1,6 +1,7 @@
 ---
 paths:
   - "snotra-core/**/*.rs"
+  - "snotra-egui-raster/**/*.rs"
   - "snotra-egui-runtime/**/*.rs"
   - "snotra-settings/**/*.rs"
   - "src-tauri/**/*.rs"

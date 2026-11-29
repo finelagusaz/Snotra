@@ -2,11 +2,9 @@ use std::{collections::HashMap, num::NonZeroU32};
 
 use tauri_runtime_wry::tao::dpi::PhysicalSize;
 
-use crate::{
-    RuntimeError, is_renderable_extent,
-    raster::{self, CpuTexture},
-    stderr_line::trace_line,
-};
+use snotra_egui_raster::TextureStore;
+
+use crate::{RuntimeError, is_renderable_extent, stderr_line::trace_line};
 
 /// view が色を決める前（起動直後の 1 枚目）と `set_clear_color` 呼び忘れのフォールバック。
 /// **`snotra-core` の `default_background_color()` と同値であり、一致は機構が固定する**
@@ -40,7 +38,7 @@ pub(crate) enum PaintOutcome {
 pub(crate) struct EguiRenderer {
     // Surface は自前の display handle を所有し Context 生存に依存しない（Context 非保持）。
     surface: softbuffer::Surface<tauri::Window, tauri::Window>,
-    textures: HashMap<egui::TextureId, CpuTexture>,
+    textures: TextureStore,
     /// `SNOTRA_EGUI_PAINT_TRACE` の行に載せるウィンドウの識別子（`main` / `results`）。
     /// **ウィンドウごとに別の `egui::Context` を持つ構成ゆえ、ウィンドウを名指さない計測値は合算できない**
     /// ——同じ字形の集合がウィンドウの数だけ実体化されるため、どちらのウィンドウの額かで意味が変わる。
@@ -85,24 +83,12 @@ impl EguiRenderer {
         let t_begin = trace.then(std::time::Instant::now);
         let ppp = output.pixels_per_point;
 
-        // texture delta（set）を CPU store へ。free は present 成否に依らず後で確定。
-        //
-        // **1 つの `TextureId` に複数の delta が来る**（egui 0.36 で値が `SmallVec` になった）。
-        // **到着順に全部適用すること**——部分更新は前の状態へ重ねる前提で作られており、
-        // 最後の 1 件だけを採ると間の更新が落ちる（フォントアトラスの追記が典型）。
-        //
-        // **参照で舐めずに `drain` で消費する。** egui 0.36 の `TexturesDelta` は `Drop` で
-        // 「未適用の delta が残っていないか」を `debug_assert!` する。参照で読むだけだと中身が
-        // 残ったまま drop され、**debug ビルドが panic する**（release は検出されないので、
-        // 気づかないまま出荷しうる側の差）。free も同じ理由でここで取り出しておく——
-        // **適用は present の後だが、所有権を先に移さないと、下の `?` で早期 return した経路が
-        // 未適用のまま drop する**。
-        for (id, deltas) in output.textures_delta.set.drain() {
-            for delta in deltas {
-                raster::apply_texture_delta(&mut self.textures, id, &delta);
-            }
-        }
-        let to_free: Vec<egui::TextureId> = output.textures_delta.free.drain().collect();
+        // texture delta（set）を CPU store へ。free は present 成否に依らず後で確定
+        // （set を全部適用し free を先に取り出す理由は `apply_textures_delta` の doc）。
+        let to_free = snotra_egui_raster::apply_textures_delta(
+            &mut self.textures,
+            &mut output.textures_delta,
+        );
         let clipped = context.tessellate(output.shapes, ppp);
         let t_tess = trace.then(std::time::Instant::now);
 
@@ -118,40 +104,7 @@ impl EguiRenderer {
             .map_err(|e| RuntimeError::Present(e.to_string()))?;
         let (width, height) = (size.width as usize, size.height as usize);
         buffer.fill(clear_color_u32(clear_color));
-
-        let white = CpuTexture {
-            width: 0,
-            height: 0,
-            pixels: Vec::new(),
-            filter: raster::TexFilter::Nearest,
-        };
-        for primitive in &clipped {
-            let egui::epaint::Primitive::Mesh(mesh) = &primitive.primitive else {
-                continue; // Callback は softbuffer 経路では描かない（能力縮小・記録済み）。
-            };
-            let texture = self.textures.get(&mesh.texture_id).unwrap_or(&white);
-            let clip = primitive.clip_rect;
-            // clip 端は 4 値とも round()（egui-wgpu ScissorRect 一致）。
-            let clip_min = (
-                (clip.min.x * ppp).round().max(0.0) as usize,
-                (clip.min.y * ppp).round().max(0.0) as usize,
-            );
-            let clip_max = (
-                (clip.max.x * ppp).round().min(width as f32) as usize,
-                (clip.max.y * ppp).round().min(height as f32) as usize,
-            );
-            raster::fill_mesh(
-                &mut buffer,
-                width,
-                height,
-                &mesh.vertices,
-                &mesh.indices,
-                texture,
-                clip_min,
-                clip_max,
-                ppp,
-            );
-        }
+        snotra_egui_raster::rasterize(&mut buffer, width, height, &clipped, &self.textures, ppp);
         let t_raster = trace.then(std::time::Instant::now);
         // present は buffer を消費する。結果を保持し、free を present 成否に依らず処理する
         // （free は CPU 側 HashMap から除くだけ・不変条件⑤。present 失敗で free を落とさない）。
@@ -170,14 +123,14 @@ impl EguiRenderer {
             // 増えた額をどれにも帰属させられない）:
             // - `atlas`（epaint 側の `TextureAtlas::image`・RGBA8・幅は `MAX_TEXTURE_SIDE` 固定で
             //   高さは 32 から倍々に伸びる）
-            // - `tex_font`（この層が `apply_texture_delta` で持つ**その複製**。CPU ラスタは
+            // - `tex_font`（この層が `snotra_egui_raster::apply_textures_delta` で持つ**その複製**。CPU ラスタは
             //   epaint のアトラス実体を借りられないため構造上 2 部目が要る）
             // - `tex_other`（アイコン等の実行時テクスチャ。件数も出す）
             //
             // **撤去してよいのは、この 3 つの関係が別の手段で観測できるようになったときである。**
             // 現状これらは外から測れない——プロセスの commit にまとめて現れるだけで、ウィンドウごとにも
             // 実体ごとにも分けられない。計測コードの一覧と読み方は `PERFORMANCE.md`「計測と受け入れ基準」。
-            let residency = raster::texture_residency(&self.textures);
+            let residency = snotra_egui_raster::texture_residency(&self.textures);
             let atlas = context.fonts(|f| f.font_image_size());
             let kib = |bytes: usize| bytes / 1024;
             trace_line!(

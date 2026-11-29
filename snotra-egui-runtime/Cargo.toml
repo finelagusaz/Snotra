@@ -13,6 +13,7 @@ workspace = true
 arboard = "3"
 egui.workspace = true
 log = "0.4"
+snotra-egui-raster = { path = "../snotra-egui-raster" }
 softbuffer = { version = "=0.4.8", default-features = false }
 tauri.workspace = true
 tauri-runtime.workspace = true

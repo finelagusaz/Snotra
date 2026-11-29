@@ -602,7 +602,7 @@ pub(crate) fn hide_egui_main(app: &tauri::AppHandle, el: &snotra_egui_runtime::E
     // hide 後に working set を trim する（**main の** hide 経路の合流点＝ここが唯一の呼び出し元・
     // #532）。results 単独 hide（drive_results_window）では main が可視のままゆえ trim しないのが正しい。
     // 対象とイベントループから呼んでよい理由は `working_set.rs` の `//!`。
-    crate::working_set::trim_idle_working_set(app);
+    crate::working_set::trim_idle_working_set();
     // **この trace は関数の最後の文である。** hidden 区間の開始をここで区切っており、
     // trace 不変条件（`scripts/lib/SnotraTraceInvariants.psm1` の H1）が区間の判定に使う。
     crate::trace_main("egui_hide:done", serde_json::json!({}));

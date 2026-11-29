@@ -1,0 +1,84 @@
+//! egui の 1 フレームの出力を CPU でラスタライズし、`0x00RRGGBB` のバッファへ描く。
+//!
+//! **依存は egui だけである**（Tauri・winit・softbuffer に依存しない）。バッファの確保と提示
+//! （softbuffer の `Surface`）は呼び出し側が持つ。消費者は `snotra-egui-runtime` の `renderer.rs`。
+//!
+//! 1 フレームの手順: [`apply_textures_delta`] でテクスチャを更新し、`egui::Context::tessellate` で
+//! 三角形へ分け、[`rasterize`] でバッファへ描き、提示の後に [`apply_textures_delta`] が返した
+//! id を [`TextureStore`] から除く。
+
+use std::collections::HashMap;
+
+mod raster;
+
+pub use raster::{CpuTexture, TextureResidency, texture_residency};
+
+/// テクスチャの id から CPU 側の画素への対応。
+pub type TextureStore = HashMap<egui::TextureId, CpuTexture>;
+
+/// `delta` の更新（set）を `textures` へ適用し、解放（free）する id を返す。
+///
+/// **1 つの `TextureId` に複数の delta が来る**（egui 0.36 で値が `SmallVec` になった）。
+/// **到着順に全部適用する**——部分更新は前の状態へ重ねる前提で作られており、最後の 1 件だけを
+/// 採ると間の更新が落ちる（フォントアトラスの追記が典型）。
+///
+/// **参照で舐めずに `drain` で消費する。** egui 0.36 の `TexturesDelta` は `Drop` で「未適用の
+/// delta が残っていないか」を `debug_assert!` する。参照で読むだけだと中身が残ったまま drop され、
+/// **debug ビルドが panic する**（release は検出されないので、気づかないまま出荷しうる側の差）。
+/// free も同じ理由でここで取り出す——**適用（`textures` から除く）は提示の後だが、所有権を先に
+/// 移さないと、提示の前に早期 return した経路が未適用のまま drop する**。
+pub fn apply_textures_delta(
+    textures: &mut TextureStore,
+    delta: &mut egui::TexturesDelta,
+) -> Vec<egui::TextureId> {
+    for (id, deltas) in delta.set.drain() {
+        for image_delta in deltas {
+            raster::apply_texture_delta(textures, id, &image_delta);
+        }
+    }
+    delta.free.drain().collect()
+}
+
+/// `clipped` を `buffer`（幅 `width`・高さ `height` の `0x00RRGGBB`）へ描く。背景は呼び出し側が
+/// 先に塗っておく。
+///
+/// `Primitive::Callback` は描かない（CPU ラスタでは扱えない。能力の縮小として受容している）。
+/// 見つからないテクスチャは白として描く。clip の端は 4 値とも `round()` で物理ピクセルへ丸める
+/// （egui-wgpu の `ScissorRect` と一致させるため）。
+pub fn rasterize(
+    buffer: &mut [u32],
+    width: usize,
+    height: usize,
+    clipped: &[egui::ClippedPrimitive],
+    textures: &TextureStore,
+    pixels_per_point: f32,
+) {
+    let ppp = pixels_per_point;
+    let white = CpuTexture::white();
+    for primitive in clipped {
+        let egui::epaint::Primitive::Mesh(mesh) = &primitive.primitive else {
+            continue;
+        };
+        let texture = textures.get(&mesh.texture_id).unwrap_or(&white);
+        let clip = primitive.clip_rect;
+        let clip_min = (
+            (clip.min.x * ppp).round().max(0.0) as usize,
+            (clip.min.y * ppp).round().max(0.0) as usize,
+        );
+        let clip_max = (
+            (clip.max.x * ppp).round().min(width as f32) as usize,
+            (clip.max.y * ppp).round().min(height as f32) as usize,
+        );
+        raster::fill_mesh(
+            buffer,
+            width,
+            height,
+            &mesh.vertices,
+            &mesh.indices,
+            texture,
+            clip_min,
+            clip_max,
+            ppp,
+        );
+    }
+}

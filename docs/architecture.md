@@ -8,8 +8,9 @@ Snotra は Windows 専用のキーボードランチャー。全層 Rust（Tauri
 
 ```
 Snotra/
-  Cargo.toml              # workspace（製品 4 crate）
+  Cargo.toml              # workspace（製品 5 crate）
   snotra-core/            # 純ロジック lib crate
+  snotra-egui-raster/     # egui の出力の CPU ラスタ（egui だけに依存）
   snotra-egui-runtime/    # Tauri native Window向けegui/softbuffer接着層
   src-tauri/              # Tauri v2 バイナリ crate（egui_shell = 検索 UI）
   snotra-settings/        # egui 設定バイナリ（版数・About はサイドバー表示）
@@ -71,6 +72,12 @@ Tauri v2 バイナリ crate（パッケージ名 `snotra`）。検索 UI（`egui
 Tauri wry plugin で Tao イベントを受け、egui 入力・Win32 IME composition・repaint（`RequestRedraw` 配送の下限間隔＝フレーム上限。モニターのリフレッシュレート・取得失敗時 60Hz・#737）・softbuffer Surface の描画失敗リトライ（指数バックオフ・上限 5 回）を Window 単位で管理する接着層。`src-tauri` が唯一の消費者で、製品バイナリ `snotra.exe` に組み込まれて配布される（Issue #532 の採用判断に使った独立検証バイナリ `snotra-egui-mvp` は #660 で撤去済み）。
 
 → モジュール構成と制約は `snotra-egui-runtime/CLAUDE.md`
+
+### snotra-egui-raster（CPU ラスタ）
+
+egui の 1 フレームの出力（テクスチャの更新と三角形）を CPU でラスタライズし、`0x00RRGGBB` のバッファへ描く lib crate。依存は egui だけで、バッファの確保と提示（softbuffer）は呼び出し側が持つ。消費者は `snotra-egui-runtime`。
+
+→ モジュール構成は `snotra-egui-raster/CLAUDE.md`
 
 ## 横断的な実装パターン
 

@@ -27,6 +27,7 @@ cargo fmt --all -- --check                                                      
 cargo check --workspace                                                                # 必須: Rust 全 crate 型チェック
 cargo clippy --workspace --all-targets -- -D warnings                                 # 必須: lint（全 .rs 変更、テストターゲット含む）
 cargo test -p snotra-core                                                              # 必須（snotra-core を変更した場合）: 純ロジック層 TDD
+cargo test -p snotra-egui-raster                                                       # 必須（snotra-egui-raster を変更した場合）: egui の出力の CPU ラスタ
 cargo test -p snotra-egui-runtime                                                      # 必須（snotra-egui-runtime を変更した場合）: 入力・IME・Surface の描画失敗リトライ方針
 cargo test -p snotra                                                                   # 必須（src-tauri を変更した場合）: Tauri 統合層のユニットテスト
 cargo test -p snotra-settings                                                          # 必須（snotra-settings を変更した場合）: 設定 GUI の純ロジックテスト
@@ -81,7 +82,7 @@ npm run smoke:egui          # 必須: egui show/hide スモーク（hotkey 注�
 - WebView2 の E2E（Playwright + tauri-driver）は、#532 SU7 の flip で撤去した。後継は `smoke:egui`（自動回帰の最低線）と、手動の GUI smoke（カテゴリ D）である
 - **「通常の CI が緑」だけで、smoke 済みと読まない**
   - `npm test` は通常の PR CI（`ci.yml`）で自動実行されるが、`smoke:startup` / `smoke:egui` は通常の PR CI では走らない
-  - `src-tauri`・`snotra-egui-runtime`（描画ループを所有する・#701 で追加）・依存の manifest / lockfile などを含む変更では、`Smoke` workflow（`smoke.yml`）が paths によって自動起動し、両 smoke を実行する。paths の外の変更で回したいときは、`workflow_dispatch`（手動実行）を使う
+  - `src-tauri`・`snotra-egui-runtime`（描画ループを所有する・#701 で追加）・`snotra-egui-raster`（その CPU ラスタ）・依存の manifest / lockfile などを含む変更では、`Smoke` workflow（`smoke.yml`）が paths によって自動起動し、両 smoke を実行する。paths の外の変更で回したいときは、`workflow_dispatch`（手動実行）を使う
   - **CI に検証を委ねるなら、その job が実際に何を実行したかを確かめる。** #671 のサイクルでは、`Smoke` が 5 run 続けて緑のまま、results の検証を skip していた。この事例は #686 が `-RequireResults` で機構にし、#804 が「results の検査を無条件に要求する」形へ格上げした（「スモーク運用メモ」節）。それでも、「緑」が「検査が走った」を意味しない形は、ほかにも作れる。委ねる前に、その job のステップと渡す引数を読む
 
 ### D. UI のスタイル・レイアウト・テキスト表示に影響する変更（A／B／C に追加）
@@ -251,6 +252,7 @@ npm run merge:pr -- <PR> --closes <N,...|none> --body-file <path>  # /merge-pr �
 npm ci                           # 依存インストール（初回セットアップ・CI）
 npm run test:powershell         # Pester（cargo metadata の debug 本体を使用。未ビルド時は先に cargo build -p snotra）
 cargo test -p snotra-core        # ユニットテスト（純ロジック層）
+cargo test -p snotra-egui-raster  # ユニットテスト（egui の出力の CPU ラスタ・テクスチャ更新）
 cargo test -p snotra-egui-runtime # ユニットテスト（egui入力・IME・Surface の描画失敗リトライ方針）
 cargo test -p snotra             # ユニットテスト（Tauri 統合層: state/indexing/config_watcher 等）
 cargo test -p snotra-settings    # ユニットテスト（設定 GUI の純ロジック: font face 検証・TOML エラーローカライズ）
@@ -352,7 +354,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | `npm test`（Vitest: hooks/githooks/scripts） | `ci.yml`（node-check=ubuntu / rust-check=windows） | PR 自動（`skip-ci` を貼ると job ごとスキップ） |
 | `npm run test:powershell`（Pester: 共有 smoke 配管 + 実バイナリ統合） | `ci.yml`（rust-check） | PR 自動（`skip-ci` を貼ると job ごとスキップ） |
 | `cargo fmt --all -- --check`（#858・整形ゲート） | `ci.yml`（rust-check） | PR 自動 |
-| `cargo check` / `cargo test -p snotra-core` / `cargo test -p snotra-egui-runtime` / `cargo test -p snotra` / `cargo test -p snotra-settings` / `cargo clippy` | `ci.yml`（rust-check） | PR 自動 |
+| `cargo check` / `cargo test -p snotra-core` / `cargo test -p snotra-egui-raster` / `cargo test -p snotra-egui-runtime` / `cargo test -p snotra` / `cargo test -p snotra-settings` / `cargo clippy` | `ci.yml`（rust-check） | PR 自動 |
 | `cargo build -p snotra`（Pester 実バイナリ統合テスト用の debug 本体） | `ci.yml`（rust-check） | PR 自動 |
 | `cargo check -p snotra --features heap-trace`（ヒープ計装・既定ビルド外の feature） | `ci.yml`（rust-check） | PR 自動 |
 | `cargo doc --workspace --no-deps --document-private-items`（#562・intra-doc link 検査） | `ci.yml`（rust-check） | PR 自動 |
@@ -369,7 +371,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 - **rust-check は、変更が `.md` だけの PR では、判定の step より後をすべて飛ばし、SUCCESS で早く終わる**（#1508）
   - 判定の正本は `scripts/ci-rust-scope.mjs` である。判定できない PR と main への push では、全部走る
   - 表のトリガー列の「PR 自動」の rust-check の行は、この条件つきである（各行に注記はしない）
-  - `src-tauri/**`・`snotra-egui-runtime/**` の下の `.md` だけの PR では、`Smoke` は今までどおり起動する（`smoke.yml` は `.md` を除かない）
+  - `src-tauri/**`・`snotra-egui-raster/**`・`snotra-egui-runtime/**` の下の `.md` だけの PR では、`Smoke` は今までどおり起動する（`smoke.yml` は `.md` を除かない）
 - `npm test` は、ubuntu（node-check）と windows（rust-check）の両方で走る（#509）。ただし、変更が `.md` だけの PR では windows 側が走らない（上の項目）。実物の `.md` を読む vitest（`scripts/verify-tree.test.mjs` など）の windows 固有の壊れ方は、マージ後の main への push で見える
   - `.githooks` / `.claude/hooks` の selftest は、実運用が Windows でだけ起きるセーフティネットである。hook の実行機構（Git-for-Windows の shebang 経由の sh 起動・パスとクォートの境界）が本番と一致する OS で、回帰を検査する
   - ubuntu 側は、実行ビットと POSIX sh の厳密性を、補う形で担保する

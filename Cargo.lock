@@ -4867,12 +4867,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "snotra-egui-raster"
+version = "0.1.0"
+dependencies = [
+ "egui",
+]
+
+[[package]]
 name = "snotra-egui-runtime"
 version = "0.1.0"
 dependencies = [
  "arboard",
  "egui",
  "log",
+ "snotra-egui-raster",
  "softbuffer",
  "tauri",
  "tauri-runtime",

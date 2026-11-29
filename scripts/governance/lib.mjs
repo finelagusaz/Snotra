@@ -330,7 +330,7 @@ export function governanceDocs(snapshot) {
     (f) =>
       ["CLAUDE.md", "AGENTS.md", "CONTRIBUTING.md", "SPEC.md"].includes(f) ||
       (f.startsWith("docs/") && f.endsWith(".md") && !f.startsWith("docs/superpowers/") && !f.startsWith("docs/adr/")) ||
-      /^(snotra-core|snotra-egui-runtime|src-tauri|snotra-settings)\/CLAUDE\.md$/.test(f) ||
+      /^(snotra-core|snotra-egui-raster|snotra-egui-runtime|src-tauri|snotra-settings)\/CLAUDE\.md$/.test(f) ||
       RULE_FILE_RE.test(f) ||
       /^\.claude\/agents\/[^/]+\.md$/.test(f) ||
       /^\.claude\/skills\/.*\.md$/.test(f),

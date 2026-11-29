@@ -1036,7 +1036,7 @@ cmd の `2>file` は、このフラグを付けない。
 
 ### 採用: `fill_mesh` の内外判定を行ごとの範囲に絞り、白テクセルの標本化を省く（#1451）
 
-`snotra-egui-runtime/src/raster.rs` の `fill_mesh` に、描く画素を 1 つも変えない改良を 2 つ入れた。
+`fill_mesh`（当時は `snotra-egui-runtime/src/raster.rs`。いまは `snotra-egui-raster/src/raster.rs`）に、描く画素を 1 つも変えない改良を 2 つ入れた。
 
 - 行ごとに、辺の式から内側になりうる x の範囲を求め（余白 2 px）、その中だけで今の内外判定を行う（`row_span`）
 - 3 頂点の UV がすべて `WHITE_UV` で、テクスチャがそこで白を返すなら、標本化と変調を省く（白との変調は恒等）

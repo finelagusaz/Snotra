@@ -1,7 +1,7 @@
-//! egui の Mesh を CPU 側でラスタライズする純関数群（softbuffer 提示用の中核）。
+//! egui の Mesh を CPU 側でラスタライズする純関数群（`0x00RRGGBB` のバッファへ描く中核。提示は呼び出し側）。
 //!
-//! #532 Phase 1 の技術スパイク（採用判断用の検証バイナリ・#660 で撤去）から移植。`renderer.rs` の
-//! `EguiRenderer::paint` から呼ばれる（#532 SU1 Task 4 で配線）。
+//! #532 Phase 1 の技術スパイク（採用判断用の検証バイナリ・#660 で撤去）から移植。crate の入口
+//! （[`crate::apply_textures_delta`] と [`crate::rasterize`]）から呼ばれる。
 
 use std::collections::HashMap;
 
@@ -39,7 +39,8 @@ pub(crate) enum TexFilter {
     Linear,
 }
 
-pub(crate) struct CpuTexture {
+/// CPU 側に持つ 1 枚のテクスチャ。
+pub struct CpuTexture {
     pub(crate) width: usize,
     pub(crate) height: usize,
     /// premultiplied sRGB RGBA。
@@ -48,6 +49,16 @@ pub(crate) struct CpuTexture {
 }
 
 impl CpuTexture {
+    /// 大きさ 0 のテクスチャ。[`Self::sample`] がどこでも白を返す（見つからない id の代わり）。
+    pub(crate) fn white() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            pixels: Vec::new(),
+            filter: TexFilter::Nearest,
+        }
+    }
+
     pub(crate) fn sample(&self, u: f32, v: f32) -> [u8; 4] {
         if self.width == 0 || self.height == 0 {
             return [255, 255, 255, 255];
@@ -290,10 +301,13 @@ pub(crate) fn apply_texture_delta(
 /// ——前者はウィンドウごとに 1 枚で高さの倍加とともに階段状に伸び、後者（アイコン等）は件数が動く。
 /// 混ぜて 1 つの数にすると、増えたのがどちらかを外から区別できない。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TextureResidency {
-    pub(crate) font_bytes: usize,
-    pub(crate) other_bytes: usize,
-    pub(crate) other_count: usize,
+pub struct TextureResidency {
+    /// フォントアトラス（`TextureId::Managed(0)`）の画素のバイト数。
+    pub font_bytes: usize,
+    /// それ以外のテクスチャの画素のバイト数。
+    pub other_bytes: usize,
+    /// それ以外のテクスチャの枚数。
+    pub other_count: usize,
 }
 
 /// `textures` が保持する RGBA8 画素のバイト数を、フォントアトラスとそれ以外へ振り分ける。
@@ -305,9 +319,7 @@ pub(crate) struct TextureResidency {
 ///
 /// 数えるのは `pixels` の**長さ**であり `Vec` の容量ではない。`apply_texture_delta` の全面更新は
 /// `collect` で正確な長さの `Vec` を作るため、両者は一致する。
-pub(crate) fn texture_residency(
-    textures: &HashMap<egui::TextureId, CpuTexture>,
-) -> TextureResidency {
+pub fn texture_residency(textures: &HashMap<egui::TextureId, CpuTexture>) -> TextureResidency {
     let mut out = TextureResidency::default();
     for (id, texture) in textures {
         let bytes = texture.pixels.len() * std::mem::size_of::<[u8; 4]>();

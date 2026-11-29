@@ -17,6 +17,7 @@ on:
       # 描画ループ・入力・IME・repaint を所有する接着層（#701）。src-tauri だけを列挙していた頃は、
       # runtime の *.rs だけを触る PR で smoke が回らなかった（#660 の PR は manifest 経由で
       # 偶然発火していた＝「緑」が「検査が走った」を意味しない形の一種・#686 と同族）
+      - 'snotra-egui-raster/**'
       - 'snotra-egui-runtime/**'
       - '.github/workflows/smoke.yml'
       # workflow の各ステップが直接呼ぶスクリプト（変更で自己検証する）

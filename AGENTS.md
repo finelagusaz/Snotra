@@ -16,7 +16,7 @@
 - コメント規約: `docs/comment-guidelines.md`（書式: 様式を規定する）
 - 用語集（このリポジトリで使い続ける語の意味）: `docs/glossary.md`（書式: 語・原語・意味の表）
 - ビルド・テストコマンド: `docs/build-commands.md`（書式: 索引と行動形）
-- モジュール固有の不変条件: 各サブディレクトリの `CLAUDE.md`（`snotra-core/`, `snotra-egui-runtime/`, `src-tauri/`, `snotra-settings/`）（書式: 行動形と、適用範囲の明示）
+- モジュール固有の不変条件: 各サブディレクトリの `CLAUDE.md`（`snotra-core/`, `snotra-egui-raster/`, `snotra-egui-runtime/`, `src-tauri/`, `snotra-settings/`）（書式: 行動形と、適用範囲の明示）
 - 設定 UI デザインガイドライン: `snotra-settings/SETTINGS-DESIGN.md`（書式は定めない）
 - 実装前チェック: `.claude/rules/`（書式: `A のときは B する。C が起きたため（#NNN 実測）`）
 - 性能の計測記録と受け入れ基準: `PERFORMANCE.md`（書式は同文書「この文書へ記録するときの規約」が定める）

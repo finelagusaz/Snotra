@@ -1,4 +1,4 @@
-﻿#Requires -Version 7
+#Requires -Version 7
 <#
 .SYNOPSIS
   `scripts/measure-memory.ps1` が合算するプロセスを、プロセス一覧から選ぶ純関数。

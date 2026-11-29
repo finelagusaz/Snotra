@@ -6,12 +6,12 @@
 //! うち、設定画面が使うものだけをここが持つ: ウィンドウの生成（[`egui::ViewportBuilder`] から）・
 //! viewport の情報（位置・最小化）の更新・viewport コマンド（タイトル・閉じる）の処理・閉じる要求と
 //! `CancelClose`・再描画の段取り・終了時の通知（[`HostApp::on_exit`]）。入力（IME・DPI・
-//! クリップボードを含む）は、eframe と同じく egui-winit が egui へ写す。
+//! クリップボードを含む）は egui-winit が egui へ写す。
 //!
 //! **再描画の段取り**: egui の再描画要求（UI スレッドからも、ファイルダイアログのスレッドからも）は
 //! `request_repaint` のコールバックで [`UserEvent`] としてイベントループへ送る。ループは最も早い
 //! 期限だけを持ち（[`schedule`]）、期限が来たら 1 フレーム描く。**期限は前のフレームから
-//! [`MIN_FRAME_INTERVAL`] より早めない**——softbuffer の提示は vsync を待たないので、間隔を置かないと
+//! [`MIN_FRAME_INTERVAL`] より早めない**（予約による再描画に限る）——softbuffer の提示は vsync を待たないので、間隔を置かないと
 //! 連続描画の間（状態メッセージの表示中・アニメーション中）に CPU を使い切る。
 
 use std::num::NonZeroU32;
@@ -24,11 +24,15 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
-/// 連続描画の間隔の下限（約 60 fps）。eframe + glow では vsync が担っていた上限を、ここで置く。
+/// 予約による再描画の間隔の下限（約 60 fps）。OS が描き直しを求めたとき（`RedrawRequested`）と最初の
+/// フレームは、この下限を通らずにすぐ描く。
 const MIN_FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
 
 /// CPU ラスタゆえ GPU の上限は無い。フォントアトラスの需要を下回らない値（`snotra-egui-runtime` と同じ）。
 const MAX_TEXTURE_SIDE: usize = 4096;
+
+/// 提示に続けて失敗したときの再試行の間隔は `MIN_FRAME_INTERVAL << n` で、`n` の上限がこの値（約 1 秒）。
+const MAX_PRESENT_RETRY_SHIFT: u32 = 6;
 
 /// 背景の塗り。パネルが全面を覆うので、見えるのはリサイズの瞬間だけである。
 const CLEAR_COLOR: u32 = 0x00FF_FFFF;
@@ -71,7 +75,7 @@ struct Gfx {
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
     state: egui_winit::State,
     info: egui::ViewportInfo,
-    /// 最初のフレームを提示してから見せる（白い窓が一瞬出るのを避ける・eframe と同じ）。
+    /// 最初のフレームを提示してから見せる（白い窓が一瞬出るのを避ける）。
     shown: bool,
 }
 
@@ -83,6 +87,8 @@ struct Host<A: HostApp> {
     textures: TextureStore,
     next_repaint: Option<Instant>,
     last_frame: Option<Instant>,
+    /// 提示に続けて失敗した回数（再試行の間隔を空けるため。上限は [`MAX_PRESENT_RETRY_SHIFT`]）。
+    present_failures: u32,
     /// 起動の失敗（`resumed` の中では `Result` を返せないので、ここへ置いてループを終える）。
     error: Option<String>,
     exiting: bool,
@@ -98,7 +104,18 @@ fn schedule(next: &mut Option<Instant>, last_frame: Option<Instant>, when: Insta
 impl<A: HostApp> Host<A> {
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Result<Gfx, String> {
         let builder = self.viewport.take().unwrap_or_default().with_visible(false);
-        let attrs = egui_winit::create_winit_window_attributes(&self.ctx, builder.clone());
+        #[allow(unused_mut)]
+        let mut attrs = egui_winit::create_winit_window_attributes(&self.ctx, builder.clone());
+        // egui-winit が設定するのは小さいアイコン（タイトルバー）だけである。タスクバーと Alt+Tab に出る
+        // 大きいアイコン（`ICON_BIG`）も同じ画像で設定する。
+        #[cfg(windows)]
+        if let Some(icon) = &builder.icon
+            && let Ok(big) =
+                winit::window::Icon::from_rgba(icon.rgba.clone(), icon.width, icon.height)
+        {
+            use winit::platform::windows::WindowAttributesExtWindows;
+            attrs = attrs.with_taskbar_icon(Some(big));
+        }
         let window = Rc::new(event_loop.create_window(attrs).map_err(|e| e.to_string())?);
         egui_winit::apply_viewport_builder_to_window(&self.ctx, &window, &builder);
         let context = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
@@ -124,6 +141,9 @@ impl<A: HostApp> Host<A> {
     }
 
     /// 1 フレームを組んで描く。閉じることになったら、アプリへ知らせてループを終える。
+    ///
+    /// 最小化中（大きさ 0）は描かない。ただし閉じる要求が届いていれば、egui のパスだけを回して
+    /// 閉じるかを決める（描かずに返すと、元に戻すまで閉じない）。
     fn frame(&mut self, event_loop: &ActiveEventLoop) {
         if self.exiting {
             return;
@@ -132,15 +152,13 @@ impl<A: HostApp> Host<A> {
             return;
         };
         let size = gfx.window.inner_size();
-        let (Some(width), Some(height)) =
-            (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
-        else {
-            // 最小化中（大きさ 0）は描かない。戻ったときの `Resized` が次のフレームを起こす。
-            // **予約は捨てる**——残すと、過ぎた期限で `WaitUntil` を繰り返し、最小化の間 CPU を回し続ける
-            // （実測で 1 コアのほぼ全部）。
+        let extent = NonZeroU32::new(size.width).zip(NonZeroU32::new(size.height));
+        if extent.is_none() && gfx.info.events.is_empty() {
+            // 予約は捨てる。残すと過ぎた期限で起き続け、最小化の間 CPU を回し続ける。
+            // 元に戻したときの `Resized` が次のフレームを起こす。
             self.next_repaint = None;
             return;
-        };
+        }
         let now = Instant::now();
         self.last_frame = Some(now);
         self.next_repaint = None;
@@ -161,7 +179,7 @@ impl<A: HostApp> Host<A> {
             Some(v) => (v.commands, v.repaint_delay),
             None => (Vec::new(), Duration::MAX),
         };
-        // 閉じる要求のあったフレームで `CancelClose` が出なければ閉じる（eframe と同じ判定）。
+        // 閉じる要求のあったフレームで、アプリが `CancelClose` を出さなければ閉じる。
         let canceled = commands.contains(&egui::ViewportCommand::CancelClose);
         let mut actions = Vec::new();
         egui_winit::process_viewport_commands(
@@ -176,33 +194,43 @@ impl<A: HostApp> Host<A> {
             &mut self.textures,
             &mut output.textures_delta,
         );
-        let ppp = output.pixels_per_point;
-        let clipped = self.ctx.tessellate(std::mem::take(&mut output.shapes), ppp);
-        let presented = (|| -> Result<(), softbuffer::SoftBufferError> {
-            gfx.surface.resize(width, height)?;
-            let mut buffer = gfx.surface.buffer_mut()?;
-            buffer.fill(CLEAR_COLOR);
-            snotra_egui_raster::rasterize(
-                &mut buffer,
-                width.get() as usize,
-                height.get() as usize,
-                &clipped,
-                &self.textures,
-                ppp,
-            );
-            buffer.present()
-        })();
+        if let Some((width, height)) = extent {
+            let ppp = output.pixels_per_point;
+            let clipped = self.ctx.tessellate(std::mem::take(&mut output.shapes), ppp);
+            let presented = (|| -> Result<(), softbuffer::SoftBufferError> {
+                gfx.surface.resize(width, height)?;
+                let mut buffer = gfx.surface.buffer_mut()?;
+                buffer.fill(CLEAR_COLOR);
+                snotra_egui_raster::rasterize(
+                    &mut buffer,
+                    width.get() as usize,
+                    height.get() as usize,
+                    &clipped,
+                    &self.textures,
+                    ppp,
+                );
+                buffer.present()
+            })();
+            match presented {
+                Ok(()) => {
+                    self.present_failures = 0;
+                    if !gfx.shown {
+                        gfx.window.set_visible(true);
+                        gfx.shown = true;
+                    }
+                }
+                // 提示に失敗したフレームは捨てて描き直す。続けて失敗するなら間隔を倍々に空ける
+                // （上限は [`MAX_PRESENT_RETRY_SHIFT`]）。失敗し続けても CPU を回し続けないため。
+                Err(_) => {
+                    let backoff = MIN_FRAME_INTERVAL * (1 << self.present_failures);
+                    self.present_failures =
+                        (self.present_failures + 1).min(MAX_PRESENT_RETRY_SHIFT);
+                    schedule(&mut self.next_repaint, self.last_frame, now + backoff);
+                }
+            }
+        }
         for id in &to_free {
             self.textures.remove(id);
-        }
-        match presented {
-            Ok(()) if !gfx.shown => {
-                gfx.window.set_visible(true);
-                gfx.shown = true;
-            }
-            Ok(()) => {}
-            // 提示に失敗したフレームは捨て、次のフレームで描き直す。
-            Err(_) => schedule(&mut self.next_repaint, self.last_frame, now),
         }
 
         if close_requested && !canceled {
@@ -211,12 +239,15 @@ impl<A: HostApp> Host<A> {
             event_loop.exit();
             return;
         }
-        // `ViewportCommand::Close`（Escape）は閉じる要求として次のフレームで判定する（eframe と同じ）。
+        // `ViewportCommand::Close`（Escape）は `info.events` に積まれ、次のフレームで閉じる要求として判定する。
         if !gfx.info.events.is_empty() {
             schedule(&mut self.next_repaint, self.last_frame, now);
         }
+        // 最小化中は、egui が求める再描画（アニメーションなど）を予約しない（描く先が無い）。
         // 期限の無い待ち（`Duration::MAX`）は足すと桁あふれするので、足せないものは予約しない。
-        if let Some(when) = now.checked_add(repaint_delay) {
+        if extent.is_some()
+            && let Some(when) = now.checked_add(repaint_delay)
+        {
             schedule(&mut self.next_repaint, self.last_frame, when);
         }
     }
@@ -256,7 +287,7 @@ impl<A: HostApp> ApplicationHandler<UserEvent> for Host<A> {
         };
         let response = gfx.state.on_window_event(&gfx.window, &event);
         if matches!(event, WindowEvent::CloseRequested) {
-            // 次のフレームで、アプリが `CancelClose` を出すかを見る（eframe と同じ）。
+            // 次のフレームで、アプリが `CancelClose` を出すかを見る。
             gfx.info.events.push(egui::ViewportEvent::Close);
             schedule(&mut self.next_repaint, self.last_frame, Instant::now());
         } else if response.repaint {
@@ -311,6 +342,7 @@ pub fn run<A: HostApp>(
         textures: TextureStore::default(),
         next_repaint: None,
         last_frame: None,
+        present_failures: 0,
         error: None,
         exiting: false,
     };

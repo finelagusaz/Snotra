@@ -828,8 +828,8 @@ mod tests {
     // - `Harness::new_ui_state` に SettingsApp を state として渡し、Frame 非依存の
     //   `ui_impl` を呼ぶ。`harness.state()` で内部状態（private フィールド含む・同 mod）を観測。
     // - 観測対象は描画の収束ではなく draft の内部状態なので、固定ステップ（`settle`）で
-    //   クリック（press→release）を処理させれば十分。`run()`（再描画の要求が止まるまで回す）は
-    //   アイドルの検査（`kittest_idle_stops_requesting_repaints`）だけが使う。wgpu 不要 = GPU なし
+    //   クリック（press→release）を処理させれば十分。`run()`（再描画の要求が止まるまで回す）は、
+    //   アイドルで描き続けないことの検査に使う。wgpu 不要 = GPU なし
     //   CI で決定的に回る。
     // - 言語は En 固定（`default_language()` は OS 依存でラベルが非決定的になるため）。
 
@@ -853,8 +853,7 @@ mod tests {
         // あって描画ではない（`snotra-settings/CLAUDE.md`「境界（kittest で検証できないもの）」）。
         // **アクセシビリティの検査は切る。** egui_kittest は `run()` が収束したときに、名前の無い
         // ウィジェットを数えて panic する。製品は AccessKit を有効にしていない（読み上げ環境へ木を
-        // 出さない）ので、この検査が守るものが製品に無い。かつては再描画の要求が止まらず `run()` が
-        // 収束しなかったため、検査は一度も走っていなかった（`kittest_idle_stops_requesting_repaints`）。
+        // 出さない）ので、この検査が守るものが製品に無い。
         Harness::builder()
             .allow_missing_glyphs()
             .with_accessibility_check(false)
@@ -911,8 +910,8 @@ mod tests {
     }
 
     // 不変条件: 何も操作しなければ、再描画の要求が止まる（アイドルで描き続けない）。
-    // CPU で描くので、止まらないとアイドルでも毎フレーム数 ms の CPU を使い続ける。かつてはタイトルを
-    // 毎フレーム `send_viewport_cmd` で送っており、それが毎フレーム再描画を要求していた。
+    // CPU で描くので、止まらないとアイドルでも毎フレーム数 ms の CPU を使い続ける。毎フレーム
+    // `send_viewport_cmd` を送ると（送るたびに再描画を要求する）、ここが赤になる。
     #[test]
     fn kittest_idle_stops_requesting_repaints() {
         let mut harness = en_harness(en_config());

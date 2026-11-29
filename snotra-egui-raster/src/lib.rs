@@ -82,3 +82,76 @@ pub fn rasterize(
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn solid(rgba: [u8; 4], w: usize, h: usize) -> egui::epaint::ImageDelta {
+        let image = egui::ColorImage::new(
+            [w, h],
+            vec![egui::Color32::from_rgba_premultiplied(rgba[0], rgba[1], rgba[2], rgba[3]); w * h],
+        );
+        egui::epaint::ImageDelta::full(
+            egui::epaint::ImageData::Color(std::sync::Arc::new(image)),
+            egui::TextureOptions::NEAREST,
+        )
+    }
+
+    #[test]
+    fn apply_textures_delta_applies_every_delta_of_an_id_in_order() {
+        // 同じ id に全面更新と部分更新が積まれる（フォントアトラスの追記と同じ形）。最後の 1 件だけを
+        // 採ると、全面更新が落ちて部分更新の相手が無くなる。
+        let id = egui::TextureId::Managed(0);
+        let freed = egui::TextureId::Managed(7);
+        let mut delta = egui::TexturesDelta::default();
+        delta.push(id, solid([10, 20, 30, 255], 2, 2));
+        let mut partial = solid([99, 99, 99, 255], 1, 1);
+        partial.pos = Some([1, 1]);
+        delta.push(id, partial);
+        delta.free(freed);
+
+        let mut store = TextureStore::new();
+        let to_free = apply_textures_delta(&mut store, &mut delta);
+
+        let texture = store.get(&id).expect("全面更新が適用されていない");
+        assert_eq!(texture.pixels[0], [10, 20, 30, 255], "全面更新が落ちた");
+        assert_eq!(texture.pixels[3], [99, 99, 99, 255], "部分更新が落ちた");
+        assert_eq!(to_free, vec![freed], "解放する id を返していない");
+        assert!(
+            delta.is_empty(),
+            "delta を消費していない（drop の debug_assert に当たる）"
+        );
+    }
+
+    #[test]
+    fn rasterize_rounds_the_clip_rect_to_physical_pixels() {
+        // clip の端を round ではなく floor / ceil にすると、端数の clip で描く列が 1 つずれる。
+        // 全面を覆う白い矩形を、x が 1.6 pt から始まる clip で描く（ppp 1.0）。round なら x = 2 から描く。
+        let mut mesh = egui::epaint::Mesh::default();
+        mesh.add_colored_rect(
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(8.0, 4.0)),
+            egui::Color32::WHITE,
+        );
+        let clipped = [egui::ClippedPrimitive {
+            clip_rect: egui::Rect::from_min_max(egui::pos2(1.6, 0.0), egui::pos2(6.4, 4.0)),
+            primitive: egui::epaint::Primitive::Mesh(mesh),
+        }];
+        let (width, height) = (8, 4);
+        let mut buffer = vec![0u32; width * height];
+        rasterize(
+            &mut buffer,
+            width,
+            height,
+            &clipped,
+            &TextureStore::new(),
+            1.0,
+        );
+        let row: Vec<bool> = buffer[..width].iter().map(|&p| p != 0).collect();
+        assert_eq!(
+            row,
+            [false, false, true, true, true, true, false, false],
+            "clip の端を round で丸めていない"
+        );
+    }
+}

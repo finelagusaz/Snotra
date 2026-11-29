@@ -136,6 +136,9 @@ impl<A: HostApp> Host<A> {
             (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
         else {
             // 最小化中（大きさ 0）は描かない。戻ったときの `Resized` が次のフレームを起こす。
+            // **予約は捨てる**——残すと、過ぎた期限で `WaitUntil` を繰り返し、最小化の間 CPU を回し続ける
+            // （実測で 1 コアのほぼ全部）。
+            self.next_repaint = None;
             return;
         };
         let now = Instant::now();
@@ -317,5 +320,35 @@ pub fn run<A: HostApp>(
     match host.error {
         Some(e) => Err(HostError::Window(e)),
         None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MIN_FRAME_INTERVAL, schedule};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn schedule_keeps_the_earliest_deadline() {
+        let now = Instant::now();
+        let mut next = None;
+        schedule(&mut next, None, now + Duration::from_millis(50));
+        schedule(&mut next, None, now + Duration::from_millis(20));
+        schedule(&mut next, None, now + Duration::from_millis(80));
+        assert_eq!(next, Some(now + Duration::from_millis(20)));
+    }
+
+    #[test]
+    fn schedule_does_not_come_sooner_than_the_frame_interval() {
+        // vsync の無い提示で連続描画が CPU を使い切らないよう、前のフレームから間隔を置く。
+        let last = Instant::now();
+        let mut next = None;
+        schedule(&mut next, Some(last), last);
+        assert_eq!(next, Some(last + MIN_FRAME_INTERVAL));
+        // 間隔より遅い期限はそのまま。
+        let later = last + MIN_FRAME_INTERVAL * 3;
+        let mut next = None;
+        schedule(&mut next, Some(last), later);
+        assert_eq!(next, Some(later));
     }
 }

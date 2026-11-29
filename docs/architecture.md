@@ -38,6 +38,7 @@ Cargo ワークスペース構成で、純ロジックライブラリ（`snotra-
 
 ┌───────────────────────────────────────────────────────┐
 │  snotra-settings/ (egui standalone binary)            │
+│  host.rs (CPU 描画・softbuffer) ← snotra-egui-raster  │
 │  app.rs (draft/saved model) → tabs/*                  │
 │  通信: config.toml ファイル経由のみ（IPC なし）       │
 └───────────────────────────────────────────────────────┘

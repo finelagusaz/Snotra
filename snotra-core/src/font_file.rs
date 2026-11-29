@@ -39,6 +39,27 @@ pub fn load(path: &Path) -> Option<(FontBytes, Loaded)> {
     ))
 }
 
+/// `path` のファイルを先頭から読み流し、ページを OS のファイルキャッシュへ載せる（読んだ中身は捨てる）。
+/// 読んだバイト数を返す。
+///
+/// メモリマップしたフォントは、字形を初めて使うときにそのページをファイルから読む。キャッシュが
+/// 冷えていると、その読み込みを UI スレッドがその場で待つ。先に読み流しておけば、その待ちが
+/// キャッシュからの写しに変わる。読み流しはプロセスの working set を増やさない（読み込み用の
+/// バッファは小さく、ページはキャッシュに載るだけである）。時間がかかるので、UI スレッドの外で呼ぶ。
+pub fn warm_page_cache(path: &Path) -> std::io::Result<u64> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            return Ok(total);
+        }
+        total += n as u64;
+    }
+}
+
 /// メモリマップしたフォントファイル。開いたハンドルを、メモリマップと同じ値の中に持つ。
 ///
 /// フィールドは `map` を先に置く（drop は宣言順なので、メモリマップを解いてからハンドルを閉じる）。

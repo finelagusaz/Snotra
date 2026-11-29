@@ -120,3 +120,17 @@ fn load_maps_japanese_system_font() {
     );
     assert_eq!((*loaded).as_ref(), &bytes[..]);
 }
+
+#[test]
+fn warm_page_cache_reads_the_whole_file() {
+    // 読み込みのバッファ（256 KiB）を跨ぐ大きさで、最後まで読み流すことを見る。
+    let dir = TempDir::new("warm");
+    let bytes: Vec<u8> = (0..(600 * 1024u32)).map(|i| i as u8).collect();
+    let path = dir.write("font.bin", &bytes);
+    assert_eq!(
+        super::warm_page_cache(&path).expect("読める"),
+        bytes.len() as u64,
+        "ファイルの途中で読み流しをやめた"
+    );
+    assert!(super::warm_page_cache(&dir.0.join("missing.bin")).is_err());
+}

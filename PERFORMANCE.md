@@ -72,7 +72,7 @@ opt-level = "s"
 
 > **この節は WebView2 期の記録である（#532 SU7 でフロント撤去済み）。** 現行構成に webview2 の
 > 子孫は無く、数値・内訳とも現行には当てはまらない。現行の実測は
-> 「egui 期のメモリ実測」節を参照。`EmptyWorkingSet` の採用判断（下記）だけは現行でも生きている。ただし適用先は #1444 で自プロセスと設定サイドカーに絞った（下記の「プロセスツリー全体へ」は当時の形である）。
+> 「egui 期のメモリ実測」節を参照。`EmptyWorkingSet` の採用判断（下記）だけは現行でも生きている。ただし適用先は #1444 で自プロセスと設定サイドカーに絞った後、自プロセスのみへ改めた（「採用: 設定サイドカーへの hide の trim をやめる」。下記の「プロセスツリー全体へ」は当時の形である）。
 
 ランチャーは 99% の時間を非表示のまま常駐しているので、アイドル時の物理メモリ（working set / private RSS）をできるだけ小さくすることが重要である。インストールした release ビルド（32GB/SSD 機）で、WebView2 のプロセスツリー（main + webview2 子孫の計 7 プロセス）を実機で計測した。
 
@@ -790,7 +790,8 @@ lock 待ちは「worker が検索中か」で決まり、そのフレームで�
 
 > **下表のサイドカーの値は、設定画面が eframe + glow で描いていた頃のものである。** 設定画面は #1557 で
 > CPU 描画へ替わり、GL ドライバを読み込まなくなった（「採用: 設定画面を CPU 描画へ置き換える」）。
-> 「約 93 MiB を返している」は現行には当てはまらない。現行でサイドカーの trim が何 MiB 返すかは測っていない。
+> 「約 93 MiB を返している」は現行には当てはまらない。CPU 描画化後の実測と、サイドカーへの trim を
+> 外した判断は下の「採用: 設定サイドカーへの hide の trim をやめる」を参照。
 
 hide の `EmptyWorkingSet` は、それまで Snotra の子孫をすべて削っていた。Snotra から起動したアプリも
 子孫に入るので、起動の最中と、以後の hide のたびに working set を失っていた。
@@ -808,6 +809,73 @@ Snotra を表示 → Escape で隠す前後に `WorkingSet64` を読んだ。mai
 
 サイドカーの trim は約 93 MiB を返しているので残す。サイドカーの存命中はホットキーが無視される
 ため、サイドカーへ掛かる trim は `/o` の直後の hide でほぼ尽きる。
+
+### 採用: 設定サイドカーへの hide の trim をやめる
+
+設定画面の CPU 描画化（#1557）により GL ドライバの土台が消えた後、`src-tauri/src/working_set.rs` が
+hide 時に設定サイドカー（`snotra-settings.exe`）へ掛けている `EmptyWorkingSet` の回収量を測り直した。
+回収量が小さくなったためサイドカーへの trim を外し、自プロセスへの trim だけを残す。
+
+**測定条件**: 2026-11-29 / 機体 **HAL9000**（Windows 11） / release / 基準 `dda15fde`（`origin/main`・`with-trim`）と、
+`src-tauri/src/working_set.rs` からサイドカーへの `empty_child_working_set` 呼び出しのみを外した一時ビルド（`no-trim`）を
+交互に **各 3 巡（n = 3）** / 分離プロファイル（`New-SnotraVerificationProfile`、`language = "ja"`、
+`show_on_startup = true`、`auto_hide_on_focus_lost = false`、`auto_update = "disabled"`） /
+指標は `Win32_PerfFormattedData_PerfProc_Process` の `WorkingSet`・`WorkingSetPrivate`（参考として `PrivateBytes`）。
+値は設定サイドカー `snotra-settings.exe` の MiB（小数 2 桁・1 巡目 / 2 巡目 / 3 巡目）。
+
+- `with-trim` の hide 直後 `0.00 MiB` は計測欠落ではない。生存プロセス（`HasExited = False`）に対して
+  `WorkingSet`・`WorkingSetPrivate`・`WorkingSet64` がいずれも 0 バイトであることを別試行の生バイトで確認し、
+  その直後の操作で同一 PID の値が戻ることも確認した（#1557 でアイドル再描画が止まり `ControlFlow::Wait` で
+  眠るため再 fault が起きない）。
+- 本体 `snotra.exe` の `WorkingSet` は hide 前 35.25〜35.52 MiB → hide 後 4.18〜5.21 MiB で、両版とも正常に trim された。
+
+#### シナリオ 1: 定常 5 秒後 Escape（`settled_escape`・n = 3）
+
+`/o` で設定サイドカーを起動し、`Snotra 設定` 表示から 5 秒後（初回描画・フォント warm 完了後）に本体へ `Escape` を送り
+`egui_hide:done` 後に計測（#1444 の測定条件に相当）。
+
+| 時点・指標 | `with-trim`（現行） | `no-trim`（サイドカー trim なし） | 差（回収量） |
+|---|---:|---:|---:|
+| hide 前 `WorkingSet` | 22.19 / 22.23 / 22.14 | 22.18 / 22.15 / 22.22 | — |
+| hide 前 `WorkingSetPrivate` | 5.86 / 5.91 / 5.80 | 5.85 / 5.82 / 5.89 | — |
+| hide 前 `PrivateBytes`（参考） | 6.73 / 6.80 / 6.73 | 6.66 / 6.60 / 6.80 | — |
+| **hide 直後 (+0.2s) `WorkingSet`** | **0.00 / 0.00 / 0.00** | **22.18 / 22.15 / 22.22** | **約 22.2 MiB** |
+| **hide 直後 (+0.2s) `WorkingSetPrivate`** | **0.00 / 0.00 / 0.00** | **5.85 / 5.82 / 5.89** | **約 5.85 MiB** |
+| hide +5s 放置 `WorkingSet` | 0.00 / 0.00 / 0.00 | 22.18 / 22.15 / 22.22 | 約 22.2 MiB |
+| hide +5s 放置 `WorkingSetPrivate` | 0.00 / 0.00 / 0.00 | 5.85 / 5.82 / 5.89 | 約 5.85 MiB |
+| **+操作後（マウス移動 + Tab）`WorkingSet`** | **4.74 / 4.77 / 4.92** | **22.22 / 22.19 / 22.28** | **約 17.4 MiB** |
+| **+操作後（マウス移動 + Tab）`WorkingSetPrivate`** | **3.04 / 3.05 / 3.19** | **5.86 / 5.82 / 5.91** | **約 2.8 MiB** |
+
+#### シナリオ 2: 表示 150ms 後 Escape（`immediate_escape`・n = 3）
+
+`Snotra 設定` が可視になった 150ms 後に本体へ `Escape` を送る（既定 `auto_hide_on_focus_lost = true` で
+blur 猶予 100ms 後に自動 hide する実運用タイミングの代替再現）。
+
+| 時点・指標 | `with-trim`（現行） | `no-trim`（サイドカー trim なし） | 差（回収量） |
+|---|---:|---:|---:|
+| hide 前 `WorkingSet` | 22.17 / 22.14 / 22.08 | 22.02 / 22.00 / 22.24 | — |
+| hide 前 `WorkingSetPrivate` | 5.82 / 5.80 / 5.74 | 5.70 / 5.66 / 5.91 | — |
+| **hide 直後 (+0.2s) `WorkingSet`** | **0.00 / 0.00 / 0.00** | **22.02 / 22.00 / 22.24** | **約 22.1 MiB** |
+| **hide 直後 (+0.2s) `WorkingSetPrivate`** | **0.00 / 0.00 / 0.00** | **5.70 / 5.66 / 5.91** | **約 5.8 MiB** |
+| hide +5s 放置 `WorkingSet` | 0.00 / 0.00 / 0.00 | 22.02 / 22.00 / 22.24 | 約 22.1 MiB |
+| hide +5s 放置 `WorkingSetPrivate` | 0.00 / 0.00 / 0.00 | 5.70 / 5.66 / 5.91 | 約 5.8 MiB |
+| **+操作後（マウス移動 + Tab）`WorkingSet`** | **4.68 / 4.75 / 4.61** | **22.21 / 22.20 / 22.28** | **約 17.5 MiB** |
+| **+操作後（マウス移動 + Tab）`WorkingSetPrivate`** | **2.98 / 3.04 / 2.93** | **5.85 / 5.84 / 5.91** | **約 2.9 MiB** |
+
+#### 判断と未測定の点
+
+- 本命軸 `WorkingSetPrivate` の回収量は hide 直後で約 5.8 MiB、操作再開後の差は約 2.8〜2.9 MiB に縮小した
+  （`WorkingSet` でも約 22.1〜22.2 MiB → 操作後約 17.4〜17.5 MiB）。
+- 設定画面は操作して閉じる一時ウィンドウであり、サイドカー存命中はホットキーが無視されるため、trim が掛かるのは
+  実質 `/o` 直後の 1 回だけである（トレイから開いた場合は本体が既に非表示のため掛からない）。これから操作する
+  ウィンドウのページを直前に退避して再 fault させる動きになる。
+- 外すことで `src-tauri/src/working_set.rs` は自プロセスの `EmptyWorkingSet(GetCurrentProcess())` のみになり、
+  `AppHandle`・`SettingsProcessState` の `try_lock`・`&Child` の生ハンドル操作が不要になる。
+- **未測定の点（⚠️）**:
+  - #1444 は debug ビルドでの計測値（107.98 / 105.62 MiB）であり、本実測は実運用に即した release ビルドである（debug での再計測は未実施）。
+  - `auto_hide_on_focus_lost = true` の自動 hide 経路そのものは、非対話バックグラウンド実行下で Windows が
+    `SetForegroundWindow` を抑止し `/` 入力前に本体が閉じたため測れず、`immediate_escape` で代替計測した。
+  - 「+操作」は初期タブ（`[全般]`）でのマウス移動 + Tab 1 回のみであり、全 7 タブやモーダルを巡回した後の戻り幅は未実測である。
 
 ### 採用: 表示時の 5 ms の sleep を撤去する（#1446）
 

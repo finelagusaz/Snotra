@@ -1,4 +1,4 @@
-#Requires -Version 7
+﻿#Requires -Version 7
 <#
 .SYNOPSIS
   `scripts/measure-memory.ps1` が合算するプロセスを、プロセス一覧から選ぶ純関数。
@@ -10,7 +10,6 @@
   サイドカーが `open::that` で開いたブラウザ等も、サイドカーの子になる。
   子孫をすべて合算すると、それらの分まで「Snotra のメモリ」として数えてしまう。
 
-  対象は、hide の trim（`src-tauri/src/working_set.rs`・#1444）と同じ 2 つに絞る。ただし、
   外からは製品が持つサイドカーの `Child` を区別できないので、「ルートの直接の子で、イメージ名が
   サイドカー名に一致する（大小無視の完全一致）もの」を選ぶ。サイドカー名を固定するのは、
   `commands/window.rs` の `launch_settings_process` が固定名 `snotra-settings.exe` で spawn する

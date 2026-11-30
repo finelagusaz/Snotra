@@ -95,6 +95,10 @@ pub(crate) struct CompactEntry {
 // パターンも正当な値である。
 unsafe impl crate::columns::Pod for CompactEntry {}
 
+// パディングが無いこと（`Pod` の要件）を大きさで固定する。フィールドを足して 12 B を外れたら、ここで
+// コンパイルが止まる（列ファイルの版も上げる）。
+const _: () = assert!(std::mem::size_of::<CompactEntry>() == 12);
+
 /// [`CompactEntry::flags`] の bit0。
 pub(crate) const FLAG_IS_FOLDER: u8 = 1;
 /// [`CompactEntry::flags`] の bit1。

@@ -87,7 +87,7 @@ impl Backing {
 ///
 /// # Safety
 ///
-/// 実装する型は、パディングを含めてどのビットパターンも正当な値であり、`Drop` を持たないこと。
+/// 実装する型は、どのビットパターンも正当な値であり、**パディングを持たず**（列ファイルの書き出しが値をバイト列として読む・`crate::indexer::colfile`）、`Drop` を持たないこと。
 pub(crate) unsafe trait Pod: Copy + 'static {}
 
 // SAFETY: 整数はどのビットパターンも正当である。
@@ -201,7 +201,7 @@ impl ColStr {
 
     #[inline]
     pub(crate) fn as_str(&self) -> &str {
-        // SAFETY: 作るときに `from_utf8` で全体を検証した（`new`）。中身は変わらない。
+        // SAFETY: 作る口（`new` か `from_validated`）が全体を UTF-8 として確かめてある。中身は変わらない。
         unsafe { std::str::from_utf8_unchecked(&self.0) }
     }
 
@@ -224,11 +224,6 @@ impl<T: Pod> SegVec<T> {
         }
     }
 
-    /// 本体の要素数。
-    #[cfg(test)]
-    pub(crate) fn base_len(&self) -> usize {
-        self.base.len()
-    }
 }
 
 impl<T> SegVec<T> {

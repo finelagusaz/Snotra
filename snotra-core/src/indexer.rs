@@ -64,7 +64,7 @@ pub struct IndexMaterial {
     inner: Material,
 }
 
-/// [`IndexMaterial`] の中身。**ほどくのは `SearchEngine::from_material` だけである。**
+/// [`IndexMaterial`] の中身。**ほどくのは索引を組む側だけである**（`SearchEngine::from_material` と、v10 を昇格させる `indexer/cache.rs` の `load_cache_in_with`）。
 // 1 回のロードに 1 つしか作らない値ゆえ、variant の大きさの差は問題にならない。
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum Material {

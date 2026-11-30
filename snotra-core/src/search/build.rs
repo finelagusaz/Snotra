@@ -194,13 +194,6 @@ fn compute_wave2(
 /// 順序保存も底上げも検証されなくなる）。
 pub(super) const KANA_CHUNK: usize = 4096;
 
-/// migemo 有効時の kana pre-filter 用マスクを構築する。kana 未構築時は空を保つ。
-/// `n` 件の表示名から kana 列を、[`KANA_CHUNK`] の塊ごとに並列で組んで併合する。
-///
-/// **逐次化してはならない**——キャッシュヒット起動と列ファイルの kana の補完が通る経路であり、
-/// `to_kana` の全件適用が秒オーダーで起動に乗る（額は `PERFORMANCE.md`「採用: `kana_lower_names` も
-/// 文字列アリーナで持つ」が正本）。`chunks` + `collect` は順序を保つので、併合は受け取った順に
-/// 繋ぐだけでよい（結線を守るのは `kana_column_survives_chunked_parallel_merge`）。
 /// エントリ 1 件の kana（表示名を照合用に正規化してからひらがなへ）。**kana 列の 1 件の導出はここだけ**
 /// ——全件の並列構築・Wave 1・PATH の末尾が同じここを通る（規則がずれると、同じ名前が経路によって
 /// 別の kana を持ち、migemo の一致が経路で変わる）。
@@ -208,6 +201,12 @@ fn entry_kana(name: &str) -> String {
     to_kana(&normalize_for_match(name))
 }
 
+/// `n` 件の表示名から kana 列を、[`KANA_CHUNK`] の塊ごとに並列で組んで併合する。
+///
+/// **逐次化してはならない**——キャッシュヒット起動と列ファイルの kana の補完が通る経路であり、
+/// `to_kana` の全件適用が秒オーダーで起動に乗る（額は `PERFORMANCE.md`「採用: `kana_lower_names` も
+/// 文字列アリーナで持つ」が正本）。`chunks` + `collect` は順序を保つので、併合は受け取った順に
+/// 繋ぐだけでよい（結線を守るのは `kana_column_survives_chunked_parallel_merge`）。
 fn kana_arena_par<'a>(n: usize, name_at: impl Fn(usize) -> &'a str + Sync) -> NameArena {
     let chunks: Vec<(String, Vec<u32>)> = (0..n)
         .into_par_iter()
@@ -225,6 +224,7 @@ fn kana_arena_par<'a>(n: usize, name_at: impl Fn(usize) -> &'a str + Sync) -> Na
     NameArena::from_chunks(chunks)
 }
 
+/// migemo 有効時の kana pre-filter 用マスクを構築する。kana 未構築時は空を保つ。
 fn compute_kana_char_masks(kana_lower_names: &NameArena) -> Vec<u64> {
     (0..kana_lower_names.len())
         .map(|i| kana_char_mask(kana_lower_names.get(i)))

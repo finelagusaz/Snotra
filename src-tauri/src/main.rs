@@ -301,7 +301,12 @@ fn main() {
     if config.search.include_path_env {
         // 列挙のスレッドを作れなかったときは、ここで同じスレッドで列挙する。
         let candidates = match path_enumeration {
-            Some(Ok(handle)) => handle.join().unwrap_or_default(),
+            Some(Ok(handle)) => handle.join().unwrap_or_else(|_| {
+                eprintln!(
+                    "[startup] PATH の列挙のスレッドが panic した。PATH エントリなしで続ける"
+                );
+                Default::default()
+            }),
             _ => indexer::enumerate_path_env(config.search.show_hidden_system),
         };
         let path_entries = material.reject_path_candidates(candidates);

@@ -326,3 +326,44 @@ fn rejects_truncated_files() {
         assert_rejected(&b[..cut], &format!("{cut} バイトで切れたファイル"));
     }
 }
+
+/// **オフセットは連結バイト列の全体を端から端まで覆う**（`off[0] == 0` と `off[n] == blob.len()`）。
+/// 外すと、先頭か末尾の検証していないバイトが `&str` として読まれる（`ColStr::from_validated` の前提）。
+#[test]
+fn rejects_offsets_that_do_not_cover_the_whole_blob() {
+    let mut b = base_bytes();
+    let (off, _) = toc(&b)[col::NAMES_OFF];
+    put_u32(&mut b, off, 1);
+    assert_rejected(&b, "先頭のオフセットが 0 でない");
+
+    let mut b = base_bytes();
+    let (off, len) = toc(&b)[col::NAMES_OFF];
+    let last = off + len - 4;
+    let v = get_u32(&b, last);
+    put_u32(&mut b, last, v - 1);
+    assert_rejected(&b, "末尾のオフセットが連結バイト列の長さと違う");
+}
+
+/// `entries` の列が件数と合わない（12 B ちょうど短い＝要素の大きさの倍数のまま）。
+#[test]
+fn rejects_an_entries_column_short_by_one_entry() {
+    let mut b = base_bytes();
+    let (off, len) = toc(&b)[col::ENTRIES];
+    set_toc(&mut b, col::ENTRIES, off as u64, (len - 12) as u64);
+    assert_rejected(&b, "entries が 1 件短い");
+}
+
+/// 区切りはファイル名（`lower_file_names`）の側にだけ在っても測る（表示名には無い入力）。
+#[test]
+fn path_separator_only_in_a_file_name_is_measured() {
+    let mut entries = fixture_entries();
+    entries[1].target_path = r"C:\Root\App¥1.exe".into();
+    assert!(
+        parse_bytes(&write_engine(&SearchEngine::new_with_migemo(
+            entries, false
+        )))
+        .unwrap()
+        .columns
+        .any_name_has_path_sep
+    );
+}

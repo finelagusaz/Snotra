@@ -11,7 +11,9 @@ fn assert_same_results(a: &mut SearchEngine, b: &mut SearchEngine, migemo: bool,
         migemo_enabled: migemo,
         ..SearchOptions::default()
     };
-    for q in ["fire", "f", "memo", "proj", "c:\\apps", "pw", "doc", "app"] {
+    for q in [
+        "fire", "f", "memo", "proj", "c:\\apps", "pw", "doc", "app", "a¥b",
+    ] {
         for mode in [SearchMode::Fuzzy, SearchMode::Substring, SearchMode::Prefix] {
             let ra = a.search_with_options(q, 50, &history, mode, options);
             let rb = b.search_with_options(q, 50, &history, mode, options);
@@ -36,6 +38,13 @@ fn path_entries() -> Vec<AppEntry> {
             name: "tools".into(),
             target_path: "C:\\tools".into(),
             is_folder: true,
+        },
+        AppEntry {
+            // 表示名に区切り（`¥`）を持つ。本体に区切りを持つ名前が無いので、末尾が測り直さないと
+            // パスクエリ（`a¥b`）が名前の照合を飛ばし、所有で建てた索引と結果がずれる。
+            name: "a¥b".into(),
+            target_path: "C:\\tools\\a¥b.exe".into(),
+            is_folder: false,
         },
     ]
 }
@@ -152,11 +161,18 @@ fn saving_while_the_index_is_mapped_replaces_the_file() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let dir = temp_dir("save_while_mapped");
+    let mappable = mappable_dir(&dir);
     let (first, saved) =
         save_cache_sorted_in(&dir, rebuild_fixture_entries(), 7, BuiltAt::Scanned, false);
     assert!(saved);
     let mut old = SearchEngine::from_material(first, false);
     let before = old.materialize();
+    if mappable {
+        assert!(
+            old.columns_ref().entries.is_mapped(),
+            "保存した索引が index.bin のマップを指していない（この検査の前提が立たない）"
+        );
+    }
 
     let mut more = rebuild_fixture_entries();
     more.push(AppEntry {
@@ -191,23 +207,56 @@ fn saving_while_the_index_is_mapped_replaces_the_file() {
 #[test]
 fn a_mapped_index_rejects_other_writers() {
     let dir = temp_dir("mapped_rejects_writers");
+    // **マップできる場所かは、別のファイルで先に測る**——`index.bin` そのもので測ると、書き込みの
+    // ハンドルを開いた後では共有違反で開けず、判定が「マップできない」へ落ちて assert を飛ばす。
+    let mappable = mappable_dir(&dir);
     let (material, _) =
         save_cache_sorted_in(&dir, rebuild_fixture_entries(), 7, BuiltAt::Scanned, false);
     let engine = SearchEngine::from_material(material, false);
-    let opened = fs::OpenOptions::new()
-        .write(true)
-        .open(dir.join("index.bin"));
-    // マップできる場所（ローカルの固定ドライブ）なら拒まれる。temp が固定ドライブでない環境では
-    // 読み写しへ落ちるので、その場合は開けてよい（この検査は何も言わない）。
-    let mapped = engine.columns_ref().entries.base_len() > 0
-        && Backing::open(&dir.join("index.bin")).is_some_and(|b| b.is_mapped());
-    if mapped {
+    // temp がローカルの固定ドライブでない環境では読み写しへ落ちるので、その場合は何も言わない。
+    if mappable {
+        assert!(
+            engine.columns_ref().entries.is_mapped(),
+            "保存した索引が index.bin のマップを指していない（読み写しへ落ちた）"
+        );
+        let opened = fs::OpenOptions::new()
+            .write(true)
+            .open(dir.join("index.bin"));
         assert!(
             opened.is_err(),
             "マップ中の index.bin を書き込みで開けてしまった"
         );
     }
     drop(engine);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// `dir` がメモリマップできる場所か（別のファイルで測る・`crate::font_file::map_shared`）。
+fn mappable_dir(dir: &Path) -> bool {
+    let probe = dir.join("probe.bin");
+    fs::write(&probe, b"x").expect("write probe");
+    let mapped = Backing::open(&probe).is_some_and(|b| b.is_mapped());
+    let _ = fs::remove_file(&probe);
+    mapped
+}
+
+/// **列ファイルが持つ kana はそのまま使う**（起動のたびに建て直さない・`engine_build` の 0 ms の根拠）。
+/// migemo 有効の索引の本体は kana の列を含み、無効の索引より大きい。kana を建て直す退行では、
+/// kana が所有の末尾へ移って本体の大きさが無効と同じになる。
+#[test]
+fn kana_in_the_file_is_used_as_is() {
+    let dir = temp_dir("kana_used_as_is");
+    write_v11_in(&dir, rebuild_fixture_entries(), 7, 0, true);
+    let body = |migemo| {
+        let material = load_cached_material_in(&dir, 7).expect("読める");
+        SearchEngine::from_material(material, migemo)
+            .column_file_bytes()
+            .0
+    };
+    assert!(
+        body(true) > body(false),
+        "ファイルの kana を使わず建て直した"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

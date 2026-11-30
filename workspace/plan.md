@@ -56,7 +56,7 @@
 - `IndexMaterial` は「マップした列（`Prepared`）」か「ツリーとマスク（今の形）」のどちらかを持つ enum にする。`extend_with_path_entries` は前者では PATH の末尾を別に持つ
 - `SearchEngine::from_material`: `Prepared` なら列をそのまま受け取り、PATH の末尾だけ所有で建てて付ける（マスク・lower・kana は今の `extend_cached_masks` と `kana_for_cached` の per-entry 導出を通す）。`any_name_has_path_sep` は末尾の分を OR する
 - migemo 有効で kana の節が無いときは、今の `kana_for_cached` で所有の kana を建てる（`Backing` とは別の所有の列）
-- migemo 無効のときは kana の節を読まず、検証もしない（触らないページは物理にも commit にも載らない）。後で migemo を入れると、走査しない再構築が同じファイルをマップし直し、そのとき検証する
+- migemo 無効のときは kana の節を読まず、検証もしない（触らないページは物理にも commit にも載らない）。後で migemo を入れると、走査しない再構築が同じファイルをマップし直し、そのとき検証する（**実装で変えた点**: 検証は migemo に依らず kana の節も含めて全件行う。`parse` は migemo を知らず、節の検証は全件検証の中で並列に走るので額は小さい。読まない列のページは検証のときに 1 度読まれる）
 - **全件検証は `IndexTree::from_parts` が確かめている条件をすべて含む**（列の長さ・`parent < i`・`aux` の範囲・**深さ < `CHAIN_CAP`**・**`table` が空でない**）。深さを外すと `walk_to_root` の固定長配列で添字 panic になる。加えてオフセット・UTF-8・文字境界・Bits の語数・`sorted_prefix_len <= n`・kana の長さ
 - `PathStore` を組んだ後に PATH の末尾を足すときは、`PathStore::generation` を進める（`PathCursor` が古いチェーンを捨てる契約・#1442）。`PathCursor::normalized` / `append` が `entries[i].parent` と `table` を直に読むので、末尾の分岐をここにも入れる
 
@@ -216,6 +216,7 @@
 - [x] （計画外・速度改善）起動で PATH の列挙を索引のロードと並行させる（`enumerate_path_env` と `IndexMaterial::reject_path_candidates` に分ける。path_merge 17 → 13〜14 ms・post_main 59〜64 → 37〜40 ms）
 - [x] （計画外・/dry-check の [置換]）kana の 1 件の導出を `entry_kana` に一本化する
 - [x] （計画外・試して取り下げ）名前の読みの高速路。パスクエリの退行が縮まなかった（PERFORMANCE.md に記録）
+- 検証とレビューのラウンド 1: アンカー `29855017`・verify:tree green（A・C・E・F）・委譲の所見 High 3 / Medium 7 / Low 5・変異 35 件中 生存 13（穴 8・等価かその可能性 5）。挙動を変える所見はすべて直した（H1・H2・M-a〜M-d のテストを足し、M19・M5・M30 が assert で落ちることを主が確かめた。H3 は用語集へ。M-e・M-g・L-a・L-b・L-d を直した。M-f は計画の逸脱として記録）。L-c（書き出しの列の並びの写し）は挙動を変えないので直さない。⚠️ の NTFS 以外での置き換えと、再構築の一時のピークは測っていない（PERFORMANCE.md と PR 本文へ）
 - [ ] `docs/build-commands.md`「変更後の検証チェックリスト」の該当カテゴリをすべて実行
 
 ## 未確定（実装前に潰す）

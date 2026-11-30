@@ -154,6 +154,44 @@ fn drive_type_of(file: &File) -> Option<u32> {
     Some(unsafe { GetDriveTypeW(windows::core::PCWSTR(root.as_ptr())) })
 }
 
+/// 開いたハンドルが指すボリュームが、**開いているファイルを POSIX の意味論で削除・置き換えられるか**
+/// （`FILE_SUPPORTS_POSIX_UNLINK_RENAME`）。判定できないときは `false`。
+///
+/// メモリマップしたファイルを自プロセスが tmp → rename で置き換える書き手（`index.bin`・#1563）は、
+/// これが偽のボリュームではマップしない。POSIX の意味論の無い削除と置き換えは、マップ中のファイルに
+/// 対して `ERROR_ACCESS_DENIED` で失敗する（#1563 で、NTFS の上で非 POSIX の API を直に当てて実測）。
+#[cfg(windows)]
+pub(crate) fn replaces_while_open(file: &File) -> bool {
+    // `FILE_SUPPORTS_POSIX_UNLINK_RENAME`。定数を持つ feature を有効にしていないので値で書く。
+    const POSIX_UNLINK_RENAME: u32 = 0x0000_0400;
+    volume_info_of(file).is_some_and(|(flags, _)| flags & POSIX_UNLINK_RENAME != 0)
+}
+
+/// 開いたハンドルが指すボリュームのファイルシステムのフラグと名前（`GetVolumeInformationByHandleW`）。
+#[cfg(windows)]
+fn volume_info_of(file: &File) -> Option<(u32, String)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
+
+    let mut flags = 0u32;
+    let mut name = [0u16; 64];
+    // SAFETY: ハンドルは `file` が生きている間有効で、`flags` と `name` は呼び出しの間だけ貸す。
+    unsafe {
+        GetVolumeInformationByHandleW(
+            HANDLE(file.as_raw_handle()),
+            None,
+            None,
+            None,
+            Some(&mut flags),
+            Some(&mut name),
+        )
+    }
+    .ok()?;
+    let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+    Some((flags, String::from_utf16_lossy(&name[..len])))
+}
+
 /// メモリマップしてよい場所か。ローカルの固定ドライブで、クラウドのプレースホルダ・オフラインでないこと。
 ///
 /// メモリマップのページを読み込めないとプロセスが落ちる（`EXCEPTION_IN_PAGE_ERROR`。release は

@@ -187,11 +187,13 @@ fn drain_index(app_handle: &AppHandle) {
         }) {
             // アイコンキャッシュは捨てない——アイコンはパスで引き、読み直しは対象のファイルを変えない。
             let new_index = build_index_from_material(material, inputs);
-            state.engine.lock().unwrap().complete_index_drain(
+            // 外した索引はロックを外してから捨てる（`RetiredIndex`）。錠は文の終わりで外れる。
+            let retired = state.engine.lock().unwrap().complete_index_drain(
                 new_index,
                 &drain,
                 DrainOutcome::Loaded,
             );
+            drop(retired);
             continue;
         }
 
@@ -241,11 +243,12 @@ fn drain_index(app_handle: &AppHandle) {
         let build_started = Instant::now();
         let new_index = build_index_from_material(material, inputs);
         let build_took = build_started.elapsed();
-        state.engine.lock().unwrap().complete_index_drain(
+        let retired = state.engine.lock().unwrap().complete_index_drain(
             new_index,
             &drain,
             DrainOutcome::Scanned { saved: stats.saved },
         );
+        drop(retired);
         let total = total_started.elapsed();
 
         if let Some((dir, sid, scan_id, _)) = &log {

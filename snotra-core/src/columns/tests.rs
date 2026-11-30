@@ -92,3 +92,37 @@ fn seg_str_slices_base_and_tail_by_running_offsets() {
     assert_eq!(s.slice(2, 2), "", "本体の末端に置いた空の要素");
     assert_eq!(s, SegStr::from_string("abcd".to_owned()));
 }
+
+/// **開いたままのファイルを置き換えられないボリュームではマップしない**（`Backing::open` の doc）。
+/// 所有で読み、ハンドルも持たない——持てば、自プロセスの tmp → rename の置き換えが通らない。
+#[cfg(windows)]
+#[test]
+fn unreplaceable_volume_is_read_into_an_owned_buffer_without_holding_the_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let dir = std::env::temp_dir().join(format!(
+        "snotra-columns-unreplaceable-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("一時ディレクトリを作れない");
+    let path = dir.join("index.bin");
+    let bytes: Vec<u8> = (0..4096u32).map(|i| (i * 7 + 3) as u8).collect();
+    std::fs::write(&path, &bytes).expect("書ける");
+
+    let b = Backing::open_with(&path, |_| false).expect("読める");
+    assert!(!b.is_mapped(), "置き換えられないボリュームでマップした");
+    assert_eq!(b.bytes(), &bytes[..]);
+    let exclusive = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .open(&path);
+    assert!(
+        exclusive.is_ok(),
+        "所有で読んだのにファイルを開いたまま持っている"
+    );
+    drop(exclusive);
+    drop(b);
+    let _ = std::fs::remove_dir_all(&dir);
+}

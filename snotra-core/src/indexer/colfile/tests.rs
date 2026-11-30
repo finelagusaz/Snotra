@@ -215,7 +215,7 @@ fn rejects_an_offset_inside_a_multibyte_char() {
 }
 
 fn entry_pos(b: &[u8], i: usize) -> usize {
-    toc(b)[col::ENTRIES].0 + 12 * i
+    toc(b)[col::ENTRIES].0 + std::mem::size_of::<crate::search::CompactEntry>() * i
 }
 
 #[test]
@@ -344,12 +344,17 @@ fn rejects_offsets_that_do_not_cover_the_whole_blob() {
     assert_rejected(&b, "末尾のオフセットが連結バイト列の長さと違う");
 }
 
-/// `entries` の列が件数と合わない（12 B ちょうど短い＝要素の大きさの倍数のまま）。
+/// `entries` の列が件数と合わない（要素 1 つぶん短い＝要素の大きさの倍数のまま）。
 #[test]
 fn rejects_an_entries_column_short_by_one_entry() {
     let mut b = base_bytes();
     let (off, len) = toc(&b)[col::ENTRIES];
-    set_toc(&mut b, col::ENTRIES, off as u64, (len - 12) as u64);
+    set_toc(
+        &mut b,
+        col::ENTRIES,
+        off as u64,
+        (len - std::mem::size_of::<crate::search::CompactEntry>()) as u64,
+    );
     assert_rejected(&b, "entries が 1 件短い");
 }
 

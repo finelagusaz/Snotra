@@ -36,10 +36,28 @@ pub(crate) enum Backing {
 
 impl Backing {
     /// `path` をメモリマップで開く。マップしない場所（`crate::font_file::map_shared` が `None` を
-    /// 返すとき）と Windows 以外では、読んで所有バッファへ写す。開けなければ `None`。
+    /// 返すとき）、開いたままのファイルを置き換えられないボリューム
+    /// （`crate::font_file::replaces_while_open` が偽・FAT や exFAT）と Windows 以外では、読んで
+    /// 所有バッファへ写す。開けなければ `None`。
+    ///
+    /// 置き換えられないボリュームでマップすると、自プロセスが `index.bin` を tmp → rename で
+    /// 書き直せなくなる（保存が毎回失敗し、`index.bin` は古い中身のまま残る）。
     pub(crate) fn open(path: &std::path::Path) -> Option<Self> {
         #[cfg(windows)]
-        if let Some((map, file)) = crate::font_file::map_shared(path) {
+        return Self::open_with(path, crate::font_file::replaces_while_open);
+        #[cfg(not(windows))]
+        Some(Self::owned_from(&std::fs::read(path).ok()?))
+    }
+
+    /// [`Self::open`] の本体。`replaceable` がマップしたファイルのボリュームを判定する（テストが注入する）。
+    #[cfg(windows)]
+    fn open_with(
+        path: &std::path::Path,
+        replaceable: impl FnOnce(&std::fs::File) -> bool,
+    ) -> Option<Self> {
+        if let Some((map, file)) = crate::font_file::map_shared(path)
+            && replaceable(&file)
+        {
             return Some(Self::Mapped { map, _file: file });
         }
         Some(Self::owned_from(&std::fs::read(path).ok()?))

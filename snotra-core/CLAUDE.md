@@ -97,7 +97,7 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 
 - `Config` だけは `Mutex<Engine>` の外から読める（`config_handle()`）が、書き（`update_config`）は `&mut self` のまま内側に置く。この非対称を崩さない（理由は `engine.rs` の `config` フィールドの doc）
 - `FolderListContext`: ロック内でスナップショット → ロック外で I/O → ロック内で `finalize_folder_list_unlimited()`
-- `PrebuiltIndex`: ロック外で構築 → ロック内でスワップ。入口は `PrebuiltIndex::from_material` の 1 つ
+- `PrebuiltIndex`: ロック外で構築 → ロック内でスワップ → 外した索引（`RetiredIndex`）はロック外で drop。入口は `PrebuiltIndex::from_material` の 1 つ
 - `PreparedHistorySave`: ロック内で snapshot → ロック外で `save()`
 - 新しい `Engine` メソッドで I/O や索引構築をロック内に入れない
 
@@ -105,7 +105,7 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 
 - **`index.bin` を書く新しい経路は必ず `with_index_write_lock` を経由させる**（固定 tmp 名の置換ゆえ単一書き手が前提）。`save_cache_sorted` 自身はロックを取らない
 - 形式昇格と kana の書き戻しの分岐は読みがロックの外にあり、そのウィンドウは起動順序だけで閉じている（`INDEX_WRITE_LOCK` の doc）。ロード後に走りうる書き手を足すときは見直す
-- 自プロセスがマップしている `index.bin` も tmp → rename で置き換えてよい（古いマップは古い中身を読み続ける・`font_file.rs` の `map_shared` の `SAFETY`）。`index.bin` をその場で書き換える（切り詰める・上書きで開く）書き方は、マップした列の中身を変えるので採らない
+- 自プロセスがマップしている `index.bin` も tmp → rename で置き換えてよい（古いマップは古い中身を読み続ける・`font_file.rs` の `map_shared` の `SAFETY`）。置き換えられないボリュームではマップしない形（`columns.rs` の `Backing::open`）を崩さない。`index.bin` をその場で書き換える（切り詰める・上書きで開く）書き方は、マップした列の中身を変えるので採らない
 
 ## indexer.rs の索引更新の契機
 

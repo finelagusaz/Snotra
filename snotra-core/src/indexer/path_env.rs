@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use crate::index_tree::{IndexTree, TreeNodes, file_key_into, raw_path_into};
@@ -182,7 +183,49 @@ fn enumerate_path_candidates(path_list: &str, show_hidden_system: bool) -> Vec<P
 /// 実測値は `PERFORMANCE.md`「採用: PATH スキャンの問いを反転（確保 314,395 → 2,066・反復 9）」を
 /// 正本とする（ここには写さない——数値は次の反復で動き、写しは片方だけ更新されて残る）。
 /// プレフィルタが偽陰性を出さない根拠は [`normalize_file_name_key_into`] の doc。
-fn reject_existing<N: TreeNodes + ?Sized>(
+/// [`reject_existing`] の 1 ワーカーぶんの作業領域。
+///
+/// 確保をウォームアップして使い回す（`normalize_entry_key_into` の doc と同じ形）。
+/// **生パスと正規化キーは別の変数に持つ。** 1 本を `mem::take` で貸し借りする形も書けるが、
+/// `take` は容量 0 の `String` を置き去りにするので `normalize_entry_key_into` がプレフィルタを通る
+/// たびに確保し直し、使い回しが消える。
+#[derive(Default)]
+struct RejectScratch {
+    file_buf: String,
+    seg_buf: String,
+    raw_buf: String,
+    norm_buf: String,
+    /// 落とす候補の添字（重複しうる。呼び出し側がフラグへ畳む）。
+    rejected: Vec<usize>,
+}
+
+impl RejectScratch {
+    fn visit<N: TreeNodes + ?Sized>(
+        &mut self,
+        existing: &N,
+        by_file_key: &FxHashMap<&str, Vec<usize>>,
+        candidates: &[PathCandidate],
+        i: usize,
+    ) {
+        // **プレフィルタはフルパスを組み立てない。** ツリーでは末尾成分が `name` + 拡張子で直接取れるので、
+        // 全件走っても根まで辿る必要が無い（`crate::index_tree::file_key_into`）。
+        file_key_into(existing, &mut self.file_buf, &mut self.seg_buf, i);
+        let Some(idxs) = by_file_key.get(self.file_buf.as_str()) else {
+            return;
+        };
+        // **プレフィルタを通った分だけフルパスを組み立てる。** 通るのは PATH 上の実行ファイルと
+        // 同名のエントリだけなので、組み立ては全件ではなくその数に比例する。
+        raw_path_into(existing, &mut self.raw_buf, i);
+        normalize_entry_key_into(&mut self.norm_buf, &self.raw_buf);
+        for &c in idxs {
+            if candidates[c].key == self.norm_buf {
+                self.rejected.push(c);
+            }
+        }
+    }
+}
+
+fn reject_existing<N: TreeNodes + Sync + ?Sized>(
     candidates: Vec<PathCandidate>,
     existing: &N,
 ) -> Vec<AppEntry> {
@@ -199,33 +242,23 @@ fn reject_existing<N: TreeNodes + ?Sized>(
         by_file_key.entry(c.file_key.as_str()).or_default().push(i);
     }
 
+    // **全件のプレフィルタは塊ごとに並列で回す**（読みだけの純 CPU で、エントリどうしは独立・#1563 の
+    // 後で 784k 件の起動の最大の区間だった。額は `PERFORMANCE.md`）。各ワーカーは確保を使い回す
+    // バッファと、落とす候補の添字だけを持ち、最後に繋ぐ。落とす集合は走る順序に依らない。
+    let rejected_idxs: Vec<usize> = (0..existing.node_count())
+        .into_par_iter()
+        .fold(RejectScratch::default, |mut s, i| {
+            s.visit(existing, &by_file_key, &candidates, i);
+            s
+        })
+        .map(|s| s.rejected)
+        .reduce(Vec::new, |mut a, mut b| {
+            a.append(&mut b);
+            a
+        });
     let mut rejected = vec![false; candidates.len()];
-    // 確保をウォームアップして使い回す（`normalize_entry_key_into` の doc と同じ形）。
-    //
-    // **生パスと正規化キーは別の変数に持つ。** 1 本を `mem::take` で貸し借りする形も書けるが、
-    // `take` は容量 0 の `String` を置き去りにするので `normalize_entry_key_into` がプレフィルタを通る
-    // たびに確保し直し、**この行が意図している使い回しがまさに消える**。読む側も、1 つの名前が
-    // 生パスと正規化キーのどちらを持つ瞬間なのかを 3 文追わされる。
-    let mut file_buf = String::new();
-    let mut seg_buf = String::new();
-    let mut raw_buf = String::new();
-    let mut norm_buf = String::new();
-    for i in 0..existing.node_count() {
-        // **プレフィルタはフルパスを組み立てない。** ツリーでは末尾成分が `name` + 拡張子で直接取れるので、
-        // ここが 312,691 回走っても根まで辿る必要が無い（`IndexTree::file_key_into`）。
-        file_key_into(existing, &mut file_buf, &mut seg_buf, i);
-        let Some(idxs) = by_file_key.get(file_buf.as_str()) else {
-            continue;
-        };
-        // **プレフィルタを通った分だけフルパスを組み立てる。** 通るのは PATH 上の実行ファイルと
-        // 同名のエントリだけなので、組み立ては全件ではなくその数に比例する。
-        raw_path_into(existing, &mut raw_buf, i);
-        normalize_entry_key_into(&mut norm_buf, &raw_buf);
-        for &i in idxs {
-            if candidates[i].key == norm_buf {
-                rejected[i] = true;
-            }
-        }
+    for i in rejected_idxs {
+        rejected[i] = true;
     }
 
     // **`zip` で対応を構造にする。** 外部イテレータで駆動する `retain` でも同じ結果になるが、
@@ -250,7 +283,8 @@ fn reject_existing<N: TreeNodes + ?Sized>(
 ///
 /// `read_user_path` から分離することでテスト可能性を確保。列挙とプレフィルタの分担は
 /// [`enumerate_path_candidates`] と [`reject_existing`] の doc を見ること。
-pub(super) fn scan_path_dirs<N: TreeNodes + ?Sized>(
+#[cfg(test)]
+pub(super) fn scan_path_dirs<N: TreeNodes + Sync + ?Sized>(
     path_list: &str,
     existing: &N,
     show_hidden_system: bool,
@@ -270,18 +304,31 @@ pub(super) fn scan_path_dirs<N: TreeNodes + ?Sized>(
 /// - `existing_entries` に同一パスがあるものは返さない（normalize_entry_key で判定）
 /// - PATH ディレクトリ間での重複も排除する
 pub fn scan_path_env(existing: &IndexTree, show_hidden_system: bool) -> Vec<AppEntry> {
-    scan_path_env_over(existing, show_hidden_system)
+    reject_path_candidates_over(enumerate_path_env(show_hidden_system), existing)
 }
 
-/// [`scan_path_env`] を、記憶域の並べ方を問わない既存の索引に対して行う（列ファイルを指す索引の
-/// 上でも動く・#1563。入口は `IndexMaterial::scan_path_env`）。
-pub(crate) fn scan_path_env_over<N: TreeNodes + ?Sized>(
+/// PATH の列挙の結果（既存の索引との照合の前）。中身は private で、照合
+/// （`IndexMaterial::reject_path_candidates`）にしか渡せない。
+#[derive(Default)]
+pub struct PathCandidates(Vec<PathCandidate>);
+
+/// ユーザー PATH のディレクトリを列挙する（[`scan_path_env`] の前半・既存の索引に依らない）。
+///
+/// **既存の索引を読まないので、索引のロードと並行して走らせてよい**（起動の経路が別スレッドで
+/// 先に始める・#1563）。照合は [`reject_path_candidates_over`] が行う。
+pub fn enumerate_path_env(show_hidden_system: bool) -> PathCandidates {
+    match read_user_path() {
+        Some(p) if !p.is_empty() => {
+            PathCandidates(enumerate_path_candidates(&p, show_hidden_system))
+        }
+        _ => PathCandidates::default(),
+    }
+}
+
+/// 列挙した候補から、既存の索引に在るものを落とす（[`scan_path_env`] の後半）。
+pub(crate) fn reject_path_candidates_over<N: TreeNodes + Sync + ?Sized>(
+    candidates: PathCandidates,
     existing: &N,
-    show_hidden_system: bool,
 ) -> Vec<AppEntry> {
-    let user_path = match read_user_path() {
-        Some(p) if !p.is_empty() => p,
-        _ => return Vec::new(),
-    };
-    scan_path_dirs(&user_path, existing, show_hidden_system)
+    reject_existing(candidates.0, existing)
 }

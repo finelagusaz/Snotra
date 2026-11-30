@@ -148,7 +148,7 @@ fn compute_wave1(entries: &[AppEntry], migemo_enabled: bool) -> Wave1Strings {
                 // 全件を `to_kana` して数えるしかなく、この分岐ではその 1 パスのほうが高くつく。
                 let mut arena = NameArena::with_capacity(entries.len(), 0);
                 for e in entries {
-                    arena.push(&to_kana(&normalize_for_match(&e.name)));
+                    arena.push(&entry_kana(&e.name));
                 }
                 arena
             } else {
@@ -201,6 +201,13 @@ pub(super) const KANA_CHUNK: usize = 4096;
 /// `to_kana` の全件適用が秒オーダーで起動に乗る（額は `PERFORMANCE.md`「採用: `kana_lower_names` も
 /// 文字列アリーナで持つ」が正本）。`chunks` + `collect` は順序を保つので、併合は受け取った順に
 /// 繋ぐだけでよい（結線を守るのは `kana_column_survives_chunked_parallel_merge`）。
+/// エントリ 1 件の kana（表示名を照合用に正規化してからひらがなへ）。**kana 列の 1 件の導出はここだけ**
+/// ——全件の並列構築・Wave 1・PATH の末尾が同じここを通る（規則がずれると、同じ名前が経路によって
+/// 別の kana を持ち、migemo の一致が経路で変わる）。
+fn entry_kana(name: &str) -> String {
+    to_kana(&normalize_for_match(name))
+}
+
 fn kana_arena_par<'a>(n: usize, name_at: impl Fn(usize) -> &'a str + Sync) -> NameArena {
     let chunks: Vec<(String, Vec<u32>)> = (0..n)
         .into_par_iter()
@@ -209,7 +216,7 @@ fn kana_arena_par<'a>(n: usize, name_at: impl Fn(usize) -> &'a str + Sync) -> Na
             let mut blob = String::new();
             let mut offsets = Vec::with_capacity(idxs.len());
             for i in idxs {
-                blob.push_str(&to_kana(&normalize_for_match(name_at(i))));
+                blob.push_str(&entry_kana(name_at(i)));
                 offsets.push(blob.len() as u32);
             }
             (blob, offsets)
@@ -725,16 +732,19 @@ impl SearchEngine {
             self.any_name_has_path_sep |= sep;
             self.lower_file_names.push(slot);
             if migemo_enabled {
-                let kana = to_kana(&normalize_for_match(&entry.name));
+                let kana = entry_kana(&entry.name);
                 self.kana_char_masks.push(kana_char_mask(&kana));
                 self.kana_lower_names.push(&kana);
             }
         }
     }
 
-    /// 既存の索引に無い PATH 上の実行ファイルを列挙する（列ファイルを指す索引の上で動く）。
-    pub(crate) fn scan_path_env(&self, show_hidden_system: bool) -> Vec<AppEntry> {
-        crate::indexer::scan_path_env_over(&self.entries, show_hidden_system)
+    /// PATH の列挙から、既存の索引に在るものを落とす（列ファイルを指す索引の上で動く）。
+    pub(crate) fn reject_path_candidates(
+        &self,
+        candidates: crate::indexer::PathCandidates,
+    ) -> Vec<AppEntry> {
+        crate::indexer::reject_path_candidates_over(candidates, &self.entries)
     }
 
     /// 全エントリを `AppEntry` へ戻す（実データを corpus として読むテストの入口・`load_cached_entries`）。

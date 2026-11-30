@@ -32,8 +32,8 @@ pub use columns::{CachedLower, CachedMasks, LowerFileName};
 pub(crate) use columns::{derive_columns, derive_entry_collapsed, extend_cached_masks};
 pub(crate) use keys::normalize_file_name_key_into;
 pub use keys::{normalize_entry_key, normalize_entry_key_into};
-pub use path_env::scan_path_env;
-pub(crate) use path_env::scan_path_env_over;
+pub(crate) use path_env::reject_path_candidates_over;
+pub use path_env::{PathCandidates, enumerate_path_env, scan_path_env};
 pub use scan::scan_all;
 pub(crate) use scan::{is_hidden_or_system, sort_entries_canonical};
 
@@ -150,11 +150,18 @@ impl IndexMaterial {
         }
     }
 
-    /// 既存の索引に無い PATH 上の実行ファイルを列挙する（[`scan_path_env`] を材料の形に合わせて呼ぶ）。
+    /// 既存の索引に無い PATH 上の実行ファイルを列挙する（[`enumerate_path_env`] →
+    /// [`Self::reject_path_candidates`]）。
     pub fn scan_path_env(&self, show_hidden_system: bool) -> Vec<AppEntry> {
+        self.reject_path_candidates(enumerate_path_env(show_hidden_system))
+    }
+
+    /// PATH の列挙（[`enumerate_path_env`]）から、この材料に在るものを落とす。列挙を索引のロードと
+    /// 並行させる起動の経路が、列挙と照合を分けて呼ぶ（#1563）。
+    pub fn reject_path_candidates(&self, candidates: PathCandidates) -> Vec<AppEntry> {
         match &self.inner {
-            Material::Tree { tree, .. } => scan_path_env(tree, show_hidden_system),
-            Material::Prepared { engine, .. } => engine.scan_path_env(show_hidden_system),
+            Material::Tree { tree, .. } => reject_path_candidates_over(candidates, tree),
+            Material::Prepared { engine, .. } => engine.reject_path_candidates(candidates),
         }
     }
 

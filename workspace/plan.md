@@ -212,6 +212,10 @@
 - [x] 実プロファイルの複製で、段階計測（PrivComm）・`bench:startup`・マップ解除の所要を測る
 - [x] `PERFORMANCE.md`・`snotra-core/CLAUDE.md`（「IndexCache バージョン変更チェックリスト」を列ファイルの形へ書き直す・「index.bin 書き込みの排他」・「indexer.rs の索引更新の契機」）・`SPEC.md`・`docs/architecture.md`・`docs/build-commands.md`
 - [x] `indexing.rs` のソース文字列のテストと、`cache.rs`・`search.rs`・`search/build.rs`・`index_tree.rs` の偽になる doc を直す
+- [x] （計画外・速度改善）PATH の照合（`reject_existing`）を塊ごとに並列にする。塊をまたぐテストと、併合の変異が検出されることを確かめた（path_merge 33〜36 → 17 ms）
+- [x] （計画外・速度改善）起動で PATH の列挙を索引のロードと並行させる（`enumerate_path_env` と `IndexMaterial::reject_path_candidates` に分ける。path_merge 17 → 13〜14 ms・post_main 59〜64 → 37〜40 ms）
+- [x] （計画外・/dry-check の [置換]）kana の 1 件の導出を `entry_kana` に一本化する
+- [x] （計画外・試して取り下げ）名前の読みの高速路。パスクエリの退行が縮まなかった（PERFORMANCE.md に記録）
 - [ ] `docs/build-commands.md`「変更後の検証チェックリスト」の該当カテゴリをすべて実行
 
 ## 未確定（実装前に潰す）

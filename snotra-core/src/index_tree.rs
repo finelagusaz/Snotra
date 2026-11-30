@@ -8,7 +8,8 @@
 //! # なぜ `search` でも `indexer` でもなくここか
 //!
 //! この表現は**両者が共有する**。`indexer` は `index.bin` へ書き、読み、PATH スキャンのプレフィルタに
-//! 使う。`search` は [`crate::search`] の索引本体としてこれを抱える。どちらか一方へ置くと
+//! 使う。`search` は走査して建てるとき（`index.bin` の列ファイルを書く前・#1563）と v10 を読んだときに
+//! これを受け取り、索引の並べ方（`PathStore`）へ組み替える。どちらか一方へ置くと
 //! 依存が逆流するので、両者が依存する側へ出してある。
 //!
 //! # 辿る規則は 1 つ
@@ -56,10 +57,14 @@ pub(crate) const CHAIN_CAP: usize = 64;
 /// 解放の回数に比例していた。
 ///
 /// **表示名だけは並べ方が 1 通りである**——連結バイト列 + オフセットの同じ物体を、ディスクも
-/// 索引も持つ（`PathStore::adopt` は写さずに move する）。**ただしディスクを通らない消費者が
-/// 1 つある**——`SearchEngine::kana_lower_names`（migemo 有効時のみ）は `index.bin` に保存せず
-/// [`Serialize`] / [`Deserialize`] を通らないので、線上表現の制約もかからない。
+/// 索引も持つ（`PathStore::adopt` は写さずに move する）。**ただし [`Serialize`] / [`Deserialize`] を
+/// 通らない消費者が 1 つある**——`SearchEngine::kana_lower_names`（migemo 有効時のみ）は v10 の
+/// postcard に載らなかったので、その線上表現の制約がかからない（v11 の列ファイルは
+/// `crate::indexer::colfile` が連結バイト列とオフセットのまま書く・#1563）。
 /// **共有しているのは表現の核だけである。**
+///
+/// **記憶域は本体と末尾に分かれる**（`crate::columns`）。v11 を読んだアリーナは本体が列ファイルを
+/// 指し、PATH エントリなど後から足した要素は末尾に積む。走査して建てるアリーナは末尾だけを持つ。
 ///
 /// # 線上表現は `Vec<String>` と 1 バイトも違わない
 ///
@@ -320,7 +325,7 @@ pub(crate) struct TreeColumns<'a> {
 
 /// [`IndexTree`] を列へほどいた形（索引側が組み替えるときに使う）。
 ///
-/// **名前を付ける理由は [`TreeColumns`] と同じである。**
+/// **名前を付ける理由は `TreeColumns`（テスト専用の借りる形） と同じである。**
 pub(crate) struct OwnedTreeColumns {
     pub(crate) names: NameArena,
     pub(crate) is_folder: Vec<bool>,
@@ -354,7 +359,7 @@ pub(crate) trait TreeNodes {
 }
 
 /// `i` の**末尾成分**を、`indexer` のプレフィルタと同じ規則で正規化して `buf` へ書く
-/// （規則と 2 つの分岐の doc は [`IndexTree::file_key_into`]）。
+/// （規則と 2 つの分岐の doc は [`IndexTree`] の `file_key_into`（テスト専用の薄い入口）とこの関数の本体）。
 ///
 /// **記憶域の並べ方を問わない**——所有のツリーでも、列ファイルを指す索引（`PathStore`）でも
 /// 同じ 1 つを通る（PATH の事前フィルタがマップした索引の上で動くため・#1563）。
@@ -455,7 +460,7 @@ pub(crate) fn raw_path_into<N: TreeNodes + ?Sized>(nodes: &N, buf: &mut String, 
 /// 同じキャッシュラインに載るほうがミスが少なく、ディスクの形は並列 Vec のほうが小さい
 /// （`Vec<u32>` は postcard の varint で詰まる）。辿る規則を 1 つに保つ仕掛けは [`TreeNodes`]。
 ///
-/// **フィールドは private である。** 列を外から見る口は [`Self::columns`]（借用・保存側が
+/// **フィールドは private である。** 列を外から見る口は `Self::columns`（借用・v10 の golden を書くテストが
 /// `Cow::Borrowed` で全件 clone を避けるため）と [`Self::into_columns`]（所有・`PathStore` が
 /// 組み替えるため）の 2 つだけで、**組む口は [`Self::from_parts`] / [`Self::build`] /
 /// [`Self::empty`] しかない**。

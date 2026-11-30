@@ -7,7 +7,11 @@
 //! **走査は起動の中では走らない**——走るのは背景の構築（初回構築・`/s`・走査対象の変更による
 //! 再構築・`index.bin` を読めなかった起動・#1448）だけで、キャッシュヒットの起動は読むだけで
 //! 終わる（判断の記録は `docs/adr/ADR-rescan-explicit-only.md`）。**ただし「更新の契機」と「`index.bin` を書く契機」は
-//! 同じではない**——旧版を読んだ起動は中身を変えないまま現行版で書き直す。
+//! 同じではない**——旧版を読んだ起動は中身を変えないまま現行版で書き直す。migemo 有効なのに kana の節を
+//! 持たない現行版を読んだ起動も、kana を足して書き直す（#1563）。
+//!
+//! **現行版（v11）は列ファイルである**（[`super::colfile`]）。読むときはメモリマップして全件を検証し、
+//! 索引の列はファイルを指す（ヒープへ写さない）。
 //!
 //! 版を足すときに揃える項目は `snotra-core/CLAUDE.md`「IndexCache バージョン変更チェックリスト」。
 //! オンディスク内訳の計測は子モジュール [`breakdown`] が担う。
@@ -80,13 +84,18 @@ pub struct LoadOrScanStats {
     pub cache_hit: bool,
     pub hash: Duration,
     pub cache_load: Duration,
-    /// `index.bin` をバイト列として読む時間。**`cache_load` の内数である**
+    /// `index.bin` を開く時間。**`cache_load` の内数である**
     /// （他の項目と違い、フェーズの和には足さない）。
     ///
-    /// `cache_load` は「読む」と「deserialize する」の 2 つを 1 つの数にしており、
+    /// `cache_load` は「開く」と「解析する」の 2 つを 1 つの数にしており、
     /// **両者はオンディスク形式の変更に対して逆向きに振る舞う**——読むバイトを減らせば前者は
     /// 減るが、形式を圧縮すれば後者は増えうる。分けずに測ると、どちらが効いたのか原理的に
     /// 区別できない。cache-miss の分岐では [`Duration::ZERO`]（読む対象が無い）。
+    ///
+    /// **v11（列ファイル・#1563）ではメモリマップを張る時間であり、ページはまだ読まれない。**
+    /// ページは `cache_load − cache_read`（解析と全件検証）が触ったときに読まれるので、v10 以前の
+    /// 「読む」と同じ区間ではない。前後の値を同じ区間として比べないこと。マップできない場所では
+    /// 今までどおり読んで写す時間である。
     pub cache_read: Duration,
     pub scan: Duration,
     pub sort: Duration,
@@ -848,8 +857,9 @@ fn save_columns_in(
 /// `index.bin` に載っている索引の材料を、**走査も書き込みもせずに**読む（#1456）。
 ///
 /// 走査対象（`scan` と `show_hidden_system`）が同じでも、`include_path_env` と `migemo_enabled` を
-/// 切り替えれば索引は建て直しになる。その 2 つは `index.bin` の中身を変えない（PATH エントリは
-/// 保存の後にマージし、migemo の列は構築が足す）ので、読み直して建てれば全走査と同じ索引になる。
+/// 切り替えれば索引は建て直しになる。その 2 つは走査の結果を変えない（PATH エントリは保存の後に
+/// マージし、kana 列は `index.bin` が持っていれば使い、無ければ組み立て〈`SearchEngine::from_material`〉
+/// が足す・#1563）ので、読み直して建てれば全走査と同じ索引になる。
 /// 走査対象が違う・ファイルが無い・壊れているときは `None` を返し、呼び出し側は走査する。
 ///
 /// **`LegacyUpgrade::Skip` で読む。** 旧版を読んでも書き戻さない——起動の後に `index.bin` を書くのは
@@ -919,7 +929,9 @@ pub struct RebuildStats {
     pub scan: Duration,
     /// `sort_entries_canonical` の区間。
     pub sort: Duration,
-    /// `save_cache_sorted` の呼び出しの区間。**派生列の導出（`derive_columns`）を含む**——
+    /// `save_cache_sorted` の呼び出しの区間。**派生列の導出（`derive_columns`）と、索引の組み立て
+    /// （`assemble`・migemo 有効なら kana）・列ファイルの書き出し・書いたファイルのマップと全件検証を
+    /// 含む**（v11・#1563。v10 以前は組み立てを `build` の側で払っていた）——
     /// cache-miss の分岐の `LoadOrScanStats::cache_save` と同じ区間である。**保存先が引けない
     /// 分岐ではツリーを建てるだけの時間になる**が、その分岐は `rebuild_and_save` の外から
     /// 観測できない（分岐の正本は `save_cache_sorted`）。`Option` にしないのはそのためである
@@ -979,7 +991,8 @@ struct LoadCacheResult {
     version: u32,
 }
 
-/// 旧版を読んだとき、その場で現行版へ書き戻すか。
+/// 旧版を読んだとき、その場で現行版へ書き戻すか。**migemo 有効なのに kana の節を持たない現行版
+/// （v11）を読んだときの kana の書き戻しも同じ扱いである**（#1563 の裁定）。
 ///
 /// **`Skip` が要るのは、製品の起動経路以外にも `load_cache_in` を通る入口があるからである。**
 /// `load_cached_entries` は corpus テストの入口（`search/tests/common.rs`）であり、
@@ -1420,10 +1433,11 @@ fn load_cache_in_with(
 
 /// `index.bin` の scan + save 区間を直列化する書き込みロック。
 /// 書き手（`rebuild_and_save` / `load_or_scan_with_stats` の cache-miss save（計測ハーネスだけが
-/// 通る）/ ロードの旧版の分岐の昇格）が共有する。
+/// 通る）/ ロードの旧版の分岐の昇格 / ロードの kana の書き戻し・#1563）が共有する。
 /// `save_cache_sorted` 自体はロックを取らない（呼び出し側が保持する契約）。
 ///
-/// **形式昇格だけは、読みがロックの外にある。** 内容を決めてから保存するまでの間に別の書き手が
+/// **形式昇格と kana の書き戻しは、読みがロックの外にある**（どちらも `LegacyUpgrade::Write` の
+/// 分岐で、[`write_back_engine_in`] か [`upgrade_legacy_cache_in`] を通る）。 内容を決めてから保存するまでの間に別の書き手が
 /// 新しい索引を書き終えると、昇格がそれを古い内容で上書きしうる。**このウィンドウが今日開かない
 /// のは機構ではなく順序による**——製品でこの経路を通る呼び出し元は `main` の起動段の 1 つだけで、
 /// もう一方の書き手（索引ビルドのスレッド）は `AppHandle` を要求するためその時点でまだ存在しない。

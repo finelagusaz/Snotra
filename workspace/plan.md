@@ -194,7 +194,7 @@
 - [x] `TreeNodes::len` と `file_key_into` の移設、`path_env.rs` を `TreeNodes` で受ける
 - [x] `IndexMaterial` の形と `extend_with_path_entries`
 - [x] `from_material` の PATH の末尾（`PathStore::generation` を進める、`PathCursor` の末尾の分岐）
-- [ ] 検証の区間を `LoadOrScanStats` に足し、`cache_read` の doc を直す
+- [x] 検証の区間を `LoadOrScanStats` に足し、`cache_read` の doc を直す（**実装で変えた点**: 項目は足さなかった。検証は `cache_load` の内側で起き、`cache_load − cache_read` が解析と全件検証になる。`cache_read` の doc に、v11 ではマップを張る時間でありページは後で読まれることと、前後の値を比べないことを書いた。`cache_read` の読み手は計測コード（`tests/memory_footprint.rs`）だけである——grep で確かめた）
 - [x] `save_cache_sorted_in` を v11 へ、保存後のマップを返す
 - [x] `load_cache_in` の現行版の分岐（マップ・読み写し）
 - [x] v10 → v11 の昇格の分岐
@@ -211,7 +211,7 @@
 - [x] `tests/memory_footprint.rs`・`tests/match_cost.rs`・`tests/path_query_cost.rs` の PATH マージの写しとロードの引数
 - [ ] 実プロファイルの複製で、段階計測（PrivComm）・`bench:startup`・マップ解除の所要を測る
 - [ ] `PERFORMANCE.md`・`snotra-core/CLAUDE.md`（「IndexCache バージョン変更チェックリスト」を列ファイルの形へ書き直す・「index.bin 書き込みの排他」・「indexer.rs の索引更新の契機」）・`SPEC.md`・`docs/architecture.md`・`docs/build-commands.md`
-- [ ] `indexing.rs` のソース文字列のテストと、`cache.rs`・`search.rs`・`search/build.rs`・`index_tree.rs` の偽になる doc を直す
+- [x] `indexing.rs` のソース文字列のテストと、`cache.rs`・`search.rs`・`search/build.rs`・`index_tree.rs` の偽になる doc を直す
 - [ ] `docs/build-commands.md`「変更後の検証チェックリスト」の該当カテゴリをすべて実行
 
 ## 未確定（実装前に潰す）

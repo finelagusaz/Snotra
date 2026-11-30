@@ -10,7 +10,11 @@
 //!    3 variant の `seq of LowerFileName` である。記憶域を共有し、種（`DeserializeSeed`）だけを
 //!    分ける
 //!
-//! # 線上表現は変わっていない
+//! # 線上表現は変わっていない（v10 の postcard の話）
+//!
+//! v11 の `index.bin` は列ファイルであり（`crate::indexer::colfile`）、この 2 列は連結バイト列・オフセット・
+//! ビット列のまま書かれ、読むときは本体がファイルを指す（`crate::columns`）。下の serde の実装は、
+//! 旧版になった v10 を読むために残す。
 //!
 //! どちらの列も、`Vec<Option<String>>` / `Vec<LowerFileName>` として書かれたバイト列と 1 バイトも
 //! 違わない。ゆえに `INDEX_CACHE_VERSION` のバンプも旧版フォールバックも要らない。

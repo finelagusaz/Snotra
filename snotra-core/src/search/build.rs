@@ -514,8 +514,9 @@ impl SearchEngine {
     /// 不変条件: **`kana_lower_names` をアリーナへの逐次 push で組み直してはならない**（#1056）——
     /// ここはキャッシュヒット起動が毎回通る経路であり、逐次化すると `to_kana` の全件適用が秒オーダーで
     /// 起動に乗る（額は `PERFORMANCE.md`「採用: `kana_lower_names` も文字列アリーナで持つ」が正本）。
-    /// kana 列はディスクを通らない `NameArena` の消費者である——表現は表示名と同じだが `index.bin` に
-    /// 保存しないので、serde impl も線上表現の制約もかからない。塊併合の結線（順序保存と底上げ）を
+    /// kana 列は postcard を通らない `NameArena` の消費者である——v11 の列ファイルは migemo 有効で建てた
+    /// ときだけ kana を連結バイト列のまま持つ（#1563）。ここ（ツリーとマスクの材料から建てる経路）は
+    /// 毎回組む。塊併合の結線（順序保存と底上げ）を
     /// 守るのは `kana_column_survives_chunked_parallel_merge` である——A/B 突き合わせの fixture は
     /// 数件しか無く [`KANA_CHUNK`] に届かないので、塊の順序を反転しても緑のまま通る（実測）。
     /// 規模を持つ fixture を別に置くことが要件で、[`KANA_CHUNK`] を増やすときはそのテストが

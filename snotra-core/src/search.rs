@@ -146,9 +146,9 @@ pub struct SearchEngine {
     /// Character-presence bitmask for lower_file_name (same layout as char_masks).
     file_name_char_masks: SegVec<u64>,
     /// エントリ名をひらがな正規化したアリーナ（katakana→hiragana、ASCII はそのまま）。
-    /// migemo 検索（ローマ字→かな変換マッチ）で使用。**インデックスキャッシュには保存しない**
-    /// ——ゆえに `crate::index_tree::NameArena` と同じ物体でありながら、線上表現の制約は
-    /// この列にかからない（`index_tree` の `//!`）。
+    /// migemo 検索（ローマ字→かな変換マッチ）で使用。**`index.bin`（v11 の列ファイル）は migemo 有効で
+    /// 建てたときだけこの列を持つ**（#1563）。持たない列ファイルを読んだら組み立てが表示名から建てる
+    /// （`Self::set_kana`）。v10 の postcard には載らなかった列なので、その線上表現の制約はかからない。
     kana_lower_names: NameArena,
     /// kana_lower_names 用の損失あり文字存在マスク。migemo 有効時のみ構築し、kana
     /// pre-filter の false positive は許すが false negative は起こさない。

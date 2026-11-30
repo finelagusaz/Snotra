@@ -179,8 +179,9 @@ fn drain_index(app_handle: &AppHandle) {
         let Some(drain) = drain else { break };
         let inputs = &drain.inputs;
 
-        // **走査しない再構築**（#1456）。`include_path_env` と migemo の切り替えは `index.bin` の
-        // 中身を変えないので、読み直して PATH のマージと構築をやり直せば全走査と同じ索引になる。
+        // **走査しない再構築**（#1456）。`include_path_env` と migemo の切り替えは走査の結果を
+        // 変えないので、読み直して PATH のマージと構築をやり直せば全走査と同じ索引になる（kana 列は
+        // `index.bin` が持たなければ構築が足す・#1563。ここでは `index.bin` を書かない）。
         if let Some(material) = material_without_scan(&drain, |i| {
             indexer::load_cached_material(&i.scan, i.show_hidden_system)
         }) {

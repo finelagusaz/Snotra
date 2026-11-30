@@ -187,7 +187,7 @@
 - [x] `SearchEngine::new` を書き出し→`Owned` の経路へ（`new_with_migemo` と `from_material` の出口で `into_column_file_form`）
 - [x] `footprint.rs` の内訳
 - [x] 既存の `snotra-core` テスト全件を緑に保つ
-- [ ] `match_cost`・`path_query_cost` の A/B（P2 の前後・同日・交互）
+- [x] `match_cost`・`path_query_cost` の A/B（P2 の前後・同日・交互）（結果: digest は全 128 行で一致。match_cost は揺れの幅に収まる。**パスクエリの全件走査は 1〜3% 遅く、揺れの幅を超える**——受け入れ条件 3 を厳密には満たさない。PERFORMANCE.md と PR 本文に残す）
 
 ### P3 ロード・保存・昇格
 
@@ -209,8 +209,8 @@
 
 - [x] `src-tauri/src/main.rs`・`src-tauri/src/indexing.rs`
 - [x] `tests/memory_footprint.rs`・`tests/match_cost.rs`・`tests/path_query_cost.rs` の PATH マージの写しとロードの引数
-- [ ] 実プロファイルの複製で、段階計測（PrivComm）・`bench:startup`・マップ解除の所要を測る
-- [ ] `PERFORMANCE.md`・`snotra-core/CLAUDE.md`（「IndexCache バージョン変更チェックリスト」を列ファイルの形へ書き直す・「index.bin 書き込みの排他」・「indexer.rs の索引更新の契機」）・`SPEC.md`・`docs/architecture.md`・`docs/build-commands.md`
+- [x] 実プロファイルの複製で、段階計測（PrivComm）・`bench:startup`・マップ解除の所要を測る
+- [x] `PERFORMANCE.md`・`snotra-core/CLAUDE.md`（「IndexCache バージョン変更チェックリスト」を列ファイルの形へ書き直す・「index.bin 書き込みの排他」・「indexer.rs の索引更新の契機」）・`SPEC.md`・`docs/architecture.md`・`docs/build-commands.md`
 - [x] `indexing.rs` のソース文字列のテストと、`cache.rs`・`search.rs`・`search/build.rs`・`index_tree.rs` の偽になる doc を直す
 - [ ] `docs/build-commands.md`「変更後の検証チェックリスト」の該当カテゴリをすべて実行
 

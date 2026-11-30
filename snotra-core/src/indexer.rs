@@ -15,11 +15,13 @@ use serde::{Deserialize, Serialize};
 use crate::index_tree::IndexTree;
 
 mod cache;
+pub(crate) mod colfile;
 mod columns;
 mod keys;
 mod path_env;
 mod scan;
 
+pub(crate) use cache::INDEX_MAGIC;
 pub use cache::{
     CacheByteBreakdown, CacheByteRow, CachedEntriesMiss, INDEX_CACHE_VERSION, LoadOrScanResult,
     LoadOrScanStats, RebuildStats, cache_byte_breakdown_in, index_built_at_in,

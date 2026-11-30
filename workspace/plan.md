@@ -171,20 +171,20 @@
 
 ### P1 形式
 
-- [ ] `colfile.rs`: ヘッダ・目次・8 バイト境界の書き出し
-- [ ] `colfile.rs`: 目次の解析（範囲・アラインメント・版）
+- [x] `colfile.rs`: ヘッダ・目次・8 バイト境界の書き出し
+- [x] `colfile.rs`: 目次の解析（範囲・アラインメント・版）
 - [ ] `colfile.rs`: `built_at` をヘッダ直後の varint に置き、`index_built_at_in` が v11 を読めることを確かめる
-- [ ] `colfile.rs`: 並列の全件検証（`from_parts` の条件すべて＋オフセット・UTF-8・Bits・kana）と、`any_name_has_path_sep` の測り直し
-- [ ] `columns.rs`: `unsafe impl Send/Sync` とコンパイル時の確認、リトルエンディアンの `compile_error!`
+- [x] `colfile.rs`: 並列の全件検証（`from_parts` の条件すべて＋オフセット・UTF-8・Bits・kana）と、`any_name_has_path_sep` の測り直し
+- [x] `columns.rs`: `unsafe impl Send/Sync` とコンパイル時の確認、リトルエンディアンの `compile_error!`
 - [x] `columns.rs`: `Backing`・`Col`・`SegVec`・`SegStr` と `SAFETY`
 - [ ] マップの可否の判定を `font_file.rs` から共有関数へ上げる
-- [ ] 往復と壊れた入力の単体テスト
+- [x] 往復と壊れた入力の単体テスト
 
 ### P2 索引
 
 - [x] `CompactEntry` を `#[repr(C)]`・`u8` フラグへ、`PathStore` を列の上へ
-- [ ] `SearchEngine` の列の型を替え、`scoring.rs`・`entry_view` の読み口を直す
-- [ ] `SearchEngine::new` を書き出し→`Owned` の経路へ
+- [x] `SearchEngine` の列の型を替え、`scoring.rs`・`entry_view` の読み口を直す
+- [x] `SearchEngine::new` を書き出し→`Owned` の経路へ（`new_with_migemo` と `from_material` の出口で `into_column_file_form`）
 - [ ] `footprint.rs` の内訳
 - [ ] 既存の `snotra-core` テスト全件を緑に保つ
 - [ ] `match_cost`・`path_query_cost` の A/B（P2 の前後・同日・交互）

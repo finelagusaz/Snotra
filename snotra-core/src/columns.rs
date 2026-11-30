@@ -173,6 +173,17 @@ impl ColStr {
         Some(Self(col))
     }
 
+    /// 呼び出し側が UTF-8 であることを確かめた列を包む（塊ごとに並列で検証する
+    /// `crate::indexer::colfile` が使う）。
+    ///
+    /// # Safety
+    ///
+    /// `col` の全体が UTF-8 として正しいこと。
+    pub(crate) unsafe fn from_validated(col: Col<u8>) -> Self {
+        debug_assert!(std::str::from_utf8(&col).is_ok());
+        Self(col)
+    }
+
     #[inline]
     pub(crate) fn as_str(&self) -> &str {
         // SAFETY: 作るときに `from_utf8` で全体を検証した（`new`）。中身は変わらない。

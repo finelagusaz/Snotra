@@ -38,7 +38,7 @@ pub use breakdown::{CacheByteBreakdown, CacheByteRow, cache_byte_breakdown_in};
 #[cfg(test)]
 mod tests;
 
-const INDEX_MAGIC: [u8; 4] = *b"INDX";
+pub(crate) const INDEX_MAGIC: [u8; 4] = *b"INDX";
 /// `index.bin` の現行フォーマット版。
 ///
 /// 計測ハーネス（`tests/memory_footprint.rs`）が「読めた版が現行版か」を判定するために読む。

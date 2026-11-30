@@ -16,9 +16,13 @@
 
 use rayon::prelude::*;
 
-use crate::columns::SegVec;
+use std::sync::Arc;
+
+use crate::columns::{Backing, SegVec};
 use crate::index_tree::{IndexTree, NameArena};
+use crate::indexer::colfile::{self, ColumnsRef, EngineColumns};
 use crate::indexer::{AppEntry, CachedLower, CachedMasks, IndexMaterial};
+use crate::indexer::{INDEX_CACHE_VERSION, INDEX_MAGIC};
 use crate::query::{
     contains_path_sep, file_char_mask, lower_file_name, measure_derived_sharing, name_char_mask,
     normalize_for_match, to_kana,
@@ -411,6 +415,7 @@ impl SearchEngine {
             file_name_char_masks,
             (kana_lower_names, kana_char_masks),
         )
+        .into_column_file_form()
     }
 
     /// [`IndexMaterial`] から構築する。**crate 外から索引を建てる入口はこれだけである**——`new_from_tree` / `new_with_cached_masks` は `pub(crate)` へ下げてある（`new` / `new_with_migemo` は `Vec<AppEntry>` から建てる別系統で、テストと計測ハーネスが使う）。**「唯一の入口」と無条件に書いてはならない**（かつてそう書いていた）: 下げる前はツリーとマスクをほどいた組を crate 外から渡せ、**長さの検証は `assemble` の `debug_assert` だけ＝release では何も守っていなかった**。
@@ -422,6 +427,7 @@ impl SearchEngine {
             Some(masks) => Self::new_with_cached_masks(tree, masks, migemo_enabled),
             None => Self::new_from_tree(tree, migemo_enabled),
         }
+        .into_column_file_form()
     }
 
     /// 派生文字列を持たないツリーから構築する。**入口は [`Self::from_material`] であり、ここはその「派生データ無し」側の実装である。**
@@ -583,6 +589,77 @@ impl SearchEngine {
             file_name_char_masks,
             (kana_lower_names, kana_char_masks),
         )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 列ファイルとの受け渡し（#1563）
+// ---------------------------------------------------------------------------
+
+impl SearchEngine {
+    /// 列ファイルへ書く列を借りる（`crate::indexer::colfile::write`）。
+    ///
+    /// kana は持っていれば書く（migemo 無効で建てた索引は kana を持たないので書かない）。
+    pub(crate) fn columns_ref(&self) -> ColumnsRef<'_> {
+        let (entries, names, table, sorted_prefix_len) = self.entries.columns();
+        ColumnsRef {
+            entries,
+            names,
+            table,
+            sorted_prefix_len,
+            lower_names: &self.lower_names,
+            lower_file_names: &self.lower_file_names,
+            char_masks: &self.char_masks,
+            file_name_char_masks: &self.file_name_char_masks,
+            kana: (!self.kana_lower_names.is_empty())
+                .then_some((&self.kana_lower_names, &self.kana_char_masks)),
+        }
+    }
+
+    /// 解析した列から組む。kana はファイルが持っていればそのまま使い、持たなければ空で組む
+    /// （migemo の設定に合わせるのは呼び出し側・`Self::from_material`）。
+    pub(crate) fn from_columns(cols: EngineColumns) -> Self {
+        let EngineColumns {
+            entries,
+            names,
+            table,
+            sorted_prefix_len,
+            lower_names,
+            lower_file_names,
+            char_masks,
+            file_name_char_masks,
+            kana,
+            any_name_has_path_sep,
+        } = cols;
+        let (kana_lower_names, kana_char_masks) =
+            kana.unwrap_or_else(|| (NameArena::new(), SegVec::new()));
+        Self {
+            entries: PathStore::from_parts(entries, names, table, sorted_prefix_len),
+            lower_names,
+            lower_file_names,
+            char_masks,
+            file_name_char_masks,
+            kana_lower_names,
+            kana_char_masks,
+            any_name_has_path_sep,
+            incremental_cache: IncrementalCache::default(),
+        }
+    }
+
+    /// 所有で組んだ索引を、列ファイルのバイト列を組んで解析し直した索引に替える。
+    ///
+    /// **所有の経路も列ファイルを通す**——所有とマップで表現を分けず、検索の読み口が本体だけを
+    /// 読む形に揃える（既存のテストがその経路を通る）。バイト列は 8 バイト境界の所有バッファに
+    /// 置く（`crate::columns::Backing::Owned`）。
+    pub(crate) fn into_column_file_form(self) -> Self {
+        let bytes = colfile::write(&self.columns_ref(), INDEX_MAGIC, INDEX_CACHE_VERSION, 0, 0);
+        let parsed = colfile::parse(
+            Arc::new(Backing::owned_from(&bytes)),
+            INDEX_MAGIC,
+            INDEX_CACHE_VERSION,
+        )
+        .expect("書いたばかりの列ファイルは検証を通る");
+        Self::from_columns(parsed.columns)
     }
 }
 

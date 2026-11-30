@@ -24,6 +24,7 @@ mod footprint;
 pub use footprint::FootprintRow;
 // `target_path` の圧縮表現（フォルダツリーの接頭辞共有）は子モジュールへ分離。
 mod path_store;
+pub(crate) use path_store::CompactEntry;
 use path_store::PathStore;
 // クエリ計画（QueryPlan・prepare_query_plan の純粋導出）は子モジュールへ分離（#599）。
 mod query_plan;
@@ -170,6 +171,14 @@ pub struct SearchEngine {
     /// 述語や状態を足したときの read/write 対称更新漏れを防ぐ（#601）。
     incremental_cache: IncrementalCache,
 }
+
+// **`SearchEngine` はスレッドをまたいで渡り（`PrebuiltIndex`）、rayon の並列走査が共有して読む。**
+// 列の本体は生ポインタを持つ `crate::columns::Col` で、自動導出が外れうる。外れたらここで
+// コンパイルが止まる。
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<SearchEngine>();
+};
 
 /// incremental search（前回候補の再利用）の状態を集約する private 型（#601）。
 /// ホットパスの並列 `Vec` とは別の小さな状態であり、専用型に閉じても cache locality は不変。

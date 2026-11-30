@@ -398,6 +398,16 @@ pub(crate) fn capped_capacity<'de, A: SeqAccess<'de>>(seq: &A) -> usize {
 pub struct LowerNameColumn(OptionalStrArena);
 
 impl LowerNameColumn {
+    /// 列ファイルの本体から組む（`crate::indexer::colfile` が検証してから呼ぶ）。
+    pub(crate) fn from_arena(arena: OptionalStrArena) -> Self {
+        Self(arena)
+    }
+
+    /// 書き出し用の素（`crate::indexer::colfile`）。
+    pub(crate) fn arena(&self) -> &OptionalStrArena {
+        &self.0
+    }
+
     pub(crate) fn with_capacity(n: usize) -> Self {
         Self(OptionalStrArena::with_capacity(n, 0))
     }
@@ -560,6 +570,19 @@ pub struct LowerFileColumn {
 }
 
 impl LowerFileColumn {
+    /// 列ファイルの本体から組む（`crate::indexer::colfile` が検証してから呼ぶ）。
+    pub(crate) fn from_parts(strings: OptionalStrArena, same_as_lower: Bits) -> Self {
+        Self {
+            strings,
+            same_as_lower,
+        }
+    }
+
+    /// 書き出し用の 2 片（`crate::indexer::colfile`）。
+    pub(crate) fn parts(&self) -> (&OptionalStrArena, &Bits) {
+        (&self.strings, &self.same_as_lower)
+    }
+
     pub(crate) fn with_capacity(n: usize) -> Self {
         Self {
             strings: OptionalStrArena::with_capacity(n, 0),

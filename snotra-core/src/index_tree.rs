@@ -31,6 +31,7 @@ use serde::de::{SeqAccess, Visitor};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::columns::{Col, ColStr, SegStr, SegVec};
 use crate::indexer::AppEntry;
 use crate::str_arena::{StrSink, capped_capacity};
 
@@ -80,8 +81,9 @@ pub(crate) const CHAIN_CAP: usize = 64;
 /// [`IndexTree::from_parts`] が確かめるのは列の**長さ**の一致だけで足りる。
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct NameArena {
-    /// 全要素を連結したバイト列。
-    blob: String,
+    /// 全要素を連結したバイト列。**記憶域は本体（列ファイル）と末尾（後から足した要素）に
+    /// 分かれる**（`crate::columns`）。走査して建てる側は末尾だけを持つ。
+    blob: SegStr,
     /// 要素 `i` は `blob[offsets[i]..offsets[i + 1]]`。**末尾に番兵を持つ**ので長さは要素数 + 1
     /// であり、空でも `[0]` が入る（[`Default`] もその形になる——下の手書きの impl が根拠で
     /// あって、`derive` ではその形にならない）。
@@ -89,7 +91,7 @@ pub(crate) struct NameArena {
     /// `u32` ゆえ `blob` は 4 GiB までである。溢れた場合は切り詰めでオフセットが単調でなく
     /// なり、[`Self::get`] のスライスが**その場で panic する**——誤った名前を静かに返す形には
     /// ならない。実データの名前は合計 10 MiB である。
-    offsets: Vec<u32>,
+    offsets: SegVec<u32>,
 }
 
 /// **手書きである。** `#[derive(Default)]` は `offsets` を空にするので [`NameArena::len`] が
@@ -106,8 +108,16 @@ impl NameArena {
     /// 要素を 1 つも持たないアリーナ。
     pub(crate) fn new() -> Self {
         Self {
-            blob: String::new(),
-            offsets: vec![0],
+            blob: SegStr::new(),
+            offsets: SegVec::from_vec(vec![0]),
+        }
+    }
+
+    /// 列ファイルの本体を指すアリーナ（`crate::indexer::colfile` が検証してから作る）。
+    pub(crate) fn from_base(blob: ColStr, offsets: Col<u32>) -> Self {
+        Self {
+            blob: SegStr::from_base(blob),
+            offsets: SegVec::from_base(offsets),
         }
     }
 
@@ -119,8 +129,8 @@ impl NameArena {
         let mut offsets = Vec::with_capacity(n + 1);
         offsets.push(0);
         Self {
-            blob: String::with_capacity(bytes),
-            offsets,
+            blob: SegStr::with_capacity(bytes),
+            offsets: SegVec::from_vec(offsets),
         }
     }
 
@@ -177,7 +187,8 @@ impl NameArena {
     /// それは 312,108 個の確保を戻すことに等しい。
     #[inline]
     pub(crate) fn get(&self, i: usize) -> &str {
-        &self.blob[self.offsets[i] as usize..self.offsets[i + 1] as usize]
+        self.blob
+            .slice(self.offsets[i] as usize, self.offsets[i + 1] as usize)
     }
 
     /// 連結バイト列そのもの（**要素の境界を持たない**）。
@@ -188,8 +199,8 @@ impl NameArena {
     ///
     /// **要素を取り出す用途に使わないこと**——境界が無いので、隣接要素をまたいだ部分文字列が
     /// 偽の一致を作りうる。存在判定は「在れば必ずどれかの要素に在る」向きにしか使えない。
-    pub(crate) fn blob(&self) -> &str {
-        &self.blob
+    pub(crate) fn blobs(&self) -> [&str; 2] {
+        self.blob.parts()
     }
 
     /// 末尾へ 1 件足す（[`IndexTree::build`] / [`IndexTree::extend_with_roots`] と、
@@ -215,17 +226,28 @@ impl NameArena {
     /// 1 対 1 に対応しないため）。
     #[cfg(test)]
     pub(crate) fn excess_capacity_bytes(&self) -> usize {
-        (self.blob.capacity() - self.blob.len())
-            + (self.offsets.capacity() - self.offsets.len()) * std::mem::size_of::<u32>()
+        self.blob.tail_excess() + self.offsets.tail_excess() * std::mem::size_of::<u32>()
     }
 
     /// 常駐ヒープの内訳を数えるための素（計測専用・勘定の規約は `search/footprint.rs`）。
     /// 返すのは `(blob の確保バイト, offsets の確保バイト)`。
+    /// **ヒープに在る末尾だけを数える**——本体は列ファイルのマップか所有バッファを指す。
     pub(crate) fn footprint_bytes(&self) -> (usize, usize) {
         (
-            self.blob.capacity(),
-            self.offsets.capacity() * std::mem::size_of::<u32>(),
+            self.blob.tail_capacity(),
+            self.offsets.tail_capacity() * std::mem::size_of::<u32>(),
         )
+    }
+
+    /// 本体（列ファイル）が占めるバイト数 `(blob, offsets)`（計測専用）。
+    pub(crate) fn base_bytes(&self) -> (usize, usize) {
+        (self.blob.base_bytes(), self.offsets.base_bytes())
+    }
+
+    /// 書き出し用に、通しのオフセットと連結バイト列を本体・末尾の 2 片で返す
+    /// （`crate::indexer::colfile`）。
+    pub(crate) fn raw_parts(&self) -> ([&str; 2], (&[u32], &[u32])) {
+        (self.blob.parts(), self.offsets.parts())
     }
 }
 
@@ -265,7 +287,10 @@ impl<'de> Visitor<'de> for NameArenaVisitor {
         // 合計バイト数は事前に分からないので `blob` は伸長に任せる（列そのものは
         // 一度きりのロードであり、`build` のように毎回払う区間ではない）。
         let mut arena = NameArena::with_capacity(capped_capacity(&seq), 0);
-        while seq.next_element_seed(StrSink(&mut arena.blob))?.is_some() {
+        while seq
+            .next_element_seed(StrSink(&mut arena.blob.tail))?
+            .is_some()
+        {
             arena.offsets.push(arena.blob.len() as u32);
         }
         Ok(arena)
@@ -1023,8 +1048,8 @@ mod tests {
             assert_eq!(merged.get(i), *want, "{i} 番の切り出しがずれた");
         }
         assert_eq!(
-            merged.blob(),
-            flat.blob(),
+            merged.blobs(),
+            flat.blobs(),
             "連結バイト列が 1 本組みとずれた"
         );
     }

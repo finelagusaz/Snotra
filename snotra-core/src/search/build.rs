@@ -16,6 +16,7 @@
 
 use rayon::prelude::*;
 
+use crate::columns::SegVec;
 use crate::index_tree::{IndexTree, NameArena};
 use crate::indexer::{AppEntry, CachedLower, CachedMasks, IndexMaterial};
 use crate::query::{
@@ -341,10 +342,10 @@ impl SearchEngine {
             entries,
             lower_names,
             lower_file_names,
-            char_masks,
-            file_name_char_masks,
+            char_masks: SegVec::from_vec(char_masks),
+            file_name_char_masks: SegVec::from_vec(file_name_char_masks),
             kana_lower_names,
-            kana_char_masks,
+            kana_char_masks: SegVec::from_vec(kana_char_masks),
             // **保守側で組んでから測る。** `true` は「飛ばさない」＝現行どおりの経路であり、
             // 測り損ねても結果は変わらず速さだけが落ちる（`SearchEngine::any_name_has_path_sep`
             // の doc）。`false` で初期化すると、測る前に読む経路が生まれたとき**結果が壊れる側**
@@ -368,9 +369,21 @@ impl SearchEngine {
         // **区切りを含まない名前しか無いのに `true` になることはあっても、逆は無い。**
         // 誤る向きが「飛ばさない＝現行どおり」なので、境界をまたいだ偽の一致
         // （アリーナは要素の区切りを持たない）が結果を壊すことはない。
-        engine.any_name_has_path_sep = contains_path_sep(engine.entries.names_blob())
-            || contains_path_sep(engine.lower_names.blob())
-            || contains_path_sep(engine.lower_file_names.blob());
+        engine.any_name_has_path_sep = engine
+            .entries
+            .names_blobs()
+            .iter()
+            .any(|s| contains_path_sep(s))
+            || engine
+                .lower_names
+                .blobs()
+                .iter()
+                .any(|s| contains_path_sep(s))
+            || engine
+                .lower_file_names
+                .blobs()
+                .iter()
+                .any(|s| contains_path_sep(s));
         engine
     }
 

@@ -26,6 +26,8 @@
 
 use std::fmt;
 
+use crate::columns::{Col, ColStr, SegStr, SegVec};
+
 use serde::de::{DeserializeSeed, Deserializer, EnumAccess, SeqAccess, VariantAccess, Visitor};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize, Serializer};
@@ -38,21 +40,46 @@ use serde::{Deserialize, Serialize, Serializer};
 ///
 /// **`Vec<bool>` にしない。** 31 万件で 0.30 MiB を払う一方、ここは 39 KiB で済む——フラグ 2 本を
 /// 足しても、この反復が消す spine（4.76 MiB × 2）に対して無視できる額に収まる。
-#[derive(Clone, Default, PartialEq, Eq)]
+///
+/// **記憶域は本体と末尾に分かれる**（`crate::columns`）。本体は列ファイルの語を指し、`base_len`
+/// ビットを持つ。末尾は本体の後ろに足したビットで、語の境界は本体と独立に 0 から数える。
+#[derive(Clone, Default)]
 pub(crate) struct Bits {
+    base: Col<u64>,
+    base_len: usize,
     words: Vec<u64>,
     len: usize,
 }
+
+impl PartialEq for Bits {
+    fn eq(&self, other: &Self) -> bool {
+        let n = self.base_len + self.len;
+        n == other.base_len + other.len && (0..n).all(|i| self.get(i) == other.get(i))
+    }
+}
+
+impl Eq for Bits {}
 
 impl Bits {
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
+    /// 列ファイルの本体を指すビット列。`words` は `base_len` ビットを収める語数であること
+    /// （`crate::indexer::colfile` が確かめる）。
+    pub(crate) fn from_base(words: Col<u64>, base_len: usize) -> Self {
+        Self {
+            base: words,
+            base_len,
+            words: Vec::new(),
+            len: 0,
+        }
+    }
+
     fn with_capacity(n: usize) -> Self {
         Self {
             words: Vec::with_capacity(n.div_ceil(64)),
-            len: 0,
+            ..Self::default()
         }
     }
 
@@ -64,6 +91,11 @@ impl Bits {
             self.words[self.len / 64] |= 1u64 << (self.len % 64);
         }
         self.len += 1;
+    }
+
+    /// 通しのビット数。
+    pub(crate) fn len(&self) -> usize {
+        self.base_len + self.len
     }
 
     /// `i` 番のフラグ。**呼び出し側が `i < len` を保証する契約である。**
@@ -78,8 +110,17 @@ impl Bits {
     /// [`crate::indexer::IndexMaterial::from_untrusted`] がディスクから来た組の列長を検証する。
     #[inline]
     pub(crate) fn get(&self, i: usize) -> bool {
-        debug_assert!(i < self.len, "Bits: 範囲外の添字 {i}（長さ {}）", self.len);
-        (self.words[i / 64] >> (i % 64)) & 1 == 1
+        debug_assert!(
+            i < self.len(),
+            "Bits: 範囲外の添字 {i}（長さ {}）",
+            self.len()
+        );
+        if i < self.base_len {
+            (self.base[i / 64] >> (i % 64)) & 1 == 1
+        } else {
+            let j = i - self.base_len;
+            (self.words[j / 64] >> (j % 64)) & 1 == 1
+        }
     }
 
     fn shrink_to_fit(&mut self) {
@@ -87,8 +128,26 @@ impl Bits {
     }
 
     /// 常駐ヒープの内訳を数えるための素（計測専用・勘定の規約は `search/footprint.rs`）。
+    /// **ヒープに在る末尾だけを数える。**
     pub(crate) fn footprint_bytes(&self) -> usize {
         self.words.capacity() * std::mem::size_of::<u64>()
+    }
+
+    /// 本体が占めるバイト数（計測専用）。
+    pub(crate) fn base_bytes(&self) -> usize {
+        self.base.len() * std::mem::size_of::<u64>()
+    }
+
+    /// 書き出し用に、全ビットを 0 から詰め直した語の列を返す（`crate::indexer::colfile`）。
+    pub(crate) fn to_words(&self) -> Vec<u64> {
+        let n = self.len();
+        let mut out = vec![0u64; n.div_ceil(64)];
+        for i in 0..n {
+            if self.get(i) {
+                out[i / 64] |= 1u64 << (i % 64);
+            }
+        }
+        out
     }
 
     /// 余剰容量（検知器専用・[`OptionalStrArena::excess_capacity_bytes`]）。
@@ -100,7 +159,7 @@ impl Bits {
 
 impl fmt::Debug for Bits {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Bits").field("len", &self.len).finish()
+        f.debug_struct("Bits").field("len", &self.len()).finish()
     }
 }
 
@@ -125,13 +184,13 @@ impl fmt::Debug for Bits {
 /// これを壊すので採らない。**
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct OptionalStrArena {
-    /// 実体を持つ要素だけを連結したバイト列。
-    blob: String,
+    /// 実体を持つ要素だけを連結したバイト列（本体と末尾・`crate::columns`）。
+    blob: SegStr,
     /// 要素 `i` は `blob[offsets[i]..offsets[i + 1]]`。**末尾に番兵を持つ**ので長さは
     /// 要素数 + 1 であり、空でも `[0]` が入る。`None` の要素では前後が等しい。
     ///
     /// `u32` ゆえ `blob` は 4 GiB までである。実データの派生文字列は合計 1.2 MiB。
-    offsets: Vec<u32>,
+    offsets: SegVec<u32>,
     /// ビット `i` = 「`i` 番が自分の文字列を持つ」。
     present: Bits,
 }
@@ -147,9 +206,18 @@ impl Default for OptionalStrArena {
 impl OptionalStrArena {
     pub(crate) fn new() -> Self {
         Self {
-            blob: String::new(),
-            offsets: vec![0],
+            blob: SegStr::new(),
+            offsets: SegVec::from_vec(vec![0]),
             present: Bits::new(),
+        }
+    }
+
+    /// 列ファイルの本体を指すアリーナ（`crate::indexer::colfile` が検証してから作る）。
+    pub(crate) fn from_base(blob: ColStr, offsets: Col<u32>, present: Bits) -> Self {
+        Self {
+            blob: SegStr::from_base(blob),
+            offsets: SegVec::from_base(offsets),
+            present,
         }
     }
 
@@ -158,10 +226,24 @@ impl OptionalStrArena {
         let mut offsets = Vec::with_capacity(n + 1);
         offsets.push(0);
         Self {
-            blob: String::with_capacity(bytes),
-            offsets,
+            blob: SegStr::with_capacity(bytes),
+            offsets: SegVec::from_vec(offsets),
             present: Bits::with_capacity(n),
         }
+    }
+
+    /// 書き出し用の生の 3 片（`crate::indexer::colfile`）。
+    pub(crate) fn raw_parts(&self) -> ([&str; 2], (&[u32], &[u32]), &Bits) {
+        (self.blob.parts(), self.offsets.parts(), &self.present)
+    }
+
+    /// 本体が占めるバイト数 `(blob, offsets, present)`（計測専用）。
+    pub(crate) fn base_bytes(&self) -> (usize, usize, usize) {
+        (
+            self.blob.base_bytes(),
+            self.offsets.base_bytes(),
+            self.present.base_bytes(),
+        )
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -178,7 +260,10 @@ impl OptionalStrArena {
         if !self.present.get(i) {
             return None;
         }
-        Some(&self.blob[self.offsets[i] as usize..self.offsets[i + 1] as usize])
+        Some(
+            self.blob
+                .slice(self.offsets[i] as usize, self.offsets[i + 1] as usize),
+        )
     }
 
     pub(crate) fn push(&mut self, s: Option<&str>) {
@@ -196,8 +281,8 @@ impl OptionalStrArena {
     ///
     /// **要素を取り出す用途に使わないこと**——境界が無いので、隣接要素をまたいだ部分文字列が
     /// 偽の一致を作りうる。存在判定は「在れば必ずどれかの要素に在る」向きにしか使えない。
-    pub(crate) fn blob(&self) -> &str {
-        &self.blob
+    pub(crate) fn blobs(&self) -> [&str; 2] {
+        self.blob.parts()
     }
 
     /// **`PathStore` の `shrink_to_fit` と対で呼ぶ**——余剰容量は索引が伸長しないぶん
@@ -211,8 +296,8 @@ impl OptionalStrArena {
     /// 常駐ヒープの内訳を数えるための素（計測専用）。`(blob, offsets, present)` の確保バイト。
     pub(crate) fn footprint_bytes(&self) -> (usize, usize, usize) {
         (
-            self.blob.capacity(),
-            self.offsets.capacity() * std::mem::size_of::<u32>(),
+            self.blob.tail_capacity(),
+            self.offsets.tail_capacity() * std::mem::size_of::<u32>(),
             self.present.footprint_bytes(),
         )
     }
@@ -223,8 +308,8 @@ impl OptionalStrArena {
     /// 外しても「その容量が正しい」としか読めない。余剰は `len` との差にしか現れない。
     #[cfg(test)]
     pub(crate) fn excess_capacity_bytes(&self) -> usize {
-        (self.blob.capacity() - self.blob.len())
-            + (self.offsets.capacity() - self.offsets.len()) * std::mem::size_of::<u32>()
+        self.blob.tail_excess()
+            + self.offsets.tail_excess() * std::mem::size_of::<u32>()
             + self.present.excess_capacity_bytes()
     }
 
@@ -327,8 +412,8 @@ impl LowerNameColumn {
     }
 
     /// 連結バイト列（存在判定専用・[`OptionalStrArena::blob`] の doc が正本）。
-    pub(crate) fn blob(&self) -> &str {
-        self.0.blob()
+    pub(crate) fn blobs(&self) -> [&str; 2] {
+        self.0.blobs()
     }
 
     pub(crate) fn push(&mut self, s: Option<&str>) {
@@ -405,7 +490,7 @@ impl<'de> Visitor<'de> for OptionStrSink<'_> {
         Ok(())
     }
     fn visit_some<D: Deserializer<'de>>(self, de: D) -> Result<(), D::Error> {
-        StrSink(&mut self.0.blob).deserialize(de)?;
+        StrSink(&mut self.0.blob.tail).deserialize(de)?;
         self.0.finish_element(true);
         Ok(())
     }
@@ -486,8 +571,8 @@ impl LowerFileColumn {
     ///
     /// **`SameAsLowerName` の実体はここに無い**（`lower_names` 側に在る）。存在判定の
     /// 呼び出し側は両方の列を舐めること。
-    pub(crate) fn blob(&self) -> &str {
-        self.strings.blob()
+    pub(crate) fn blobs(&self) -> [&str; 2] {
+        self.strings.blobs()
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -662,7 +747,7 @@ impl<'de> Visitor<'de> for LowerFileSink<'_> {
                 col.same_as_lower.push(true);
             }
             LowerFileTag::Text => {
-                variant.newtype_variant_seed(StrSink(&mut col.strings.blob))?;
+                variant.newtype_variant_seed(StrSink(&mut col.strings.blob.tail))?;
                 col.strings.finish_element(true);
                 col.same_as_lower.push(false);
             }

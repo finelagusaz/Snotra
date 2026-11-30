@@ -372,7 +372,7 @@ fn has_dot_on_shared_file_name_scores_like_the_name() {
         is_folder: true,
     }]);
     assert!(
-        engine.entry_view(0).entry.file_name_is_lower_name,
+        engine.entry_view(0).entry.file_name_is_lower_name(),
         "前提: name と file name が同一のフォルダにはフラグが立つ"
     );
     let lower = engine.entry_view(0).lower_name.to_owned();
@@ -411,7 +411,7 @@ fn has_dot_fuzzy_matches_distinct_file_name() {
         target_path: "C:\\fake\\Tool.EXE".to_string(),
         is_folder: false,
     }]);
-    assert!(!engine.entry_view(0).entry.file_name_is_lower_name);
+    assert!(!engine.entry_view(0).entry.file_name_is_lower_name());
     let results = engine.search("tool.exe", 8, &empty_history(), SearchMode::Fuzzy);
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].name, "Dummy");

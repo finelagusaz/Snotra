@@ -50,11 +50,11 @@ use std::cmp::Ordering;
 use std::sync::atomic::AtomicU64;
 
 use super::footprint::{FootprintRow, boxed_strs, vec_body};
+use crate::columns::SegVec;
 use crate::index_tree::{
     IndexTree, NO_PARENT, NameArena, OwnedTreeColumns, TreeNodes, push_separator, raw_path_into,
     walk_to_root,
 };
-#[cfg(test)]
 use crate::indexer::AppEntry;
 
 /// 索引 1 件ぶんの圧縮表現（12 B）。`AppEntry`（56 B）から `target_path` の `String` を
@@ -70,16 +70,51 @@ use crate::indexer::AppEntry;
 /// **`name: Box<str>` はここに在った（1 件 16 B・全件で 31 万ブロック）。** アリーナへ出した
 /// ことで 1 要素が 32 → 12 B になり、`entries` の Vec 本体そのものが 9.52 → 3.57 MiB へ縮む
 /// ——**確保回数だけでなく、載る密度でも効いている**（実測は `PERFORMANCE.md`）。
-pub(super) struct CompactEntry {
+///
+/// **`#[repr(C)]` で 12 B に固定する**——列ファイル（`crate::indexer::colfile`）がこの並びの
+/// まま書き、マップした本体をこの型として読む。フラグを `bool` にしないのは、ファイルのバイトを
+/// `bool` として読むと 0/1 以外で未定義動作になるからである（`u8` ならどの値も正当）。
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct CompactEntry {
     /// 親エントリの index。[`NO_PARENT`] なら親を持たない。
     ///
     /// **必ず自分より小さい**——構築時に `pi < i` で弾いており、循環は表現できない。
     /// 深さが有限であることがこの不変条件だけで従うので、組み立ては必ず停止する。
-    parent: u32,
+    pub(crate) parent: u32,
     /// `table` の添字。親を持つときは拡張子（folder と拡張子なし file は 0 = 空文字）、
     /// 親を持たないときはフルパス。**どちらを指すかは `parent` が決める。**
-    aux: u32,
-    pub(super) is_folder: bool,
+    pub(crate) aux: u32,
+    /// bit0 = フォルダか（[`Self::is_folder`]）、bit1 = [`Self::file_name_is_lower_name`]。
+    /// 他のビットは 0（列ファイルの検証が確かめる）。
+    pub(crate) flags: u8,
+    pub(crate) pad: [u8; 3],
+}
+
+// SAFETY: `#[repr(C)]` の `u32` 2 つ・`u8`・`[u8; 3]` で、パディングを持たず（12 B）、どのビット
+// パターンも正当な値である。
+unsafe impl crate::columns::Pod for CompactEntry {}
+
+/// [`CompactEntry::flags`] の bit0。
+pub(crate) const FLAG_IS_FOLDER: u8 = 1;
+/// [`CompactEntry::flags`] の bit1。
+pub(crate) const FLAG_FILE_NAME_IS_LOWER_NAME: u8 = 2;
+
+impl CompactEntry {
+    pub(crate) fn new(parent: u32, aux: u32, is_folder: bool) -> Self {
+        Self {
+            parent,
+            aux,
+            flags: if is_folder { FLAG_IS_FOLDER } else { 0 },
+            pad: [0; 3],
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_folder(&self) -> bool {
+        self.flags & FLAG_IS_FOLDER != 0
+    }
+
     /// 真なら `lower_file_names[i]` の内容が `lower_names[i]` と同一であり、索引は前者の
     /// `Box<str>` を持たない（`None` に潰してある）。読み替えは `SearchEngine::entry_view`
     /// の 1 点だけで行う。
@@ -95,16 +130,18 @@ pub(super) struct CompactEntry {
     /// 外れた入力は文字列を持ち続けるだけで結果は変わらない（[`PathStore::sorted_by_path`]
     /// と同じ形である）。
     ///
-    /// **この bool は無料である**——`Box<str>`(16) + `u32`×2(8) + `bool`(1) の後ろに 7 バイトの
-    /// パディングがあり、2 つめの `bool` を置いても `CompactEntry` は 32 B のままである（実測）。
-    /// 3 変種の `enum` で `lower_file_names` 側に持たせる案は `Box<str>` の niche が 1 つしか
-    /// 無いため 16 → 24 B になり、削減 9.71 MiB のうち 2.38 MiB を食う。
-    pub(super) file_name_is_lower_name: bool,
+    /// **このビットは無料である**——`u32`×2 の後ろの 4 バイトに収まり、`CompactEntry` は 12 B の
+    /// ままである。3 変種の `enum` で `lower_file_names` 側に持たせる案は採らない（列が 1 本増える）。
+    #[inline]
+    pub(crate) fn file_name_is_lower_name(&self) -> bool {
+        self.flags & FLAG_FILE_NAME_IS_LOWER_NAME != 0
+    }
 }
 
 /// 索引全体のパス表現。`SearchEngine` が `Vec<AppEntry>` の代わりに持つ。
 pub(super) struct PathStore {
-    entries: Vec<CompactEntry>,
+    /// 本体は列ファイルを指し、PATH エントリは末尾に足す（`crate::columns`）。
+    entries: SegVec<CompactEntry>,
     /// 表示名。**[`IndexTree`] のアリーナをそのまま受け取る**（`adopt` は move であり、
     /// 1 バイトも写さない）。要素ごとの `Box<str>` を持たないのが要点で、詳細は
     /// [`NameArena`] の doc。
@@ -156,7 +193,7 @@ impl PathStore {
     /// あり、`PathStore` はそれらを知らない。記憶域だけをここが持ち、何を立てるかは
     /// `build.rs` の `assemble` が決める。
     pub(super) fn mark_file_name_is_lower_name(&mut self, i: usize) {
-        self.entries[i].file_name_is_lower_name = true;
+        self.entries.tail_mut(i).flags |= FLAG_FILE_NAME_IS_LOWER_NAME;
     }
 
     /// `i` の表示名。**アリーナの切り出しである**（[`NameArena::get`]）。
@@ -166,8 +203,8 @@ impl PathStore {
     }
 
     /// 表示名の連結バイト列（存在判定専用・[`crate::index_tree::NameArena::blob`] の doc が正本）。
-    pub(super) fn names_blob(&self) -> &str {
-        self.names.blob()
+    pub(super) fn names_blobs(&self) -> [&str; 2] {
+        self.names.blobs()
     }
 
     pub(super) fn shrink_to_fit(&mut self) {
@@ -191,7 +228,7 @@ impl PathStore {
     /// 余剰は検索結果を変えないため、挙動テストでは検出されない。
     #[cfg(test)]
     pub(super) fn capacity(&self) -> usize {
-        self.entries.capacity()
+        self.entries.tail_capacity()
     }
 
     /// 常駐ヒープの内訳を数えて `rows` へ積む（計測専用・勘定の規約は `search/footprint.rs`
@@ -225,7 +262,7 @@ impl PathStore {
         });
         rows.push(vec_body::<CompactEntry>(
             "PathStore: entries（Vec 本体）",
-            entries.capacity(),
+            entries.tail_capacity(),
         ));
         rows.push(boxed_strs(
             "PathStore: table（親不在のフルパス + 拡張子）",
@@ -587,14 +624,9 @@ impl PathStore {
             .into_iter()
             .zip(parent)
             .zip(aux)
-            .map(|((is_folder, parent), aux)| CompactEntry {
-                parent,
-                aux,
-                is_folder,
-                // フラグは `build.rs` の `assemble` が派生文字列を測ってから立てる。
-                // ツリーは `target_path` の形しか知らないので判定できない。
-                file_name_is_lower_name: false,
-            })
+            // `file_name_is_lower_name` は `build.rs` の `assemble` が派生文字列を測ってから立てる。
+            // ツリーは `target_path` の形しか知らないので判定できない。
+            .map(|((is_folder, parent), aux)| CompactEntry::new(parent, aux, is_folder))
             .collect();
         Self {
             entries,
@@ -604,6 +636,54 @@ impl PathStore {
             // 要るのは値の一意性だけで、他のメモリ操作との順序づけは要らない（ゆえに `Relaxed`）。
             generation: NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
+    }
+
+    /// 列ファイルを解析した列から組む（`crate::indexer::colfile`。列の長さと各不変条件は
+    /// 呼び出し側の検証が確かめてある）。
+    pub(crate) fn from_parts(
+        entries: SegVec<CompactEntry>,
+        names: NameArena,
+        table: Vec<Box<str>>,
+        sorted_prefix_len: usize,
+    ) -> Self {
+        Self {
+            entries,
+            names,
+            table,
+            sorted_prefix_len,
+            generation: NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        }
+    }
+
+    /// 列ファイルへ書く列を借りる（`crate::indexer::colfile`）。
+    pub(crate) fn columns(&self) -> (&SegVec<CompactEntry>, &NameArena, &[Box<str>], usize) {
+        (
+            &self.entries,
+            &self.names,
+            &self.table,
+            self.sorted_prefix_len,
+        )
+    }
+
+    /// PATH エントリを根として末尾へ足す（[`IndexTree::extend_with_roots`] と同じ規則）。
+    ///
+    /// **世代を進める**——親子関係・名前・`table` を書き換えたので、[`PathCursor`] が持つ古い
+    /// チェーンを捨てさせる（[`Self::generation`] の doc）。`sorted_prefix_len` には触れない
+    /// （理由は `IndexTree::extend_with_roots`）。
+    pub(super) fn extend_with_roots(&mut self, entries: &[AppEntry]) {
+        if entries.is_empty() {
+            return;
+        }
+        for entry in entries {
+            self.table.push(entry.target_path.clone().into_boxed_str());
+            self.names.push(&entry.name);
+            self.entries.push(CompactEntry::new(
+                NO_PARENT,
+                (self.table.len() - 1) as u32,
+                entry.is_folder,
+            ));
+        }
+        self.generation = NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// `Vec<AppEntry>` からツリーを建てて受け取る（テストの fixture 用）。

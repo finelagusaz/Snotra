@@ -38,12 +38,12 @@
 
 ### 列の持ち方
 
-- 新しいモジュール `snotra-core/src/search/columns.rs`:
-  - `Backing`: `Mapped(memmap2::Mmap)` か `Owned(Vec<u64>)`（8 バイト境界の所有バッファ）
-  - `Col<T>`: `Backing` の中を指すポインタと長さ。`Deref<Target = [T]>` は分岐を持たない
-  - `TailCol<T>`: `Col<T>` の本体と、PATH の末尾の `Vec<T>`。読み口は `get(i)` の 1 本で `i < base_len` で分岐する（P0 で代償が雑音の幅と実測）
-  - アリーナの読み口（`StrCol`）も同じ形で、blob・offsets の `Col` と末尾の所有アリーナを持つ
-- `SearchEngine` は `Backing` を 1 つ持ち、列を `TailCol` / `StrCol` で持つ。`SAFETY`: 列は `SearchEngine` の中で `Backing` より先に宣言し（破棄が先）、`Backing` は `SearchEngine` の外へ出さない。マップの中身は共有モードで他の書き手を拒み、自プロセスは tmp→rename でしか書かない
+- 新しいモジュール `snotra-core/src/columns.rs`（**実装で変えた点**: 置き場所を `search/` から crate ルートへ移した。`index_tree.rs`・`str_arena.rs` のアリーナも使うので、下位の層に置く）:
+  - `Backing`: `Mapped(memmap2::Mmap)` か `Owned { words: Vec<u64>, len }`（8 バイト境界の所有バッファ）
+  - `Col<T>`: `Backing` の中を指すポインタと長さ。`Deref<Target = [T]>` は分岐を持たない。**各 `Col` が `Arc<Backing>` を持って記憶を生かす**（実装で変えた点: `SearchEngine` が 1 つ持つ形より、破棄の順序に頼る `SAFETY` が要らない）
+  - `SegVec<T>` / `SegStr`（計画の `TailCol` / `StrCol` に当たる）: 本体の `Col` と所有の末尾。読み口は添字 1 本で `i < base_len` で分岐する（P0 で代償が雑音の幅と実測）
+  - **アリーナ（`NameArena`・`OptionalStrArena`・`Bits`）は API を変えずに記憶域だけを `SegStr` / `SegVec` へ替える**（実装で変えた点: 読み口の型を別に作らない。本体を持たないアリーナは末尾だけで全要素を持ち、`IndexTree` と v10 の読みは今までどおり動く）
+- `SearchEngine` の列は本体と末尾を持つ。`SAFETY`: 本体の要素型は `Pod`（どのバイト列も正当）に限り、文字列の本体は UTF-8 を検証してから包む。マップの中身は共有モードで他の書き手を拒み、自プロセスは tmp→rename でしか書かない
 - **`Col` は生ポインタを持つので `Send` / `Sync` の自動導出が外れる。** rayon の並列走査と `PrebuiltIndex` のスレッド間の受け渡しのため、`unsafe impl Send/Sync` を `SAFETY`（読みだけ・中身は不変）とともに置き、`SearchEngine: Send + Sync` をコンパイル時に確かめる関数を置く
 - **所有の経路はすべて「v11 のバイト列を組んで同じ解析と検証を通す」1 本にする。** `SearchEngine::new(entries)`（テストと `#[cfg(test)]` の経路）、保存に失敗したとき、マップできない場所。所有とマップで型を分けない
 - **リトルエンディアンを前提にする。** `#[cfg(not(target_endian = "little"))]` で `compile_error!`。Windows 以外は `memmap2` が依存に無いので、常に読み写しの経路を通る
@@ -89,7 +89,7 @@
 ## 変更するファイル
 
 - `snotra-core/src/indexer/colfile.rs`（新規）— 列ファイルの書き出し・目次の解析・全件検証
-- `snotra-core/src/search/columns.rs`（新規）— `Backing`・`Col`・`TailCol`・`StrCol`
+- `snotra-core/src/columns.rs`（新規）と `snotra-core/src/columns/tests.rs` — `Backing`・`Col`・`SegVec`・`SegStr`
 - `snotra-core/src/indexer/cache.rs` — `INDEX_CACHE_VERSION = 11`、v10 を `IndexCacheV10` として残す、`load_cache_in` の現行版・v10 の分岐、`save_cache_sorted_in`、`rebuild_and_save`・`load_or_scan_with_stats`・`load_cache_with_stats`・`load_cached_material` の引数、kana の書き戻し
 - `snotra-core/src/indexer/cache/breakdown.rs` — v11 の内訳と、v10 を数えるチェーン
 - `snotra-core/src/indexer/cache/tests.rs` — v11 の golden、v10 の凍結バイト列からの昇格、壊れた v11、マップ中の保存、kana の書き戻し（Write / Skip）
@@ -176,13 +176,13 @@
 - [ ] `colfile.rs`: `built_at` をヘッダ直後の varint に置き、`index_built_at_in` が v11 を読めることを確かめる
 - [ ] `colfile.rs`: 並列の全件検証（`from_parts` の条件すべて＋オフセット・UTF-8・Bits・kana）と、`any_name_has_path_sep` の測り直し
 - [ ] `columns.rs`: `unsafe impl Send/Sync` とコンパイル時の確認、リトルエンディアンの `compile_error!`
-- [ ] `columns.rs`: `Backing`・`Col`・`TailCol`・`StrCol` と `SAFETY`
+- [x] `columns.rs`: `Backing`・`Col`・`SegVec`・`SegStr` と `SAFETY`
 - [ ] マップの可否の判定を `font_file.rs` から共有関数へ上げる
 - [ ] 往復と壊れた入力の単体テスト
 
 ### P2 索引
 
-- [ ] `CompactEntry` を `#[repr(C)]`・`u8` フラグへ、`PathStore` を列の上へ
+- [x] `CompactEntry` を `#[repr(C)]`・`u8` フラグへ、`PathStore` を列の上へ
 - [ ] `SearchEngine` の列の型を替え、`scoring.rs`・`entry_view` の読み口を直す
 - [ ] `SearchEngine::new` を書き出し→`Owned` の経路へ
 - [ ] `footprint.rs` の内訳

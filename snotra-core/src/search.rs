@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use rayon::prelude::*;
 
+use crate::columns::SegVec;
 use crate::config::{SearchConfig, SearchHistoryNormalizationConfig};
 use crate::history::HistoryStore;
 use crate::index_tree::NameArena;
@@ -140,9 +141,9 @@ pub struct SearchEngine {
     /// that discards non-matching candidates before scoring is L1-cache-friendly.
     /// Merging this into a per-entry struct would inflate the per-entry size ~20× and
     /// cause a measured 35–120% Fuzzy search regression (see struct-level doc comment).
-    char_masks: Vec<u64>,
+    char_masks: SegVec<u64>,
     /// Character-presence bitmask for lower_file_name (same layout as char_masks).
-    file_name_char_masks: Vec<u64>,
+    file_name_char_masks: SegVec<u64>,
     /// エントリ名をひらがな正規化したアリーナ（katakana→hiragana、ASCII はそのまま）。
     /// migemo 検索（ローマ字→かな変換マッチ）で使用。**インデックスキャッシュには保存しない**
     /// ——ゆえに `crate::index_tree::NameArena` と同じ物体でありながら、線上表現の制約は
@@ -150,7 +151,7 @@ pub struct SearchEngine {
     kana_lower_names: NameArena,
     /// kana_lower_names 用の損失あり文字存在マスク。migemo 有効時のみ構築し、kana
     /// pre-filter の false positive は許すが false negative は起こさない。
-    kana_char_masks: Vec<u64>,
+    kana_char_masks: SegVec<u64>,
     /// 照合に使う文字列（`entry_view` が返す `lower_name` / `lower_file_name`）のいずれかが
     /// パス区切り（`\` `/` `¥`）を含むか。**契約ではなく構築時に測った結果である**
     /// （`PathStore::sorted_by_path` と同じ形——`SearchEngine::new` は任意の `AppEntry` を

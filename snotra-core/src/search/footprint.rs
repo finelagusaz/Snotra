@@ -193,10 +193,10 @@ impl SearchEngine {
             lower_file_names.len(),
         ));
 
-        rows.push(vec_body::<u64>("char_masks", char_masks.capacity()));
+        rows.push(vec_body::<u64>("char_masks", char_masks.tail_capacity()));
         rows.push(vec_body::<u64>(
             "file_name_char_masks",
-            file_name_char_masks.capacity(),
+            file_name_char_masks.tail_capacity(),
         ));
 
         // migemo 無効でも行は残る（**消さない**——「測って 0 だった」と「測っていない」は
@@ -221,7 +221,7 @@ impl SearchEngine {
         ));
         rows.push(vec_body::<u64>(
             "kana_char_masks",
-            kana_char_masks.capacity(),
+            kana_char_masks.tail_capacity(),
         ));
 
         rows.push(incremental_cache.footprint_row());

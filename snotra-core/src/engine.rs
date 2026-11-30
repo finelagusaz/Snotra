@@ -51,7 +51,7 @@ impl FolderListContext {
 }
 
 /// `SearchEngine` を Mutex 外で事前構築するためのラッパー型。
-/// `Engine::apply_prebuilt_index` でロック保持時間を最小化したスワップが可能。
+/// `Engine::complete_index_drain` でロック保持時間を最小化したスワップが可能。
 pub struct PrebuiltIndex(SearchEngine);
 
 impl PrebuiltIndex {
@@ -305,15 +305,16 @@ impl Engine {
         Arc::clone(&self.config)
     }
 
-    /// テスト専用。本番コードは `apply_prebuilt_index` を使う（H-1）。
+    /// テスト専用。本番コードは `complete_index_drain` を使う（H-1）。
     #[cfg(test)]
     pub(crate) fn replace_entries(&mut self, entries: Vec<AppEntry>) {
         self.search_engine = SearchEngine::new(entries);
     }
 
-    /// Mutex 外で事前構築した SearchEngine を高速スワップする。
-    /// インデックス再構築時のロック保持時間を最小化するために使う。
-    pub fn apply_prebuilt_index(&mut self, index: PrebuiltIndex) {
+    /// 事前構築した SearchEngine へ差し替える（**テスト専用**）。外した索引をその場で捨てるので、
+    /// 製品の差し替えは外した索引を返す `complete_index_drain` を通す（[`RetiredIndex`]）。
+    #[cfg(test)]
+    pub(crate) fn apply_prebuilt_index(&mut self, index: PrebuiltIndex) {
         self.search_engine = index.0;
     }
 

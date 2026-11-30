@@ -182,6 +182,7 @@ impl ColStr {
     }
 
     /// UTF-8 として検証してから包む。
+    #[cfg(test)]
     pub(crate) fn new(col: Col<u8>) -> Option<Self> {
         std::str::from_utf8(&col).ok()?;
         Some(Self(col))
@@ -224,6 +225,7 @@ impl<T: Pod> SegVec<T> {
     }
 
     /// 本体の要素数。
+    #[cfg(test)]
     pub(crate) fn base_len(&self) -> usize {
         self.base.len()
     }
@@ -248,13 +250,6 @@ impl<T> SegVec<T> {
         }
     }
 
-    pub(crate) fn with_capacity(n: usize) -> Self
-    where
-        T: Pod,
-    {
-        Self::from_vec(Vec::with_capacity(n))
-    }
-
     #[inline]
     pub(crate) fn len(&self) -> usize {
         self.base.len() + self.tail.len()
@@ -275,10 +270,7 @@ impl<T> SegVec<T> {
         &mut self.tail[i - base]
     }
 
-    pub(crate) fn last(&self) -> Option<&T> {
-        self.tail.last().or_else(|| self.base.last())
-    }
-
+    #[cfg(test)]
     pub(crate) fn iter(&self) -> impl Iterator<Item = &T> {
         self.base.iter().chain(self.tail.iter())
     }
@@ -305,6 +297,11 @@ impl<T> SegVec<T> {
     /// 本体（マップか所有バッファを指す部分）のバイト数。
     pub(crate) fn base_bytes(&self) -> usize {
         std::mem::size_of_val::<[T]>(&self.base)
+    }
+
+    /// 本体がメモリマップを指すか（計測の出力に添えるため）。
+    pub(crate) fn is_mapped(&self) -> bool {
+        self.base.keep.as_ref().is_some_and(|b| b.is_mapped())
     }
 
     /// 本体と末尾の 2 つのスライス。

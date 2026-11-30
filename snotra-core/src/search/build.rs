@@ -46,6 +46,8 @@ use super::{IncrementalCache, PathStore, SearchEngine, kana_char_mask};
 /// 「この版は測り直さない」が読めること**である。**件数も額も**
 /// `PERFORMANCE.md`「潰し済みかどうかを型で区別する」が正本——**ここへ写さない**
 /// （写していた版は開始値が向こうと食い違っていた・#1185）。
+// 1 回の構築に 1 つしか作らない値ゆえ、variant の大きさの差は問題にならない。
+#[allow(clippy::large_enum_variant)]
 enum DerivedStrings {
     /// Wave 1 の出力、または**潰していない**キャッシュ（[`CachedLower::Raw`]）。全要素が実体を
     /// 持つので `assemble` が測って潰す。

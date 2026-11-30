@@ -2146,3 +2146,6 @@ fn cached_entries_miss_reports_a_rejected_current_version() {
         Err(CachedEntriesMiss::Rejected)
     );
 }
+
+/// v11（列ファイル）の読み書き・v10 からの昇格・kana の書き戻し（#1563）。
+mod v11;

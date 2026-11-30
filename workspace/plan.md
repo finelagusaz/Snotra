@@ -173,7 +173,7 @@
 
 - [x] `colfile.rs`: ヘッダ・目次・8 バイト境界の書き出し
 - [x] `colfile.rs`: 目次の解析（範囲・アラインメント・版）
-- [ ] `colfile.rs`: `built_at` をヘッダ直後の varint に置き、`index_built_at_in` が v11 を読めることを確かめる
+- [x] `colfile.rs`: `built_at` をヘッダ直後の varint に置き、`index_built_at_in` が v11 を読めることを確かめる
 - [x] `colfile.rs`: 並列の全件検証（`from_parts` の条件すべて＋オフセット・UTF-8・Bits・kana）と、`any_name_has_path_sep` の測り直し
 - [x] `columns.rs`: `unsafe impl Send/Sync` とコンパイル時の確認、リトルエンディアンの `compile_error!`
 - [x] `columns.rs`: `Backing`・`Col`・`SegVec`・`SegStr` と `SAFETY`
@@ -185,7 +185,7 @@
 - [x] `CompactEntry` を `#[repr(C)]`・`u8` フラグへ、`PathStore` を列の上へ
 - [x] `SearchEngine` の列の型を替え、`scoring.rs`・`entry_view` の読み口を直す
 - [x] `SearchEngine::new` を書き出し→`Owned` の経路へ（`new_with_migemo` と `from_material` の出口で `into_column_file_form`）
-- [ ] `footprint.rs` の内訳
+- [x] `footprint.rs` の内訳
 - [x] 既存の `snotra-core` テスト全件を緑に保つ
 - [ ] `match_cost`・`path_query_cost` の A/B（P2 の前後・同日・交互）
 
@@ -201,9 +201,9 @@
 - [x] kana の書き戻し（`Write` だけ）
 - [x] ロード・保存の入口に `migemo_enabled` を通す
 - [x] 変更の前に、いまの golden の定数を `GOLDEN_V10` として凍結する（既に `GOLDEN_V10` として在った。版の参照を `INDEX_V10` へ移した）
-- [ ] `INDEX_WIRE_SINCE`（「現行の線上表現で書かれた旧版も同じ構造体で読む」）を見直す。v11 は線上表現が変わるので、v10 は `IndexCacheV10` で読む旧版になる。定数と doc、`breakdown.rs` のチェーンを直す
-- [ ] `breakdown.rs` のチェーン
-- [ ] テスト: golden・v10 凍結・壊れた v11・マップ中の保存・kana の書き戻し・PATH の末尾
+- [x] `INDEX_WIRE_SINCE`（「現行の線上表現で書かれた旧版も同じ構造体で読む」）を見直す。v11 は線上表現が変わるので、v10 は `IndexCacheV10` で読む旧版になる。定数と doc、`breakdown.rs` のチェーンを直す
+- [x] `breakdown.rs` のチェーン
+- [x] テスト: golden・v10 凍結・壊れた v11・マップ中の保存・kana の書き戻し・PATH の末尾
 
 ### P4 呼び出し元・計測・文書
 

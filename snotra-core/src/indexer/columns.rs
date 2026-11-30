@@ -77,6 +77,9 @@ impl LowerFileName {
 /// 丸ごと無駄になる。variant を分けることで、その取り違えはコンパイルを通らない。
 #[derive(Debug)]
 #[cfg_attr(test, derive(PartialEq))]
+// 1 回のロードに 1 つしか作らない値ゆえ、variant の大きさの差は問題にならない（`SegStr` の本体を持つ
+// 分だけ `Collapsed` が大きい・#1563）。
+#[allow(clippy::large_enum_variant)]
 pub enum CachedLower {
     /// v6 以降。記録時に `query::measure_derived_sharing` で測って潰してある。
     /// `assemble` は測り直さず、この潰し方をそのまま索引の表現として使う。

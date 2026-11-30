@@ -1275,7 +1275,7 @@ fn load_cache_in_with(
     //
     // v6 フォールバック: `target_path` を全件そのまま持つ形式。**読めるが確保が 312,691 回
     // 余分にかかる**——フルパスの `String` を作り、ツリーへ組み替えた段で即座に捨てる。
-    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV6>(&bytes, INDEX_MAGIC, 6) {
+    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV6>(bytes, INDEX_MAGIC, 6) {
         if cache.config_hash != config_hash {
             return None;
         }
@@ -1304,7 +1304,7 @@ fn load_cache_in_with(
 
     // v5 フォールバック: 派生文字列を全件そのまま持つ形式。**読めるが確保が倍以上かかる**
     // ——625,380 個の `String` を作り、うち約 527,000 個は `assemble` が測って即座に捨てる。
-    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV5>(&bytes, INDEX_MAGIC, 5) {
+    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV5>(bytes, INDEX_MAGIC, 5) {
         if cache.config_hash != config_hash {
             return None;
         }
@@ -1339,7 +1339,7 @@ fn load_cache_in_with(
     // 「次回の save」に賭けていたが、当時 save が来る契機は索引の中身が変わったときだけで
     // あり、変わらない限りその「次回」は来なかった——実運用点で v4 が残り続け、毎起動
     // 35.98 MiB を読んで捨てていた（2026-08-07 実測）。
-    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV4>(&bytes, INDEX_MAGIC, 4) {
+    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV4>(bytes, INDEX_MAGIC, 4) {
         if cache.config_hash != config_hash {
             return None;
         }
@@ -1370,7 +1370,7 @@ fn load_cache_in_with(
     // Wave 1 が実行される。**`Write` のときは `finish_legacy_read` 経由で derive し直すため、
     // v3 ユーザーも Wave 1 がスキップされるようになる**（昇格する起動 1 回ぶんの代価は
     // `upgrade_legacy_cache_in` の doc を参照）。
-    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV3>(&bytes, INDEX_MAGIC, 3) {
+    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV3>(bytes, INDEX_MAGIC, 3) {
         if cache.config_hash != config_hash {
             return None;
         }
@@ -1396,7 +1396,7 @@ fn load_cache_in_with(
 
     // v2 フォールバック (マスクなし)。`masks: None` を渡すと `finish_legacy_read` の `Skip` 分岐が
     // `from_tree` へ落とす（検証する列が無いため）。
-    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV2>(&bytes, INDEX_MAGIC, 2) {
+    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV2>(bytes, INDEX_MAGIC, 2) {
         if cache.config_hash != config_hash {
             return None;
         }

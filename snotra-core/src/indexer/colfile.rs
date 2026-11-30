@@ -219,6 +219,61 @@ fn pad8(buf: &mut Vec<u8>) {
 }
 
 // ---------------------------------------------------------------------------
+// 内訳（計測コード `crate::indexer::cache_byte_breakdown_in` 用）
+// ---------------------------------------------------------------------------
+
+/// 列ごとのラベル（`col` の並び）。
+const LABELS: [&str; col::COUNT] = [
+    "names（連結バイト列）",
+    "names（オフセット）",
+    "entries（parent・aux・フラグ）",
+    "lower_names（連結バイト列）",
+    "lower_names（オフセット）",
+    "lower_names（present ビット）",
+    "lower_file_names（連結バイト列）",
+    "lower_file_names（オフセット）",
+    "lower_file_names（present ビット）",
+    "lower_file_names（same_as_lower ビット）",
+    "char_masks",
+    "file_name_char_masks",
+    "kana_lower_names（連結バイト列）",
+    "kana_lower_names（オフセット）",
+    "kana_char_masks",
+    "メタ（config_hash・table・sorted_prefix_len）",
+];
+
+/// 内訳の 1 行（ラベル・バイト数・要素数）。
+pub(crate) type ByteRow = (&'static str, usize, usize);
+
+/// 列ファイルのバイト内訳。`(行, built_at, config_hash)`。行は「ヘッダ（built_at・件数・目次）」
+/// 「8 バイト境界の詰め物」と各列で、**ヘッダの 8 バイト（magic・版）を除いた長さの和と一致する**
+/// （一致しなければ帰属が誤っている——呼び出し側が残余として出す）。
+pub(crate) fn byte_rows(bytes: &[u8]) -> Option<(Vec<ByteRow>, u64, u64)> {
+    let (toc, n) = header_layout(bytes)?;
+    let (built_at, _) = postcard::take_from_bytes::<u64>(bytes.get(8..)?).ok()?;
+    let meta: Meta =
+        postcard::from_bytes(bytes.get(toc[col::META].0..)?.get(..toc[col::META].1)?).ok()?;
+    let header_end = count_pos(bytes)? + 16 + col::COUNT * 16;
+    let mut rows = vec![("ヘッダ（built_at・件数・目次）", header_end - 8, 1)];
+    let mut padding = 0;
+    let mut prev_end = header_end;
+    for (c, &(off, len)) in toc.iter().enumerate() {
+        padding += off.checked_sub(prev_end)?;
+        prev_end = off + len;
+        let items = match c {
+            col::NAMES_OFF | col::LOWER_OFF | col::LF_OFF | col::KANA_OFF => len / 4,
+            col::ENTRIES => len / std::mem::size_of::<CompactEntry>(),
+            col::META => 1,
+            col::NAMES_BLOB | col::LOWER_BLOB | col::LF_BLOB | col::KANA_BLOB => n,
+            _ => len / 8,
+        };
+        rows.push((LABELS[c], len, items));
+    }
+    rows.insert(1, ("8 バイト境界の詰め物", padding, toc.len()));
+    Some((rows, built_at, meta.config_hash))
+}
+
+// ---------------------------------------------------------------------------
 // 解析
 // ---------------------------------------------------------------------------
 
@@ -363,14 +418,28 @@ pub(crate) fn parse(backing: Arc<Backing>, magic: [u8; 4], version: u32) -> Opti
         || {
             rayon::join(
                 || arena_of(b, toc[col::NAMES_BLOB], toc[col::NAMES_OFF], n),
-                || optional_arena_of(b, &toc, col::LOWER_BLOB, n),
+                || {
+                    optional_arena_of(
+                        b,
+                        &toc,
+                        [col::LOWER_BLOB, col::LOWER_OFF, col::LOWER_PRESENT],
+                        n,
+                    )
+                },
             )
         },
         || {
             rayon::join(
                 || {
                     rayon::join(
-                        || optional_arena_of(b, &toc, col::LF_BLOB, n),
+                        || {
+                            optional_arena_of(
+                                b,
+                                &toc,
+                                [col::LF_BLOB, col::LF_OFF, col::LF_PRESENT],
+                                n,
+                            )
+                        },
                         || kana_of(b, &toc, n),
                     )
                 },
@@ -430,19 +499,18 @@ fn kana_of(
     Some(Some((NameArena::from_base(blob, off), masks)))
 }
 
-/// 疎なアリーナ（連結バイト列・オフセット・present ビット）。`first` は連結バイト列の列の番号で、
-/// オフセットと present はその後ろ 2 つに並ぶ（`col` の並び）。
+/// 疎なアリーナ。`[連結バイト列, オフセット, present ビット]` の列の番号を受け取る。
 fn optional_arena_of(
     backing: &Arc<Backing>,
     toc: &[(usize, usize)],
-    first: usize,
+    [blob, off, present]: [usize; 3],
     n: usize,
 ) -> Option<OptionalStrArena> {
-    let (blob, off) = arena_of(backing, toc[first], toc[first + 1], n)?;
+    let (blob, off) = arena_of(backing, toc[blob], toc[off], n)?;
     Some(OptionalStrArena::from_base(
         blob,
         off,
-        bits_of(backing, toc[first + 2], n)?,
+        bits_of(backing, toc[present], n)?,
     ))
 }
 

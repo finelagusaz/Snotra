@@ -65,6 +65,8 @@ pub struct IndexMaterial {
 }
 
 /// [`IndexMaterial`] の中身。**ほどくのは `SearchEngine::from_material` だけである。**
+// 1 回のロードに 1 つしか作らない値ゆえ、variant の大きさの差は問題にならない。
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Material {
     Tree {
         tree: IndexTree,

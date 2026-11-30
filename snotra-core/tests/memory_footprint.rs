@@ -430,6 +430,19 @@ fn measure_real_index_footprint() {
     let rows = engine.footprint_rows();
     let (accounted, accounted_blocks) = report_breakdown(&rows, n);
     drop(rows);
+    // **列ファイルの本体はヒープの外である**（#1563）。計数アロケータには現れないので、帰属にも
+    // 常駐にも足さず、別の行で出す（マップなら OS のファイルのページ、所有なら 8 バイト境界の
+    // バッファで、後者はアロケータに現れて常駐に入る）。
+    let (column_file, mapped) = engine.column_file_bytes();
+    println!(
+        "  列ファイルの本体: {:.2} MiB（{}）",
+        mib(column_file),
+        if mapped {
+            "メモリマップ・ヒープの外"
+        } else {
+            "所有バッファ・ヒープの内"
+        }
+    );
 
     // **帰属は実測を超えてはならない。** 超えたなら丸めではなく二重計上である。
     // 残る差の内訳は下の「drop 後の残留」が測る——engine を落としても残る額（rayon の

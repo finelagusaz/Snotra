@@ -308,6 +308,7 @@ impl<'de> Deserialize<'de> for NameArena {
 /// **フィールドに名前を付ける。** `parent` と `aux` はどちらも `Vec<u32>` なので、タプルで
 /// 返すと**取り違えてもコンパイルが通る**——そして取り違えたツリーは panic せず、パスの組み立てが
 /// 静かに壊れる（`CachedMasks` を組で束ねているのと同じ理屈）。
+#[cfg(test)]
 pub(crate) struct TreeColumns<'a> {
     pub(crate) names: &'a NameArena,
     pub(crate) is_folder: &'a [bool],
@@ -607,7 +608,8 @@ impl IndexTree {
         raw_path_into(self, buf, i);
     }
 
-    /// 列を借りて見る（保存側が `Cow::Borrowed` で全件 clone を避けるための口）。
+    /// 列を借りて見る（v10 の golden を書くテストが `Cow::Borrowed` で全件 clone を避けるための口）。
+    #[cfg(test)]
     pub(crate) fn columns(&self) -> TreeColumns<'_> {
         // **`..` を書かない。** 列を足したらここが compile error になるのが要点である
         // （`SearchEngine::footprint_rows` と同じ規律）。
@@ -854,6 +856,7 @@ impl IndexTree {
     /// `index_tree_file_key_matches_normalize_file_name_key_over_real_index`（実データ全件・
     /// 開発機限定）が固定する。**合成のほうが機構としての保証を持つ**——corpus は実インデックス
     /// が無ければ自動スキップし、根は実データで 0.06% しか居ない。
+    #[cfg(test)]
     pub(crate) fn file_key_into(&self, buf: &mut String, seg: &mut String, i: usize) {
         file_key_into(self, buf, seg, i);
     }

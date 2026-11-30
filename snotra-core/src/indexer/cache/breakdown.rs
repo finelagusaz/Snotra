@@ -14,8 +14,8 @@ use crate::str_arena::{LowerFileColumn, LowerNameColumn};
 use super::super::AppEntry;
 
 use super::{
-    INDEX_CACHE_VERSION, INDEX_MAGIC, INDEX_WIRE_SINCE, IndexCache, IndexCacheV4, IndexCacheV5,
-    IndexCacheV6, cache_bin_file_in,
+    INDEX_CACHE_VERSION, INDEX_MAGIC, INDEX_WIRE_SINCE, IndexCacheV4, IndexCacheV5, IndexCacheV6,
+    IndexCacheV10, cache_bin_file_in,
 };
 
 /// `index.bin` の 1 項目が占めるオンディスクのバイト数。
@@ -49,7 +49,7 @@ pub struct CacheByteBreakdown {
     pub file_len: usize,
     /// postcard payload の長さ（`file_len` − ヘッダ）。
     pub payload_len: usize,
-    /// `IndexCache` のフィールド別バイト数。
+    /// `IndexCacheV10` のフィールド別バイト数。
     pub rows: Vec<CacheByteRow>,
     /// `payload_len` − Σ`rows`。**0 でなければ帰属が誤っている。**
     pub residual: i64,
@@ -69,7 +69,7 @@ enum EntryRepr<'a> {
     Flat(&'a [AppEntry]),
     /// v7: ツリーの列。`target_path` は親と拡張子 id に置き換わり、実体は根のぶんだけ `table` に残る。
     ///
-    /// **`sorted_by_path` も持つ。** 1 バイトしか無いが、`IndexCache` に居る以上
+    /// **`sorted_by_path` も持つ。** 1 バイトしか無いが、`IndexCacheV10` に居る以上
     /// 帰属しなければ残余が 0 にならない——そして残余の検算は、列を 1 本落とした誤りと
     /// フラグを落とした誤りを区別しない（実際に 5 列だけを数えて +1 B で落ちた）。
     Tree {
@@ -267,7 +267,7 @@ pub fn cache_byte_breakdown_in(dir: &Path) -> Option<CacheByteBreakdown> {
     let current = (INDEX_WIRE_SINCE..=INDEX_CACHE_VERSION)
         .rev()
         .find_map(|v| {
-            try_deserialize_with_header::<IndexCache<'static>>(&bytes, INDEX_MAGIC, v)
+            try_deserialize_with_header::<IndexCacheV10<'static>>(&bytes, INDEX_MAGIC, v)
                 .ok()
                 .map(|c| (v, c))
         });

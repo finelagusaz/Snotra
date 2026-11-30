@@ -181,9 +181,12 @@ fn measure_path_query_frame_cost() {
         println!("実 config に scan パスが無いため計測をスキップします。");
         return;
     }
-    let result =
-        indexer::load_or_scan_with_stats(&config.paths.scan, config.search.show_hidden_system);
-    let n = result.material.tree().len();
+    let result = indexer::load_or_scan_with_stats(
+        &config.paths.scan,
+        config.search.show_hidden_system,
+        config.search.migemo_enabled,
+    );
+    let n = result.material.len();
     let history = HistoryStore::load();
     // **ツリーを `Vec<AppEntry>` へ戻さない。** 実体化とツリーの再構築で同じツリーを 2 度建てることになる（`IndexTree::materialize` の doc）。
     let mut engine = Engine::from_material(result.material, history, config);
@@ -314,24 +317,26 @@ fn measure_path_query_frame_cost_at_operating_point() {
     for merge_path_env in [true, false] {
         // **材料は構成ごとに読み直す**——`extend_with_path_entries` は `IndexMaterial` を
         // 消費する形でツリーを伸ばすので、使い回すと 2 周目が汚れる。
-        let result =
-            indexer::load_or_scan_with_stats(&config.paths.scan, config.search.show_hidden_system);
+        let result = indexer::load_or_scan_with_stats(
+            &config.paths.scan,
+            config.search.show_hidden_system,
+            config.search.migemo_enabled,
+        );
         let mut material = result.material;
-        let n_before = material.tree().len();
+        let n_before = material.len();
 
         // **製品の手順をそのまま写す**（出典: `src-tauri/src/main.rs` の索引ロード直後）。
         // 製品側に共有関数が無い（`indexing.rs::build_index_from_material` は `pub(crate)` かつ
         // `PrebuiltIndex` を返す）ため写しになる。製品自身も同じ 3 手を 2 か所へ書いている。
         let merged = if merge_path_env && config.search.include_path_env {
-            let path_entries =
-                indexer::scan_path_env(material.tree(), config.search.show_hidden_system);
+            let path_entries = material.scan_path_env(config.search.show_hidden_system);
             let n = path_entries.len();
             material.extend_with_path_entries(path_entries);
             n
         } else {
             0
         };
-        let n_after = material.tree().len();
+        let n_after = material.len();
 
         let mut engine = Engine::from_material(material, HistoryStore::load(), config.clone());
 
@@ -430,11 +435,11 @@ fn measure_path_query_cost_across_settings() {
             let result = indexer::load_or_scan_with_stats(
                 &config.paths.scan,
                 config.search.show_hidden_system,
+                config.search.migemo_enabled,
             );
             let mut material = result.material;
             let merged = if merge_path_env && config.search.include_path_env {
-                let path_entries =
-                    indexer::scan_path_env(material.tree(), config.search.show_hidden_system);
+                let path_entries = material.scan_path_env(config.search.show_hidden_system);
                 let n = path_entries.len();
                 material.extend_with_path_entries(path_entries);
                 n
@@ -554,9 +559,12 @@ fn measure_recent_history_cost() {
         println!("実 config に scan パスが無いため計測をスキップします。");
         return;
     }
-    let result =
-        indexer::load_or_scan_with_stats(&config.paths.scan, config.search.show_hidden_system);
-    let n = result.material.tree().len();
+    let result = indexer::load_or_scan_with_stats(
+        &config.paths.scan,
+        config.search.show_hidden_system,
+        config.search.migemo_enabled,
+    );
+    let n = result.material.len();
     let engine = SearchEngine::from_material(result.material, config.search.migemo_enabled);
     // **ここは実 `history.bin` を読むのが正しい**（#963 でユニットテスト側の fixture は
     // 空へ移したが、計測ハーネスは実運用の姿を測るのが目的である）。統合テストは

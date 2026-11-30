@@ -134,7 +134,7 @@ pub(crate) fn build_index_from_material(
     // **ツリーとマスクは組のまま持つ**ので、片方だけ伸ばす形はここでは書けない
     // （正本は `IndexMaterial` の doc）。
     if inputs.include_path_env {
-        let path_entries = indexer::scan_path_env(material.tree(), inputs.show_hidden_system);
+        let path_entries = material.scan_path_env(inputs.show_hidden_system);
         material.extend_with_path_entries(path_entries);
     }
     // **ここで分岐しない。** 派生データの有無で建て方が分かれるのは
@@ -232,6 +232,7 @@ fn drain_index(app_handle: &AppHandle) {
             &inputs.scan,
             inputs.show_hidden_system,
             state.scan_dirs_counter(),
+            inputs.migemo_enabled,
         );
 
         // SearchEngine の構築（O(N)）は Mutex 外で実施してロック保持時間を最小化する。

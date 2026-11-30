@@ -542,7 +542,7 @@ fn path_merge_extends_the_tree_even_without_derived_data() {
         let mut material = crate::indexer::IndexMaterial::from_tree(IndexTree::build(base.clone()));
         material.extend_with_path_entries(path_entries.clone());
         assert_eq!(
-            material.tree().len(),
+            material.len(),
             total,
             "派生データが無いときツリーが伸びていない（追加が `if let Some` の内側に入った合図）"
         );

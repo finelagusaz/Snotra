@@ -348,6 +348,30 @@ pub(crate) trait TreeNodes {
     fn name_of(&self, i: usize) -> &str;
     /// intern 表の `id` 番。
     fn table_str(&self, id: u32) -> &str;
+    /// ノードの数。
+    fn node_count(&self) -> usize;
+}
+
+/// `i` の**末尾成分**を、`indexer` のプレフィルタと同じ規則で正規化して `buf` へ書く
+/// （規則と 2 つの分岐の doc は [`IndexTree::file_key_into`]）。
+///
+/// **記憶域の並べ方を問わない**——所有のツリーでも、列ファイルを指す索引（`PathStore`）でも
+/// 同じ 1 つを通る（PATH の事前フィルタがマップした索引の上で動くため・#1563）。
+#[inline]
+pub(crate) fn file_key_into<N: TreeNodes + ?Sized>(
+    nodes: &N,
+    buf: &mut String,
+    seg: &mut String,
+    i: usize,
+) {
+    if nodes.parent_of(i) == NO_PARENT {
+        crate::indexer::normalize_file_name_key_into(buf, nodes.table_str(nodes.aux_of(i)));
+        return;
+    }
+    seg.clear();
+    seg.push_str(nodes.name_of(i));
+    seg.push_str(nodes.table_str(nodes.aux_of(i)));
+    crate::indexer::normalize_entry_key_into(buf, seg);
 }
 
 /// 根まで辿って途中の index を積む。返すのは（根, チェーン, 段数）。`chain[0]` が `i` 自身、
@@ -483,6 +507,10 @@ impl TreeNodes for IndexTree {
     #[inline]
     fn table_str(&self, id: u32) -> &str {
         &self.table[id as usize]
+    }
+    #[inline]
+    fn node_count(&self) -> usize {
+        self.names.len()
     }
 }
 
@@ -827,14 +855,7 @@ impl IndexTree {
     /// 開発機限定）が固定する。**合成のほうが機構としての保証を持つ**——corpus は実インデックス
     /// が無ければ自動スキップし、根は実データで 0.06% しか居ない。
     pub(crate) fn file_key_into(&self, buf: &mut String, seg: &mut String, i: usize) {
-        if self.parent[i] == NO_PARENT {
-            crate::indexer::normalize_file_name_key_into(buf, self.table_str(self.aux[i]));
-            return;
-        }
-        seg.clear();
-        seg.push_str(self.names.get(i));
-        seg.push_str(self.table_str(self.aux[i]));
-        crate::indexer::normalize_entry_key_into(buf, seg);
+        file_key_into(self, buf, seg, i);
     }
 }
 

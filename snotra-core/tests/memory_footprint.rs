@@ -274,10 +274,14 @@ fn measure_real_index_footprint() {
     reset_peak();
     let t0 = snap();
     let load_start = std::time::Instant::now();
-    let result = indexer::load_or_scan_with_stats(scan, config.search.show_hidden_system);
+    let result = indexer::load_or_scan_with_stats(
+        scan,
+        config.search.show_hidden_system,
+        config.search.migemo_enabled,
+    );
     let load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
     let t1 = snap();
-    let n = result.material.tree().len();
+    let n = result.material.len();
 
     if result.cache_changed {
         println!(
@@ -388,8 +392,7 @@ fn measure_real_index_footprint() {
         reset_peak();
         let tp0 = snap();
         let path_start = std::time::Instant::now();
-        let path_entries =
-            indexer::scan_path_env(material.tree(), config.search.show_hidden_system);
+        let path_entries = material.scan_path_env(config.search.show_hidden_system);
         let path_ms = path_start.elapsed().as_secs_f64() * 1000.0;
         let tp1 = snap();
         let added = path_entries.len();

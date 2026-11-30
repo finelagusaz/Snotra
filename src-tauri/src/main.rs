@@ -248,8 +248,11 @@ fn main() {
     } else {
         // **起動の中では走査しない**（#1448）。読めなければ空の索引で起動し、setup が背景の
         // 構築を起こす（`start_initial_build`）。
-        let result =
-            indexer::load_cache_with_stats(&config.paths.scan, config.search.show_hidden_system);
+        let result = indexer::load_cache_with_stats(
+            &config.paths.scan,
+            config.search.show_hidden_system,
+            config.search.migemo_enabled,
+        );
         #[cfg(debug_assertions)]
         {
             let s = &result.stats;
@@ -286,8 +289,7 @@ fn main() {
 
     // PATH エントリのスキャン + マージ（`indexing::build_index_from_material` と同じ手順の別実装——規則を変えるなら両方）。**ツリーとマスクは組のまま持つ**ので、片方だけ伸ばす形はここでは書けない（正本は `IndexMaterial` の doc）。**空の場合のガードは持たない**——追記もツリーへの追加も、空なら何もしない。
     if config.search.include_path_env {
-        let path_entries =
-            indexer::scan_path_env(material.tree(), config.search.show_hidden_system);
+        let path_entries = material.scan_path_env(config.search.show_hidden_system);
         material.extend_with_path_entries(path_entries);
         // **既定（`include_path_env = false`）ではこのマークを通らない**——出力は `null` に
         // なる。0 と書いてはならない（「実行して 1 ms 未満」と区別できなくなる）。

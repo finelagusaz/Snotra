@@ -133,8 +133,11 @@ fn measure_match_cost_over_real_index() {
     for merge_path_env in [false, true] {
         // **材料は構成ごとに読み直す**——`extend_with_path_entries` は `IndexMaterial` を消費する
         // 形でツリーを伸ばすので、使い回すと 2 周目が汚れる。
-        let loaded =
-            indexer::load_or_scan_with_stats(&config.paths.scan, config.search.show_hidden_system);
+        let loaded = indexer::load_or_scan_with_stats(
+            &config.paths.scan,
+            config.search.show_hidden_system,
+            config.search.migemo_enabled,
+        );
         assert!(
             loaded.stats.cache_hit,
             "index.bin が cache-miss した（全走査が走り index.bin を書き換えた）——計測を中止する"
@@ -143,14 +146,14 @@ fn measure_match_cost_over_real_index() {
         // 製品の手順の写し（出典: `tests/path_query_cost.rs` の
         // `measure_path_query_frame_cost_at_operating_point`。製品側に共有関数が無い）。
         let merged = if merge_path_env {
-            let entries = indexer::scan_path_env(material.tree(), config.search.show_hidden_system);
+            let entries = material.scan_path_env(config.search.show_hidden_system);
             let n = entries.len();
             material.extend_with_path_entries(entries);
             n
         } else {
             0
         };
-        let n = material.tree().len();
+        let n = material.len();
         let mut engine = Engine::from_material(material, HistoryStore::load(), config.clone());
         report(
             &mut engine,

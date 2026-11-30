@@ -721,8 +721,7 @@ fn sorted_prefix_fast_path_changes_nothing_over_real_index() {
     let build = || {
         let (tree, masks) = crate::indexer::derive_columns(entries.clone()).into_cached_masks();
         let mut material = crate::indexer::IndexMaterial::derived(tree, masks);
-        let path_entries =
-            crate::indexer::scan_path_env(material.tree(), config.search.show_hidden_system);
+        let path_entries = material.scan_path_env(config.search.show_hidden_system);
         material.extend_with_path_entries(path_entries);
         SearchEngine::from_material(material, false)
     };

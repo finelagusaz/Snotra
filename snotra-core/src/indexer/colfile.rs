@@ -98,6 +98,7 @@ pub(crate) struct ColumnsRef<'a> {
 
 /// [`parse`] の出力。
 pub(crate) struct Parsed {
+    pub(crate) built_at: u64,
     pub(crate) config_hash: u64,
     pub(crate) columns: EngineColumns,
 }
@@ -391,7 +392,9 @@ pub(crate) fn parse(backing: Arc<Backing>, magic: [u8; 4], version: u32) -> Opti
         || lower.blobs().iter().any(|s| contains_path_sep(s))
         || lf.blobs().iter().any(|s| contains_path_sep(s));
 
+    let (built_at, _) = postcard::take_from_bytes::<u64>(bytes.get(8..)?).ok()?;
     Some(Parsed {
+        built_at,
         config_hash: meta.config_hash,
         columns: EngineColumns {
             entries: SegVec::from_base(entries),

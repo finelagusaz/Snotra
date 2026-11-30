@@ -177,7 +177,7 @@
 - [x] `colfile.rs`: 並列の全件検証（`from_parts` の条件すべて＋オフセット・UTF-8・Bits・kana）と、`any_name_has_path_sep` の測り直し
 - [x] `columns.rs`: `unsafe impl Send/Sync` とコンパイル時の確認、リトルエンディアンの `compile_error!`
 - [x] `columns.rs`: `Backing`・`Col`・`SegVec`・`SegStr` と `SAFETY`
-- [ ] マップの可否の判定を `font_file.rs` から共有関数へ上げる
+- [x] マップの可否の判定を `font_file.rs` から共有関数へ上げる
 - [x] 往復と壊れた入力の単体テスト
 
 ### P2 索引
@@ -186,29 +186,29 @@
 - [x] `SearchEngine` の列の型を替え、`scoring.rs`・`entry_view` の読み口を直す
 - [x] `SearchEngine::new` を書き出し→`Owned` の経路へ（`new_with_migemo` と `from_material` の出口で `into_column_file_form`）
 - [ ] `footprint.rs` の内訳
-- [ ] 既存の `snotra-core` テスト全件を緑に保つ
+- [x] 既存の `snotra-core` テスト全件を緑に保つ
 - [ ] `match_cost`・`path_query_cost` の A/B（P2 の前後・同日・交互）
 
 ### P3 ロード・保存・昇格
 
-- [ ] `TreeNodes::len` と `file_key_into` の移設、`path_env.rs` を `TreeNodes` で受ける
-- [ ] `IndexMaterial` の形と `extend_with_path_entries`
-- [ ] `from_material` の PATH の末尾（`PathStore::generation` を進める、`PathCursor` の末尾の分岐）
+- [x] `TreeNodes::len` と `file_key_into` の移設、`path_env.rs` を `TreeNodes` で受ける
+- [x] `IndexMaterial` の形と `extend_with_path_entries`
+- [x] `from_material` の PATH の末尾（`PathStore::generation` を進める、`PathCursor` の末尾の分岐）
 - [ ] 検証の区間を `LoadOrScanStats` に足し、`cache_read` の doc を直す
-- [ ] `save_cache_sorted_in` を v11 へ、保存後のマップを返す
-- [ ] `load_cache_in` の現行版の分岐（マップ・読み写し）
-- [ ] v10 → v11 の昇格の分岐
-- [ ] kana の書き戻し（`Write` だけ）
-- [ ] ロード・保存の入口に `migemo_enabled` を通す
-- [ ] 変更の前に、いまの golden の定数を `GOLDEN_V10` として凍結する
+- [x] `save_cache_sorted_in` を v11 へ、保存後のマップを返す
+- [x] `load_cache_in` の現行版の分岐（マップ・読み写し）
+- [x] v10 → v11 の昇格の分岐
+- [x] kana の書き戻し（`Write` だけ）
+- [x] ロード・保存の入口に `migemo_enabled` を通す
+- [x] 変更の前に、いまの golden の定数を `GOLDEN_V10` として凍結する（既に `GOLDEN_V10` として在った。版の参照を `INDEX_V10` へ移した）
 - [ ] `INDEX_WIRE_SINCE`（「現行の線上表現で書かれた旧版も同じ構造体で読む」）を見直す。v11 は線上表現が変わるので、v10 は `IndexCacheV10` で読む旧版になる。定数と doc、`breakdown.rs` のチェーンを直す
 - [ ] `breakdown.rs` のチェーン
 - [ ] テスト: golden・v10 凍結・壊れた v11・マップ中の保存・kana の書き戻し・PATH の末尾
 
 ### P4 呼び出し元・計測・文書
 
-- [ ] `src-tauri/src/main.rs`・`src-tauri/src/indexing.rs`
-- [ ] `tests/memory_footprint.rs`・`tests/match_cost.rs`・`tests/path_query_cost.rs` の PATH マージの写しとロードの引数
+- [x] `src-tauri/src/main.rs`・`src-tauri/src/indexing.rs`
+- [x] `tests/memory_footprint.rs`・`tests/match_cost.rs`・`tests/path_query_cost.rs` の PATH マージの写しとロードの引数
 - [ ] 実プロファイルの複製で、段階計測（PrivComm）・`bench:startup`・マップ解除の所要を測る
 - [ ] `PERFORMANCE.md`・`snotra-core/CLAUDE.md`（「IndexCache バージョン変更チェックリスト」を列ファイルの形へ書き直す・「index.bin 書き込みの排他」・「indexer.rs の索引更新の契機」）・`SPEC.md`・`docs/architecture.md`・`docs/build-commands.md`
 - [ ] `indexing.rs` のソース文字列のテストと、`cache.rs`・`search.rs`・`search/build.rs`・`index_tree.rs` の偽になる doc を直す

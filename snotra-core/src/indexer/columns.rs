@@ -195,7 +195,9 @@ fn derive_entry_lowers(entry: &AppEntry) -> (u64, u64, String, Option<String>) {
 /// 返した後でだけ `collapse_lower_pair` を当てる。）記録側（[`derive_columns`]）と追記側
 /// （`extend_cached_masks` の `Collapsed` 分岐）が同じここを通ることが、ディスクとメモリで
 /// 潰れ方とマスクが一致する根拠である。検知器は `derived_masks_come_from_the_uncollapsed_strings`。
-fn derive_entry_collapsed(entry: &AppEntry) -> (u64, u64, Option<String>, LowerFileName) {
+pub(crate) fn derive_entry_collapsed(
+    entry: &AppEntry,
+) -> (u64, u64, Option<String>, LowerFileName) {
     let (char_mask, file_mask, lower_name, lower_file) = derive_entry_lowers(entry);
     let (lower_name, lower_file) = collapse_lower_pair(&entry.name, lower_name, lower_file);
     (char_mask, file_mask, lower_name, lower_file)

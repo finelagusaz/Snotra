@@ -424,6 +424,10 @@ impl TreeNodes for PathStore {
     fn table_str(&self, id: u32) -> &str {
         &self.table[id as usize]
     }
+    #[inline]
+    fn node_count(&self) -> usize {
+        self.entries.len()
+    }
 }
 
 /// 直前に組み立てた祖先のチェーンを持ち回るカーソル。

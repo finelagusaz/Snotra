@@ -26,7 +26,7 @@ fn index_cache_binary_roundtrip() {
 
     let tree = IndexTree::build(entries.clone());
     let tree_cols = tree.columns();
-    let cache = IndexCache {
+    let cache = IndexCacheV10 {
         built_at: 1700000000,
         names: Cow::Owned(tree_cols.names.clone()),
         is_folder: Cow::Owned(tree_cols.is_folder.to_vec()),
@@ -49,10 +49,9 @@ fn index_cache_binary_roundtrip() {
         ),
     };
 
-    let bytes =
-        try_serialize_with_header(INDEX_MAGIC, INDEX_CACHE_VERSION, &cache).expect("serialize");
-    let restored: IndexCache<'static> =
-        try_deserialize_with_header(&bytes, INDEX_MAGIC, INDEX_CACHE_VERSION).expect("deserialize");
+    let bytes = try_serialize_with_header(INDEX_MAGIC, INDEX_V10, &cache).expect("serialize");
+    let restored: IndexCacheV10<'static> =
+        try_deserialize_with_header(&bytes, INDEX_MAGIC, INDEX_V10).expect("deserialize");
 
     assert_eq!(restored.built_at, 1700000000);
     assert_eq!(restored.names.len(), 2);
@@ -149,7 +148,7 @@ fn golden_fixture() -> GoldenFixture {
 #[test]
 fn index_cache_on_disk_format_is_stable() {
     // on-disk バイト形式の絶対安定を守る golden テスト。
-    // IndexCache のフィールド順・型を変えると（= 既存 index.bin を無言破損）バイト列が変化し
+    // IndexCacheV10 のフィールド順・型を変えると（= 既存 index.bin を無言破損）バイト列が変化し
     // このテストが落ちる。save/load が単一 struct を共有する統合後、フィールド reorder は
     // roundtrip テストでは検出されないため、この golden が唯一の検出器（version 非バンプでも検出）。
     // 意図的な形式変更（INDEX_CACHE_VERSION バンプ）時は golden を更新すること。
@@ -159,7 +158,7 @@ fn index_cache_on_disk_format_is_stable() {
     // save 経路と同じ Cow::Borrowed で構築する。
     let tree = IndexTree::build(entries.clone());
     let tree_cols = tree.columns();
-    let cache = IndexCache {
+    let cache = IndexCacheV10 {
         built_at: 1_700_000_000,
         names: Cow::Borrowed(tree_cols.names),
         is_folder: Cow::Borrowed(tree_cols.is_folder),
@@ -173,12 +172,11 @@ fn index_cache_on_disk_format_is_stable() {
         lower_names: Cow::Borrowed(&lower_names),
         lower_file_names: Cow::Borrowed(&lower_file_names),
     };
-    let bytes =
-        try_serialize_with_header(INDEX_MAGIC, INDEX_CACHE_VERSION, &cache).expect("serialize");
+    let bytes = try_serialize_with_header(INDEX_MAGIC, INDEX_V10, &cache).expect("serialize");
 
     assert_eq!(
         bytes, GOLDEN_V10,
-        "on-disk 形式が変化した。IndexCache のフィールド順/型変更は既存 index.bin を破損する。\
+        "on-disk 形式が変化した。IndexCacheV10 のフィールド順/型変更は既存 index.bin を破損する。\
          意図的なら INDEX_CACHE_VERSION をバンプし golden を更新すること"
     );
 
@@ -192,8 +190,8 @@ fn index_cache_on_disk_format_is_stable() {
          黙って別の値を返すようになる（表示だけが壊れ、テストは他が全部通る）"
     );
 
-    let restored: IndexCache<'static> =
-        try_deserialize_with_header(GOLDEN_V10, INDEX_MAGIC, INDEX_CACHE_VERSION)
+    let restored: IndexCacheV10<'static> =
+        try_deserialize_with_header(GOLDEN_V10, INDEX_MAGIC, INDEX_V10)
             .expect("凍結 v10 バイトがロードできること");
     assert!(matches!(restored.names, Cow::Owned(_)));
     assert_eq!(restored.names.len(), 4);
@@ -504,8 +502,7 @@ const GOLDEN_V4: &[u8] = &[
 fn frozen_v4_bytes_still_load_with_lower_names() {
     // v5 として読もうとすると失敗する（末尾に余分な normalized_keys が残るため）。
     assert!(
-        try_deserialize_with_header::<IndexCache>(GOLDEN_V4, INDEX_MAGIC, INDEX_CACHE_VERSION)
-            .is_err(),
+        try_deserialize_with_header::<IndexCacheV10>(GOLDEN_V4, INDEX_MAGIC, INDEX_V10).is_err(),
         "v4 バイトが v5 として読めてはならない"
     );
 
@@ -573,6 +570,34 @@ fn v4_index_bin_loads_through_load_cache_in_with_wave1_skipped() {
 /// **凍結バイト列（`GOLDEN_V4`）では代用できない。** あちらのエントリは固定であり、
 /// `config_hash` も治具の走査対象と噛み合わない——「その `dir` を走査した結果が
 /// v4 で載っている」状況を作るには、エントリそのものを v4 で書く必要がある。
+/// 現行版（v11 の列ファイル）を `dir` へ書く。`save_cache_sorted_in` と違い `built_at` を指定でき、
+/// 書き込みロックも取らない（テストの治具）。
+fn write_v11_in(
+    dir: &Path,
+    mut entries: Vec<AppEntry>,
+    config_hash: u64,
+    built_at: u64,
+    migemo_enabled: bool,
+) {
+    sort_entries_canonical(&mut entries);
+    let (tree, masks) = derive_columns(entries).into_cached_masks();
+    let engine = SearchEngine::new_with_cached_masks(tree, masks, migemo_enabled);
+    let bytes = colfile::write(
+        &engine.columns_ref(),
+        INDEX_MAGIC,
+        INDEX_CACHE_VERSION,
+        built_at,
+        config_hash,
+    );
+    assert!(cache_bin_file_in(dir).save_bytes(&bytes), "save v11");
+}
+
+/// `dir` の `index.bin` を v11 として解析する（書き戻しの中身を確かめるテストの治具）。
+fn read_v11_in(dir: &Path) -> colfile::Parsed {
+    let backing = Backing::owned_from(&fs::read(dir.join("index.bin")).expect("read index.bin"));
+    colfile::parse(Arc::new(backing), INDEX_MAGIC, INDEX_CACHE_VERSION).expect("v11 として読める")
+}
+
 fn write_v4_cache_in(dir: &Path, entries: &[AppEntry], config_hash: u64) {
     let lower_names: Vec<String> = entries
         .iter()
@@ -622,55 +647,56 @@ fn save_cache_sorted_in_then_load_cache_in_roundtrip() {
     ];
     let config_hash = 42u64;
 
-    let (_, returned, _) =
-        save_cache_sorted_in(&dir, entries.clone(), config_hash, BuiltAt::Scanned);
+    let (returned, saved) =
+        save_cache_sorted_in(&dir, entries.clone(), config_hash, BuiltAt::Scanned, false);
+    assert!(saved);
+    assert!(
+        returned.is_prepared(),
+        "保存は書いた列ファイルを索引の材料として返す"
+    );
 
     let result =
         load_cache_in(&dir, config_hash, LegacyUpgrade::Skip).expect("load cache written to dir");
-    let (tree, masks) = result.material.into_parts();
-    assert_eq!(tree.len(), 2);
-    assert_eq!(tree.name_at(0), "Firefox");
-    assert_eq!(tree.name_at(1), "Projects");
-    let masks = masks.expect("v6 cache should include masks");
+    assert!(result.material.is_prepared(), "v11 は列ファイルとして読む");
+    assert_eq!(result.material.materialize().len(), 2);
+    let loaded = SearchEngine::from_material(result.material, false);
+    let returned = SearchEngine::from_material(returned, false);
 
     // **書いたものと返したものが同一である。** cache-miss の分岐はこの返り値をそのまま
     // 索引の材料にするので、ここがずれると「保存したキャッシュで次回起動したとき」と
     // 「保存した回の起動」で索引の姿が変わる——**どちらも結果は正しく出る**ので挙動
-    // テストでは検出されない。同じ値どうしの同一性ゆえ ⚠（save 側の潰し方が `assemble` の
-    // 測り直しと一致するか）の証拠にはならない。検出するのは「返す側だけを別実装で
-    // 計算する」退行である。
-    //
-    // **列ごとに分解しない。** 手で分解すると、`CachedMasks` に列が増えたとき**足し忘れ
-    // てもコンパイルが通る**。`Collapsed` であることは直下の `match` が期待値つきで見て
-    // おり、この等号がそれを返り値側へ運ぶのでカバレッジは減らない。
+    // テストでは検出されない。列ファイルのバイト列どうしで比べる（列ごとに分解すると、
+    // 列が増えたとき足し忘れてもコンパイルが通る）。
+    let bytes =
+        |e: &SearchEngine| colfile::write(&e.columns_ref(), INDEX_MAGIC, INDEX_CACHE_VERSION, 0, 0);
     assert_eq!(
-        returned, masks,
+        bytes(&returned),
+        bytes(&loaded),
         "返り値が index.bin へ書いたものとずれている"
     );
 
-    // **`Collapsed` で返る。** save 側が `measure_derived_sharing` で潰して書いており、
+    // **潰した形で書く。** save 側が `measure_derived_sharing` で潰して書いており、
     // "Firefox" → "firefox" は小文字化で変わるので実体が残り、file name は別物ゆえ `Text`。
-    match masks.lower {
-        Some(CachedLower::Collapsed {
-            lower_names,
-            lower_file_names,
-        }) => {
-            assert_eq!(
-                lower_names.iter().collect::<Vec<_>>(),
-                vec![Some("firefox"), Some("projects")]
-            );
-            assert_eq!(
-                lower_file_names.iter().collect::<Vec<_>>(),
-                vec![
-                    LowerFileSlot::Text("firefox.lnk"),
-                    // "C:\\Projects" の file name 成分は "Projects" → "projects" で
-                    // `lower_name` と一致する。
-                    LowerFileSlot::SameAsLowerName,
-                ]
-            );
-        }
-        other => panic!("v6 は Collapsed で返らなければならない（実際: {other:?}）"),
-    }
+    let cols = loaded.columns_ref();
+    assert_eq!(cols.names.get(0), "Firefox");
+    assert_eq!(cols.names.get(1), "Projects");
+    assert_eq!(
+        cols.lower_names.iter().collect::<Vec<_>>(),
+        vec![Some("firefox"), Some("projects")]
+    );
+    assert_eq!(
+        cols.lower_file_names.iter().collect::<Vec<_>>(),
+        vec![
+            LowerFileSlot::Text("firefox.lnk"),
+            // "C:\\Projects" の file name 成分は "Projects" → "projects" で
+            // `lower_name` と一致する。
+            LowerFileSlot::SameAsLowerName,
+        ]
+    );
+    assert!(
+        cols.entries[1].file_name_is_lower_name(),
+        "SameAsLowerName はフラグにも載る"
+    );
 
     // config_hash が異なると stale 扱いで None
     assert!(load_cache_in(&dir, config_hash.wrapping_add(1), LegacyUpgrade::Skip).is_none());
@@ -701,9 +727,9 @@ fn a_cache_hit_startup_does_not_scan() {
     }];
 
     // 1 回目: cache-miss → 走査して保存する。
-    let first = load_or_scan_with_stats_in(&dir, &scan, false);
+    let first = load_or_scan_with_stats_in(&dir, &scan, false, false);
     assert!(!first.stats.cache_hit, "1 回目は cache-miss であること");
-    assert_eq!(first.material.tree().len(), 1);
+    assert_eq!(first.material.len(), 1);
     assert!(
         first.cache_in_sync,
         "走査して保存できたなら、index.bin はこの材料と同じ走査の結果である（#1456）"
@@ -713,7 +739,7 @@ fn a_cache_hit_startup_does_not_scan() {
     std::fs::write(scan_root.join("second.txt"), b"y").expect("write");
 
     // 2 回目: cache-hit → 走査しないので、増えたファイルは見えない。
-    let second = load_or_scan_with_stats_in(&dir, &scan, false);
+    let second = load_or_scan_with_stats_in(&dir, &scan, false, false);
     assert!(second.stats.cache_hit, "2 回目は cache-hit であること");
     assert_eq!(
         second.stats.scan,
@@ -721,7 +747,7 @@ fn a_cache_hit_startup_does_not_scan() {
         "cache-hit で走査時間が立ってはならない"
     );
     assert_eq!(
-        second.material.tree().len(),
+        second.material.len(),
         1,
         "cache-hit の起動が走査している（増えたファイルが見えてしまった）"
     );
@@ -750,9 +776,9 @@ fn load_cache_with_stats_in_does_not_scan_on_a_miss() {
     let scan_root = temp_dir("load_cache_with_stats_miss_root");
     fs::write(scan_root.join("first.txt"), b"x").expect("write");
 
-    let result = load_cache_with_stats_in(&dir, &one_txt_scan(&scan_root), false);
+    let result = load_cache_with_stats_in(&dir, &one_txt_scan(&scan_root), false, false);
     assert!(!result.stats.cache_hit);
-    assert_eq!(result.material.tree().len(), 0, "走査せず、空の材料を返す");
+    assert_eq!(result.material.len(), 0, "走査せず、空の材料を返す");
     assert_eq!(
         result.stats.scan,
         Duration::ZERO,
@@ -782,20 +808,20 @@ fn load_cache_with_stats_in_returns_the_cache_on_a_hit() {
     let scan_root = temp_dir("load_cache_with_stats_hit_root");
     fs::write(scan_root.join("first.txt"), b"x").expect("write");
     let scan = one_txt_scan(&scan_root);
-    let _ = load_or_scan_with_stats_in(&dir, &scan, false);
+    let _ = load_or_scan_with_stats_in(&dir, &scan, false, false);
 
-    let result = load_cache_with_stats_in(&dir, &scan, false);
+    let result = load_cache_with_stats_in(&dir, &scan, false, false);
     assert!(result.stats.cache_hit);
     assert!(result.cache_in_sync);
-    assert_eq!(result.material.tree().len(), 1);
+    assert_eq!(result.material.len(), 1);
 
     let other = vec![ScanPath {
         extensions: vec![".exe".into()],
         ..scan[0].clone()
     }];
-    let missed = load_cache_with_stats_in(&dir, &other, false);
+    let missed = load_cache_with_stats_in(&dir, &other, false, false);
     assert!(!missed.stats.cache_hit, "走査対象が違えば外れる");
-    assert_eq!(missed.material.tree().len(), 0);
+    assert_eq!(missed.material.len(), 0);
 
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&scan_root);
@@ -817,9 +843,9 @@ fn load_cache_with_stats_in_upgrades_a_legacy_format() {
     }];
     write_v4_cache_in(&dir, &entries, compute_config_hash(&scan, false));
 
-    let result = load_cache_with_stats_in(&dir, &scan, false);
+    let result = load_cache_with_stats_in(&dir, &scan, false, false);
     assert!(result.stats.cache_hit, "旧版も読める");
-    assert_eq!(result.material.tree().len(), 1);
+    assert_eq!(result.material.len(), 1);
     let raw = cache_bin_file_in(&dir)
         .load_bytes()
         .expect("読み直せること");
@@ -851,13 +877,9 @@ fn a_cache_miss_that_cannot_save_is_out_of_sync() {
         include_folders: false,
     }];
 
-    let result = load_or_scan_with_stats_in(&blocked, &scan, false);
+    let result = load_or_scan_with_stats_in(&blocked, &scan, false, false);
     assert!(!result.stats.cache_hit);
-    assert_eq!(
-        result.material.tree().len(),
-        1,
-        "保存できなくても索引は建つ"
-    );
+    assert_eq!(result.material.len(), 1, "保存できなくても索引は建つ");
     assert!(!result.cache_in_sync, "保存できなかったので同期していない");
 
     let _ = fs::remove_dir_all(&parent);
@@ -908,7 +930,7 @@ fn load_cache_upgrades_a_legacy_format_in_place() {
 
     let result = load_cache_in(&dir, 42, LegacyUpgrade::Write).expect("v4 が読めること");
     assert_eq!(result.version, 4, "`version` は**読めた**版のままである");
-    assert_eq!(result.material.tree().len(), 2, "材料が正しいこと");
+    assert_eq!(result.material.len(), 2, "材料が正しいこと");
 
     // ディスクは現行版になっていること。
     let raw = cache_bin_file_in(&dir)
@@ -980,20 +1002,16 @@ fn legacy_upgrade_sorts_before_saving_so_the_tree_stays_shared() {
 
     load_cache_in(&dir, 7, LegacyUpgrade::Write).expect("v2 が読めること");
 
-    let raw = cache_bin_file_in(&dir)
-        .load_bytes()
-        .expect("読み直せること");
-    let written =
-        try_deserialize_with_header::<IndexCache<'static>>(&raw, INDEX_MAGIC, INDEX_CACHE_VERSION)
-            .expect("現行版で書き戻されていること");
+    let written = read_v11_in(&dir).columns;
 
-    assert!(
-        written.sorted_by_path,
-        "昇格が整列せずに保存した（`sorted_by_path` が下りている）"
+    assert_eq!(
+        written.sorted_prefix_len,
+        written.entries.len(),
+        "昇格が整列せずに保存した（整列済みの範囲が全件でない）"
     );
     for child in ["C:\\d\\a.txt", "C:\\d\\b.txt", "C:\\d\\c.txt"] {
         assert!(
-            !written.table.iter().any(|s| s == child),
+            !written.table.iter().any(|s| &**s == child),
             "親が解決されず {child} のフルパスが `table` へ実体で戻った\
              ——ツリーが平たくなり `index.bin` が太る（`sort_entries_canonical` の doc）"
         );
@@ -1055,7 +1073,7 @@ fn upgrade_carries_the_built_at_it_read() {
         .expect("UNIX_EPOCH より後")
         .as_secs();
     let scanned_dir = temp_dir("scanned_built_at");
-    save_cache_sorted_in(&scanned_dir, entries, 42, BuiltAt::Scanned);
+    save_cache_sorted_in(&scanned_dir, entries, 42, BuiltAt::Scanned, false);
     let scanned = index_built_at_in(&scanned_dir).expect("書けていること");
     assert!(
         scanned >= before,
@@ -1119,7 +1137,7 @@ fn load_cache_reports_upgrade_save_only_when_it_upgrades_a_legacy_format() {
 
     let legacy_result =
         load_cache_in(&legacy_dir, 42, LegacyUpgrade::Write).expect("v4 が読めること");
-    assert_eq!(legacy_result.material.tree().len(), 1, "材料が正しいこと");
+    assert_eq!(legacy_result.material.len(), 1, "材料が正しいこと");
     // **速さではなく通ったかを見る**（`Some(Duration::ZERO)` も合格。理由はこのテストの doc）。
     assert!(
         legacy_result.upgrade_save.is_some(),
@@ -1130,25 +1148,7 @@ fn load_cache_reports_upgrade_save_only_when_it_upgrades_a_legacy_format() {
     // 現行版: 昇格しないので save 時間は乗らない。
     let current_dir = temp_dir("upgrade_save_current");
     let config_hash = 42u64;
-    let derived = derive_columns(entries);
-    let derived_cols = derived.tree.columns();
-    let cache = IndexCache {
-        built_at: 1_700_000_000,
-        names: Cow::Borrowed(derived_cols.names),
-        is_folder: Cow::Borrowed(derived_cols.is_folder),
-        parent: Cow::Borrowed(derived_cols.parent),
-        aux: Cow::Borrowed(derived_cols.aux),
-        table: Cow::Borrowed(derived_cols.table),
-        sorted_by_path: derived_cols.sorted_prefix_len == derived_cols.names.len(),
-        config_hash,
-        char_masks: Cow::Borrowed(&derived.char_masks),
-        file_name_char_masks: Cow::Borrowed(&derived.file_name_char_masks),
-        lower_names: Cow::Borrowed(&derived.lower_names),
-        lower_file_names: Cow::Borrowed(&derived.lower_file_names),
-    };
-    let bytes =
-        try_serialize_with_header(INDEX_MAGIC, INDEX_CACHE_VERSION, &cache).expect("serialize");
-    assert!(cache_bin_file_in(&current_dir).save_bytes(&bytes), "save");
+    write_v11_in(&current_dir, entries, config_hash, 1_700_000_000, false);
 
     let current_result =
         load_cache_in(&current_dir, config_hash, LegacyUpgrade::Write).expect("現行版が読めること");
@@ -1222,7 +1222,7 @@ fn load_or_scan_with_stats_reports_upgrade_save_in_cache_save() {
     .expect("serialize");
     assert!(cache_bin_file_in(&legacy_dir).save_bytes(&bytes), "save");
 
-    let result = load_or_scan_with_stats_in(&legacy_dir, &scan, false);
+    let result = load_or_scan_with_stats_in(&legacy_dir, &scan, false, false);
     // **`cache_hit` を先に確かめる。** hash が合わず miss 分岐へ落ちた場合も
     // `cache_save > 0` にはなりうるが、それは cache-miss 分岐の独立フェーズとしての
     // save であって、昇格 save の配線を固定したことにはならない——この assert が
@@ -1239,27 +1239,9 @@ fn load_or_scan_with_stats_reports_upgrade_save_in_cache_save() {
 
     // 現行版: cache-hit だが昇格しないので cache_save は 0 のまま。
     let current_dir = temp_dir("stats_upgrade_save_current");
-    let derived = derive_columns(entries);
-    let derived_cols = derived.tree.columns();
-    let cache = IndexCache {
-        built_at: 1_700_000_000,
-        names: Cow::Borrowed(derived_cols.names),
-        is_folder: Cow::Borrowed(derived_cols.is_folder),
-        parent: Cow::Borrowed(derived_cols.parent),
-        aux: Cow::Borrowed(derived_cols.aux),
-        table: Cow::Borrowed(derived_cols.table),
-        sorted_by_path: derived_cols.sorted_prefix_len == derived_cols.names.len(),
-        config_hash,
-        char_masks: Cow::Borrowed(&derived.char_masks),
-        file_name_char_masks: Cow::Borrowed(&derived.file_name_char_masks),
-        lower_names: Cow::Borrowed(&derived.lower_names),
-        lower_file_names: Cow::Borrowed(&derived.lower_file_names),
-    };
-    let bytes =
-        try_serialize_with_header(INDEX_MAGIC, INDEX_CACHE_VERSION, &cache).expect("serialize");
-    assert!(cache_bin_file_in(&current_dir).save_bytes(&bytes), "save");
+    write_v11_in(&current_dir, entries, config_hash, 1_700_000_000, false);
 
-    let result = load_or_scan_with_stats_in(&current_dir, &scan, false);
+    let result = load_or_scan_with_stats_in(&current_dir, &scan, false, false);
     assert!(result.stats.cache_hit, "現行版も cache-hit であること");
     assert_eq!(
         result.stats.cache_save,
@@ -1302,7 +1284,7 @@ fn load_cache_upgrades_a_legacy_v2_format_in_place() {
 
     let result = load_cache_in(&dir, 42, LegacyUpgrade::Write).expect("v2 が読めること");
     assert_eq!(result.version, 2, "`version` は**読めた**版のままである");
-    assert_eq!(result.material.tree().len(), 1, "材料が正しいこと");
+    assert_eq!(result.material.len(), 1, "材料が正しいこと");
     // v2 は本来マスクを持たないが、`Write` で昇格した後は現行版として derive し直され、
     // 必ずマスクを持つ（`Skip` の `!has_masks()` と対になる非対称——`load_cache_in`
     // の doc を参照）。
@@ -1347,25 +1329,7 @@ fn load_cache_does_not_rewrite_when_the_format_is_current() {
         is_folder: false,
     }];
     let config_hash = 42u64;
-    let derived = derive_columns(entries);
-    let derived_cols = derived.tree.columns();
-    let cache = IndexCache {
-        built_at: 1_700_000_000,
-        names: Cow::Borrowed(derived_cols.names),
-        is_folder: Cow::Borrowed(derived_cols.is_folder),
-        parent: Cow::Borrowed(derived_cols.parent),
-        aux: Cow::Borrowed(derived_cols.aux),
-        table: Cow::Borrowed(derived_cols.table),
-        sorted_by_path: derived_cols.sorted_prefix_len == derived_cols.names.len(),
-        config_hash,
-        char_masks: Cow::Borrowed(&derived.char_masks),
-        file_name_char_masks: Cow::Borrowed(&derived.file_name_char_masks),
-        lower_names: Cow::Borrowed(&derived.lower_names),
-        lower_file_names: Cow::Borrowed(&derived.lower_file_names),
-    };
-    let bytes =
-        try_serialize_with_header(INDEX_MAGIC, INDEX_CACHE_VERSION, &cache).expect("serialize");
-    assert!(cache_bin_file_in(&dir).save_bytes(&bytes), "save");
+    write_v11_in(&dir, entries, config_hash, 1_700_000_000, false);
 
     let result =
         load_cache_in(&dir, config_hash, LegacyUpgrade::Write).expect("現行版が読めること");
@@ -1526,7 +1490,7 @@ fn load_cache_skip_does_not_upgrade_a_legacy_format() {
     assert_eq!(result.version, 4);
 
     // ディスクは v4 のまま、書き戻しは起きていない
-    // （`index_built_at_in` は現行版の `IndexCache::built_at` を読める全版共通の口——
+    // （`index_built_at_in` は現行版の `IndexCacheV10::built_at` を読める全版共通の口——
     // `LegacyUpgrade::Write` が走っていればここが現在時刻へ動く）。
     assert_eq!(
         index_built_at_in(&dir),
@@ -1549,7 +1513,7 @@ fn index_built_at_reads_the_timestamp_without_loading_the_index() {
         target_path: "C:\\a".into(),
         is_folder: false,
     }];
-    let _ = save_cache_sorted_in(&dir, entries, 42, BuiltAt::Scanned);
+    let _ = save_cache_sorted_in(&dir, entries, 42, BuiltAt::Scanned, false);
 
     let built_at = index_built_at_in(&dir).expect("保存した直後は読めること");
     let now = SystemTime::now()
@@ -1619,8 +1583,7 @@ fn load_cache_v2_migrates_to_no_masks() {
     assert_eq!(restored.config_hash, config_hash);
 
     // v4 として読もうとすると失敗する（フィールドが足りない）
-    let v4_result =
-        try_deserialize_with_header::<IndexCache>(&bytes, INDEX_MAGIC, INDEX_CACHE_VERSION);
+    let v4_result = try_deserialize_with_header::<IndexCacheV10>(&bytes, INDEX_MAGIC, INDEX_V10);
     assert!(v4_result.is_err(), "v2 bytes should not deserialize as v4");
 }
 
@@ -1649,8 +1612,7 @@ fn load_cache_v3_fallback_yields_masks_without_lower_names() {
     assert_eq!(restored.char_masks, vec![0xAB]);
 
     // v4 として読もうとすると失敗する（lower_names フィールドがない）
-    let v4_result =
-        try_deserialize_with_header::<IndexCache>(&bytes, INDEX_MAGIC, INDEX_CACHE_VERSION);
+    let v4_result = try_deserialize_with_header::<IndexCacheV10>(&bytes, INDEX_MAGIC, INDEX_V10);
     assert!(v4_result.is_err(), "v3 bytes should not deserialize as v4");
 }
 
@@ -1690,7 +1652,7 @@ fn load_cache_in_reports_the_version_it_actually_read() {
     // **現行版**: 製品の save 経路そのものを通す（版のリテラルを書かない——比較相手は
     // `INDEX_CACHE_VERSION` であり、番号を書くとこのコメントだけが版を上げたとき古くなる）。
     let dir = temp_dir("version_reported_current");
-    save_cache_sorted_in(&dir, entries.clone(), config_hash, BuiltAt::Scanned);
+    save_cache_sorted_in(&dir, entries.clone(), config_hash, BuiltAt::Scanned, false);
     assert_eq!(
         load_cache_in(&dir, config_hash, LegacyUpgrade::Skip)
             .expect("現行版が読めること")
@@ -1903,8 +1865,12 @@ fn tree_len_is_the_entry_count() {
     ];
     let n = entries.len();
     let dir = temp_dir("tree_len_is_entry_count");
-    let (tree, _, _) = save_cache_sorted_in(&dir, entries, 0, BuiltAt::Scanned);
-    assert_eq!(tree.len(), n, "ツリーの len は索引のエントリ件数と一致する");
+    let (material, _) = save_cache_sorted_in(&dir, entries, 0, BuiltAt::Scanned, false);
+    assert_eq!(
+        material.len(),
+        n,
+        "材料の len は索引のエントリ件数と一致する"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1938,7 +1904,8 @@ fn rebuild_fixture_entries() -> Vec<AppEntry> {
 #[test]
 fn save_cache_sorted_in_reports_whether_it_wrote() {
     let dir = temp_dir("save_reports_written");
-    let (_, _, saved) = save_cache_sorted_in(&dir, rebuild_fixture_entries(), 7, BuiltAt::Scanned);
+    let (_, saved) =
+        save_cache_sorted_in(&dir, rebuild_fixture_entries(), 7, BuiltAt::Scanned, false);
     assert!(saved, "書ける dir では真を返す");
     let _ = fs::remove_dir_all(&dir);
 
@@ -1946,10 +1913,15 @@ fn save_cache_sorted_in_reports_whether_it_wrote() {
     let parent = temp_dir("save_reports_failure");
     let blocked = parent.join("not_a_dir");
     fs::write(&blocked, b"x").expect("write blocker");
-    let (tree, _, saved) =
-        save_cache_sorted_in(&blocked, rebuild_fixture_entries(), 7, BuiltAt::Scanned);
+    let (material, saved) = save_cache_sorted_in(
+        &blocked,
+        rebuild_fixture_entries(),
+        7,
+        BuiltAt::Scanned,
+        false,
+    );
     assert!(!saved, "書けなかったら偽を返す");
-    assert_eq!(tree.len(), 4, "書けなくても索引の材料は返る");
+    assert_eq!(material.len(), 4, "書けなくても索引の材料は返る");
     let _ = fs::remove_dir_all(&parent);
 }
 
@@ -1957,15 +1929,17 @@ fn save_cache_sorted_in_reports_whether_it_wrote() {
 #[test]
 fn load_cached_material_in_reads_without_writing() {
     let dir = temp_dir("load_cached_material_reads");
-    save_cache_sorted_in(&dir, rebuild_fixture_entries(), 7, BuiltAt::Scanned);
+    save_cache_sorted_in(&dir, rebuild_fixture_entries(), 7, BuiltAt::Scanned, false);
     let path = dir.join("index.bin");
     let before = fs::read(&path).expect("read index.bin");
     let before_mtime = fs::metadata(&path).and_then(|m| m.modified()).ok();
 
     let material = load_cached_material_in(&dir, 7).expect("走査対象が同じなら読める");
-    let (tree, masks) = material.into_parts();
-    assert_eq!(tree.len(), 4);
-    assert!(masks.is_some(), "派生データも読む（建て直さない）");
+    assert_eq!(material.len(), 4);
+    assert!(
+        material.is_prepared(),
+        "列ファイルをそのまま読む（建て直さない）"
+    );
 
     assert_eq!(
         fs::read(&path).expect("reread"),
@@ -1998,7 +1972,7 @@ fn load_cached_material_in_does_not_upgrade_a_legacy_format() {
     let before = fs::read(dir.join("index.bin")).expect("read v4");
 
     let material = load_cached_material_in(&dir, 7).expect("旧版も読める");
-    assert_eq!(material.tree().len(), 4);
+    assert_eq!(material.len(), 4);
     assert_eq!(
         fs::read(dir.join("index.bin")).expect("reread"),
         before,
@@ -2014,7 +1988,7 @@ fn load_cached_material_in_does_not_upgrade_a_legacy_format() {
 #[test]
 fn rebuilt_from_cache_matches_rebuilt_from_scan() {
     use crate::history::HistoryStore;
-    use crate::search::{SearchEngine, SearchMode, SearchOptions};
+    use crate::search::{SearchMode, SearchOptions};
 
     let path_entries = || {
         vec![AppEntry {
@@ -2030,9 +2004,8 @@ fn rebuilt_from_cache_matches_rebuilt_from_scan() {
     for with_path in [false, true] {
         for migemo in [false, true] {
             let dir = temp_dir("rebuilt_from_cache_matches_scan");
-            let (tree, masks, _) =
-                save_cache_sorted_in(&dir, rebuild_fixture_entries(), 7, BuiltAt::Scanned);
-            let mut scanned = IndexMaterial::derived(tree, masks);
+            let (mut scanned, _) =
+                save_cache_sorted_in(&dir, rebuild_fixture_entries(), 7, BuiltAt::Scanned, false);
             let mut loaded = load_cached_material_in(&dir, 7).expect("読める");
             if with_path {
                 scanned.extend_with_path_entries(path_entries());
@@ -2071,7 +2044,7 @@ fn one_entry() -> Vec<AppEntry> {
 /// 現行版を `config_hash = 42` で書いた `index.bin` のバイト列。
 fn current_index_bytes(tag: &str) -> Vec<u8> {
     let dir = temp_dir(tag);
-    let _ = save_cache_sorted_in(&dir, one_entry(), 42, BuiltAt::Scanned);
+    let _ = save_cache_sorted_in(&dir, one_entry(), 42, BuiltAt::Scanned, false);
     let bytes = fs::read(dir.join("index.bin")).expect("read index.bin");
     let _ = fs::remove_dir_all(&dir);
     bytes

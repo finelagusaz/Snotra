@@ -86,6 +86,18 @@ impl AsRef<[u8]> for MappedFont {
 /// を返し、呼び出し側が読んで写す。
 #[cfg(windows)]
 fn map_font_file(path: &Path) -> Option<MappedFont> {
+    let (map, file) = map_shared(path)?;
+    Some(MappedFont { map, _file: file })
+}
+
+/// `path` を書き込みを拒む共有モードで開いてメモリマップする（フォントと `index.bin`・#1563 が共有する）。
+/// メモリマップしないとき（ローカルの固定ドライブでない・クラウドのプレースホルダ・長さ 0・開けない）は
+/// `None` を返し、呼び出し側が読んで写す。
+///
+/// **返す `File` はメモリマップより後に閉じること**（同じ値に入れ、宣言順で `Mmap` を先に置く）。
+/// 中身が変わらない根拠がそのハンドルにある（下の `SAFETY`）。
+#[cfg(windows)]
+pub(crate) fn map_shared(path: &Path) -> Option<(memmap2::Mmap, File)> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     use windows::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
 
@@ -101,11 +113,12 @@ fn map_font_file(path: &Path) -> Option<MappedFont> {
     // SAFETY: メモリマップの背後のファイルは、`FILE_SHARE_WRITE` を含まない共有モードで開いた `file` が
     // 生きている間、他のハンドルから書き込みのために開けない（OS が拒む）。書き込みのために開いている
     // 他のハンドルが既に在れば、`file` の open 自体が共有違反で失敗する。削除と名前の変更は許す。
-    // どちらもディレクトリの項目を外すだけで、メモリマップが指す中身は閉じるまで残る（#1449 で実測）。
-    // `file` はメモリマップと同じ値（`MappedFont`）に入り、メモリマップより先に閉じない。ページの読み込みに失敗しうる
-    // 場所（ネットワーク・クラウドのプレースホルダ）は `maps_on` が除く。
+    // どちらもディレクトリの項目を外すだけで、メモリマップが指す中身は閉じるまで残る（#1449 で実測。
+    // 自プロセスが `index.bin` を tmp → remove → rename で置き換える形も #1563 で実測）。
+    // `file` は呼び出し側がメモリマップと同じ値に入れ、メモリマップより先に閉じない。ページの読み込みに
+    // 失敗しうる場所（ネットワーク・クラウドのプレースホルダ）は `maps_on` が除く。
     let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
-    Some(MappedFont { map, _file: file })
+    Some((map, file))
 }
 
 /// 開いたハンドルが指すボリュームの種類（`GetDriveTypeW` の値）。パスの文字列ではなく

@@ -21,7 +21,9 @@ use std::sync::Arc;
 use crate::columns::{Backing, SegVec};
 use crate::index_tree::{IndexTree, NameArena};
 use crate::indexer::colfile::{self, ColumnsRef, EngineColumns};
-use crate::indexer::{AppEntry, CachedLower, CachedMasks, IndexMaterial};
+use crate::indexer::{
+    AppEntry, CachedLower, CachedMasks, IndexMaterial, Material, derive_entry_collapsed,
+};
 use crate::indexer::{INDEX_CACHE_VERSION, INDEX_MAGIC};
 use crate::query::{
     contains_path_sep, file_char_mask, lower_file_name, measure_derived_sharing, name_char_mask,
@@ -191,6 +193,29 @@ fn compute_wave2(
 pub(super) const KANA_CHUNK: usize = 4096;
 
 /// migemo 有効時の kana pre-filter 用マスクを構築する。kana 未構築時は空を保つ。
+/// `n` 件の表示名から kana 列を、[`KANA_CHUNK`] の塊ごとに並列で組んで併合する。
+///
+/// **逐次化してはならない**——キャッシュヒット起動と列ファイルの kana の補完が通る経路であり、
+/// `to_kana` の全件適用が秒オーダーで起動に乗る（額は `PERFORMANCE.md`「採用: `kana_lower_names` も
+/// 文字列アリーナで持つ」が正本）。`chunks` + `collect` は順序を保つので、併合は受け取った順に
+/// 繋ぐだけでよい（結線を守るのは `kana_column_survives_chunked_parallel_merge`）。
+fn kana_arena_par<'a>(n: usize, name_at: impl Fn(usize) -> &'a str + Sync) -> NameArena {
+    let chunks: Vec<(String, Vec<u32>)> = (0..n)
+        .into_par_iter()
+        .chunks(KANA_CHUNK)
+        .map(|idxs| {
+            let mut blob = String::new();
+            let mut offsets = Vec::with_capacity(idxs.len());
+            for i in idxs {
+                blob.push_str(&to_kana(&normalize_for_match(name_at(i))));
+                offsets.push(blob.len() as u32);
+            }
+            (blob, offsets)
+        })
+        .collect();
+    NameArena::from_chunks(chunks)
+}
+
 fn compute_kana_char_masks(kana_lower_names: &NameArena) -> Vec<u64> {
     (0..kana_lower_names.len())
         .map(|i| kana_char_mask(kana_lower_names.get(i)))
@@ -421,13 +446,33 @@ impl SearchEngine {
     /// [`IndexMaterial`] から構築する。**crate 外から索引を建てる入口はこれだけである**——`new_from_tree` / `new_with_cached_masks` は `pub(crate)` へ下げてある（`new` / `new_with_migemo` は `Vec<AppEntry>` から建てる別系統で、テストと計測ハーネスが使う）。**「唯一の入口」と無条件に書いてはならない**（かつてそう書いていた）: 下げる前はツリーとマスクをほどいた組を crate 外から渡せ、**長さの検証は `assemble` の `debug_assert` だけ＝release では何も守っていなかった**。
     ///
     /// **派生データの有無で分岐するのはここだけである。** かつては同じ `match` が `PrebuiltIndex` / `Engine` / `SearchEngine` の 3 層・5 か所の呼び出し点へ写っていた（そのうち 1 か所だけを直す案を却下した経緯は [`IndexMaterial`] の doc）。
+    ///
+    /// **列ファイルを解析した材料（`index.bin` v11）は組み直さない**——kana を migemo に合わせ
+    /// （[`Self::set_kana`]）、PATH エントリを末尾へ足すだけである（#1563）。
     pub fn from_material(material: IndexMaterial, migemo_enabled: bool) -> Self {
-        let (tree, masks) = material.into_parts();
-        match masks {
-            Some(masks) => Self::new_with_cached_masks(tree, masks, migemo_enabled),
-            None => Self::new_from_tree(tree, migemo_enabled),
+        match material.into_inner() {
+            Material::Tree {
+                tree,
+                masks: Some(masks),
+            } => Self::new_with_cached_masks(tree, masks, migemo_enabled).into_column_file_form(),
+            Material::Tree { tree, masks: None } => {
+                Self::new_from_tree(tree, migemo_enabled).into_column_file_form()
+            }
+            Material::Prepared {
+                engine,
+                path_entries,
+            } => {
+                let mut engine = *engine;
+                engine.set_kana(migemo_enabled);
+                engine.extend_with_path_entries(&path_entries, migemo_enabled);
+                engine
+            }
         }
-        .into_column_file_form()
+    }
+
+    /// エントリの数。
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
     }
 
     /// 派生文字列を持たないツリーから構築する。**入口は [`Self::from_material`] であり、ここはその「派生データ無し」側の実装である。**
@@ -509,20 +554,7 @@ impl SearchEngine {
                 // （`search/tests/build.rs`）。既存の A/B 突き合わせでは足りない——あちらの
                 // fixture は数件しか無く、[`KANA_CHUNK`] に対して塊が 1 つしか出ないので、
                 // **塊の順序を反転する変異を当てても緑のまま通る**（2026-08-12 実測）。
-                let chunks: Vec<(String, Vec<u32>)> = (0..tree.len())
-                    .into_par_iter()
-                    .chunks(KANA_CHUNK)
-                    .map(|idxs| {
-                        let mut blob = String::new();
-                        let mut offsets = Vec::with_capacity(idxs.len());
-                        for i in idxs {
-                            blob.push_str(&to_kana(&normalize_for_match(tree.name_at(i))));
-                            offsets.push(blob.len() as u32);
-                        }
-                        (blob, offsets)
-                    })
-                    .collect();
-                NameArena::from_chunks(chunks)
+                kana_arena_par(tree.len(), |i| tree.name_at(i))
             } else {
                 NameArena::new()
             }
@@ -644,6 +676,77 @@ impl SearchEngine {
             any_name_has_path_sep,
             incremental_cache: IncrementalCache::default(),
         }
+    }
+
+    /// kana 列を migemo の設定に合わせる。無効なら捨て、有効なのに持たなければ表示名から建てる
+    /// （列ファイルが kana の節を持たないとき・#1563。建てた列は所有の末尾に置く）。
+    pub(crate) fn set_kana(&mut self, migemo_enabled: bool) {
+        let n = self.entries.len();
+        if !migemo_enabled {
+            self.kana_lower_names = NameArena::new();
+            self.kana_char_masks = SegVec::new();
+            return;
+        }
+        if self.kana_lower_names.len() == n {
+            return;
+        }
+        let arena = kana_arena_par(n, |i| self.entries.name_at(i));
+        let masks = compute_kana_char_masks(&arena);
+        self.kana_lower_names = arena;
+        self.kana_char_masks = SegVec::from_vec(masks);
+    }
+
+    /// PATH エントリを根として末尾へ足す（列ファイルを指す索引の上・#1563）。
+    ///
+    /// 1 件ぶんの導出は記録側と同じ `derive_entry_collapsed` を通し、`SameAsLowerName` は
+    /// `assemble` の `Collapsed` 分岐と同じくフラグへ移す。**kana は [`Self::set_kana`] を済ませて
+    /// から呼ぶこと**（`migemo_enabled` が真なら kana 列も同じ長さで伸ばす）。
+    pub(crate) fn extend_with_path_entries(&mut self, entries: &[AppEntry], migemo_enabled: bool) {
+        if entries.is_empty() {
+            return;
+        }
+        let start = self.entries.len();
+        self.entries.extend_with_roots(entries);
+        for (k, entry) in entries.iter().enumerate() {
+            let (char_mask, file_mask, lower, file) = derive_entry_collapsed(entry);
+            self.char_masks.push(char_mask);
+            self.file_name_char_masks.push(file_mask);
+            self.lower_names.push(lower.as_deref());
+            let slot = file.as_slot();
+            if slot == LowerFileSlot::SameAsLowerName {
+                self.entries.mark_file_name_is_lower_name(start + k);
+            }
+            let sep = contains_path_sep(&entry.name)
+                || lower.as_deref().is_some_and(contains_path_sep)
+                || matches!(slot, LowerFileSlot::Text(s) if contains_path_sep(s));
+            self.any_name_has_path_sep |= sep;
+            self.lower_file_names.push(slot);
+            if migemo_enabled {
+                let kana = to_kana(&normalize_for_match(&entry.name));
+                self.kana_char_masks.push(kana_char_mask(&kana));
+                self.kana_lower_names.push(&kana);
+            }
+        }
+    }
+
+    /// 既存の索引に無い PATH 上の実行ファイルを列挙する（列ファイルを指す索引の上で動く）。
+    pub(crate) fn scan_path_env(&self, show_hidden_system: bool) -> Vec<AppEntry> {
+        crate::indexer::scan_path_env_over(&self.entries, show_hidden_system)
+    }
+
+    /// 全エントリを `AppEntry` へ戻す（実データを corpus として読むテストの入口・`load_cached_entries`）。
+    pub(crate) fn materialize(&self) -> Vec<AppEntry> {
+        (0..self.entries.len())
+            .map(|i| {
+                let mut path = String::new();
+                self.entries.raw_into(&mut path, i);
+                AppEntry {
+                    name: self.entries.name_at(i).to_owned(),
+                    target_path: path,
+                    is_folder: self.entries.get(i).is_folder(),
+                }
+            })
+            .collect()
     }
 
     /// 所有で組んだ索引を、列ファイルのバイト列を組んで解析し直した索引に替える。

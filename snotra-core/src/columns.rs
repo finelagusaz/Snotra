@@ -23,14 +23,28 @@ compile_error!("索引の列ファイルはリトルエンディアンを前提�
 
 /// 列の本体が指す記憶。
 pub(crate) enum Backing {
-    /// `index.bin` のメモリマップ。
+    /// `index.bin` のメモリマップ。**`map` を `file` より先に置く**（宣言順に破棄するので、
+    /// マップを解いてからハンドルを閉じる・`crate::font_file::map_shared`）。
     #[cfg(windows)]
-    Mapped(memmap2::Mmap),
+    Mapped {
+        map: memmap2::Mmap,
+        _file: std::fs::File,
+    },
     /// 8 バイト境界に置いた所有バッファ（要素は `u64` 単位で確保し、先頭 `len` バイトを使う）。
     Owned { words: Vec<u64>, len: usize },
 }
 
 impl Backing {
+    /// `path` をメモリマップで開く。マップしない場所（`crate::font_file::map_shared` が `None` を
+    /// 返すとき）と Windows 以外では、読んで所有バッファへ写す。開けなければ `None`。
+    pub(crate) fn open(path: &std::path::Path) -> Option<Self> {
+        #[cfg(windows)]
+        if let Some((map, file)) = crate::font_file::map_shared(path) {
+            return Some(Self::Mapped { map, _file: file });
+        }
+        Some(Self::owned_from(&std::fs::read(path).ok()?))
+    }
+
     /// バイト列を 8 バイト境界の所有バッファへ写す。
     pub(crate) fn owned_from(bytes: &[u8]) -> Self {
         let mut words = vec![0u64; bytes.len().div_ceil(8)];
@@ -51,7 +65,7 @@ impl Backing {
     pub(crate) fn bytes(&self) -> &[u8] {
         match self {
             #[cfg(windows)]
-            Self::Mapped(map) => map,
+            Self::Mapped { map, .. } => map,
             // SAFETY: `words` は `len` バイト以上を持ち、`u64` の列は `u8` の列として読める。
             Self::Owned { words, len } => unsafe {
                 std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), *len)
@@ -63,7 +77,7 @@ impl Backing {
     pub(crate) fn is_mapped(&self) -> bool {
         match self {
             #[cfg(windows)]
-            Self::Mapped(_) => true,
+            Self::Mapped { .. } => true,
             Self::Owned { .. } => false,
         }
     }

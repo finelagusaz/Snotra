@@ -223,7 +223,6 @@ impl<T: Pod> SegVec<T> {
             tail: Vec::new(),
         }
     }
-
 }
 
 impl<T> SegVec<T> {

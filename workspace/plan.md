@@ -53,10 +53,10 @@
 
 ## 作業項目
 
-- [ ] ジャンクションの検知器を足し、変異で赤になることを確かめる
-- [ ] `enumerate_path_candidates` を形 A にする
-- [ ] 起動の前後を測る
-- [ ] `PERFORMANCE.md` に記録する
+- [x] ジャンクションの検知器を足し、変異で赤になることを確かめる
+- [x] `enumerate_path_candidates` を形 A にする
+- [x] 起動の前後を測る
+- [x] `PERFORMANCE.md` に記録する
 
 ## 未確定（実装前に潰す）
 

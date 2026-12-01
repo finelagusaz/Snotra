@@ -229,6 +229,39 @@ fn scan_path_dirs_skips_directories_with_executable_extensions() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// ディレクトリを指すジャンクションは、名前が対象の拡張子でも候補にしない。列挙はリンクのときだけ
+/// 辿ってディレクトリかを確かめる（#1566）。ジャンクションのエントリ自身はリンクとして扱われ、
+/// 属性の `is_dir()` は偽なので、辿らなければ候補に紛れ込む。
+#[test]
+#[cfg(windows)]
+fn scan_path_dirs_skips_junctions_to_directories() {
+    let dir = temp_dir("path_junction");
+    let target = dir.join("target_dir");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(dir.join("tool.exe"), "").unwrap();
+    let link = dir.join("linked.exe");
+    // ジャンクションは管理者権限なしで作れる。作れない環境（cmd が無いなど）では確かめられないので抜ける。
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&link)
+        .arg(&target)
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !made {
+        let _ = fs::remove_dir_all(&dir);
+        return;
+    }
+
+    let path_list = dir.to_string_lossy().to_string();
+    let entries = scan_path_dirs(&path_list, &IndexTree::empty(), true);
+
+    let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["tool"]);
+
+    let _ = fs::remove_dir(&link);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn scan_path_dirs_deduplicates_across_dirs() {
     let dir = temp_dir("path_dedup");

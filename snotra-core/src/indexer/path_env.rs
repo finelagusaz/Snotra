@@ -122,9 +122,7 @@ fn enumerate_path_candidates(path_list: &str, show_hidden_system: bool) -> Vec<P
             continue;
         };
         for entry in read_dir.flatten() {
-            // 判定は副作用の無い連言なので、安い順に並べる。`is_dir()` は 1 回ごとに syscall を
-            // 払うので最後に置く（リンクを辿る意味論は保つ。額は `PERFORMANCE.md`
-            // 「採用: PATH の列挙で `is_dir()` を最後に置く（#1447）」）。
+            // 判定は副作用の無い連言なので、安い順に並べる（#1447）。ディレクトリかどうかの判定は最後に置く。
             let path = entry.path();
             let is_target_ext = path
                 .extension()
@@ -139,7 +137,20 @@ fn enumerate_path_candidates(path_list: &str, show_hidden_system: bool) -> Vec<P
             if !show_hidden_system && is_hidden_or_system(&meta) {
                 continue;
             }
-            if path.is_dir() {
+            // **リンクのときだけ辿る**（#1566）。`entry.metadata()` は列挙のデータから作られ syscall を
+            // 払わないが、リンクを辿らない。シンボリックリンクとジャンクション（`is_symlink()`）だけを
+            // `path.is_dir()` で辿り、それ以外はエントリ自身の属性で決める。WindowsApps の実行エイリアスは
+            // リパースポイントだが名前の代理ではないので、辿らずに済む。理屈の上では、名前の代理でない
+            // リパースポイントで、ディレクトリの属性を持ち、開けないものだけが、辿る形（開けずに偽）と
+            // 食い違う（こちらは弾く側に倒れる）。額は `PERFORMANCE.md`
+            // 「採用: PATH の列挙でリンクのときだけ `is_dir()` で辿る（#1566）」。
+            let file_type = meta.file_type();
+            let is_dir = if file_type.is_symlink() {
+                path.is_dir()
+            } else {
+                file_type.is_dir()
+            };
+            if is_dir {
                 continue;
             }
             let name = path

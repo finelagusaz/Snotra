@@ -14,7 +14,7 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 - `autostart.rs`（テスト `autostart/tests.rs` は純粋部のみ——OS I/O は開発機の実登録を書き換える）
 - `hotkey.rs` — 永続ホットキー文字列の parser はここだけに置き、設定検証・UI・Win32 platform は `ParsedHotkey` を消費する（下流へ複製しない）
 - `opener.rs` — **依存方向は `config.rs` → `opener.rs` に保つ**（型は `opener.rs` に置き `config.rs` が re-export）。逆向きは `config/paths.rs` の `normalize_scan_path_key` / `normalize_extensions`（`pub(crate)`）を使う 1 本だけ
-- `config.rs` と子 `config/schema.rs`・`config/paths.rs`・`config/location.rs`・`config/io.rs`・`config/migrate.rs`・`config/validate.rs`（テストは `config/tests.rs` と各子の `tests.rs`）
+- `config.rs` と子 `config/schema.rs`・`config/paths.rs`・`config/location.rs`・`config/io.rs`・`config/migrate.rs`・`config/validate.rs`・`config/contrast.rs`（テストは `config/tests.rs` と各子の `tests.rs`）
   - 件数パラメータの名前の索引: `appearance.visible_rows` = 可視行数 / `search.result_limit` = 検索・フォルダの結果リスト最大長（`Engine::search` と `capture_folder_list_context` の fetch_limit）/ `search.recent_limit` = 空クエリの recent 件数
 - `search.rs` と子 `search/build.rs`・`search/query_plan.rs`・`search/scoring.rs`・`search/path_store.rs`・`search/footprint.rs`。テストは `search/tests/` に機能別（`mod.rs`・`common.rs`・`basic.rs`・`ranking.rs`・`incremental.rs`・`migemo.rs`・`path.rs`・`build.rs`・`performance.rs`）
   - **並列の列は添字で対応づけて持つ**: `entries` / `lower_names` / `lower_file_names` / `char_masks` / `file_name_char_masks` / `kana_lower_names` / `kana_char_masks`。すべてが `Vec` ではない（`lower_names` / `lower_file_names` は `str_arena`、表示名と `kana_lower_names` は `index_tree` の `NameArena`、マスクは `columns` の `SegVec`）。記憶域は列ファイルを指す本体と所有の末尾に分かれる（`columns.rs`）。列を足すときは下の「実装前チェック（必須）」

@@ -350,7 +350,36 @@ fn theme_card(ui: &mut egui::Ui, label: &str, colors: &[&str; 5], active: bool) 
 #[cfg(test)]
 mod tests {
     use super::{PRESETS, PresetDef, preset_matches};
+    use egui::Color32;
+    use snotra_core::config::contrast::{MIN_SELECTION_CONTRAST, contrast_ratio, distinct_from};
     use snotra_core::config::{Config, ThemePreset};
+
+    /// 4 プリセットすべてで、選択の帯がその下の面から見分けられる（#1578）。
+    ///
+    /// 検索 UI（`src-tauri` の `egui_shell::visual`）は、選択の色を置く面ごとに
+    /// `distinct_from` へ通してから描く。results の選択行は地（背景色）の上、入力欄の文字選択は
+    /// 面（入力欄背景色）の上である。**プリセットの値そのものに同じ関数を当てる**——値を写した
+    /// テストは、プリセットを変えたときに古いまま緑になる。
+    ///
+    /// 色は検索 UI と同じパーサ（`Color32::from_hex`）で解く（#802 / #680）。
+    #[test]
+    fn presets_keep_selection_distinguishable() {
+        let rgb = |hex: &str| {
+            let c = Color32::from_hex(hex).expect("プリセットの色が hex として解けない");
+            [c.r(), c.g(), c.b()]
+        };
+        for p in PRESETS {
+            let (sel, text) = (rgb(p.selected), rgb(p.text));
+            for (surface_name, under) in [("地", rgb(p.bg)), ("面", rgb(p.input_bg))] {
+                let ratio = contrast_ratio(distinct_from(sel, under, text), under);
+                assert!(
+                    ratio >= MIN_SELECTION_CONTRAST,
+                    "{}: 選択の帯が{surface_name}と見分けられない（比 {ratio:.2}）",
+                    p.label
+                );
+            }
+        }
+    }
 
     /// 既定 config は Obsidian プリセットと一致していなければならない（#795 群 10）。
     ///

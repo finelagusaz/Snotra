@@ -1,4 +1,4 @@
-//! コントラスト比と、選択の帯を下の面から見分けられる色へ寄せる派生。
+//! コントラスト比と、選択の帯を下の色から見分けられる色へ寄せる派生。
 
 use super::*;
 
@@ -25,7 +25,7 @@ fn distinct_from_keeps_colors_that_already_meet_the_floor() {
     assert_eq!(distinct_from(fill, under, [0xE0, 0xE0, 0xE0]), fill);
 }
 
-/// 帯と面が同じ色（Solarized の選択行色と入力欄色）でも、文字の側へ寄せて下限に届く。
+/// 帯と下の色が同じ色（Solarized の選択行色と入力欄色）でも、文字の側へ寄せて下限に届く。
 /// 寄せる量は最小限にとどめ、文字が帯の上で読める余地を残す。
 #[test]
 fn distinct_from_lifts_a_fill_equal_to_its_surface_toward_the_text() {
@@ -34,8 +34,15 @@ fn distinct_from_lifts_a_fill_equal_to_its_surface_toward_the_text() {
     let out = distinct_from(surface, surface, text);
     let ratio = contrast_ratio(out, surface);
     assert!(ratio >= MIN_SELECTION_CONTRAST, "比 {ratio}");
-    // 必要以上に寄せていない: 1 刻み手前ではまだ下限に届かない。
-    assert!(ratio < MIN_SELECTION_CONTRAST + 0.1, "寄せすぎ: 比 {ratio}");
+    // 必要以上に寄せていない: 返した色は、下限に届く最初の刻みである（1 刻み手前では届かない）。
+    let k = (1..=MIX_STEPS)
+        .find(|&k| mix(surface, text, f32::from(k) / f32::from(MIX_STEPS)) == out)
+        .expect("返した色が寄せる刻みのどれでもない");
+    let before = mix(surface, text, f32::from(k - 1) / f32::from(MIX_STEPS));
+    assert!(
+        contrast_ratio(before, surface) < MIN_SELECTION_CONTRAST,
+        "寄せすぎ: {k} 刻みより手前で届いている"
+    );
     // 文字の側へ動いている（各チャネルが surface と text の間にある）。
     for i in 0..3 {
         let (lo, hi) = (surface[i].min(text[i]), surface[i].max(text[i]));
@@ -65,11 +72,11 @@ fn distinct_from_stops_at_the_mix_cap_when_the_floor_is_unreachable() {
     );
 }
 
-/// 保証の範囲（`distinct_from` の doc）: 文字が面に対して 4.5:1 以上あれば、帯がどんな色でも
-/// 下限に届く。3 色すべてを回すのは粗い格子だけで、帯と面が同じ色の形は細かい格子で別に当てる
+/// 保証の範囲（`distinct_from` の doc）: 文字が下の色に対して 4.5:1 以上あれば、帯がどんな色でも
+/// 下限に届く。3 色すべてを回すのは粗い格子だけで、帯と下の色が同じ形は細かい格子で別に当てる
 /// （細かい格子で 3 色すべてを回すと debug ビルドで遅い）。
 ///
-/// 前提の値を 4.0 にすると、この格子で落ちる（帯 `[170, 0, 170]`・面 `[0, 85, 255]`・
+/// 前提の値を 4.0 にすると、この格子で落ちる（帯 `[170, 0, 170]`・下の色 `[0, 85, 255]`・
 /// 文字 `[0, 255, 85]`。比 4.12）。
 #[test]
 fn distinct_from_reaches_the_floor_whenever_text_contrasts_at_4_5_to_1() {
@@ -99,7 +106,7 @@ fn distinct_from_reaches_the_floor_whenever_text_contrasts_at_4_5_to_1() {
             check(under, under, toward);
         }
     }
-    // 前提（比 4.0 以上）で全点が弾かれて空虚に通っていないこと。
+    // 前提（比 4.5 以上）で全点が弾かれて空虚に通っていないこと。
     assert!(checked > 10_000, "検査した組が {checked} 件しかない");
 }
 

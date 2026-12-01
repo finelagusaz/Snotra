@@ -508,28 +508,32 @@ pub(crate) fn results_list_ui(
     // 順序制約であり、後ろへ動かすと既定の spacing で積まれる。**この位置は
     // `kittest_row_pitch_equals_row_height` が縛る**（後ろへ動かすと落ちる）。
     ui.spacing_mut().item_spacing.y = 0.0;
-    // スクロールバーの色も同じ順序制約を負う（`ScrollArea` の構築より前・#1578）。
-    apply_scrollbar_visuals(ui, scrollbar);
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        let mut clicked: Option<usize> = None;
-        for (i, result) in rows.iter().enumerate() {
-            let sel = i == selected;
-            if draw_result_row(
-                ui,
-                result,
-                sel,
-                scroll_directive(sel, do_scroll, generation_changed),
-                generation_changed,
-                crate::egui_shell::icon_for_row(icons, result),
-                show_icons,
-                theme,
-                row_height,
-            ) {
-                clicked = Some(i);
+    // スクロールバーの色も同じ順序制約を負う（`ScrollArea` の構築より前・#1578）。書き換えは
+    // `scope` の内側に閉じる（`apply_scrollbar_visuals` の doc）。
+    ui.scope(|ui| {
+        apply_scrollbar_visuals(ui, scrollbar);
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let mut clicked: Option<usize> = None;
+            for (i, result) in rows.iter().enumerate() {
+                let sel = i == selected;
+                if draw_result_row(
+                    ui,
+                    result,
+                    sel,
+                    scroll_directive(sel, do_scroll, generation_changed),
+                    generation_changed,
+                    crate::egui_shell::icon_for_row(icons, result),
+                    show_icons,
+                    theme,
+                    row_height,
+                ) {
+                    clicked = Some(i);
+                }
             }
-        }
-        clicked
+            clicked
+        })
     })
+    .inner
 }
 
 /// results のスクロールバーの色を `ui` へ適用する（#1578）。**results ウィンドウは他に visuals を
@@ -538,10 +542,11 @@ pub(crate) fn results_list_ui(
 /// つまみの色は、`spacing.scroll.foreground_color` が真なら `widgets.*.fg_stroke.color`、偽なら
 /// `widgets.*.bg_fill` から来る（egui 0.37 `scroll_area.rs`）。既定（`ScrollStyle::floating`・真）に
 /// 頼らないよう、両方へ同じ値を書く。`widgets` の 3 状態は休止中・ホバー中・つかんでいる間に当たる。
-/// 溝は `extreme_bg_color` である。
+/// トラックは `extreme_bg_color` である。
 ///
-/// results ウィンドウにはスクロールバーのほかに `widgets` を読むウィジェットが無いので、ここで
-/// `widgets` を書いても他へ漏れない。
+/// **呼び出し側は `ui.scope` の内側で呼ぶ**（`results_list_ui`）。`widgets` と `extreme_bg_color` は
+/// ほかのウィジェットも読む値なので、書き換えをスクロール領域の外へ漏らさない。領域の中の行は
+/// painter で直接描き、`widgets` を読まない（`draw_result_row`）。
 fn apply_scrollbar_visuals(ui: &mut egui::Ui, colors: ScrollbarColors) {
     let visuals = ui.visuals_mut();
     for (widget, color) in [
@@ -979,13 +984,28 @@ mod tests {
         }
     }
 
+    /// スクロールバーの上でポインタが居る場所。つまみの色は、この 3 つで `widgets` の別の状態から来る。
+    #[derive(Clone, Copy, Debug)]
+    enum Pointer {
+        /// つまみの外（トラックの上）→ `widgets.inactive`
+        OffHandle,
+        /// つまみの上 → `widgets.hovered`
+        OnHandle,
+        /// つまみを押している → `widgets.active`
+        Pressing,
+    }
+
     /// 行がウィンドウに収まらないリストを描き、ポインタをスクロールバーの上に置いたフレームの
     /// 塗りの色を集める。`scroll` を渡すとスクロールバーの様式を差し替える（`None` は egui 既定）。
     ///
     /// **ポインタを置くのは、置かないとスクロールバーが描かれないからである**——既定の
-    /// `ScrollStyle::floating` は休止中の不透明度が 0 で、つまみも溝も透明な色になる。
+    /// `ScrollStyle::floating` は休止中の不透明度が 0 で、つまみもトラックも透明な色になる。
+    ///
+    /// 選択行は 0 でスクロールしていないので、つまみはトラックの上端にある（40 行 × 34px を
+    /// 高さ 200px で見せると、つまみの長さはおよそ 29px）。
     fn scrollbar_fills(
         scroll: Option<egui::style::ScrollStyle>,
+        at: Pointer,
     ) -> (Vec<egui::Color32>, egui::style::ScrollStyle) {
         let ctx = egui::Context::default();
         let mut used = None;
@@ -993,13 +1013,27 @@ mod tests {
         let theme = theme_for_test(12.0);
         let rows = rows_for_test(40);
         let size = egui::vec2(600.0, 200.0);
-        let pointer = egui::pos2(size.x - 4.0, 40.0);
+        let y = match at {
+            Pointer::OffHandle => 150.0,
+            Pointer::OnHandle | Pointer::Pressing => 8.0,
+        };
+        let pointer = egui::pos2(size.x - 4.0, y);
         let mut out = None;
         // ホバーの判定は前のフレームの応答から決まり、不透明度も数フレームかけて上がる。
-        for _ in 0..30 {
+        // 押すのは途中の 1 フレームで、以後は押したまま（離さない）。
+        for frame_no in 0..30 {
+            let mut events = vec![egui::Event::PointerMoved(pointer)];
+            if matches!(at, Pointer::Pressing) && frame_no == 20 {
+                events.push(egui::Event::PointerButton {
+                    pos: pointer,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                events: vec![egui::Event::PointerMoved(pointer)],
+                events,
                 ..Default::default()
             };
             let mut frame = ctx.run_ui(input, |ui| {
@@ -1037,36 +1071,44 @@ mod tests {
         (fills, used.expect("1 フレーム以上走らせた"))
     }
 
-    /// #1578: results のスクロールバーのつまみと溝は、テーマから渡した色で描く（egui 既定の暗い
+    /// #1578: results のスクロールバーのつまみとトラックは、テーマから渡した色で描く（egui 既定の暗い
     /// テーマの灰色に委ねない）。ポインタを載せた状態の不透明度は egui の様式から読む。
     ///
     /// つまみの色の出所は様式で分かれる（`apply_scrollbar_visuals` の doc）ので、既定の
-    /// `floating`（`fg_stroke`）と `solid`（`bg_fill`）の両方で見る。
+    /// `floating`（`fg_stroke`）と `solid`（`bg_fill`）の両方で見る。`widgets` の 3 状態
+    /// （つまみの外・つまみの上・押している）を 1 つずつ通す——1 状態だけでは、残りの状態の
+    /// 書き換えが抜けても通る。
     #[test]
     fn scrollbar_is_painted_with_theme_colors() {
         for (name, scroll) in [
             ("floating（既定）", None),
             ("solid", Some(egui::style::ScrollStyle::solid())),
         ] {
-            let (fills, style) = scrollbar_fills(scroll);
-            let (handle_opacity, track_opacity) = if style.floating {
-                (
-                    style.interact_handle_opacity,
-                    style.interact_background_opacity,
-                )
-            } else {
-                (1.0, 1.0)
-            };
-            let handle = TEST_SCROLLBAR.handle.gamma_multiply(handle_opacity);
-            let track = TEST_SCROLLBAR.track.gamma_multiply(track_opacity);
-            assert!(
-                fills.contains(&handle),
-                "{name}: つまみがテーマの色 {handle:?} で描かれていない（塗り: {fills:?}）"
-            );
-            assert!(
-                fills.contains(&track),
-                "{name}: 溝がテーマの色 {track:?} で描かれていない（塗り: {fills:?}）"
-            );
+            for at in [Pointer::OffHandle, Pointer::OnHandle, Pointer::Pressing] {
+                let (fills, style) = scrollbar_fills(scroll, at);
+                let (handle_opacity, track_opacity) = if style.floating {
+                    (
+                        style.interact_handle_opacity,
+                        style.interact_background_opacity,
+                    )
+                } else {
+                    (1.0, 1.0)
+                };
+                let expected_handle = match at {
+                    Pointer::Pressing => TEST_SCROLLBAR.handle_active,
+                    Pointer::OffHandle | Pointer::OnHandle => TEST_SCROLLBAR.handle,
+                };
+                let handle = expected_handle.gamma_multiply(handle_opacity);
+                let track = TEST_SCROLLBAR.track.gamma_multiply(track_opacity);
+                assert!(
+                    fills.contains(&handle),
+                    "{name} {at:?}: つまみがテーマの色 {handle:?} で描かれていない（塗り: {fills:?}）"
+                );
+                assert!(
+                    fills.contains(&track),
+                    "{name} {at:?}: トラックがテーマの色 {track:?} で描かれていない（塗り: {fills:?}）"
+                );
+            }
         }
     }
 

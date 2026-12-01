@@ -21,7 +21,7 @@
 //! ため、消費者がフレームの外にあるものはここに置かない。
 //! パーサを 2 本にすると、受理する形の差（`#FFF` など）で描画色と下地が食い違う（#680）。
 //!
-//! # 色の役割と、面 × 要素の対応（#1578）
+//! # 色の役割と、場所 × 要素の対応（#1578）
 //!
 //! **検索 UI の色の対応の正本はこの節である**（`SPEC.md` §11 は役割と下限だけを持ち、ここを指す）。
 //! config の 5 色は、使う場所の名前ではなく役割として読む:
@@ -29,27 +29,27 @@
 //! | 役割 | キー | 受け持つもの |
 //! |---|---|---|
 //! | 地（canvas） | `background_color` | 両ウィンドウの背景 |
-//! | 面（surface） | `input_background_color` | 地の上に載る面: 入力欄・status 行・スクロールバーの溝 |
+//! | パネル（surface） | `input_background_color` | 地の上に載るパネル: 入力欄・status 行・スクロールバーのトラック |
 //! | 文字（ink） | `text_color` | 主な文字・押せるもの・キャレット・IME の下線・選択中の文字・スクロールバーをつかんでいる間のつまみ |
 //! | 控えめな文字（muted ink） | `hint_text_color` | 補助の文字・フォーカス枠・押せない状態・スクロールバーのつまみ |
 //! | 選択（selection） | `selected_row_color` | 選ばれているもの: results の選択行・入力欄の文字選択・その弱い形のホバー |
 //!
-//! | 面 | 要素 | 色 |
+//! | 場所 | 要素 | 色 |
 //! |---|---|---|
 //! | 両ウィンドウ | 背景 | 地 |
-//! | main・入力欄 | 塗り | 面 |
+//! | main・入力欄 | 塗り | パネル |
 //! | | 入力文字・キャレット・IME の下線・選択中の文字 | 文字（下線の未確定部分は [`IME_INACTIVE_ALPHA`]） |
 //! | | hint・フォーカス枠 | 控えめな文字 |
-//! | | 文字選択の帯 | 面の上の選択（[`VisualSnapshot::selection_on_surface`]） |
-//! | main・status 行 | 塗り / 文字 | 面 / 控えめな文字 |
+//! | | 文字選択の帯 | パネルの上の選択（[`VisualSnapshot::selection_on_surface`]） |
+//! | main・status 行 | 塗り / 文字 | パネル / 控えめな文字 |
 //! | main・トースト | 本文・押せるボタン / 押せないボタン | 文字 / 控えめな文字 |
 //! | results | 選択行 / ホバー | 地の上の選択 / その [`HOVER_ALPHA`] |
 //! | | 表示名 / パス | 文字 / 控えめな文字 |
 //! | | アイコンの代わりの図形 | フォルダは文字、ファイルは控えめな文字（どちらも [`GLYPH_ALPHA`]） |
 //! | | スクロールバー | [`ScrollbarColors`] |
 //!
-//! **選択は「どの面の上に置くか」で色が変わる。** 選択の色が下の面と同じになりうる（Solarized は
-//! 選択行色と入力欄色がどちらも `#073642`）ので、置く面ごとに
+//! **選択は「どこに置くか」で色が変わる。** 選択の色が下の色と同じになりうる（Solarized は
+//! 選択行色と入力欄色がどちらも `#073642`）ので、置く場所ごとに
 //! `snotra_core::config::contrast::distinct_from` へ通し、コントラスト比が下限に届かないときだけ
 //! 文字の側へ寄せる。届いている色は変えない。config もプリセットの値も書き換えない——設定画面の
 //! 色見本は、利用者が入れた値のままである。
@@ -88,14 +88,14 @@ pub(crate) const GLYPH_ALPHA: f32 = 0.5;
 /// egui 既定と同じ式であり、下線の 2 本の差が「変換対象の節か」を表す（#1577）。
 pub(crate) const IME_INACTIVE_ALPHA: f32 = 0.5;
 
-/// results のスクロールバーの色（#1578）。egui は既定ではつまみと溝を暗いテーマの灰色で描く。
+/// results のスクロールバーの色（#1578）。egui は既定ではつまみとトラックを暗いテーマの灰色で描く。
 #[derive(Clone, Copy)]
 pub(crate) struct ScrollbarColors {
     /// つまみ（休止中・ホバー中）。控えめな文字色。
     pub handle: egui::Color32,
     /// つまみ（つかんでいる間）。文字色。
     pub handle_active: egui::Color32,
-    /// 溝。面の色。
+    /// トラック。パネルの色。
     pub track: egui::Color32,
 }
 
@@ -104,7 +104,7 @@ pub(crate) struct RowTheme {
     pub name_color: egui::Color32,
     pub path_color: egui::Color32,
     /// 選択行の帯。地（背景色）の上に置く選択色で、地から見分けられるよう寄せてある
-    /// （このファイルの `//!`「色の役割と、面 × 要素の対応」）。
+    /// （このファイルの `//!`「色の役割と、場所 × 要素の対応」）。
     pub selection: egui::Color32,
     /// 非選択行のホバーが到達する最大色。`selection` から [`HOVER_ALPHA`] の透明色を導き、
     /// 別の config キーを持たない（#724）。
@@ -131,8 +131,8 @@ pub(crate) struct VisualSnapshot {
     pub background: egui::Color32,
     /// TextEdit / overlay 背景（main のみ使用）。
     pub input_bg: egui::Color32,
-    /// 入力欄の文字選択の帯（main の `visuals.selection.bg_fill`）。面（入力欄背景色）の上に置く
-    /// 選択色で、面から見分けられるよう寄せてある。results の選択行は `row.selection` を使う。
+    /// 入力欄の文字選択の帯（main の `visuals.selection.bg_fill`）。パネル（入力欄背景色）の上に置く
+    /// 選択色で、パネルから見分けられるよう寄せてある。results の選択行は `row.selection` を使う。
     pub selection_on_surface: egui::Color32,
     /// ヒント文字色（main の overlay）。行の path 色は `row.path_color` を使う。
     pub hint: egui::Color32,
@@ -195,9 +195,9 @@ pub(crate) fn visual_snapshot(
     }
 }
 
-/// 面 `under` の上に置く選択色。下の面から見分けられないときだけ文字色 `text` の側へ寄せる
+/// `under` の上に置く選択色。下の色から見分けられないときだけ文字色 `text` の側へ寄せる
 /// （判定と寄せ方の正本は `snotra_core::config::contrast::distinct_from`）。半透明の選択色は寄せない
-/// （このファイルの `//!`）。下の面と文字の alpha は見ない——どちらも不透明として比べる。
+/// （このファイルの `//!`）。下の色と文字の alpha は見ない——どちらも不透明として比べる。
 fn selection_on(
     selection: egui::Color32,
     under: egui::Color32,
@@ -292,8 +292,8 @@ mod tests {
         [c.r(), c.g(), c.b()]
     }
 
-    /// #1578: 選択色が下の面と同じ（Solarized の選択行色 = 入力欄色）でも、置く面ごとに見分けられる
-    /// 色へ寄せる。入力欄の文字選択は面の上、results の選択行は地の上で測る。ホバーは寄せた後の
+    /// #1578: 選択色が下の色と同じ（Solarized の選択行色 = 入力欄色）でも、置く場所ごとに見分けられる
+    /// 色へ寄せる。入力欄の文字選択はパネルの上、results の選択行は地の上で測る。ホバーは寄せた後の
     /// 選択色から導く。
     #[test]
     fn selection_is_lifted_off_the_surface_it_sits_on() {
@@ -310,9 +310,20 @@ mod tests {
         );
         assert!(contrast_ratio(rgb(s.row.selection), rgb(s.background)) >= MIN_SELECTION_CONTRAST);
         assert_eq!(s.row.hover, s.row.selection.gamma_multiply(HOVER_ALPHA));
+        // 置く場所ごとに、その場所の色で寄せている（片側だけ別の場所で測る取り違えを、比だけでは
+        // 見逃す——寄せすぎた色でも下限は満たすため）。
+        let (sel, text) = ([0x07, 0x36, 0x42], [0x83, 0x94, 0x96]);
+        assert_eq!(
+            rgb(s.selection_on_surface),
+            snotra_core::config::contrast::distinct_from(sel, rgb(s.input_bg), text)
+        );
+        assert_eq!(
+            rgb(s.row.selection),
+            snotra_core::config::contrast::distinct_from(sel, rgb(s.background), text)
+        );
     }
 
-    /// #1578: 下の面から見分けられる選択色は動かさない（既定の Obsidian では、地の上でも面の上でも
+    /// #1578: 下の色から見分けられる選択色は動かさない（既定の Obsidian では、地の上でもパネルの上でも
     /// config の値のまま）。
     #[test]
     fn selection_that_already_stands_out_is_left_as_configured() {
@@ -327,13 +338,13 @@ mod tests {
     #[test]
     fn translucent_selection_is_passed_through() {
         let mut v = cfg();
+        v.background_color = "#073642".into();
         v.input_background_color = "#073642".into();
         v.selected_row_color = "#07364280".into();
         let s = visual_snapshot(&v, true, &v.font_family);
-        assert_eq!(
-            s.selection_on_surface,
-            egui::Color32::from_hex("#07364280").unwrap()
-        );
+        let configured = egui::Color32::from_hex("#07364280").unwrap();
+        assert_eq!(s.selection_on_surface, configured);
+        assert_eq!(s.row.selection, configured);
     }
 
     /// #1578: スクロールバーとアイコンの代わりの図形は、役割の色から導く（egui 既定へ委ねない）。

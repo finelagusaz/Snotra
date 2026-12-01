@@ -217,7 +217,7 @@ fn move_text_cursor_to_end(ctx: &egui::Context, id: egui::Id, text: &str) {
 pub(crate) struct InputVisuals {
     /// `TextEdit` の背景（`Visuals::extreme_bg_color`）。
     pub(crate) input_bg: egui::Color32,
-    /// 選択帯（`Visuals::selection.bg_fill`）。面の上に置く選択色
+    /// 選択帯（`Visuals::selection.bg_fill`）。パネル（入力欄背景色）の上に置く選択色
     /// （`VisualSnapshot::selection_on_surface`。入力欄の背景から見分けられるよう寄せてある・#1578）。
     pub(crate) selection: egui::Color32,
     /// hint 文字色（`Visuals::weak_text_color`）。**TextEdit の hint はこれだけが効く**
@@ -318,8 +318,9 @@ pub(crate) fn search_input_ui(
     // 表す。係数の正本は `visual::IME_INACTIVE_ALPHA`）。
     //
     // **選択中の文字の色は `selection.stroke.color` である**（egui 0.37 `text_selection/visuals.rs`）。
-    // egui 既定の枠はフォーカス枠にも同じ値を使うが、枠は `search_input_frame` で自前に組んでいるので、
-    // ここを書いても枠は変わらない（#1578。`text_edit/builder.rs` は `selection.stroke` を読まない）。
+    // egui 既定の枠（`theme/default_style.rs`）はフォーカス枠にも同じ値を使うが、枠は
+    // `search_input_frame` で自前に組んで `TextEdit::frame` で渡しており、そのとき既定の枠は使われない
+    // （`text_edit/builder.rs` の `if let Some(frame)`）。ゆえにここを書いても枠は変わらない（#1578）。
     visuals.text_cursor.stroke.color = params.text_color;
     visuals.selection.stroke.color = params.text_color;
     visuals.ime_composition.active_underline_stroke.color = params.text_color;

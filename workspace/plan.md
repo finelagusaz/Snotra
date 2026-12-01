@@ -40,9 +40,9 @@
 
 ## 作業項目
 
-- [ ] `PERFORMANCE.md` に「冷えたキャッシュと hide 後の最初の検索（#1565）」の節を足す
-- [ ] #1563 の「測っていないもの」を直す
-- [ ] `npm run governance:check` が通る
+- [x] `PERFORMANCE.md` に「冷えたキャッシュと hide 後の最初の検索（#1565）」の節を足す
+- [x] #1563 の「測っていないもの」を直す
+- [x] `npm run governance:check` が通る
 
 ## 未確定（実装前に潰す）
 

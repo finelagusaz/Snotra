@@ -74,14 +74,11 @@ pub const WINDOW_CORNER_RADIUS: f64 = 8.0;
 /// （錯視の補正）。角の余白は辺より少し広がるが、目は角の形の揃いのほうを強く拾う。
 ///
 /// `bar_inset` は config の `bar_padding` から導かれるので、余白が狭い設定では下限より
-/// 同心の値が勝つ（余白 2 なら 6）。上限は外側の半径である（余白が 0 なら外と重なる）。
+/// 同心の値が勝つ（余白 2 なら 6）。余白が 0 なら外側の半径と一致する（余白は負にならない）。
 pub fn input_corner_radius(bar_inset: f64) -> u8 {
     let concentric = WINDOW_CORNER_RADIUS - bar_inset;
     let optical_floor = WINDOW_CORNER_RADIUS / 2.0;
-    concentric
-        .max(optical_floor)
-        .min(WINDOW_CORNER_RADIUS)
-        .round() as u8
+    concentric.max(optical_floor).round() as u8
 }
 
 /// **main ウィンドウの** scale factor。`ResultsScale` と取り違えられないための newtype。

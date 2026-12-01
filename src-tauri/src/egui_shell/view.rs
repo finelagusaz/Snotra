@@ -236,11 +236,6 @@ pub(crate) struct SearchInputParams {
     pub(crate) field_height: f32,
     pub(crate) font: egui::FontId,
     pub(crate) text_color: egui::Color32,
-    /// フォーカス中の枠線の色（config の `hint_text_color`）。枠の組み立てと、egui 既定の枠を
-    /// 使わない理由は [`search_input_frame`] にある。
-    pub(crate) focus_ring: egui::Color32,
-    /// 入力欄の角丸の半径（`layout::input_corner_radius`）。
-    pub(crate) corner_radius: u8,
 }
 
 /// 検索入力欄の widget 合成。**`RuntimeFrame` にも `LauncherController` にも触らない**ので、
@@ -354,16 +349,19 @@ pub(crate) fn search_input_ui(
             // 足す）にすると、reset-on-show 直後は `NeverFocused` なのにウィンドウは focus を持ちうる
             // ため、show 直後に打鍵できなくなる（#532 が入れた当の挙動が消える）。条件は
             // `interactive` と同じ `input_editable` を読む（同変数の doc）。
-            if params.window_focused
-                && params.input_editable
-                && !ctx.memory(|m| m.has_focus(params.input_id))
-            {
-                ctx.memory_mut(|m| m.request_focus(params.input_id));
-            }
+            //
+            // 戻り値は要求を済ませた後のフォーカスの有無で、枠線を描くかを決める。要求する前の値を
+            // 使うと、要求したフレームだけ枠線が消える。
+            let has_focus = ctx.memory_mut(|m| {
+                if params.window_focused && params.input_editable && !m.has_focus(params.input_id) {
+                    m.request_focus(params.input_id);
+                }
+                m.has_focus(params.input_id)
+            });
             let frame = search_input_frame(
-                params,
-                ui.visuals().text_edit_bg_color(),
-                params.input_editable && ctx.memory(|m| m.has_focus(params.input_id)),
+                ui.visuals(),
+                params.inset,
+                params.input_editable && has_focus,
             );
             let hint_text = hint(ui);
             ui.add_sized(
@@ -422,19 +420,21 @@ const SEARCH_INPUT_STROKE_WIDTH: f32 = 1.0;
 ///
 /// フォーカスの有無以外の状態（ホバー・ツール選択中）では枠線を描かない。egui 既定では、
 /// ホバーとツール選択中にも egui 既定の灰色の枠線が出ていた。
-fn search_input_frame(
-    params: &SearchInputParams,
-    fill: egui::Color32,
-    focused: bool,
-) -> egui::Frame {
+///
+/// 色は `visuals` から読む——塗りは `text_edit_bg_color`（= `input_background_color`）、
+/// 枠線は `weak_text_color`（= `hint_text_color`）で、どちらも `search_input_ui` の入口で
+/// 適用済みである。枠線にヒント色を選んだ理由は `SPEC.md` §11 の as-built にある。
+/// 角丸は欄の外側の余白（`inset`）から `layout::input_corner_radius` で導く。
+fn search_input_frame(visuals: &egui::Visuals, inset: f32, focused: bool) -> egui::Frame {
     let stroke_color = if focused {
-        params.focus_ring
+        visuals.weak_text_color()
     } else {
         egui::Color32::TRANSPARENT
     };
+    let corner_radius = crate::egui_shell::layout::input_corner_radius(f64::from(inset.round()));
     egui::Frame::new()
-        .fill(fill)
-        .corner_radius(params.corner_radius)
+        .fill(visuals.text_edit_bg_color())
+        .corner_radius(corner_radius)
         .stroke(egui::Stroke::new(SEARCH_INPUT_STROKE_WIDTH, stroke_color))
         .inner_margin(SEARCH_INPUT_MARGIN - egui::Margin::from(SEARCH_INPUT_STROKE_WIDTH))
 }
@@ -864,11 +864,6 @@ impl EguiView for SearchWindowView {
             field_height,
             font: bar_font.clone(),
             text_color: bar_theme.name_color,
-            // ヒント色を使う: 入力欄の背景と見分けられ、文字色より控えめである（プリセットの
-            // 正本は `snotra-settings/src/tabs/visual.rs`）。選択行の色は使えない（Solarized では
-            // 入力欄の背景と同じ色である）。
-            focus_ring: visual.hint,
-            corner_radius: crate::egui_shell::layout::input_corner_radius(f64::from(inset.round())),
         };
         // **テーマ 3 値の適用点はこの下——`search_input_ui` の入口である**（#949）。
         // **ここより前で新しいウィジェット・子 `Ui` を作るなら、visuals を読まないことを
@@ -1494,8 +1489,23 @@ mod tests {
         );
     }
 
-    /// 検査用のフォーカス枠の色。下の 3 値のどれとも違う非既定色にする。
-    const TEST_FOCUS_RING: egui::Color32 = egui::Color32::from_rgb(0xC0, 0x40, 0xA0);
+    /// 検査用の `SearchInputParams`。既定 config の幾何（余白 7・欄高 29・文字 15）で、
+    /// フォーカスを要求でき、編集できる。各検査は違うフィールドだけを `..test_params()` で上書きする。
+    fn test_params() -> SearchInputParams {
+        SearchInputParams {
+            input_id: egui::Id::unique("search_input"),
+            restored_search: false,
+            window_focused: true,
+            input_editable: true,
+            inset: 7.0,
+            field_height: 29.0,
+            font: egui::FontId::proportional(15.0),
+            text_color: egui::Color32::WHITE,
+        }
+    }
+
+    /// 検査用の入力文字色。egui 既定のキャレット色・`WHITE` のどちらとも違う非既定色にする。
+    const TEST_TEXT_COLOR: egui::Color32 = egui::Color32::from_rgb(0x30, 0xA0, 0x60);
 
     /// 検査用のテーマ 3 値。**3 値とも非既定色にする**——既定色と偶然一致すると、適用が
     /// 落ちていても通ってしまう。
@@ -1549,18 +1559,7 @@ mod tests {
             }
         }
 
-        let params = SearchInputParams {
-            input_id: egui::Id::unique("search_input"),
-            restored_search: false,
-            window_focused: true,
-            input_editable: true,
-            inset: 7.0,
-            field_height: 29.0,
-            font: egui::FontId::proportional(15.0),
-            text_color: egui::Color32::WHITE,
-            focus_ring: TEST_FOCUS_RING,
-            corner_radius: 4,
-        };
+        let params = test_params();
         let ctx = egui::Context::default();
         let mut buf = String::new();
         let mut found = Vec::new();
@@ -1746,13 +1745,10 @@ mod tests {
                         input_id: id,
                         restored_search: st.restored,
                         window_focused: st.window_focused,
-                        input_editable: true,
                         inset: 0.0,
                         field_height: 20.0,
                         font: egui::FontId::proportional(12.0),
-                        text_color: egui::Color32::WHITE,
-                        focus_ring: TEST_FOCUS_RING,
-                        corner_radius: 4,
+                        ..test_params()
                     };
                     let _ = search_input_ui(ui, test_visuals(), &mut st.buf, &params, |_| {
                         String::new()
@@ -1944,16 +1940,10 @@ mod tests {
         let expected = test_visuals();
         let mut buf = String::new();
         let params = SearchInputParams {
-            input_id: egui::Id::unique("search_input"),
-            restored_search: false,
-            window_focused: true,
-            input_editable: true,
             inset: 0.0,
             field_height: 20.0,
             font: egui::FontId::proportional(12.0),
-            text_color: egui::Color32::WHITE,
-            focus_ring: TEST_FOCUS_RING,
-            corner_radius: 4,
+            ..test_params()
         };
 
         let seen = std::cell::RefCell::new(None);
@@ -1977,64 +1967,38 @@ mod tests {
         );
     }
 
-    /// 検査用の入力文字色。egui 既定のキャレット色・`WHITE` のどちらとも違う非既定色にする。
-    const TEST_TEXT_COLOR: egui::Color32 = egui::Color32::from_rgb(0x30, 0xA0, 0x60);
-
-    /// 入力欄の枠を描いた結果と、子 `Ui` が見た visuals。
-    struct InputFrameProbe {
-        /// 塗りが `input_bg` の矩形（= 入力欄の枠）の `(枠線の色, 角丸)`。最後の pass のもの。
-        rects: Vec<(egui::Color32, egui::CornerRadius)>,
-        /// 選択中の文字色（`selection.stroke`）。
-        selection_stroke: egui::Stroke,
-        /// キャレットの色。
-        cursor_color: egui::Color32,
-        /// IME 下線の `(変換対象, 未確定の残り)` の色。
-        ime_underlines: (egui::Color32, egui::Color32),
-    }
-
-    /// 入力欄を pass ごとに `editable[i]` で描く。編集可で始めてから編集不可へ移すと、
-    /// フォーカスを持ったままツール選択へ入る遷移を再現できる（egui は `interactive(false)` の
-    /// widget からフォーカスを外さない）。
-    fn input_frame_shapes(window_focused: bool, editable: &[bool]) -> InputFrameProbe {
+    /// 入力欄を pass ごとに `editable[i]` で描き、最後の pass で塗りが `input_bg` の矩形
+    /// （= 入力欄の枠）を `(枠線の色, 角丸)` で、子 `Ui` が見た visuals とあわせて返す。
+    ///
+    /// 編集可で始めてから編集不可へ移すと、フォーカスを持ったままツール選択へ入る遷移を
+    /// 再現できる（egui は `interactive(false)` の widget からフォーカスを外さない）。
+    fn input_frame_shapes(
+        window_focused: bool,
+        editable: &[bool],
+    ) -> (Vec<(egui::Color32, egui::CornerRadius)>, egui::Visuals) {
         let ctx = egui::Context::default();
         let mut buf = String::new();
         let input_id = egui::Id::unique("search_input");
         let input_bg = test_visuals().input_bg;
-        let mut probe = InputFrameProbe {
-            rects: Vec::new(),
-            selection_stroke: egui::Stroke::NONE,
-            cursor_color: egui::Color32::TRANSPARENT,
-            ime_underlines: (egui::Color32::TRANSPARENT, egui::Color32::TRANSPARENT),
-        };
+        let mut seen = None;
         let mut out = None;
         for &input_editable in editable {
             let params = SearchInputParams {
                 input_id,
-                restored_search: false,
                 window_focused,
                 input_editable,
-                inset: 7.0,
-                field_height: 29.0,
-                font: egui::FontId::proportional(15.0),
                 text_color: TEST_TEXT_COLOR,
-                focus_ring: TEST_FOCUS_RING,
-                corner_radius: 4,
+                ..test_params()
             };
             out = Some(run_pass(&ctx, egui::RawInput::default(), |ui| {
                 let _ = search_input_ui(ui, test_visuals(), &mut buf, &params, |child| {
-                    let v = child.visuals();
-                    probe.selection_stroke = v.selection.stroke;
-                    probe.cursor_color = v.text_cursor.stroke.color;
-                    probe.ime_underlines = (
-                        v.ime_composition.active_underline_stroke.color,
-                        v.ime_composition.inactive_underline_stroke.color,
-                    );
+                    seen = Some(child.visuals().clone());
                     String::new()
                 });
             }));
         }
-        probe.rects = out
-            .expect("2 pass 走らせた")
+        let rects = out
+            .expect("1 pass 以上走らせた")
             .shapes
             .iter()
             .filter_map(|c| match &c.shape {
@@ -2044,38 +2008,38 @@ mod tests {
                 _ => None,
             })
             .collect();
-        probe
+        (rects, seen.expect("hint が呼ばれた"))
     }
 
-    /// フォーカス中の枠線は config の色（`focus_ring`）で描き、角丸は `corner_radius` に従う。
+    /// フォーカス中の枠線は config のヒント色で描き、角丸は余白から導いた値（余白 7 で 4）にする。
     /// フォーカスが無いときは枠線を描かない。フォーカスを持ったままツール選択（編集不可）へ
     /// 移ったときも描かない。
     /// 選択中の文字色（`selection.stroke`）は egui 既定のまま変えない——枠線のために
     /// そこを書き換えると、選択した文字の色まで変わる（`search_input_frame` の doc）。
     #[test]
     fn search_input_frame_uses_theme_focus_ring_and_corner_radius() {
-        let focused = input_frame_shapes(true, &[true, true]);
+        let (focused, visuals) = input_frame_shapes(true, &[true, true]);
         assert_eq!(
-            focused.rects,
-            vec![(TEST_FOCUS_RING, egui::CornerRadius::same(4))],
+            focused,
+            vec![(test_visuals().hint, egui::CornerRadius::same(4))],
             "フォーカス中の入力欄の枠が config の色・角丸で描かれていない"
         );
         assert_eq!(
-            focused.selection_stroke,
+            visuals.selection.stroke,
             egui::Visuals::dark().selection.stroke,
             "選択中の文字色を書き換えている"
         );
 
-        let unfocused = input_frame_shapes(false, &[true, true]);
+        let (unfocused, _) = input_frame_shapes(false, &[true, true]);
         assert_eq!(
-            unfocused.rects,
+            unfocused,
             vec![(egui::Color32::TRANSPARENT, egui::CornerRadius::same(4))],
             "フォーカスの無い入力欄に枠線が出ている"
         );
 
-        let tool = input_frame_shapes(true, &[true, false]);
+        let (tool, _) = input_frame_shapes(true, &[true, false]);
         assert_eq!(
-            tool.rects,
+            tool,
             vec![(egui::Color32::TRANSPARENT, egui::CornerRadius::same(4))],
             "フォーカスを持ったままツール選択へ移った入力欄に枠線が出ている"
         );
@@ -2085,13 +2049,16 @@ mod tests {
     /// 不透明度にする（2 本の差が「変換対象の節か」を表す）。
     #[test]
     fn search_input_caret_and_ime_underline_use_text_color() {
-        let probe = input_frame_shapes(true, &[true, true]);
+        let (_, v) = input_frame_shapes(true, &[true, true]);
         assert_eq!(
-            probe.cursor_color, TEST_TEXT_COLOR,
+            v.text_cursor.stroke.color, TEST_TEXT_COLOR,
             "キャレットが入力文字の色でない"
         );
         assert_eq!(
-            probe.ime_underlines,
+            (
+                v.ime_composition.active_underline_stroke.color,
+                v.ime_composition.inactive_underline_stroke.color,
+            ),
             (TEST_TEXT_COLOR, TEST_TEXT_COLOR.linear_multiply(0.5)),
             "IME の下線が入力文字の色でない"
         );
@@ -2100,27 +2067,24 @@ mod tests {
     /// 枠の外形の余白は、フォーカスの有無によらず [`super::SEARCH_INPUT_MARGIN`] に等しい。
     /// 等しくないと、フォーカスで中身が動くか、hint の省略の予算
     /// （[`super::TEXT_EDIT_HINT_H_MARGIN`]）と egui の省略の閾値がずれる（#870）。
+    /// あわせて、角丸が欄の外側の余白から導かれることを見る（余白 7 で 4、余白 2 で 6）。
     #[test]
-    fn search_input_frame_keeps_outer_margin_regardless_of_focus() {
-        let params = SearchInputParams {
-            input_id: egui::Id::unique("search_input"),
-            restored_search: false,
-            window_focused: true,
-            input_editable: true,
-            inset: 7.0,
-            field_height: 29.0,
-            font: egui::FontId::proportional(15.0),
-            text_color: TEST_TEXT_COLOR,
-            focus_ring: TEST_FOCUS_RING,
-            corner_radius: 4,
-        };
+    fn search_input_frame_keeps_outer_margin_and_derives_corner_radius_from_inset() {
+        let visuals = egui::Visuals::dark();
         let expected = egui::epaint::MarginF32::from(super::SEARCH_INPUT_MARGIN);
         for focused in [true, false] {
-            let frame = super::search_input_frame(&params, egui::Color32::BLACK, focused);
+            let frame = super::search_input_frame(&visuals, 7.0, focused);
             assert_eq!(
                 frame.total_margin(),
                 expected,
                 "focused={focused} で枠の外形の余白が SEARCH_INPUT_MARGIN と違う"
+            );
+        }
+        for (inset, radius) in [(7.0, 4), (2.0, 6)] {
+            assert_eq!(
+                super::search_input_frame(&visuals, inset, true).corner_radius,
+                egui::CornerRadius::same(radius),
+                "余白 {inset} の角丸が input_corner_radius から導かれていない"
             );
         }
     }
@@ -2176,16 +2140,9 @@ mod tests {
                     egui::Sense::drag(),
                 );
                 let params = SearchInputParams {
-                    input_id: egui::Id::unique("search_input"),
-                    restored_search: false,
-                    window_focused: true,
-                    input_editable: true,
                     inset: INSET,
                     field_height: FIELD_H,
-                    font: egui::FontId::proportional(15.0),
-                    text_color: egui::Color32::WHITE,
-                    focus_ring: TEST_FOCUS_RING,
-                    corner_radius: 4,
+                    ..test_params()
                 };
                 let te = search_input_ui(ui, test_visuals(), &mut buf, &params, |_| String::new());
                 if frame == 3 {
@@ -2286,16 +2243,10 @@ mod tests {
         let metrics = crate::egui_shell::layout::Metrics::from_config(font_size, 6, 28);
         let inset = metrics.bar_inset as f32;
         let params = SearchInputParams {
-            input_id: egui::Id::unique("search_input"),
-            restored_search: false,
-            window_focused: true,
-            input_editable: true,
             inset,
             field_height: (metrics.bar_height as f32 - 2.0 * inset).max(1.0),
             font: egui::FontId::proportional(font_size as f32),
-            text_color: egui::Color32::WHITE,
-            focus_ring: TEST_FOCUS_RING,
-            corner_radius: 4,
+            ..test_params()
         };
 
         let ctx = egui::Context::default();

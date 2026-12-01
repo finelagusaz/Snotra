@@ -138,9 +138,9 @@
 - [x] `presets_keep_selection_distinguishable` を足す（恒等変異で落ちることは、委譲先の変異注入で確かめる——主は同じ worktree へ注入しない）
 
 ### Phase 3 — src-tauri
-- [ ] `visual.rs`: 役割表・係数定数・派生フィールド・テスト
-- [ ] `view.rs`: `selection_on_surface` への切り替え・`selection.stroke.color`・doc の訂正・テスト
-- [ ] `results_view.rs`: スクロールバーの visuals・グリフの係数・kittest（変異を含む）
+- [x] `visual.rs`: 役割表・係数定数・派生フィールド・テスト
+- [x] `view.rs`: `selection_on_surface` への切り替え・`selection.stroke.color`・doc の訂正・テスト
+- [x] `results_view.rs`: スクロールバーの visuals・グリフの係数・kittest（変異を含む）
 
 ### Phase 4 — 文書と検証
 - [ ] SPEC §11 と as-built を直す

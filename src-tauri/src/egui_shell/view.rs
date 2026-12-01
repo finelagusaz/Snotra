@@ -1530,8 +1530,9 @@ mod tests {
     /// **向きで選ぶ**——キャレットも同じ色・太さの `LineSegment` を描くが、あちらは垂直である。
     /// 色や太さで分けると `Visuals` の既定値に依存するが、向きは表示方式そのものに属する。
     ///
-    /// **不透明かどうかが「変換対象の節か」を表す**。egui は `inactive_underline_stroke` を
-    /// `active` の `linear_multiply(0.5)` として作るため、未確定の残りは半透明で描かれる。
+    /// **不透明かどうかが「変換対象の節か」を表す**。`search_input_ui` が `inactive_underline_stroke`
+    /// を `text_color` の `linear_multiply(0.5)` にする（egui 既定と同じ式）ため、未確定の残りは
+    /// 半透明で描かれる。ゆえにこの判定は、テストの `text_color` が不透明であることを前提にする。
     ///
     /// **preedit を載せた次のフレームを見る**——`TextEdit` がその内容を描くのは 1 フレーム後で、
     /// 同じフレームの `shapes` にはまだ現れない（実測）。

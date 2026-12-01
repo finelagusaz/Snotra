@@ -1,6 +1,7 @@
 //! `PATH` 走査のテスト——既存エントリのふるい落とし、列挙順、拡張子、ディレクトリ間の重複排除。
 
 use super::*;
+use crate::index_tree::IndexTree;
 use crate::indexer::test_support::temp_dir;
 use std::fs;
 

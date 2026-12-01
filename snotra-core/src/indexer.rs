@@ -33,7 +33,7 @@ pub(crate) use columns::{derive_columns, derive_entry_collapsed, extend_cached_m
 pub(crate) use keys::normalize_file_name_key_into;
 pub use keys::{normalize_entry_key, normalize_entry_key_into};
 pub(crate) use path_env::reject_path_candidates_over;
-pub use path_env::{PathCandidates, enumerate_path_env, scan_path_env};
+pub use path_env::{PathCandidates, enumerate_path_env};
 pub use scan::scan_all;
 pub(crate) use scan::{is_hidden_or_system, sort_entries_canonical};
 
@@ -133,7 +133,7 @@ impl IndexMaterial {
     ///
     /// 起動経路（`src-tauri` の `main`）と背景の再構築（同 `drain_index`）が同じここを通る。片方だけ書く形は**この型の外からは書けない**——それがフィールドを private にしてある理由である。検知器は `search/tests/build.rs` の `path_merge_after_cache_miss_agrees_with_deriving_over_the_extended_tree` と `path_merge_extends_the_tree_even_without_derived_data`（**どちらも変異を注入して落ちることを実測してある**）。
     ///
-    /// **スキャンは呼び出し側に残してある。** 実 PATH 環境変数を読む [`scan_path_env`] を内側へ入れると、この操作が決定的なユニットテストに乗らない。スキャンの呼び忘れは `entries` が手元に無いという形で目に見えるので、閉じる価値があるのはマージの側だけである。
+    /// **スキャンは呼び出し側に残してある。** 実 PATH 環境変数を読む [`Self::scan_path_env`] を内側へ入れると、この操作が決定的なユニットテストに乗らない。スキャンの呼び忘れは `entries` が手元に無いという形で目に見えるので、閉じる価値があるのはマージの側だけである。
     ///
     /// **列ファイルを解析した索引では、ここで足さずに組み立てまで持つ**——kana の要否（migemo）は
     /// 組み立ての入力であり、ここでは分からない。足すのは `SearchEngine::from_material` である。
@@ -192,15 +192,6 @@ impl IndexMaterial {
                 out.extend(path_entries.iter().cloned());
                 out
             }
-        }
-    }
-
-    /// ツリーとマスクの組の形なら、そのツリー（テストと計測が形を確かめるため）。
-    #[doc(hidden)]
-    pub fn tree(&self) -> Option<&IndexTree> {
-        match &self.inner {
-            Material::Tree { tree, .. } => Some(tree),
-            Material::Prepared { .. } => None,
         }
     }
 

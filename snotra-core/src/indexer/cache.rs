@@ -829,19 +829,12 @@ fn save_columns_in(
     built_at: BuiltAt,
 ) -> (IndexMaterial, bool) {
     let bf = cache_bin_file_in(dir);
-    let bytes = colfile::write(
-        &engine.columns_ref(),
-        INDEX_MAGIC,
-        INDEX_CACHE_VERSION,
-        built_at.resolve(),
-        config_hash,
-    );
+    let bytes = colfile::write(&engine.columns_ref(), built_at.resolve(), config_hash);
     let saved = bf.save_bytes(&bytes);
     if !saved {
         eprintln!("[indexer] failed to save {}", bf.path().display());
     }
-    let parse =
-        |backing: Backing| colfile::parse(Arc::new(backing), INDEX_MAGIC, INDEX_CACHE_VERSION);
+    let parse = |backing: Backing| colfile::parse(Arc::new(backing));
     let parsed = saved
         .then(|| Backing::open(bf.path()))
         .flatten()
@@ -1188,7 +1181,7 @@ fn load_cache_in_with(
     if backing.bytes().get(0..4) == Some(&INDEX_MAGIC[..])
         && peek_version(backing.bytes()) == Some(INDEX_CACHE_VERSION)
     {
-        let parsed = colfile::parse(Arc::clone(&backing), INDEX_MAGIC, INDEX_CACHE_VERSION)?;
+        let parsed = colfile::parse(Arc::clone(&backing))?;
         if parsed.config_hash != config_hash {
             return None;
         }

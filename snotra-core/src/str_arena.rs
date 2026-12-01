@@ -144,6 +144,11 @@ impl Bits {
 
     /// 書き出し用に、全ビットを 0 から詰め直した語の列を返す（`crate::indexer::colfile`）。
     pub(crate) fn to_words(&self) -> Vec<u64> {
+        // 本体を持たない（走査して建てた直後の）ビット列は、末尾の語がそのまま詰め直した形である
+        // （`push` は `len` 以降のビットを立てない）。
+        if self.base_len == 0 {
+            return self.words.clone();
+        }
         let n = self.len();
         let mut out = vec![0u64; n.div_ceil(64)];
         for i in 0..n {

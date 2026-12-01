@@ -24,7 +24,6 @@ use crate::indexer::colfile::{self, ColumnsRef, EngineColumns};
 use crate::indexer::{
     AppEntry, CachedLower, CachedMasks, IndexMaterial, Material, derive_entry_collapsed,
 };
-use crate::indexer::{INDEX_CACHE_VERSION, INDEX_MAGIC};
 use crate::query::{
     contains_path_sep, file_char_mask, lower_file_name, measure_derived_sharing, name_char_mask,
     normalize_for_match, to_kana,
@@ -393,35 +392,15 @@ impl SearchEngine {
             // 構築直後の初回検索は必ず full scan になる（#601）。
             incremental_cache: IncrementalCache::default(),
         };
-        // **3 本のアリーナの連結バイト列を 1 パスずつ舐める。** `entry_view` で 1 件ずつ
-        // 解決する形は、オフセット表と blob の 2 読みが 31 万件ぶん走って**構築を数倍に伸ばす**。
-        // 額の正本は
+        // **連結バイト列を舐める。** `entry_view` で 1 件ずつ解決する形は、オフセット表と blob の
+        // 2 読みが 31 万件ぶん走って**構築を数倍に伸ばす**。額の正本は
         // `PERFORMANCE.md`「採用: パスクエリで name の Fuzzy スコアリングを行わない」
-        // の「対価」節である（**ここへ写さない**）。
-        //
-        // **これで取りこぼさない**——照合が読む文字列（`entry_view` が返す 2 本）は、どれも
-        // この 3 本のいずれかの部分文字列である。`lower_names` の `None` は表示名を指す
-        // （1 本目）。file name 側は `Text` なら 3 本目、共有フラグが立てば解決後の `lower_name` と
-        // 同一なので 1 本目か 2 本目に在る。
-        //
-        // **区切りを含まない名前しか無いのに `true` になることはあっても、逆は無い。**
-        // 誤る向きが「飛ばさない＝現行どおり」なので、境界をまたいだ偽の一致
-        // （アリーナは要素の区切りを持たない）が結果を壊すことはない。
-        engine.any_name_has_path_sep = engine
-            .entries
-            .names_blobs()
-            .iter()
-            .any(|s| contains_path_sep(s))
-            || engine
-                .lower_names
-                .blobs()
-                .iter()
-                .any(|s| contains_path_sep(s))
-            || engine
-                .lower_file_names
-                .blobs()
-                .iter()
-                .any(|s| contains_path_sep(s));
+        // の「対価」節である（**ここへ写さない**）。取りこぼさない根拠は `names_have_path_sep` の doc。
+        engine.any_name_has_path_sep = super::names_have_path_sep(
+            engine.entries.names_blobs(),
+            &engine.lower_names,
+            &engine.lower_file_names,
+        );
         engine
     }
 
@@ -768,13 +747,9 @@ impl SearchEngine {
     /// 読む形に揃える（既存のテストがその経路を通る）。バイト列は 8 バイト境界の所有バッファに
     /// 置く（`crate::columns::Backing::Owned`）。
     pub(crate) fn into_column_file_form(self) -> Self {
-        let bytes = colfile::write(&self.columns_ref(), INDEX_MAGIC, INDEX_CACHE_VERSION, 0, 0);
-        let parsed = colfile::parse(
-            Arc::new(Backing::owned_from(&bytes)),
-            INDEX_MAGIC,
-            INDEX_CACHE_VERSION,
-        )
-        .expect("書いたばかりの列ファイルは検証を通る");
+        let bytes = colfile::write(&self.columns_ref(), 0, 0);
+        let parsed = colfile::parse(Arc::new(Backing::owned_from(&bytes)))
+            .expect("書いたばかりの列ファイルは検証を通る");
         Self::from_columns(parsed.columns)
     }
 }

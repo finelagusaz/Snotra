@@ -9,7 +9,7 @@ use std::path::Path;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use crate::index_tree::{IndexTree, TreeNodes, file_key_into, raw_path_into};
+use crate::index_tree::{TreeNodes, file_key_into, raw_path_into};
 
 use super::AppEntry;
 use super::keys::{normalize_entry_key, normalize_entry_key_into, normalize_file_name_key_into};
@@ -295,24 +295,19 @@ pub(super) fn scan_path_dirs<N: TreeNodes + Sync + ?Sized>(
     )
 }
 
-/// ユーザー PATH のディレクトリを平坦スキャンし、既存エントリにない実行ファイルを返す。
-///
-/// - レジストリ `HKCU\Environment\Path` から読み取る（システム PATH を含まない）
-/// - `REG_EXPAND_SZ` の環境変数は展開済み
-/// - 再帰スキャンなし（PATH ディレクトリの直下のみ）
-/// - 対象拡張子: .exe / .bat / .cmd / .com（正本は `enumerate_path_candidates` の `path_exts`）
-/// - `existing_entries` に同一パスがあるものは返さない（normalize_entry_key で判定）
-/// - PATH ディレクトリ間での重複も排除する
-pub fn scan_path_env(existing: &IndexTree, show_hidden_system: bool) -> Vec<AppEntry> {
-    reject_path_candidates_over(enumerate_path_env(show_hidden_system), existing)
-}
-
 /// PATH の列挙の結果（既存の索引との照合の前）。中身は private で、照合
 /// （`IndexMaterial::reject_path_candidates`）にしか渡せない。
 #[derive(Default)]
 pub struct PathCandidates(Vec<PathCandidate>);
 
-/// ユーザー PATH のディレクトリを列挙する（[`scan_path_env`] の前半・既存の索引に依らない）。
+/// ユーザー PATH のディレクトリを平坦に列挙する（`IndexMaterial::scan_path_env` の前半・
+/// 既存の索引に依らない）。
+///
+/// - レジストリ `HKCU\Environment\Path` から読み取る（システム PATH を含まない）
+/// - `REG_EXPAND_SZ` の環境変数は展開済み
+/// - 再帰スキャンなし（PATH ディレクトリの直下のみ）
+/// - 対象拡張子: .exe / .bat / .cmd / .com（正本は `enumerate_path_candidates` の `path_exts`）
+/// - PATH ディレクトリ間での重複も排除する
 ///
 /// **既存の索引を読まないので、索引のロードと並行して走らせてよい**（起動の経路が別スレッドで
 /// 先に始める・#1563）。照合は [`reject_path_candidates_over`] が行う。
@@ -325,7 +320,8 @@ pub fn enumerate_path_env(show_hidden_system: bool) -> PathCandidates {
     }
 }
 
-/// 列挙した候補から、既存の索引に在るものを落とす（[`scan_path_env`] の後半）。
+/// 列挙した候補から、既存の索引に在るものを落とす（`IndexMaterial::scan_path_env` の後半・
+/// 同一パスの判定は `normalize_entry_key`）。
 pub(crate) fn reject_path_candidates_over<N: TreeNodes + Sync + ?Sized>(
     candidates: PathCandidates,
     existing: &N,

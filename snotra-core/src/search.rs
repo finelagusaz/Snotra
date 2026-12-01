@@ -555,5 +555,26 @@ impl SearchEngine {
     }
 }
 
+/// 照合が読む名前の列のどれかがパス区切りを含むか（`SearchEngine::any_name_has_path_sep` の測り方）。
+///
+/// **所有で組む経路（`assemble`）と列ファイルを解析する経路（`crate::indexer::colfile::parse`）が
+/// ここを通る**——舐める列を片方だけ変えると、片方の経路でだけ照合を飛ばして結果が黙って欠ける。
+///
+/// 連結バイト列を 1 パスずつ舐める。照合が読む文字列（`entry_view` が返す 2 本）は、どれもこの
+/// 3 本のいずれかの部分文字列である（`lower_names` の `None` は表示名を指し、file name 側は `Text` なら
+/// 3 本目、共有フラグが立てば 1 本目か 2 本目に在る）。アリーナは要素の区切りを持たないので境界を
+/// またいだ偽の一致はありうるが、誤る向きは「飛ばさない＝現行どおり」である。
+pub(crate) fn names_have_path_sep(
+    names: [&str; 2],
+    lower: &LowerNameColumn,
+    lower_file: &LowerFileColumn,
+) -> bool {
+    names
+        .into_iter()
+        .chain(lower.blobs())
+        .chain(lower_file.blobs())
+        .any(crate::query::contains_path_sep)
+}
+
 #[cfg(test)]
 mod tests;

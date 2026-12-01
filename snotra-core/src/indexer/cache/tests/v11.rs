@@ -311,13 +311,7 @@ fn golden_v11_bytes(kana: bool) -> Vec<u8> {
     sort_entries_canonical(&mut entries);
     let (tree, masks) = derive_columns(entries).into_cached_masks();
     let engine = SearchEngine::new_with_cached_masks(tree, masks, kana);
-    colfile::write(
-        &engine.columns_ref(),
-        INDEX_MAGIC,
-        INDEX_CACHE_VERSION,
-        1_700_000_000,
-        12345,
-    )
+    colfile::write(&engine.columns_ref(), 1_700_000_000, 12345)
 }
 
 /// **v11 の線上表現の凍結**（`snotra-core/CLAUDE.md`「IndexCache バージョン変更チェックリスト」の 9）。
@@ -338,12 +332,8 @@ fn v11_on_disk_format_is_stable() {
         "v11（kana あり）の線上表現が変わった"
     );
     for (bytes, kana) in [(GOLDEN_V11, false), (GOLDEN_V11_KANA, true)] {
-        let parsed = colfile::parse(
-            Arc::new(Backing::owned_from(bytes)),
-            INDEX_MAGIC,
-            INDEX_CACHE_VERSION,
-        )
-        .expect("凍結した v11 が読める");
+        let parsed =
+            colfile::parse(Arc::new(Backing::owned_from(bytes))).expect("凍結した v11 が読める");
         assert_eq!(parsed.columns.kana.is_some(), kana);
         assert_eq!(parsed.built_at, 1_700_000_000);
         assert_eq!(parsed.config_hash, 12345);

@@ -48,6 +48,44 @@ pub(crate) const NO_PARENT: u32 = u32::MAX;
 /// 持たせれば）、その状態は表現できなくなる。実データの最大深さは 17 段。
 pub(crate) const CHAIN_CAP: usize = 64;
 
+/// ディスクから来たツリーの形を確かめる。`node(i)` は `i` 番の `(parent, aux)`。
+///
+/// 条件は `table` が空でない・`aux` が `table` の範囲内・親が自分より前・深さ < [`CHAIN_CAP`] で、
+/// 祖先をたどる処理が止まり添字が範囲内に収まる根拠である。**v10 の
+/// [`IndexTree::from_parts`] と v11 の `crate::indexer::colfile` がここを通る**——片方だけ緩めると、
+/// その版の読み込みだけが停止しないか panic する。
+pub(crate) fn tree_shape_valid(
+    n: usize,
+    table_len: usize,
+    node: impl Fn(usize) -> (u32, u32),
+) -> bool {
+    if table_len == 0 {
+        return false;
+    }
+    // 値は高々 `CHAIN_CAP - 1` = 63 ゆえ `u8` で足りる（n = 312,625 で一時確保が半分）。
+    let mut depths: Vec<u8> = Vec::with_capacity(n);
+    for i in 0..n {
+        let (parent, aux) = node(i);
+        if aux as usize >= table_len {
+            return false;
+        }
+        let depth = if parent == NO_PARENT {
+            0
+        } else {
+            let pi = parent as usize;
+            if pi >= i {
+                return false;
+            }
+            depths[pi] + 1
+        };
+        if depth as usize >= CHAIN_CAP {
+            return false;
+        }
+        depths.push(depth);
+    }
+    true
+}
+
 /// 表示名を 1 本のバイト列へ連結して持つ（要素ごとの確保を持たない）。
 ///
 /// **1 エントリ 1 確保をやめるための表現である。** `Vec<String>` は 31 万件で 31 万ブロック
@@ -554,28 +592,12 @@ impl IndexTree {
         sorted_by_path: bool,
     ) -> Option<Self> {
         let n = names.len();
-        if is_folder.len() != n || parent.len() != n || aux.len() != n || table.is_empty() {
+        if is_folder.len() != n
+            || parent.len() != n
+            || aux.len() != n
+            || !tree_shape_valid(n, table.len(), |i| (parent[i], aux[i]))
+        {
             return None;
-        }
-        // 値は高々 `CHAIN_CAP - 1` = 63 ゆえ `u8` で足りる（n = 312,625 で一時確保が半分）。
-        let mut depths: Vec<u8> = Vec::with_capacity(n);
-        for i in 0..n {
-            if aux[i] as usize >= table.len() {
-                return None;
-            }
-            let depth = if parent[i] == NO_PARENT {
-                0
-            } else {
-                let pi = parent[i] as usize;
-                if pi >= i {
-                    return None;
-                }
-                depths[pi] + 1
-            };
-            if depth as usize >= CHAIN_CAP {
-                return None;
-            }
-            depths.push(depth);
         }
         Some(Self {
             names,

@@ -28,9 +28,9 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::{INDEX_CACHE_VERSION, INDEX_MAGIC};
 use crate::columns::{Backing, Col, ColStr, Pod, SegVec};
-use crate::index_tree::{CHAIN_CAP, NO_PARENT, NameArena};
-use crate::query::contains_path_sep;
+use crate::index_tree::{NameArena, tree_shape_valid};
 use crate::search::CompactEntry;
 use crate::str_arena::{Bits, LowerFileColumn, LowerNameColumn, OptionalStrArena};
 
@@ -112,45 +112,26 @@ fn bytes_of<T: Pod>(v: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(v.as_ptr().cast::<u8>(), std::mem::size_of_val(v)) }
 }
 
-fn seg_bytes<T: Pod>(v: &SegVec<T>) -> Vec<u8> {
-    let (a, b) = v.parts();
-    let mut out = Vec::with_capacity(std::mem::size_of_val(a) + std::mem::size_of_val(b));
-    out.extend_from_slice(bytes_of(a));
-    out.extend_from_slice(bytes_of(b));
-    out
+/// 本体と末尾の 2 片を 1 本の列のバイト列へ連結する。
+fn cat<T: Pod>((a, b): (&[T], &[T])) -> Vec<u8> {
+    [bytes_of(a), bytes_of(b)].concat()
 }
 
-fn str_parts_bytes(parts: [&str; 2]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(parts[0].len() + parts[1].len());
-    out.extend_from_slice(parts[0].as_bytes());
-    out.extend_from_slice(parts[1].as_bytes());
-    out
-}
-
-fn offsets_bytes((a, b): (&[u32], &[u32])) -> Vec<u8> {
-    let mut out = Vec::with_capacity(4 * (a.len() + b.len()));
-    out.extend_from_slice(bytes_of(a));
-    out.extend_from_slice(bytes_of(b));
-    out
+fn str_cat([a, b]: [&str; 2]) -> Vec<u8> {
+    cat((a.as_bytes(), b.as_bytes()))
 }
 
 fn optional_arena_bytes(arena: &OptionalStrArena) -> [Vec<u8>; 3] {
     let (blob, offsets, present) = arena.raw_parts();
     [
-        str_parts_bytes(blob),
-        offsets_bytes(offsets),
+        str_cat(blob),
+        cat(offsets),
         bytes_of(&present.to_words()).to_vec(),
     ]
 }
 
 /// 列を列ファイルのバイト列へ書く。
-pub(crate) fn write(
-    cols: &ColumnsRef<'_>,
-    magic: [u8; 4],
-    version: u32,
-    built_at: u64,
-    config_hash: u64,
-) -> Vec<u8> {
+pub(crate) fn write(cols: &ColumnsRef<'_>, built_at: u64, config_hash: u64) -> Vec<u8> {
     let n = cols.entries.len();
     let (names_blob, names_off) = cols.names.raw_parts();
     let [lower_blob, lower_off, lower_present] = optional_arena_bytes(cols.lower_names.arena());
@@ -159,7 +140,7 @@ pub(crate) fn write(
     let (kana_blob, kana_off, kana_masks) = match cols.kana {
         Some((arena, masks)) => {
             let (blob, off) = arena.raw_parts();
-            (str_parts_bytes(blob), offsets_bytes(off), seg_bytes(masks))
+            (str_cat(blob), cat(off), cat(masks.parts()))
         }
         None => (Vec::new(), Vec::new(), Vec::new()),
     };
@@ -171,9 +152,9 @@ pub(crate) fn write(
     .expect("メタの節は書ける");
 
     let columns: [Vec<u8>; col::COUNT] = [
-        str_parts_bytes(names_blob),
-        offsets_bytes(names_off),
-        seg_bytes(cols.entries),
+        str_cat(names_blob),
+        cat(names_off),
+        cat(cols.entries.parts()),
         lower_blob,
         lower_off,
         lower_present,
@@ -181,20 +162,20 @@ pub(crate) fn write(
         lf_off,
         lf_present,
         bytes_of(&lf_same.to_words()).to_vec(),
-        seg_bytes(cols.char_masks),
-        seg_bytes(cols.file_name_char_masks),
+        cat(cols.char_masks.parts()),
+        cat(cols.file_name_char_masks.parts()),
         kana_blob,
         kana_off,
         kana_masks,
         meta,
     ];
-    assemble(&columns, magic, version, built_at, n)
+    assemble(&columns, built_at, n)
 }
 
-fn assemble(columns: &[Vec<u8>], magic: [u8; 4], version: u32, built_at: u64, n: usize) -> Vec<u8> {
+fn assemble(columns: &[Vec<u8>], built_at: u64, n: usize) -> Vec<u8> {
     let mut buf = Vec::new();
-    buf.extend_from_slice(&magic);
-    buf.extend_from_slice(&version.to_le_bytes());
+    buf.extend_from_slice(&INDEX_MAGIC);
+    buf.extend_from_slice(&INDEX_CACHE_VERSION.to_le_bytes());
     buf.extend_from_slice(&postcard::to_allocvec(&built_at).expect("varint は書ける"));
     pad8(&mut buf);
     buf.extend_from_slice(&(n as u64).to_le_bytes());
@@ -245,14 +226,11 @@ const LABELS: [&str; col::COUNT] = [
 /// 内訳の 1 行（ラベル・バイト数・要素数）。
 pub(crate) type ByteRow = (&'static str, usize, usize);
 
-/// 列ファイルのバイト内訳。`(行, built_at, config_hash)`。行は「ヘッダ（built_at・件数・目次）」
+/// 列ファイルのバイト内訳。行は「ヘッダ（built_at・件数・目次）」
 /// 「8 バイト境界の詰め物」と各列で、**ヘッダの 8 バイト（magic・版）を除いた長さの和と一致する**
 /// （一致しなければ帰属が誤っている——呼び出し側が残余として出す）。
-pub(crate) fn byte_rows(bytes: &[u8]) -> Option<(Vec<ByteRow>, u64, u64)> {
+pub(crate) fn byte_rows(bytes: &[u8]) -> Option<Vec<ByteRow>> {
     let (toc, n) = header_layout(bytes)?;
-    let (built_at, _) = postcard::take_from_bytes::<u64>(bytes.get(8..)?).ok()?;
-    let meta: Meta =
-        postcard::from_bytes(bytes.get(toc[col::META].0..)?.get(..toc[col::META].1)?).ok()?;
     let header_end = count_pos(bytes)? + 16 + col::COUNT * 16;
     let mut rows = vec![("ヘッダ（built_at・件数・目次）", header_end - 8, 1)];
     let mut padding = 0;
@@ -270,7 +248,7 @@ pub(crate) fn byte_rows(bytes: &[u8]) -> Option<(Vec<ByteRow>, u64, u64)> {
         rows.push((LABELS[c], len, items));
     }
     rows.insert(1, ("8 バイト境界の詰め物", padding, toc.len()));
-    Some((rows, built_at, meta.config_hash))
+    Some(rows)
 }
 
 // ---------------------------------------------------------------------------
@@ -367,37 +345,19 @@ fn masks_of(backing: &Arc<Backing>, loc: (usize, usize), n: usize) -> Option<Seg
     (c.len() == n).then(|| SegVec::from_base(c))
 }
 
-/// ツリーの不変条件（`IndexTree::from_parts` と同じ）とフラグを確かめる。
+/// フラグとツリーの形（[`tree_shape_valid`]）を確かめる。
 fn entries_valid(entries: &[CompactEntry], table_len: usize) -> bool {
-    if table_len == 0 {
-        return false;
-    }
-    let mut depths: Vec<u8> = Vec::with_capacity(entries.len());
-    for (i, e) in entries.iter().enumerate() {
-        if e.aux as usize >= table_len || e.flags & !3 != 0 {
-            return false;
-        }
-        let depth = if e.parent == NO_PARENT {
-            0
-        } else {
-            let pi = e.parent as usize;
-            if pi >= i {
-                return false;
-            }
-            depths[pi] + 1
-        };
-        if depth as usize >= CHAIN_CAP {
-            return false;
-        }
-        depths.push(depth);
-    }
-    true
+    entries.iter().all(|e| e.flags & !3 == 0)
+        && tree_shape_valid(entries.len(), table_len, |i| {
+            (entries[i].parent, entries[i].aux)
+        })
 }
 
 /// 列ファイルを解析し、全件を検証する。落ちたら `None`。
-pub(crate) fn parse(backing: Arc<Backing>, magic: [u8; 4], version: u32) -> Option<Parsed> {
+pub(crate) fn parse(backing: Arc<Backing>) -> Option<Parsed> {
     let bytes = backing.bytes();
-    if bytes.get(0..4)? != magic || u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?) != version
+    if bytes.get(0..4)? != INDEX_MAGIC
+        || u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?) != INDEX_CACHE_VERSION
     {
         return None;
     }
@@ -457,9 +417,8 @@ pub(crate) fn parse(backing: Arc<Backing>, magic: [u8; 4], version: u32) -> Opti
     let masks = masks_of(b, toc[col::MASKS], n);
     let fn_masks = masks_of(b, toc[col::FN_MASKS], n);
 
-    let any_name_has_path_sep = contains_path_sep(names_blob.as_str())
-        || lower.blobs().iter().any(|s| contains_path_sep(s))
-        || lf.blobs().iter().any(|s| contains_path_sep(s));
+    let any_name_has_path_sep =
+        crate::search::names_have_path_sep([names_blob.as_str(), ""], &lower, &lf);
 
     let (built_at, _) = postcard::take_from_bytes::<u64>(bytes.get(8..)?).ok()?;
     Some(Parsed {

@@ -263,7 +263,7 @@ pub fn cache_byte_breakdown_in(dir: &Path) -> Option<CacheByteBreakdown> {
 
     // **現行版（v11）は列ファイルである**（`super::super::colfile`）。目次から列ごとに数える。
     if peek_version(&bytes) == Some(INDEX_CACHE_VERSION) {
-        let (rows, _built_at, _hash) = super::super::colfile::byte_rows(&bytes)?;
+        let rows = super::super::colfile::byte_rows(&bytes)?;
         let payload_len = file_len.checked_sub(8)?;
         let rows: Vec<CacheByteRow> = rows
             .into_iter()

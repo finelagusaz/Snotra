@@ -582,20 +582,14 @@ fn write_v11_in(
     sort_entries_canonical(&mut entries);
     let (tree, masks) = derive_columns(entries).into_cached_masks();
     let engine = SearchEngine::new_with_cached_masks(tree, masks, migemo_enabled);
-    let bytes = colfile::write(
-        &engine.columns_ref(),
-        INDEX_MAGIC,
-        INDEX_CACHE_VERSION,
-        built_at,
-        config_hash,
-    );
+    let bytes = colfile::write(&engine.columns_ref(), built_at, config_hash);
     assert!(cache_bin_file_in(dir).save_bytes(&bytes), "save v11");
 }
 
 /// `dir` の `index.bin` を v11 として解析する（書き戻しの中身を確かめるテストの治具）。
 fn read_v11_in(dir: &Path) -> colfile::Parsed {
     let backing = Backing::owned_from(&fs::read(dir.join("index.bin")).expect("read index.bin"));
-    colfile::parse(Arc::new(backing), INDEX_MAGIC, INDEX_CACHE_VERSION).expect("v11 として読める")
+    colfile::parse(Arc::new(backing)).expect("v11 として読める")
 }
 
 fn write_v4_cache_in(dir: &Path, entries: &[AppEntry], config_hash: u64) {
@@ -667,8 +661,7 @@ fn save_cache_sorted_in_then_load_cache_in_roundtrip() {
     // 「保存した回の起動」で索引の姿が変わる——**どちらも結果は正しく出る**ので挙動
     // テストでは検出されない。列ファイルのバイト列どうしで比べる（列ごとに分解すると、
     // 列が増えたとき足し忘れてもコンパイルが通る）。
-    let bytes =
-        |e: &SearchEngine| colfile::write(&e.columns_ref(), INDEX_MAGIC, INDEX_CACHE_VERSION, 0, 0);
+    let bytes = |e: &SearchEngine| colfile::write(&e.columns_ref(), 0, 0);
     assert_eq!(
         bytes(&returned),
         bytes(&loaded),

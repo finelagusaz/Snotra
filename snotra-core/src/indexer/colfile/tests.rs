@@ -3,7 +3,8 @@
 //! fixture は [`VALIDATE_CHUNK`] を跨ぐ件数にする（並列検証の塊の境界の両側を通すため）。
 
 use super::*;
-use crate::indexer::{AppEntry, INDEX_CACHE_VERSION, INDEX_MAGIC};
+use crate::index_tree::CHAIN_CAP;
+use crate::indexer::AppEntry;
 use crate::search::SearchEngine;
 
 /// 塊を 2 つ以上作る件数の fixture。フォルダの入れ子・多バイトの名前・拡張子を混ぜる。
@@ -37,15 +38,11 @@ fn engine(migemo: bool) -> SearchEngine {
 }
 
 fn write_engine(e: &SearchEngine) -> Vec<u8> {
-    write(&e.columns_ref(), INDEX_MAGIC, INDEX_CACHE_VERSION, 1234, 99)
+    write(&e.columns_ref(), 1234, 99)
 }
 
 fn parse_bytes(bytes: &[u8]) -> Option<Parsed> {
-    parse(
-        Arc::new(Backing::owned_from(bytes)),
-        INDEX_MAGIC,
-        INDEX_CACHE_VERSION,
-    )
+    parse(Arc::new(Backing::owned_from(bytes)))
 }
 
 fn toc(bytes: &[u8]) -> Vec<(usize, usize)> {

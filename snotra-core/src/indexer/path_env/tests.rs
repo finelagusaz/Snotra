@@ -240,7 +240,8 @@ fn scan_path_dirs_skips_junctions_to_directories() {
     fs::create_dir_all(&target).unwrap();
     fs::write(dir.join("tool.exe"), "").unwrap();
     let link = dir.join("linked.exe");
-    // ジャンクションは管理者権限なしで作れる。作れない環境（cmd が無いなど）では確かめられないので抜ける。
+    // ジャンクションは管理者権限なしで作れる。作れない手元の環境（cmd が無いなど）では抜けるが、
+    // 通ったテストの出力は表示されないので、CI では抜けずに落とす（黙って緑にしない）。
     let made = std::process::Command::new("cmd")
         .args(["/C", "mklink", "/J"])
         .arg(&link)
@@ -248,6 +249,11 @@ fn scan_path_dirs_skips_junctions_to_directories() {
         .output()
         .is_ok_and(|o| o.status.success());
     if !made {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI でジャンクションを作れない: {}",
+            link.display()
+        );
         eprintln!(
             "ジャンクションを作れないので確かめずに抜ける: {}",
             link.display()

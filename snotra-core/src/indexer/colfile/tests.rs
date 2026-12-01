@@ -49,9 +49,9 @@ fn toc(bytes: &[u8]) -> Vec<(usize, usize)> {
     header_layout(bytes).expect("目次が読める").0
 }
 
-/// **本体と末尾の両方を持つ列を、本体 → 末尾の順に書く**（#1567）。マップした索引へ PATH の末尾を
-/// 足した形（どの列も本体と末尾の 2 片を持つ）を書いて読み直し、要素を添字ごとに元と比べる。
-/// 解析して書き直す往復（下の fixpoint）は、2 片の順を入れ替えても書き直しが同じ順になるので緑のまま通る。
+/// **本体と末尾の両方を持つ列を、本体 → 末尾の順に書く**（#1567）。列ファイルの形の索引へ PATH の末尾を
+/// 足した形（ビット列とメタの節を除く列が本体と末尾の 2 片を持つ）を書いて読み直し、要素を添字ごとに
+/// 元と比べる。下の fixpoint の入力は本体だけの形なので、2 片の順の取り違えを見ない。
 #[test]
 fn mixed_body_and_tail_round_trip_keeps_element_order() {
     for migemo in [true, false] {
@@ -65,6 +65,14 @@ fn mixed_body_and_tail_round_trip_keeps_element_order() {
             })
             .collect();
         mixed.extend_with_path_entries(&tail, migemo);
+        // 入力が本体と末尾の両方を持つことを確かめる（`engine` が列ファイルの形を経なくなると空虚になる）。
+        let (body, tail_part) = mixed.columns_ref().entries.parts();
+        assert!(
+            !body.is_empty() && !tail_part.is_empty(),
+            "入力は本体と末尾の両方を持つ（本体 {}・末尾 {}）",
+            body.len(),
+            tail_part.len()
+        );
         let reparsed = SearchEngine::from_columns(
             parse_bytes(&write_engine(&mixed))
                 .expect("書いた列ファイルは検証を通る")

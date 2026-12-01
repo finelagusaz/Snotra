@@ -294,6 +294,17 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// `dir` を製品と同じ入口で列挙し、`name` のエントリの `is_folder` を返す。無ければ落とす。
+    #[cfg(windows)]
+    fn listed_is_folder(dir: &Path, name: &str) -> bool {
+        read_dir_entries(dir, "", SearchMode::Substring, true)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.name == name)
+            .unwrap_or_else(|| panic!("{name} が列挙されない"))
+            .is_folder
+    }
+
     /// 回帰テスト: ディレクトリを指すジャンクションはフォルダ、先の無いジャンクションは非フォルダとして
     /// 列挙する（→ で展開できるのは前者だけ）。`entry.metadata()` はリンクを辿らないので、
     /// 属性だけで決めると前者も非フォルダになる（#1570）。
@@ -330,25 +341,16 @@ mod tests {
             return;
         }
 
-        let entries = read_dir_entries(&dir, "", SearchMode::Substring, true).unwrap();
-        let is_folder = |name: &str| {
-            entries
-                .iter()
-                .find(|e| e.name == name)
-                .unwrap_or_else(|| panic!("{name} が列挙されない"))
-                .is_folder
-        };
         assert!(
-            is_folder("linked"),
+            listed_is_folder(&dir, "linked"),
             "ジャンクションがフォルダと判定されない"
         );
         assert!(
-            !is_folder("broken"),
+            !listed_is_folder(&dir, "broken"),
             "先の無いジャンクションがフォルダと判定される"
         );
 
-        let _ = fs::remove_dir(&link);
-        let _ = fs::remove_dir(&broken);
+        // `remove_dir_all` はリンクを辿らず、リンク自身を消す。
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -378,27 +380,19 @@ mod tests {
             return;
         }
 
-        let entries = read_dir_entries(&dir, "", SearchMode::Substring, true).unwrap();
-        let is_folder = |name: &str| {
-            entries
-                .iter()
-                .find(|e| e.name == name)
-                .unwrap_or_else(|| panic!("{name} が列挙されない"))
-                .is_folder
-        };
         assert!(
-            is_folder("linked"),
+            listed_is_folder(&dir, "linked"),
             "ディレクトリへのリンクがフォルダと判定されない"
         );
         assert!(
-            !is_folder("file_link.txt"),
+            !listed_is_folder(&dir, "file_link.txt"),
             "ファイルへのリンクがフォルダと判定される"
         );
-        assert!(!is_folder("broken"), "壊れたリンクがフォルダと判定される");
+        assert!(
+            !listed_is_folder(&dir, "broken"),
+            "壊れたリンクがフォルダと判定される"
+        );
 
-        let _ = fs::remove_dir(&link);
-        let _ = fs::remove_file(&file_link);
-        let _ = fs::remove_dir(&broken);
         let _ = fs::remove_dir_all(&dir);
     }
 

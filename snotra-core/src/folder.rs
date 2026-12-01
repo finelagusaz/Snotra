@@ -45,21 +45,22 @@ pub(crate) fn read_dir_entries(
             continue;
         }
 
-        // Windows では DirEntry::metadata() は GetFileAttributesW を呼び出し、
-        // シンボリックリンクを辿った先の属性を返す（fs::metadata(path) と同等）。
-        // これにより旧実装（is_visible_entry が fs::metadata を別途呼ぶ）と
-        // シンボリックリンク挙動は変わらず、かつ追加の stat 呼び出しが不要になる。
+        // Windows の `DirEntry::metadata()` は列挙のデータから作られ、syscall を払わないが、
+        // リンクを辿らない（ジャンクションもシンボリックリンクも `is_dir()` が偽になる）。
+        // hidden/system はリンク自身の属性で決める。
         let meta = entry.metadata().ok();
 
         if !show_hidden_system && meta.as_ref().map(is_hidden_or_system).unwrap_or(false) {
             continue;
         }
 
+        // フォルダかどうかは**リンクのときだけ辿る**（#1570）。ディレクトリを指すリンクは
+        // → で展開できるフォルダにし、壊れたリンクは辿れないので非フォルダになる。
         let path = entry.path();
-        let is_folder = meta
-            .as_ref()
-            .map(|meta| meta.is_dir())
-            .unwrap_or_else(|| path.is_dir());
+        let is_folder = match meta.as_ref().map(std::fs::Metadata::file_type) {
+            Some(file_type) if !file_type.is_symlink() => file_type.is_dir(),
+            _ => path.is_dir(),
+        };
 
         entries.push(DirEntryData {
             path: path.to_string_lossy().to_string(),
@@ -290,6 +291,88 @@ mod tests {
         assert!(results[0].is_folder);
         assert!(!results.last().unwrap().is_folder);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// ディレクトリを指すジャンクションはフォルダとして列挙する（→ で展開できる）。
+    /// `entry.metadata()` はリンクを辿らないので、属性だけで決めると非フォルダになる（#1570）。
+    #[test]
+    #[cfg(windows)]
+    fn read_dir_entries_treats_junction_to_dir_as_folder() {
+        let dir = temp_dir_with_contents("junction");
+        let target = dir.join("target_dir");
+        fs::create_dir_all(&target).unwrap();
+        let link = dir.join("linked");
+        // ジャンクションは管理者権限なしで作れる。作れない手元の環境（cmd が無いなど）では抜けるが、
+        // 通ったテストの出力は表示されないので、CI では抜けずに落とす（黙って緑にしない）。
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&target)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !made {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "CI でジャンクションを作れない: {}",
+                link.display()
+            );
+            eprintln!(
+                "ジャンクションを作れないので確かめずに抜ける: {}",
+                link.display()
+            );
+            let _ = fs::remove_dir_all(&dir);
+            return;
+        }
+
+        let entries = read_dir_entries(&dir, "", SearchMode::Substring, true).unwrap();
+        let linked = entries
+            .iter()
+            .find(|e| e.name == "linked")
+            .expect("ジャンクションが列挙されない");
+        assert!(linked.is_folder, "ジャンクションがフォルダと判定されない");
+
+        let _ = fs::remove_dir(&link);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// ディレクトリを指すシンボリックリンクはフォルダ、壊れたシンボリックリンクは非フォルダとして
+    /// 列挙する（#1570）。シンボリックリンクは特権か開発者モードが要るので、作れない環境では抜ける。
+    #[test]
+    #[cfg(windows)]
+    fn read_dir_entries_follows_dir_symlinks() {
+        let dir = temp_dir_with_contents("dirlink");
+        let target = dir.join("target_dir");
+        fs::create_dir_all(&target).unwrap();
+        let link = dir.join("linked");
+        let broken = dir.join("broken");
+        if std::os::windows::fs::symlink_dir(&target, &link).is_err()
+            || std::os::windows::fs::symlink_dir(dir.join("missing"), &broken).is_err()
+        {
+            eprintln!(
+                "シンボリックリンクを作れないので確かめずに抜ける: {}",
+                link.display()
+            );
+            let _ = fs::remove_dir_all(&dir);
+            return;
+        }
+
+        let entries = read_dir_entries(&dir, "", SearchMode::Substring, true).unwrap();
+        let is_folder = |name: &str| {
+            entries
+                .iter()
+                .find(|e| e.name == name)
+                .unwrap_or_else(|| panic!("{name} が列挙されない"))
+                .is_folder
+        };
+        assert!(
+            is_folder("linked"),
+            "ディレクトリへのリンクがフォルダと判定されない"
+        );
+        assert!(!is_folder("broken"), "壊れたリンクがフォルダと判定される");
+
+        let _ = fs::remove_dir(&link);
+        let _ = fs::remove_dir(&broken);
         let _ = fs::remove_dir_all(&dir);
     }
 

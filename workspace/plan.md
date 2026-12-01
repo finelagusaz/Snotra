@@ -38,8 +38,8 @@
 
 ## 作業項目
 
-- [ ] Phase 1: 検知器 2 本を `folder.rs` の `mod tests` に置き Red を確かめる
-- [ ] Phase 2: `read_dir_entries` の式とコメントを直し Green を確かめる
+- [x] Phase 1: 検知器 2 本を `folder.rs` の `mod tests` に置き Red を確かめる
+- [x] Phase 2: `read_dir_entries` の式とコメントを直し Green を確かめる
 - [ ] Phase 3: カテゴリ A の検証と、画面での確認（または未確認の明記）
 
 ## 未確定（実装前に潰す）

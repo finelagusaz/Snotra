@@ -294,8 +294,9 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// ディレクトリを指すジャンクションはフォルダとして列挙する（→ で展開できる）。
-    /// `entry.metadata()` はリンクを辿らないので、属性だけで決めると非フォルダになる（#1570）。
+    /// 回帰テスト: ディレクトリを指すジャンクションはフォルダ、先の無いジャンクションは非フォルダとして
+    /// 列挙する（→ で展開できるのは前者だけ）。`entry.metadata()` はリンクを辿らないので、
+    /// 属性だけで決めると前者も非フォルダになる（#1570）。
     #[test]
     #[cfg(windows)]
     fn read_dir_entries_treats_junction_to_dir_as_folder() {
@@ -303,14 +304,18 @@ mod tests {
         let target = dir.join("target_dir");
         fs::create_dir_all(&target).unwrap();
         let link = dir.join("linked");
-        // ジャンクションは管理者権限なしで作れる。作れない手元の環境（cmd が無いなど）では抜けるが、
-        // 通ったテストの出力は表示されないので、CI では抜けずに落とす（黙って緑にしない）。
-        let made = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(&link)
-            .arg(&target)
-            .output()
-            .is_ok_and(|o| o.status.success());
+        let broken = dir.join("broken");
+        // ジャンクションは管理者権限なしで作れ、先が無くても作れる。作れない手元の環境（cmd が無いなど）
+        // では抜けるが、通ったテストの出力は表示されないので、CI では抜けずに落とす（黙って緑にしない）。
+        let mklink_j = |link: &Path, target: &Path| {
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .is_ok_and(|o| o.status.success())
+        };
+        let made = mklink_j(&link, &target) && mklink_j(&broken, &dir.join("missing"));
         if !made {
             assert!(
                 std::env::var_os("CI").is_none(),
@@ -326,27 +331,43 @@ mod tests {
         }
 
         let entries = read_dir_entries(&dir, "", SearchMode::Substring, true).unwrap();
-        let linked = entries
-            .iter()
-            .find(|e| e.name == "linked")
-            .expect("ジャンクションが列挙されない");
-        assert!(linked.is_folder, "ジャンクションがフォルダと判定されない");
+        let is_folder = |name: &str| {
+            entries
+                .iter()
+                .find(|e| e.name == name)
+                .unwrap_or_else(|| panic!("{name} が列挙されない"))
+                .is_folder
+        };
+        assert!(
+            is_folder("linked"),
+            "ジャンクションがフォルダと判定されない"
+        );
+        assert!(
+            !is_folder("broken"),
+            "先の無いジャンクションがフォルダと判定される"
+        );
 
         let _ = fs::remove_dir(&link);
+        let _ = fs::remove_dir(&broken);
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// ディレクトリを指すシンボリックリンクはフォルダ、壊れたシンボリックリンクは非フォルダとして
-    /// 列挙する（#1570）。シンボリックリンクは特権か開発者モードが要るので、作れない環境では抜ける。
+    /// 回帰テスト: ディレクトリを指すシンボリックリンクはフォルダ、ファイルを指すものと壊れたものは
+    /// 非フォルダとして列挙する（#1570）。シンボリックリンクは特権か開発者モードが要るので、
+    /// 作れない環境では抜ける。
     #[test]
     #[cfg(windows)]
     fn read_dir_entries_follows_dir_symlinks() {
         let dir = temp_dir_with_contents("dirlink");
         let target = dir.join("target_dir");
         fs::create_dir_all(&target).unwrap();
+        let real = dir.join("real.txt");
+        fs::write(&real, "").unwrap();
         let link = dir.join("linked");
+        let file_link = dir.join("file_link.txt");
         let broken = dir.join("broken");
         if std::os::windows::fs::symlink_dir(&target, &link).is_err()
+            || std::os::windows::fs::symlink_file(&real, &file_link).is_err()
             || std::os::windows::fs::symlink_dir(dir.join("missing"), &broken).is_err()
         {
             eprintln!(
@@ -369,9 +390,14 @@ mod tests {
             is_folder("linked"),
             "ディレクトリへのリンクがフォルダと判定されない"
         );
+        assert!(
+            !is_folder("file_link.txt"),
+            "ファイルへのリンクがフォルダと判定される"
+        );
         assert!(!is_folder("broken"), "壊れたリンクがフォルダと判定される");
 
         let _ = fs::remove_dir(&link);
+        let _ = fs::remove_file(&file_link);
         let _ = fs::remove_dir(&broken);
         let _ = fs::remove_dir_all(&dir);
     }

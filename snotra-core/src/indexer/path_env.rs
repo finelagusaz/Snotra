@@ -138,12 +138,9 @@ fn enumerate_path_candidates(path_list: &str, show_hidden_system: bool) -> Vec<P
                 continue;
             }
             // **リンクのときだけ辿る**（#1566）。`entry.metadata()` は列挙のデータから作られ syscall を
-            // 払わないが、リンクを辿らない。シンボリックリンクとジャンクション（`is_symlink()`）だけを
-            // `path.is_dir()` で辿り、それ以外はエントリ自身の属性で決める。WindowsApps の実行エイリアスは
-            // リパースポイントだが名前の代理ではないので、辿らずに済む。理屈の上では、名前の代理でない
-            // リパースポイントで、ディレクトリの属性を持ち、開けないものだけが、辿る形（開けずに偽）と
-            // 食い違う（こちらは弾く側に倒れる）。額は `PERFORMANCE.md`
-            // 「採用: PATH の列挙でリンクのときだけ `is_dir()` で辿る（#1566）」。
+            // 払わないが、リンクを辿らない。WindowsApps の実行エイリアスはリパースポイントでも
+            // `is_symlink()`（name surrogate のタグ）ではないので、辿らずに済む。辿る形と食い違いうる
+            // 入力と額は `PERFORMANCE.md`「採用: PATH の列挙でリンクのときだけ `is_dir()` で辿る（#1566）」。
             let file_type = meta.file_type();
             let is_dir = if file_type.is_symlink() {
                 path.is_dir()

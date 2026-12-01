@@ -248,6 +248,10 @@ fn scan_path_dirs_skips_junctions_to_directories() {
         .output()
         .is_ok_and(|o| o.status.success());
     if !made {
+        eprintln!(
+            "ジャンクションを作れないので確かめずに抜ける: {}",
+            link.display()
+        );
         let _ = fs::remove_dir_all(&dir);
         return;
     }
@@ -259,6 +263,37 @@ fn scan_path_dirs_skips_junctions_to_directories() {
     assert_eq!(names, ["tool"]);
 
     let _ = fs::remove_dir(&link);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// ファイルを指すシンボリックリンクと、壊れたシンボリックリンクは候補に残す。リンクは辿って
+/// ディレクトリかを確かめるので、辿った先がファイルか、辿れなければ候補になる（#1566）。
+/// シンボリックリンクは特権か開発者モードが要るので、作れない環境では抜ける。
+#[test]
+#[cfg(windows)]
+fn scan_path_dirs_keeps_symlinks_to_files() {
+    let dir = temp_dir("path_filelink");
+    let real = dir.join("real.exe");
+    fs::write(&real, "").unwrap();
+    let made = std::os::windows::fs::symlink_file(&real, dir.join("filelink.exe")).is_ok()
+        && std::os::windows::fs::symlink_file(dir.join("missing.exe"), dir.join("broken.exe"))
+            .is_ok();
+    if !made {
+        eprintln!(
+            "シンボリックリンクを作れないので確かめずに抜ける: {}",
+            dir.display()
+        );
+        let _ = fs::remove_dir_all(&dir);
+        return;
+    }
+
+    let path_list = dir.to_string_lossy().to_string();
+    let entries = scan_path_dirs(&path_list, &IndexTree::empty(), true);
+
+    let mut names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["broken", "filelink", "real"]);
+
     let _ = fs::remove_dir_all(&dir);
 }
 

@@ -229,6 +229,80 @@ fn scan_path_dirs_skips_directories_with_executable_extensions() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// ディレクトリを指すジャンクションは、名前が対象の拡張子でも候補にしない。列挙はリンクのときだけ
+/// 辿ってディレクトリかを確かめる（#1566）。ジャンクションのエントリ自身はリンクとして扱われ、
+/// 属性の `is_dir()` は偽なので、辿らなければ候補に紛れ込む。
+#[test]
+#[cfg(windows)]
+fn scan_path_dirs_skips_junctions_to_directories() {
+    let dir = temp_dir("path_junction");
+    let target = dir.join("target_dir");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(dir.join("tool.exe"), "").unwrap();
+    let link = dir.join("linked.exe");
+    // ジャンクションは管理者権限なしで作れる。作れない手元の環境（cmd が無いなど）では抜けるが、
+    // 通ったテストの出力は表示されないので、CI では抜けずに落とす（黙って緑にしない）。
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&link)
+        .arg(&target)
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !made {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI でジャンクションを作れない: {}",
+            link.display()
+        );
+        eprintln!(
+            "ジャンクションを作れないので確かめずに抜ける: {}",
+            link.display()
+        );
+        let _ = fs::remove_dir_all(&dir);
+        return;
+    }
+
+    let path_list = dir.to_string_lossy().to_string();
+    let entries = scan_path_dirs(&path_list, &IndexTree::empty(), true);
+
+    let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["tool"]);
+
+    let _ = fs::remove_dir(&link);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// ファイルを指すシンボリックリンクと、壊れたシンボリックリンクは候補に残す。リンクは辿って
+/// ディレクトリかを確かめるので、辿った先がファイルか、辿れなければ候補になる（#1566）。
+/// シンボリックリンクは特権か開発者モードが要るので、作れない環境では抜ける。
+#[test]
+#[cfg(windows)]
+fn scan_path_dirs_keeps_symlinks_to_files() {
+    let dir = temp_dir("path_filelink");
+    let real = dir.join("real.exe");
+    fs::write(&real, "").unwrap();
+    let made = std::os::windows::fs::symlink_file(&real, dir.join("filelink.exe")).is_ok()
+        && std::os::windows::fs::symlink_file(dir.join("missing.exe"), dir.join("broken.exe"))
+            .is_ok();
+    if !made {
+        eprintln!(
+            "シンボリックリンクを作れないので確かめずに抜ける: {}",
+            dir.display()
+        );
+        let _ = fs::remove_dir_all(&dir);
+        return;
+    }
+
+    let path_list = dir.to_string_lossy().to_string();
+    let entries = scan_path_dirs(&path_list, &IndexTree::empty(), true);
+
+    let mut names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["broken", "filelink", "real"]);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn scan_path_dirs_deduplicates_across_dirs() {
     let dir = temp_dir("path_dedup");

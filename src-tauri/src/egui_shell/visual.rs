@@ -54,9 +54,10 @@
 //! 文字の側へ寄せる。届いている色は変えない。config もプリセットの値も書き換えない——設定画面の
 //! 色見本は、利用者が入れた値のままである。
 //!
-//! **半透明の選択色（`#RRGGBBAA`）は寄せない。** `Color32::from_hex` は RGB を alpha で premultiply
-//! する。寄せると premultiply の前提（RGB が alpha 以下）を崩しうるので、利用者が明示した値として
-//! そのまま使う。
+//! **選択色か下の色が半透明（`#RRGGBBAA`）なら寄せない。** `Color32::from_hex` は RGB を alpha で
+//! premultiply する。半透明の選択色を寄せると premultiply の前提（RGB が alpha 以下）を崩しうる。
+//! 半透明の下の色は、premultiply で暗くなった RGB と、実際に合成されて見える色とが違うので、
+//! 比を測っても意味が無い。どちらも利用者が明示した値として、選択色をそのまま使う。
 
 use std::sync::LazyLock;
 
@@ -196,14 +197,14 @@ pub(crate) fn visual_snapshot(
 }
 
 /// `under` の上に置く選択色。下の色から見分けられないときだけ文字色 `text` の側へ寄せる
-/// （判定と寄せ方の正本は `snotra_core::config::contrast::distinct_from`）。半透明の選択色は寄せない
-/// （このファイルの `//!`）。下の色と文字の alpha は見ない——どちらも不透明として比べる。
+/// （判定と寄せ方の正本は `snotra_core::config::contrast::distinct_from`）。選択色か下の色が
+/// 半透明なら寄せない（このファイルの `//!`）。文字の alpha は見ない——寄せる向きにしか使わない。
 fn selection_on(
     selection: egui::Color32,
     under: egui::Color32,
     text: egui::Color32,
 ) -> egui::Color32 {
-    if !selection.is_opaque() {
+    if !selection.is_opaque() || !under.is_opaque() {
         return selection;
     }
     let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
@@ -335,6 +336,7 @@ mod tests {
     }
 
     /// #1578: 半透明の選択色は寄せない（premultiply 済みの RGB を動かすと前提が崩れうる・`//!`）。
+    /// 下の色は不透明なので、下の色の判定ではなく選択色の判定で素通しになる。
     #[test]
     fn translucent_selection_is_passed_through() {
         let mut v = cfg();
@@ -345,6 +347,20 @@ mod tests {
         let configured = egui::Color32::from_hex("#07364280").unwrap();
         assert_eq!(s.selection_on_surface, configured);
         assert_eq!(s.row.selection, configured);
+    }
+
+    /// #1578: 下の色が半透明なら寄せない（premultiply で暗くなった RGB は、見える色ではない・`//!`）。
+    /// 選択色は不透明で、下の色と同じ RGB にしてある——下の色の alpha を見ずに比べると寄せてしまう。
+    #[test]
+    fn selection_on_a_translucent_surface_is_passed_through() {
+        let mut v = cfg();
+        v.input_background_color = "#07364280".into();
+        v.selected_row_color = "#073642".into();
+        let s = visual_snapshot(&v, true, &v.font_family);
+        assert_eq!(
+            s.selection_on_surface,
+            egui::Color32::from_rgb(0x07, 0x36, 0x42)
+        );
     }
 
     /// #1578: スクロールバーとアイコンの代わりの図形は、役割の色から導く（egui 既定へ委ねない）。

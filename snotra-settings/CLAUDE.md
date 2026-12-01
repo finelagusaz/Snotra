@@ -135,6 +135,7 @@ OpenerRule のターゲットは文字列プレフィックスで種別を表現
   - 例外1: 純粋な非 egui ヘルパー（例 `font.rs` の `face_index_valid`）の境界テストはインラインで置いてよい。egui モック困難の理由が当たらず、かつ degrade パスが視覚スモークで再現できない（dev 機には対象フェイスが在る）ため、テストが唯一の検証手段になる
   - 例外2: **UI 操作 + 状態観測**は `egui_kittest`（AccessKit）でヘッドレステストできる（下記「ヘッドレス UI テスト」）。「egui モック困難」は描画のモックを指し、AccessKit ツリー経由の操作には当たらない
   - 例外3: **UI が持つ定数と `snotra-core` の既定値の一致**は、その UI と同じ述語を通してインラインで固定する（例 `tabs/visual.rs` の `default_config_matches_obsidian_preset`）。`PRESETS` の型を変えない判断（理由は同テストの doc）ゆえ置換で消せず、テストが唯一の検知手段になる（#795）。**そのテストが見るのは、現に書いてある色ぶんの比較だけである**——`PresetDef` に色を足したときの手当てを強制する機構は無い（適用範囲の正本は同テストのコメント・#1008）。**述語は UI が使うもの（`preset_matches`）をそのまま呼ぶ**——自前で比較を書くと UI が守る不変条件より厳しい主張になる
+  - 例外4: **UI が持つ定数（`PRESETS`）に `snotra-core` の派生を当てる検査**もインラインで置く（例 `tabs/visual.rs` の `presets_keep_selection_distinguishable`・#1578）。派生を使うのは検索 UI（`src-tauri`）で、プリセットの値はこの crate にしかなく、2 つの bin は互いを参照できないので、値と派生が出会えるのはここだけである。値を写したテストを core 側に置くと、プリセットを変えたときに古いまま緑になる
 
 ## ヘッドレス UI テスト（egui_kittest）
 

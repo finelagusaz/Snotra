@@ -143,8 +143,8 @@
 - [x] `results_view.rs`: スクロールバーの visuals・グリフの係数・kittest（変異を含む）
 
 ### Phase 4 — 文書と検証
-- [ ] SPEC §11 と as-built を直す
-- [ ] 散文の全件列挙で見つかった偽の記述を直す
+- [x] SPEC §11 と as-built を直す
+- [x] 散文の全件列挙で見つかった偽の記述を直す
 - [ ] カテゴリ A と `governance:check` を通す
 - [ ] Solarized / Paper / Monokai で目視する
 

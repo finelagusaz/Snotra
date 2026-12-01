@@ -67,6 +67,27 @@ impl Backing {
         Some(Self::owned_from(&std::fs::read(path).ok()?))
     }
 
+    /// `len` バイトの、0 で初期化した 8 バイト境界の所有バッファ（書き手が [`Self::bytes_mut`] で埋める）。
+    pub(crate) fn zeroed(len: usize) -> Self {
+        Self::Owned {
+            words: vec![0u64; len.div_ceil(8)],
+            len,
+        }
+    }
+
+    /// 所有バッファの中身を書き換える口。マップは書き換えられないので `None`。
+    pub(crate) fn bytes_mut(&mut self) -> Option<&mut [u8]> {
+        match self {
+            #[cfg(windows)]
+            Self::Mapped { .. } => None,
+            // SAFETY: `words` は `len` バイト以上を持ち、`u64` の列は `u8` の列として書ける。
+            // 返すスライスは `&mut self` の借用に結ばれるので、その間 `words` を他から触れない。
+            Self::Owned { words, len } => Some(unsafe {
+                std::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), *len)
+            }),
+        }
+    }
+
     /// バイト列を 8 バイト境界の所有バッファへ写す。
     pub(crate) fn owned_from(bytes: &[u8]) -> Self {
         let mut words = vec![0u64; bytes.len().div_ceil(8)];

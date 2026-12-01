@@ -184,9 +184,8 @@ pub(crate) fn write(cols: &ColumnsRef<'_>, built_at: u64, config_hash: u64) -> B
         end = pos + a.len() + b.len();
     }
 
-    let mut words = vec![0u64; end.div_ceil(8)];
-    // SAFETY: `words` は `end` バイト以上を持つ。`u64` の列は `u8` の列として書ける。
-    let buf = unsafe { std::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), end) };
+    let mut out = Backing::zeroed(end);
+    let buf = out.bytes_mut().expect("zeroed は所有バッファを返す");
     let mut at = 0;
     let mut put = |at: &mut usize, bytes: &[u8]| {
         buf[*at..*at + bytes.len()].copy_from_slice(bytes);
@@ -209,7 +208,7 @@ pub(crate) fn write(cols: &ColumnsRef<'_>, built_at: u64, config_hash: u64) -> B
         put(&mut at, b);
     }
     assert_eq!(at, end, "書き終えた位置が見込みの総量と食い違う");
-    Backing::Owned { words, len: end }
+    out
 }
 
 // ---------------------------------------------------------------------------

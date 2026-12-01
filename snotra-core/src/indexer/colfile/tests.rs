@@ -49,6 +49,55 @@ fn toc(bytes: &[u8]) -> Vec<(usize, usize)> {
     header_layout(bytes).expect("目次が読める").0
 }
 
+/// **本体と末尾の両方を持つ列を、本体 → 末尾の順に書く**（#1567）。マップした索引へ PATH の末尾を
+/// 足した形（どの列も本体と末尾の 2 片を持つ）を書いて読み直し、要素を添字ごとに元と比べる。
+/// 解析して書き直す往復（下の fixpoint）は、2 片の順を入れ替えても書き直しが同じ順になるので緑のまま通る。
+#[test]
+fn mixed_body_and_tail_round_trip_keeps_element_order() {
+    for migemo in [true, false] {
+        let mut mixed = engine(migemo);
+        let tail: Vec<AppEntry> = ["zeta.exe", "Eta ツール.cmd"]
+            .iter()
+            .map(|n| AppEntry {
+                name: n.split('.').next().unwrap().to_string(),
+                target_path: format!("C:\\PathTail\\{n}"),
+                is_folder: false,
+            })
+            .collect();
+        mixed.extend_with_path_entries(&tail, migemo);
+        let reparsed = SearchEngine::from_columns(
+            parse_bytes(&write_engine(&mixed))
+                .expect("書いた列ファイルは検証を通る")
+                .columns,
+        );
+        let flat = |e: &SearchEngine| {
+            e.materialize()
+                .into_iter()
+                .map(|a| (a.name, a.target_path, a.is_folder))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            flat(&reparsed),
+            flat(&mixed),
+            "名前・パス・フォルダの別が添字ごとに元と一致する（migemo = {migemo}）"
+        );
+        let (a, b) = (mixed.columns_ref(), reparsed.columns_ref());
+        let n = a.entries.len();
+        for i in 0..n {
+            assert_eq!(a.char_masks[i], b.char_masks[i], "char_masks[{i}]");
+            assert_eq!(
+                a.file_name_char_masks[i], b.file_name_char_masks[i],
+                "file_name_char_masks[{i}]"
+            );
+            assert_eq!(
+                a.lower_names.get(i),
+                b.lower_names.get(i),
+                "lower_names[{i}]"
+            );
+        }
+    }
+}
+
 #[test]
 fn round_trip_is_a_fixpoint_with_and_without_kana() {
     for migemo in [true, false] {

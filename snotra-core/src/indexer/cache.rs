@@ -946,11 +946,11 @@ struct LoadCacheResult {
     /// 索引の材料。**現行版（v11）は列ファイルを解析した索引、v10 はツリーと派生列をディスクから
     /// 直接読み、それより前の版は `target_path` から建て直す。**
     ///
-    /// **通る構築子は `upgrade`（[`LegacyUpgrade`]）で分かれる。** `Write` はどの版でも現行版を
-    /// 書き戻し（`upgrade_legacy_cache_in`、v10 は `write_back_engine_in`）、書いた索引
-    /// （[`IndexMaterial::prepared`]）を返す。`Skip` はディスクの生データをそのまま使うため、
-    /// マスクを持つ旧版（v3〜v6）は [`IndexMaterial::from_untrusted`]（列長を検証する）、
-    /// マスクを持たない v2 だけ `from_tree` を通る。
+    /// v11 は版によらず [`IndexMaterial::prepared`] を返す。**旧版の構築子は `upgrade`
+    /// （[`LegacyUpgrade`]）で分かれる。** `Write` は現行版を書き戻し（`upgrade_legacy_cache_in`、
+    /// v10 は `write_back_engine_in`）、書いた索引（`IndexMaterial::prepared`）を返す。`Skip` は
+    /// ディスクの生データをそのまま使うため、マスクを持つ旧版（v3〜v6・v10）は
+    /// [`IndexMaterial::from_untrusted`]（列長を検証する）、マスクを持たない v2 だけ `from_tree` を通る。
     material: IndexMaterial,
     /// `index.bin` をバイト列として読み終えるまでの時間（`LoadOrScanStats::cache_read` へ運ぶ）。
     read: Duration,

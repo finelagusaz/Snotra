@@ -1,0 +1,70 @@
+# 反証 #1570（research.md の全主張）
+
+## 測る前に分かっていた分
+- research.md は未コミットの検知器 2 本を「Red 確認済み」と書く。未測だった。
+- 争点 1〜5 は未検証。
+
+## 争点ごとの結果（壊せた / 壊せなかった）
+
+### 1. std の DirEntry::metadata() はリンクを辿らず、is_dir() が false — 壊せなかった
+- 根拠（toolchain 1.100.1 の std 実ソース `library/std/src/sys/fs/windows.rs`）:
+  `DirEntry::metadata()` は `self.data`（WIN32_FIND_DATAW）から `FileAttr` を作る（192 行）。
+  `FileType::new(attr, tag)`: `is_symlink = REPARSE_POINT && (tag & 0x20000000)`、`is_dir() = !is_symlink && DIRECTORY`（1181〜1198 行）。
+  ジャンクション（mount point タグ）もディレクトリ symlink も name surrogate なので is_dir() は false。
+- 実測: `cargo test -p snotra-core --lib read_dir_entries_` で 2 本とも FAILED（folder.rs:332 ジャンクション、folder.rs:367 ディレクトリリンク）。
+  どちらも「リンクが列挙され、is_folder だけが false」で落ちる（expect の列挙チェックは通過）。symlink は作成に成功しており、早期 return で緑になる経路ではない。
+- この所見を偽にする手順: 別の toolchain（rust-toolchain の channel を変える）で同じテストを走らせ、ジャンクションが is_folder = true になる版があれば偽。1.100.1 では出なかった。
+- 付随: 既存コメント「GetFileAttributesW を呼び、辿る」は二重に偽（DirEntry::metadata は GetFileAttributesW を呼ばないし、GetFileAttributesW 自体もリンクを辿らない）。
+
+### 2. e946d7a2 以前は fs::metadata（辿る）で、#115 以来の退行 — 壊せなかった（部分的に ⚠️）
+- `git show e946d7a2` の diff: 旧 `let is_folder = path.is_dir();`（辿る）→ 新 `meta.is_dir()`。`git log -S"meta.is_dir()"` は e946d7a2 が導入元（ほかに 65d34e39 の移行時）。
+- ⚠️ 退行は is_folder だけではない: 旧 `is_visible_entry` は `fs::metadata(path)`（リンク先の属性。失敗したら visible）で hidden/system を判定していたが、新は列挙データ＝リンク自身の属性。
+  research.md は「is_hidden_or_system はリンク自身の属性（変えない）」とするが、これは #115 で変わった挙動でもあり、修正しても旧挙動には戻らない。
+  「#115 以来の退行を直す」という枠組みは is_folder に限った話で、hidden/system 側は意図して残す（残すなら理由を明記する）のが正確。
+  偽にする手順: 先がhidden/system のターゲットを指すジャンクション（リンク自身は通常属性）を作り、e946d7a2^ と現行で show_hidden_system=false の列挙を比べる。旧は除外、現行は表示になるなら、この指摘が真。未実測。
+- ⚠️ 「メタデータ取得失敗時の path.is_dir() フォールバックは残す」: Windows の `DirEntry::metadata()` は find data から作るだけで常に Ok を返すので、このフォールバックは到達しない（実質デッドコード）。害は無いが「残す」理由は互換のみ。偽にする手順: `entry.metadata()` が Err になる入力を Windows で 1 つ作る。見つけられなかった。
+
+### 3. is_folder の下流の全列挙 — 壊せた（列挙は不完全）
+research.md の列挙（→ ゲート・folder_entry_cmp/build_sort_keys・resolve_tools・results_view の色）に、次が足りない。`git grep -n is_folder -- '*.rs'` で確認:
+- `activation.rs:513-518` の Shift+Enter（`resolve_tools` と `enter_tool(path, is_folder, tools)`）。`SearchState::enter_tool` が `ToolFrame.target_is_folder` に保存し（`search_state.rs:429-448`）、これが tool 画面の経路に残る。resolve_tools の別の呼び手なので「resolve_tools」に括れば入るが、ToolFrame への保存は別に挙げるべき。
+- `folder.rs:98` の `build_sort_keys` は `history.folder_expansion_count(&e.path)` を is_folder のときだけ引く（リンクがフォルダ化すると履歴ブーストの対象になる）。research は「展開回数」と書いており入っている。
+- `sort_entries_unlimited` / `filter_sorted` は is_folder をそのまま複写するだけ（挙動を変えない）。
+- 逆向きの確認（消費者でないもの）: `src-tauri/src/commands/launch.rs:105,156` は `Path::is_dir()`（辿る）を直接呼び、DirEntryData を使わない。ここは修正前から辿る側で、フォルダ展開行の判定とだけ食い違っていた。
+- 結論: 消費者は ① → のゲート ② ソート/展開回数 ③ activation の Enter（resolve_tools）④ activation の Shift+Enter（enter_tool→target_is_folder）⑤ results_view の色、の 5 つ。research の「全部」は ④ を別項として挙げていない点だけ不足。挙動への影響は Enter と同じ resolve_tools 経由で、新規の副作用は見つからなかった。
+- ⚠️ 副作用: 修正後は、アクセス拒否のジャンクション（`C:/Users/<u>/Application Data` など）も、show_hidden_system=true なら → で展開でき、列挙失敗（error_result）になる。リンク自身の hidden+system 属性で通常は除外されるので既定では見えない。未実測。
+- この所見を偽にする手順: `git grep -n "\.is_folder\|target_is_folder"` の一覧に、上記以外の分岐（挙動を変える読み）が無いと示す。私の grep では見つからなかった。
+
+### 4. SPEC.md にリンクの扱いの記述は無い — 壊せなかった
+- `grep -n -i "リンク|ジャンクション|シンボリック|junction|symlink|reparse" SPEC.md docs/glossary.md docs/architecture.md snotra-core/CLAUDE.md` の該当は SPEC.md:330（Web/Mail リンク）と SPEC.md:739（プロファイルのパス同一視の話）のみ。フォルダ展開（§6）にリンクの扱いは無い。
+- ⚠️ ただし SPEC.md §6.1 は「選択中がフォルダなら」とだけ書き、「フォルダ」の定義は無い。リンクをフォルダと見なすかは意図の側が未定で、バグ判定の根拠は #115 のコメント（実装側の意図）に頼る。SPEC を直さないという判断は妥当だが、根拠は仕様ではなくコメント 1 本である。
+- この所見を偽にする手順: SPEC.md/ADR/glossary に「リンクは辿らない」旨があると示す。`docs/adr` も grep したが（research にある範囲）見つからなかった。ADR 全件の grep は私は未実施。
+
+### 5. 修正形の分類 — 壊せなかった（実測つき）
+- 壊れたリンク: is_symlink → path.is_dir() は false。ディレクトリ symlink の壊れた版は検知器の `broken` が担保（現状でも通る＝弱い。修正後も false であること以上は測れない）。
+- ファイルを指す symlink: path.is_dir() は false。
+- WindowsApps の実行エイリアス: この機の `%LOCALAPPDATA%/WindowsApps` の 154 個のエイリアスの属性は 1056（ARCHIVE+REPARSE_POINT、DIRECTORY 無し）。タグは AppExecLink で name surrogate ビットを持たない（std の判定で is_symlink=false）。よって is_dir() は元から false で、辿らずに済む。
+- ジャンクション/ディレクトリリンク: is_symlink（name surrogate）で path.is_dir()＝辿る → true。OneDrive の placeholder 等、DIRECTORY 属性を持つ非 name-surrogate のリパースポイントは file_type().is_dir() が true のまま（変化なし）。
+- ⚠️ 辿る形は I/O を伴う: リンクごとに stat が 1 回走る。先が切断されたネットワークドライブのジャンクションでは遅延しうる。read_dir_entries は engine ロックの外（folder_nav.rs:45）の worker で動くので UI は止まらないが、列挙は遅れうる。旧 #115 以前は全エントリで辿っていたので悪化ではない。偽にする手順: 死んだ UNC を指すジャンクションを含むディレクトリの列挙時間を計る。未実測。
+- この所見を偽にする手順: AppExecLink が DIRECTORY 属性を持つ環境（Windows 版）を見つける、または name surrogate を持つのに path.is_dir() が誤って true になる入力を作る。見つからなかった。
+
+## 測定環境の疑い（検知器テスト）
+- 製品経路: 製品は `folder_nav.rs:95` の `ctx.read_dir_entries(path, "")` → `engine.rs` の `FolderListContext::read_dir_entries`（薄いラッパー）→ `folder::read_dir_entries(dir, filter, mode, show_hidden_system)`。テストは最後の関数を直に呼ぶ。ラッパーに分岐は無く、同じ関数に着く。壊せなかった。
+- 食い違い 1（ありうる）: テストは `show_hidden_system = true` で呼ぶ。製品の既定は false（hidden/system を除外）。ジャンクションの属性が hidden でなければ同じ。`mklink /J` が作るジャンクションは通常属性なので、テストはこの分岐を通さない。除外側の経路（`!show_hidden_system && is_hidden_or_system`）とリンクが交わる検知は無い（hidden なジャンクションを作る手段で別テストが要る）。
+- 食い違い 2: テストはファイルを指す symlink・AppExecLink（実行エイリアス）を含まない。修正の分岐のうち `is_symlink() && !path.is_dir()` と `!is_symlink && file_type().is_dir()` の 2 つ目の枝を、リンクでないフォルダで確かめるのは既存の別テストに頼る。AppExecLink を is_folder=true にしてしまう退行（「全リパースポイントを辿る」実装）をテストは検知できない。ただし AppExecLink はファイル属性なので、その実装でも path.is_dir() が false を返し、結果は変わらない（辿るコストが増えるだけ）。
+- 食い違い 3: symlink テストは symlink 作成不可（特権なし）だと黙って抜ける。通ったテストの出力は出ないので緑に見える。CI では assert しない（ジャンクション側の `CI` 環境変数ガードが symlink 側には無い）。ジャンクション側だけが CI で保証される。これは本物の弱点: 偽にする手順は、開発者モードを切った環境で `cargo test -p snotra-core --lib read_dir_entries_follows_dir_symlinks` を走らせ、ok と出ることを確かめる（この機では作成でき、落ちた）。
+- テストの Red の理由: 2 本とも `is_folder` の assert（folder.rs:332 / :367）で落ちる。列挙失敗やリンク未作成ではない。壊せなかった。
+- テストは `#[cfg(windows)]`。製品も Windows 専用で食い違いは無い。
+
+## research.md の他の主張
+- 「scan.rs の走査も meta.is_dir()」: 正しい（scan.rs:238,246）。壊せなかった。
+- 「#1569 の path_env.rs は is_symlink のときだけ path.is_dir()、それ以外は file_type().is_dir()」: `origin/perf/path-merge` の path_env.rs 134〜149 行で確認。壊せなかった。PR #1569 は origin/main の祖先ではない（未マージ）。
+- 「main に無い PERFORMANCE.md の節（#1569 の節）をコメントから指さない」: 現行 PERFORMANCE.md に `1566` の出現は 0 件。壊せなかった。
+- 「rust-toolchain 1.100」: channel = "1.100"、rustc 1.100.1 で確認。壊せなかった。
+- 「→ は sel.is_folder && !sel.is_error のときだけ展開」: folder_nav.rs:182-185 で確認。壊せなかった。
+- 「元は fs::metadata と同等と #115 が意図」: e946d7a2 のコメントで確認。壊せなかった。
+- 「scan.rs は辿ると循環・重複がありうる」: 推測（`%USERPROFILE%` の互換ジャンクションの具体は未測）。⚠️ 事実ではなく仮説。偽にする手順: scan に辿る変更を入れ、実機でディレクトリ数が増えるか・無限再帰するかを測る。
+
+## 結論
+- 5 つの争点のうち、壊せたのは争点 3 の「列挙が不完全（Shift+Enter→target_is_folder が抜けている）」だけで、修正方針は変わらない。
+- 争点 2 は is_folder については成立するが、hidden/system 判定の変化も #115 由来で、修正後も戻らない（⚠️、research.md の記述を直す価値あり）。
+- 検知器は symlink 側が CI で黙って緑になりうる点（食い違い 3）と、show_hidden_system=false の経路を通らない点（食い違い 1）が弱い。

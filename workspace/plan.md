@@ -1,0 +1,61 @@
+# 計画: issue #1570 フォルダ展開でディレクトリを指すリンクをフォルダにする
+
+## 目的と受け入れ条件
+
+- フォルダ展開の列挙（`read_dir_entries`）で、ディレクトリを指すジャンクションとシンボリックリンクが `is_folder = true` になる
+- 壊れたシンボリックリンクは `is_folder = false` のまま
+- 実ディレクトリ・ファイルの判定は変わらない（既存テストが通る）
+- コメントが std の事実（`DirEntry::metadata()` は列挙データから作られリンクを辿らない）に合う
+- 検知器: `read_dir_entries_treats_junction_to_dir_as_folder`（CI でジャンクションを作れなければ落ちる）と `read_dir_entries_follows_dir_symlinks`（作れなければ抜ける）が Green。修正を外すと Red に戻る
+
+## 変更するファイル
+
+- `snotra-core/src/folder.rs` — `read_dir_entries` の `is_folder` の式とコメント、`mod tests` に検知器 2 本
+
+## 実装の順序
+
+1. 検知器 2 本（Red 確認済み）
+2. `is_folder` を `meta` があれば `file_type().is_symlink()` のとき `path.is_dir()`、それ以外は `file_type().is_dir()`。`meta` が無ければ `path.is_dir()`（現行どおり）
+3. コメントを書き直す（#1569 の `PERFORMANCE.md` の節は main に無いので指さない）
+
+## 不変条件と異常系
+
+- hidden/system の判定はリンク自身の属性のまま（変えない）
+- 辿れないジャンクション（アクセス拒否の互換ジャンクションなど）は `path.is_dir()` の結果に従う。フォルダになり展開に失敗しても `SPEC.md` §6.6 のエラー行で受ける
+- `is_folder` の値が変わる下流（1 段たどった）: `folder_entry_cmp` / `build_sort_keys`（フォルダ優先・展開回数）、`folder_nav.rs` の → のゲート、`activation.rs` の `resolve_tools(&path, is_folder)`（Enter / Shift+Enter のツール）と Shift+Enter の `enter_tool(path, is_folder, tools)`（`target_is_folder`）、`results_view.rs` の色。いずれもリンクを実フォルダと同じに扱う方向で、意図に合う
+
+## テスト方針と検証コマンド
+
+- `cargo test -p snotra-core --lib read_dir_entries_`（Red → Green）
+- 修正を外して Red に戻ることを確かめる（変異は委譲先が行う）
+- `docs/build-commands.md`「変更後の検証チェックリスト」カテゴリ A
+- 画面: dev ビルドでジャンクションを → で展開できるかを見る。見られなければ PR に「未確認」と書く
+
+## SPEC.md・関連文書
+
+- `SPEC.md` は変えない（バグ修正。§6.1 の「フォルダ」にディレクトリを指すリンクが含まれるのは自然で、#115 の意図とも一致）
+- `snotra-core/CLAUDE.md` のモジュール構成はファイルを足さないので変えない
+
+## 作業項目
+
+- [ ] Phase 1: 検知器 2 本を `folder.rs` の `mod tests` に置き Red を確かめる
+- [ ] Phase 2: `read_dir_entries` の式とコメントを直し Green を確かめる
+- [ ] Phase 3: カテゴリ A の検証と、画面での確認（または未確認の明記）
+
+## 未確定（実装前に潰す）
+
+- [x] `scan.rs` の同じパターンをこの issue で直すか — 直さない。索引は再帰するので辿ると循環・重複がありうり、事情が違う。issue #1570 本文に別件として記録済み
+
+## 承認
+
+- [x] 自己承認 — 2026-12-01 / 仕様変更: なし — `SPEC.md` を変更ファイルに含まない / 戻せない変更: なし — 永続形式・キー形式に触れない / 人の裁定: なし
+
+## セルフレビュー
+
+- リスク: 通常
+- plan-review: 該当なし（通常リスク）
+- エージェント数: 1（3b の敵対的調査）
+- 要対処: 1 件（Shift+Enter の `target_is_folder` を下流の一覧へ足した）
+- 未検証: 画面での確認は実装後
+- check スキル: なし（値の出所の変更は下流 1 段の書き出しで代えた）
+- 散文の全件列挙: 該当なし（通常リスク）

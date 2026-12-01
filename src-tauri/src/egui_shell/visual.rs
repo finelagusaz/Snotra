@@ -350,17 +350,22 @@ mod tests {
     }
 
     /// #1578: 下の色が半透明なら寄せない（premultiply で暗くなった RGB は、見える色ではない・`//!`）。
-    /// 選択色は不透明で、下の色と同じ RGB にしてある——下の色の alpha を見ずに比べると寄せてしまう。
+    /// 選択色は不透明で、下の色と同じ RGB にしてある。
+    ///
+    /// **alpha は `F0` でなければならない。** premultiply は RGB を alpha 倍に暗くするので、alpha が
+    /// 小さいと、ガードが無くても暗くなった下の色との比が下限に届き、もともと寄せない——その
+    /// fixture では、ガードを消しても通る（`80` で比 1.36。alpha 151 以下で 1.3 を超える）。`F0` では
+    /// 比が約 1.04 で、ガードを消すと寄せるので落ちる。
     #[test]
     fn selection_on_a_translucent_surface_is_passed_through() {
         let mut v = cfg();
-        v.input_background_color = "#07364280".into();
+        v.background_color = "#073642F0".into();
+        v.input_background_color = "#073642F0".into();
         v.selected_row_color = "#073642".into();
         let s = visual_snapshot(&v, true, &v.font_family);
-        assert_eq!(
-            s.selection_on_surface,
-            egui::Color32::from_rgb(0x07, 0x36, 0x42)
-        );
+        let configured = egui::Color32::from_rgb(0x07, 0x36, 0x42);
+        assert_eq!(s.selection_on_surface, configured);
+        assert_eq!(s.row.selection, configured);
     }
 
     /// #1578: スクロールバーとアイコンの代わりの図形は、役割の色から導く（egui 既定へ委ねない）。

@@ -112,91 +112,103 @@ fn bytes_of<T: Pod>(v: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(v.as_ptr().cast::<u8>(), std::mem::size_of_val(v)) }
 }
 
-/// 本体と末尾の 2 片を 1 本の列のバイト列へ連結する。
-fn cat<T: Pod>((a, b): (&[T], &[T])) -> Vec<u8> {
-    [bytes_of(a), bytes_of(b)].concat()
+/// 列 1 本のバイト列。本体と末尾の 2 片で、連結したものが列ファイルの列になる。
+type Pieces<'a> = [&'a [u8]; 2];
+
+fn pieces<'a, T: Pod>((a, b): (&'a [T], &'a [T])) -> Pieces<'a> {
+    [bytes_of(a), bytes_of(b)]
 }
 
-fn str_cat([a, b]: [&str; 2]) -> Vec<u8> {
-    cat((a.as_bytes(), b.as_bytes()))
+fn str_pieces([a, b]: [&str; 2]) -> Pieces<'_> {
+    [a.as_bytes(), b.as_bytes()]
 }
 
-fn optional_arena_bytes(arena: &OptionalStrArena) -> [Vec<u8>; 3] {
-    let (blob, offsets, present) = arena.raw_parts();
-    [
-        str_cat(blob),
-        cat(offsets),
-        bytes_of(&present.to_words()).to_vec(),
-    ]
-}
-
-/// 列を列ファイルのバイト列へ書く。
-pub(crate) fn write(cols: &ColumnsRef<'_>, built_at: u64, config_hash: u64) -> Vec<u8> {
+/// 列を列ファイルへ書き、8 バイト境界の所有バッファ（[`Backing::Owned`]）で返す。
+///
+/// **バッファは 1 本だけ、書く前に求めた総量ちょうどで確保する**（#1567）。列ごとに一時の
+/// バイト列を作って連結すると、書き出しの間に索引の大きさの 2〜3 倍が一時に乗り、走査して
+/// 保存する経路のピークになっていた（額は `PERFORMANCE.md`）。大きさの計算と書き込みは同じ
+/// 列の記述（`columns`）を使う。詰め物は、0 で初期化した確保がそのまま担う。
+pub(crate) fn write(cols: &ColumnsRef<'_>, built_at: u64, config_hash: u64) -> Backing {
     let n = cols.entries.len();
     let (names_blob, names_off) = cols.names.raw_parts();
-    let [lower_blob, lower_off, lower_present] = optional_arena_bytes(cols.lower_names.arena());
+    let (lower_blob, lower_off, lower_present) = cols.lower_names.arena().raw_parts();
+    let lower_present = lower_present.to_words();
     let (lf_strings, lf_same) = cols.lower_file_names.parts();
-    let [lf_blob, lf_off, lf_present] = optional_arena_bytes(lf_strings);
-    let (kana_blob, kana_off, kana_masks) = match cols.kana {
-        Some((arena, masks)) => {
-            let (blob, off) = arena.raw_parts();
-            (str_cat(blob), cat(off), cat(masks.parts()))
-        }
-        None => (Vec::new(), Vec::new(), Vec::new()),
-    };
+    let (lf_blob, lf_off, lf_present) = lf_strings.raw_parts();
+    let lf_present = lf_present.to_words();
+    let lf_same = lf_same.to_words();
     let meta = postcard::to_allocvec(&Meta {
         config_hash,
         table: cols.table.iter().map(|s| s.to_string()).collect(),
         sorted_prefix_len: cols.sorted_prefix_len as u64,
     })
     .expect("メタの節は書ける");
+    let none: Pieces<'_> = [&[], &[]];
+    let (kana_blob, kana_off, kana_masks) = match cols.kana {
+        Some((arena, masks)) => {
+            let (blob, off) = arena.raw_parts();
+            (str_pieces(blob), pieces(off), pieces(masks.parts()))
+        }
+        None => (none, none, none),
+    };
 
-    let columns: [Vec<u8>; col::COUNT] = [
-        str_cat(names_blob),
-        cat(names_off),
-        cat(cols.entries.parts()),
-        lower_blob,
-        lower_off,
-        lower_present,
-        lf_blob,
-        lf_off,
-        lf_present,
-        bytes_of(&lf_same.to_words()).to_vec(),
-        cat(cols.char_masks.parts()),
-        cat(cols.file_name_char_masks.parts()),
+    let columns: [Pieces<'_>; col::COUNT] = [
+        str_pieces(names_blob),
+        pieces(names_off),
+        pieces(cols.entries.parts()),
+        str_pieces(lower_blob),
+        pieces(lower_off),
+        [bytes_of(&lower_present), &[]],
+        str_pieces(lf_blob),
+        pieces(lf_off),
+        [bytes_of(&lf_present), &[]],
+        [bytes_of(&lf_same), &[]],
+        pieces(cols.char_masks.parts()),
+        pieces(cols.file_name_char_masks.parts()),
         kana_blob,
         kana_off,
         kana_masks,
-        meta,
+        [&meta, &[]],
     ];
-    assemble(&columns, built_at, n)
-}
 
-fn assemble(columns: &[Vec<u8>], built_at: u64, n: usize) -> Vec<u8> {
-    let mut buf = Vec::new();
-    buf.extend_from_slice(&INDEX_MAGIC);
-    buf.extend_from_slice(&INDEX_CACHE_VERSION.to_le_bytes());
-    buf.extend_from_slice(&postcard::to_allocvec(&built_at).expect("varint は書ける"));
-    pad8(&mut buf);
-    buf.extend_from_slice(&(n as u64).to_le_bytes());
-    buf.extend_from_slice(&(columns.len() as u64).to_le_bytes());
-    let toc_pos = buf.len();
-    buf.resize(toc_pos + columns.len() * 16, 0);
-    for (c, bytes) in columns.iter().enumerate() {
-        pad8(&mut buf);
-        let off = buf.len() as u64;
-        buf.extend_from_slice(bytes);
-        let p = toc_pos + c * 16;
-        buf[p..p + 8].copy_from_slice(&off.to_le_bytes());
-        buf[p + 8..p + 16].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+    // 配置を先に決める: ヘッダ（magic・版・`built_at` の varint・詰め物・件数・列の数・目次）の後に、
+    // 各列を 8 バイト境界へ置く。
+    let built_at = postcard::to_allocvec(&built_at).expect("varint は書ける");
+    let header_len = (8 + built_at.len()).next_multiple_of(8) + 16 + col::COUNT * 16;
+    let mut toc = [(0usize, 0usize); col::COUNT];
+    let mut end = header_len;
+    for (slot, [a, b]) in toc.iter_mut().zip(&columns) {
+        let pos = end.next_multiple_of(8);
+        *slot = (pos, a.len() + b.len());
+        end = pos + a.len() + b.len();
     }
-    buf
-}
 
-fn pad8(buf: &mut Vec<u8>) {
-    while !buf.len().is_multiple_of(8) {
-        buf.push(0);
+    let mut out = Backing::zeroed(end);
+    let buf = out.bytes_mut().expect("zeroed は所有バッファを返す");
+    let mut at = 0;
+    let mut put = |at: &mut usize, bytes: &[u8]| {
+        buf[*at..*at + bytes.len()].copy_from_slice(bytes);
+        *at += bytes.len();
+    };
+    put(&mut at, &INDEX_MAGIC);
+    put(&mut at, &INDEX_CACHE_VERSION.to_le_bytes());
+    put(&mut at, &built_at);
+    at = at.next_multiple_of(8);
+    put(&mut at, &(n as u64).to_le_bytes());
+    put(&mut at, &(col::COUNT as u64).to_le_bytes());
+    for &(pos, len) in &toc {
+        put(&mut at, &(pos as u64).to_le_bytes());
+        put(&mut at, &(len as u64).to_le_bytes());
     }
+    assert_eq!(at, header_len, "ヘッダの大きさが見込みと食い違う");
+    for (&(pos, _), [a, b]) in toc.iter().zip(&columns) {
+        at = pos;
+        put(&mut at, a);
+        put(&mut at, b);
+    }
+    assert_eq!(at, end, "書き終えた位置が見込みの総量と食い違う");
+    out
 }
 
 // ---------------------------------------------------------------------------

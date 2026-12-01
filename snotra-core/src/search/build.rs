@@ -18,7 +18,7 @@ use rayon::prelude::*;
 
 use std::sync::Arc;
 
-use crate::columns::{Backing, SegVec};
+use crate::columns::SegVec;
 use crate::index_tree::{IndexTree, NameArena};
 use crate::indexer::colfile::{self, ColumnsRef, EngineColumns};
 use crate::indexer::{
@@ -744,12 +744,12 @@ impl SearchEngine {
     /// 所有で組んだ索引を、列ファイルのバイト列へ書き出して解析し直した索引に替える。
     ///
     /// **所有の経路も列ファイルを通す**——所有とマップで表現を分けず、検索の読み口が本体だけを
-    /// 読む形に揃える（既存のテストがその経路を通る）。バイト列は 8 バイト境界の所有バッファに
-    /// 置く（`crate::columns::Backing::Owned`）。
+    /// 読む形に揃える（既存のテストがその経路を通る）。`colfile::write` が返した 8 バイト境界の
+    /// 所有バッファ（`crate::columns::Backing::Owned`）を写さずに解析する。所有の索引は解析の前に捨てる。
     pub(crate) fn into_column_file_form(self) -> Self {
-        let bytes = colfile::write(&self.columns_ref(), 0, 0);
-        let parsed = colfile::parse(Arc::new(Backing::owned_from(&bytes)))
-            .expect("書いたばかりの列ファイルは検証を通る");
+        let owned = colfile::write(&self.columns_ref(), 0, 0);
+        drop(self);
+        let parsed = colfile::parse(Arc::new(owned)).expect("書いたばかりの列ファイルは検証を通る");
         Self::from_columns(parsed.columns)
     }
 }

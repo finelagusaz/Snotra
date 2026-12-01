@@ -577,8 +577,11 @@ fn write_v11_in(
     sort_entries_canonical(&mut entries);
     let (tree, masks) = derive_columns(entries).into_cached_masks();
     let engine = SearchEngine::new_with_cached_masks(tree, masks, migemo_enabled);
-    let bytes = colfile::write(&engine.columns_ref(), built_at, config_hash);
-    assert!(cache_bin_file_in(dir).save_bytes(&bytes), "save v11");
+    let backing = colfile::write(&engine.columns_ref(), built_at, config_hash);
+    assert!(
+        cache_bin_file_in(dir).save_bytes(backing.bytes()),
+        "save v11"
+    );
 }
 
 /// `dir` の `index.bin` を v11 として解析する（書き戻しの中身を確かめるテストの治具）。
@@ -661,7 +664,7 @@ fn save_cache_sorted_in_then_load_cache_in_roundtrip() {
     // 「保存した回の起動」で索引の姿が変わる——**どちらも結果は正しく出る**ので挙動
     // テストでは検出されない。列ファイルのバイト列どうしで比べる（列ごとに分解すると、
     // 列が増えたとき足し忘れてもコンパイルが通る）。
-    let bytes = |e: &SearchEngine| colfile::write(&e.columns_ref(), 0, 0);
+    let bytes = |e: &SearchEngine| colfile::write(&e.columns_ref(), 0, 0).bytes().to_vec();
     assert_eq!(
         bytes(&returned),
         bytes(&loaded),
@@ -877,6 +880,47 @@ fn a_cache_miss_that_cannot_save_is_out_of_sync() {
 
     let _ = fs::remove_dir_all(&parent);
     let _ = fs::remove_dir_all(&scan_root);
+}
+
+/// **保存に失敗した経路の索引は、保存できた経路と同じ列を持つ**（#1567）。失敗すると、書こうとした
+/// 所有バッファをそのまま解析する（写さない）。成功すると書いたファイルをマップして解析する。
+/// 2 つの索引を列ファイルのバイト列で比べる。
+#[test]
+fn a_save_failure_builds_the_same_index_as_a_successful_save() {
+    let _guard = INDEX_LOCK_TEST_GUARD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let entries: Vec<AppEntry> = ["alpha", "Beta", "ガンマ"]
+        .iter()
+        .map(|n| AppEntry {
+            name: n.to_string(),
+            target_path: format!("C:\\dir\\{n}.exe"),
+            is_folder: false,
+        })
+        .collect();
+    let mut sorted = entries;
+    sort_entries_canonical(&mut sorted);
+
+    let saved_dir = temp_dir("save_ok_same_index");
+    let parent = temp_dir("save_fail_same_index");
+    let blocked = parent.join("not_a_dir");
+    fs::write(&blocked, b"x").expect("write blocker");
+
+    let (ok, ok_saved) =
+        save_cache_sorted_in(&saved_dir, sorted.clone(), 7, BuiltAt::Carried(5), true);
+    let (failed, failed_saved) =
+        save_cache_sorted_in(&blocked, sorted, 7, BuiltAt::Carried(5), true);
+    assert!(ok_saved, "通常のディレクトリには書ける");
+    assert!(!failed_saved, "ファイルの下には書けない");
+
+    let bytes = |m: IndexMaterial| {
+        let e = SearchEngine::from_material(m, true);
+        colfile::write(&e.columns_ref(), 0, 0).bytes().to_vec()
+    };
+    assert_eq!(bytes(ok), bytes(failed), "保存の成否で索引の列が食い違う");
+
+    let _ = fs::remove_dir_all(&saved_dir);
+    let _ = fs::remove_dir_all(&parent);
 }
 
 /// **旧版を読んだ起動が、その場で現行版へ書き戻す。** 移す前はここが背景再スキャンの

@@ -38,7 +38,7 @@ fn engine(migemo: bool) -> SearchEngine {
 }
 
 fn write_engine(e: &SearchEngine) -> Vec<u8> {
-    write(&e.columns_ref(), 1234, 99)
+    write(&e.columns_ref(), 1234, 99).bytes().to_vec()
 }
 
 fn parse_bytes(bytes: &[u8]) -> Option<Parsed> {
@@ -47,6 +47,63 @@ fn parse_bytes(bytes: &[u8]) -> Option<Parsed> {
 
 fn toc(bytes: &[u8]) -> Vec<(usize, usize)> {
     header_layout(bytes).expect("目次が読める").0
+}
+
+/// **本体と末尾の両方を持つ列を、本体 → 末尾の順に書く**（#1567）。列ファイルの形の索引へ PATH の末尾を
+/// 足した形（ビット列とメタの節を除く列が本体と末尾の 2 片を持つ）を書いて読み直し、要素を添字ごとに
+/// 元と比べる。下の fixpoint の入力は本体だけの形なので、2 片の順の取り違えを見ない。
+#[test]
+fn mixed_body_and_tail_round_trip_keeps_element_order() {
+    for migemo in [true, false] {
+        let mut mixed = engine(migemo);
+        let tail: Vec<AppEntry> = ["zeta.exe", "Eta ツール.cmd"]
+            .iter()
+            .map(|n| AppEntry {
+                name: n.split('.').next().unwrap().to_string(),
+                target_path: format!("C:\\PathTail\\{n}"),
+                is_folder: false,
+            })
+            .collect();
+        mixed.extend_with_path_entries(&tail, migemo);
+        // 入力が本体と末尾の両方を持つことを確かめる（`engine` が列ファイルの形を経なくなると空虚になる）。
+        let (body, tail_part) = mixed.columns_ref().entries.parts();
+        assert!(
+            !body.is_empty() && !tail_part.is_empty(),
+            "入力は本体と末尾の両方を持つ（本体 {}・末尾 {}）",
+            body.len(),
+            tail_part.len()
+        );
+        let reparsed = SearchEngine::from_columns(
+            parse_bytes(&write_engine(&mixed))
+                .expect("書いた列ファイルは検証を通る")
+                .columns,
+        );
+        let flat = |e: &SearchEngine| {
+            e.materialize()
+                .into_iter()
+                .map(|a| (a.name, a.target_path, a.is_folder))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            flat(&reparsed),
+            flat(&mixed),
+            "名前・パス・フォルダの別が添字ごとに元と一致する（migemo = {migemo}）"
+        );
+        let (a, b) = (mixed.columns_ref(), reparsed.columns_ref());
+        let n = a.entries.len();
+        for i in 0..n {
+            assert_eq!(a.char_masks[i], b.char_masks[i], "char_masks[{i}]");
+            assert_eq!(
+                a.file_name_char_masks[i], b.file_name_char_masks[i],
+                "file_name_char_masks[{i}]"
+            );
+            assert_eq!(
+                a.lower_names.get(i),
+                b.lower_names.get(i),
+                "lower_names[{i}]"
+            );
+        }
+    }
 }
 
 #[test]

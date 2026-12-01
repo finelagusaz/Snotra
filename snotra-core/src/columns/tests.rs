@@ -94,7 +94,7 @@ fn seg_str_slices_base_and_tail_by_running_offsets() {
 }
 
 /// **開いたままのファイルを置き換えられないボリュームではマップしない**（`Backing::open` の doc）。
-/// 所有で読み、ハンドルも持たない——持てば、自プロセスの tmp → rename の置き換えが通らない。
+/// 所有バッファへ読み、ハンドルも持たない。持てば、自プロセスによる tmp → rename の置き換えが通らない。
 #[cfg(windows)]
 #[test]
 fn unreplaceable_volume_is_read_into_an_owned_buffer_without_holding_the_file() {

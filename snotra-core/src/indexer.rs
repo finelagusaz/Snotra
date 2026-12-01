@@ -58,8 +58,8 @@ pub struct AppEntry {
 /// **ディスクから来た組は `from_untrusted` を通す**（列長を検証する）。構成上正しいのは `derive_columns` の出力だけである。
 ///
 /// **形は 2 つある**（#1563）。ツリーとマスクの組（走査した直後・旧版を読んだとき）と、列ファイルを
-/// 解析して全件を検証した索引（`index.bin` v11 をメモリマップしたもの）である。後者は PATH エントリを
-/// 組み立てまで持ち、`SearchEngine::from_material` が末尾へ足す。
+/// 解析して全件を検証した索引（`index.bin` v11 をメモリマップしたもの）である。後者では PATH エントリを
+/// 組み立てまで持ち越し、`SearchEngine::from_material` が末尾へ足す。
 pub struct IndexMaterial {
     inner: Material,
 }
@@ -135,7 +135,7 @@ impl IndexMaterial {
     ///
     /// **スキャンは呼び出し側に残してある。** 実 PATH 環境変数を読む [`Self::scan_path_env`] を内側へ入れると、この操作が決定的なユニットテストに乗らない。スキャンの呼び忘れは `entries` が手元に無いという形で目に見えるので、閉じる価値があるのはマージの側だけである。
     ///
-    /// **列ファイルを解析した索引では、ここで足さずに組み立てまで持つ**——kana の要否（migemo）は
+    /// **列ファイルを解析した索引では、ここで足さずに組み立てまで持ち越す**——kana の要否（migemo）は
     /// 組み立ての入力であり、ここでは分からない。足すのは `SearchEngine::from_material` である。
     pub fn extend_with_path_entries(&mut self, entries: Vec<AppEntry>) {
         match &mut self.inner {
@@ -156,8 +156,8 @@ impl IndexMaterial {
         self.reject_path_candidates(enumerate_path_env(show_hidden_system))
     }
 
-    /// PATH の列挙（[`enumerate_path_env`]）から、この材料に在るものを落とす。列挙を索引のロードと
-    /// 並行させる起動の経路が、列挙と照合を分けて呼ぶ（#1563）。
+    /// PATH の列挙（[`enumerate_path_env`]）から、この材料に在るものを落とす。起動の経路は、列挙を
+    /// 索引のロードと並行させるので、列挙と照合を分けて呼ぶ（#1563）。
     pub fn reject_path_candidates(&self, candidates: PathCandidates) -> Vec<AppEntry> {
         match &self.inner {
             Material::Tree { tree, .. } => reject_path_candidates_over(candidates, tree),

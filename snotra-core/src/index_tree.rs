@@ -50,8 +50,8 @@ pub(crate) const CHAIN_CAP: usize = 64;
 
 /// ディスクから来たツリーの形を確かめる。`node(i)` は `i` 番の `(parent, aux)`。
 ///
-/// 条件は `table` が空でない・`aux` が `table` の範囲内・親が自分より前・深さ < [`CHAIN_CAP`] で、
-/// 祖先をたどる処理が止まり添字が範囲内に収まる根拠である。**v10 の
+/// 確かめる条件は、`table` が空でない・`aux` が `table` の範囲内・親が自分より前・深さ < [`CHAIN_CAP`]
+/// である。これらが、祖先をたどる処理が止まり、添字が範囲内に収まる根拠になる。**v10 の
 /// [`IndexTree::from_parts`] と v11 の `crate::indexer::colfile` がここを通る**——片方だけ緩めると、
 /// その版の読み込みだけが停止しないか panic する。
 pub(crate) fn tree_shape_valid(
@@ -363,7 +363,7 @@ pub(crate) struct TreeColumns<'a> {
 
 /// [`IndexTree`] を列へほどいた形（索引側が組み替えるときに使う）。
 ///
-/// **名前を付ける理由は `TreeColumns`（テスト専用の借りる形） と同じである。**
+/// **名前を付ける理由は `TreeColumns`（テスト専用の借りる形）と同じである。**
 pub(crate) struct OwnedTreeColumns {
     pub(crate) names: NameArena,
     pub(crate) is_folder: Vec<bool>,
@@ -396,11 +396,12 @@ pub(crate) trait TreeNodes {
     fn node_count(&self) -> usize;
 }
 
-/// `i` の**末尾成分**を、`indexer` のプレフィルタと同じ規則で正規化して `buf` へ書く
-/// （規則と 2 つの分岐の doc は [`IndexTree`] の `file_key_into`（テスト専用の薄い入口）とこの関数の本体）。
+/// `i` の**末尾成分**を、`indexer` のプレフィルタと同じ規則で正規化して `buf` へ書く。規則と
+/// 2 つの分岐の説明は、[`IndexTree`] の `file_key_into`（テスト専用の薄い入口）の doc と、この関数の
+/// 本体にある。
 ///
 /// **記憶域の並べ方を問わない**——所有のツリーでも、列ファイルを指す索引（`PathStore`）でも
-/// 同じ 1 つを通る（PATH の事前フィルタがマップした索引の上で動くため・#1563）。
+/// この 1 つを通る（PATH のプレフィルタがマップした索引の上で動くため・#1563）。
 #[inline]
 pub(crate) fn file_key_into<N: TreeNodes + ?Sized>(
     nodes: &N,

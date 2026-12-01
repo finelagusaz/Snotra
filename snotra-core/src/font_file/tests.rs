@@ -157,7 +157,7 @@ fn warm_page_cache_rejects_missing_path() {
 
 /// **NTFS は開いたままのファイルを置き換えられると判定する**（`replaces_while_open`）。判定が常に
 /// 偽を返す退行では、`index.bin` を黙ってマップしなくなる（v11 のテストの `mappable_dir` は同じ判定を
-/// 通るので、それでは気づかない）。NTFS 以外の一時ディレクトリでは判定しない。
+/// 通るので、そのテストでは気づかない）。NTFS 以外の一時ディレクトリでは確かめない。
 #[cfg(windows)]
 #[test]
 fn ntfs_replaces_files_while_they_are_open() {

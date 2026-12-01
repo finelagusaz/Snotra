@@ -299,7 +299,7 @@ fn main() {
 
     // PATH エントリのスキャン + マージ（`indexing::build_index_from_material` と同じ手順の別実装——規則を変えるなら両方）。**ツリーとマスクは組のまま持つ**ので、片方だけ伸ばす形はここでは書けない（正本は `IndexMaterial` の doc）。**空の場合のガードは持たない**——追記もツリーへの追加も、空なら何もしない。
     if config.search.include_path_env {
-        // 列挙のスレッドを作れなかったときは、ここで同じスレッドで列挙する。
+        // 列挙のスレッドを作れなかったときは、ここで、このスレッドのまま列挙する。
         let candidates = match path_enumeration {
             Some(Ok(handle)) => handle.join().unwrap_or_else(|_| {
                 eprintln!(

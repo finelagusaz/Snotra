@@ -430,9 +430,9 @@ fn measure_real_index_footprint() {
     let rows = engine.footprint_rows();
     let (accounted, accounted_blocks) = report_breakdown(&rows, n);
     drop(rows);
-    // **列ファイルの本体はヒープの外である**（#1563）。計数アロケータには現れないので、帰属にも
-    // 常駐にも足さず、別の行で出す（マップなら OS のファイルのページ、所有なら 8 バイト境界の
-    // バッファで、後者はアロケータに現れて常駐に入る）。
+    // **列ファイルの本体は帰属にも常駐にも足さず、別の行で出す**（#1563）。マップなら OS の
+    // ファイルのページで、計数アロケータには現れない。所有なら 8 バイト境界のバッファで、
+    // アロケータに現れて常駐に入る。
     let (column_file, mapped) = engine.column_file_bytes();
     println!(
         "  列ファイルの本体: {:.2} MiB（{}）",

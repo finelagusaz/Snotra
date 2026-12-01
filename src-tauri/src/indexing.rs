@@ -187,7 +187,7 @@ fn drain_index(app_handle: &AppHandle) {
         }) {
             // アイコンキャッシュは捨てない——アイコンはパスで引き、読み直しは対象のファイルを変えない。
             let new_index = build_index_from_material(material, inputs);
-            // 外した索引はロックを外してから捨てる（`RetiredIndex`）。錠は文の終わりで外れる。
+            // 外した索引はロックを外してから捨てる（`RetiredIndex`）。ロックは文の終わりで外れる。
             let retired = state.engine.lock().unwrap().complete_index_drain(
                 new_index,
                 &drain,

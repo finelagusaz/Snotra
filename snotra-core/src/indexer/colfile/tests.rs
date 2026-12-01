@@ -325,7 +325,7 @@ fn rejects_truncated_files() {
 }
 
 /// **オフセットは連結バイト列の全体を端から端まで覆う**（`off[0] == 0` と `off[n] == blob.len()`）。
-/// 外すと、先頭か末尾の検証していないバイトが `&str` として読まれる（`ColStr::from_validated` の前提）。
+/// 覆わないと、先頭か末尾にある未検証のバイトが `&str` として読まれる（`ColStr::from_validated` の前提）。
 #[test]
 fn rejects_offsets_that_do_not_cover_the_whole_blob() {
     let mut b = base_bytes();
@@ -341,7 +341,7 @@ fn rejects_offsets_that_do_not_cover_the_whole_blob() {
     assert_rejected(&b, "末尾のオフセットが連結バイト列の長さと違う");
 }
 
-/// `entries` の列が件数と合わない（要素 1 つぶん短い＝要素の大きさの倍数のまま）。
+/// `entries` の列が件数と合わない（要素 1 つぶん短く、長さは要素の大きさの倍数のまま）。
 #[test]
 fn rejects_an_entries_column_short_by_one_entry() {
     let mut b = base_bytes();
@@ -355,7 +355,7 @@ fn rejects_an_entries_column_short_by_one_entry() {
     assert_rejected(&b, "entries が 1 件短い");
 }
 
-/// 区切りはファイル名（`lower_file_names`）の側にだけ在っても測る（表示名には無い入力）。
+/// 区切りがファイル名（`lower_file_names`）の側にだけ在っても測る（表示名には区切りが無い入力）。
 #[test]
 fn path_separator_only_in_a_file_name_is_measured() {
     let mut entries = fixture_entries();

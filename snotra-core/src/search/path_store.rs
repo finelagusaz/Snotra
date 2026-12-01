@@ -91,8 +91,8 @@ pub(crate) struct CompactEntry {
     pub(crate) pad: [u8; 3],
 }
 
-// SAFETY: `#[repr(C)]` の `u32` 2 つ・`u8`・`[u8; 3]` で、パディングを持たず（12 B）、どのビット
-// パターンも正当な値である。
+// SAFETY: `#[repr(C)]` の `u32` 2 つ・`u8`・`[u8; 3]` から成る。パディングを持たず（12 B）、
+// どのビットパターンも正当な値である。
 unsafe impl crate::columns::Pod for CompactEntry {}
 
 // パディングが無いこと（`Pod` の要件）を大きさで固定する。フィールドを足して 12 B を外れたら、ここで
@@ -134,8 +134,9 @@ impl CompactEntry {
     /// 外れた入力は文字列を持ち続けるだけで結果は変わらない（[`PathStore::sorted_by_path`]
     /// と同じ形である）。
     ///
-    /// **このビットは無料である**——`u32`×2 の後ろの 4 バイトに収まり、`CompactEntry` は 12 B の
-    /// ままである。3 変種の `enum` で `lower_file_names` 側に持たせる案は採らない（列が 1 本増える）。
+    /// **このビットは場所を取らない**——`u32`×2 の後ろの 4 バイトに収まり、`CompactEntry` は 12 B の
+    /// ままである。3 つの variant を持つ `enum` で `lower_file_names` 側に持たせる案は採らない（列が
+    /// 1 本増える）。
     #[inline]
     pub(crate) fn file_name_is_lower_name(&self) -> bool {
         self.flags & FLAG_FILE_NAME_IS_LOWER_NAME != 0
@@ -171,7 +172,7 @@ pub(super) struct PathStore {
     /// 順序が変わる。測って持てば、破れた入力は遅い経路を通るだけになる。
     ///
     /// **列ファイル（v11）から組むときは、書いた時点の実測をファイルから読む**（#1563）。
-    /// 検証は件数以下であることだけで、整列は測り直さない（全件のパスを組み立てる費用が
+    /// 検証するのは件数以下であることだけで、整列は測り直さない（全件のパスを組み立てる費用が
     /// 起動に乗る）。ファイルが偽の値を持つと、変わるのは同じスコアのエントリの並びだけである。
     sorted_prefix_len: usize,
     /// 構築ごとに一意な世代（[`NEXT_GENERATION`] から振る）。[`PathCursor`] が索引の

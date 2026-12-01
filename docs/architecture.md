@@ -98,7 +98,7 @@ egui の 1 フレームの出力（テクスチャの更新と三角形）を CP
 - ホットキー登録（`RegisterHotKey`）は `hotkey-pressed` イベントリスナーの登録完了後に行う（「有効化 ≥ リスナー登録」不変条件）
 - egui view は config を毎フレーム live-read するため bootstrap 一括取得は存在しない（#532 SU7 で IPC ごと撤去）
 - 索引は `main()` で `index.bin` を読むだけで、起動の中では走査しない。読めなければ（初回起動を含む）空の索引で起動し、setup が背景の構築を起こす（`main.rs` の `InitialIndex`・#1448）
-- `index.bin` は `SearchEngine` の列をそのまま並べた列ファイルで、読むときはメモリマップして全件を検証し、索引の列はファイルを指す（ヒープへ写さない・`snotra-core` の `indexer/colfile.rs` と `columns.rs`・#1563）。PATH エントリなどロード後に足す要素だけを所有で持つ
+- `index.bin` は `SearchEngine` の列をそのまま並べた列ファイルである。読むときはメモリマップして全件を検証し、索引の列はファイルを指す（ヒープへ写さない・`snotra-core` の `indexer/colfile.rs` と `columns.rs`・#1563）。所有で持つのは、PATH エントリなどロード後に足す要素だけである
 
 ### 設定管理
 

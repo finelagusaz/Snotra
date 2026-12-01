@@ -176,8 +176,8 @@ fn enumerate_path_candidates(path_list: &str, show_hidden_system: bool) -> Vec<P
 ///
 /// 確保をウォームアップして使い回す（`normalize_entry_key_into` の doc と同じ形）。
 /// **生パスと正規化キーは別の変数に持つ。** 1 本を `mem::take` で貸し借りする形も書けるが、
-/// `take` は容量 0 の `String` を置き去りにするので `normalize_entry_key_into` がプレフィルタを通る
-/// たびに確保し直し、使い回しが消える。
+/// `take` は容量 0 の `String` を置き去りにする。すると、プレフィルタを通るたびに
+/// `normalize_entry_key_into` が確保し直し、使い回しが消える。
 #[derive(Default)]
 struct RejectScratch {
     file_buf: String,
@@ -197,7 +197,7 @@ impl RejectScratch {
         i: usize,
     ) {
         // **プレフィルタはフルパスを組み立てない。** ツリーでは末尾成分が `name` + 拡張子で直接取れるので、
-        // 全件走っても根まで辿る必要が無い（`crate::index_tree::file_key_into`）。
+        // 全件で走っても根まで辿る必要が無い（`crate::index_tree::file_key_into`）。
         file_key_into(existing, &mut self.file_buf, &mut self.seg_buf, i);
         let Some(idxs) = by_file_key.get(self.file_buf.as_str()) else {
             return;
@@ -242,9 +242,9 @@ fn reject_existing<N: TreeNodes + Sync + ?Sized>(
         by_file_key.entry(c.file_key.as_str()).or_default().push(i);
     }
 
-    // **全件のプレフィルタは塊ごとに並列で回す**（読みだけの純 CPU で、エントリどうしは独立・#1563 の
-    // 後で 784k 件の起動の最大の区間だった。額は `PERFORMANCE.md`）。各ワーカーは確保を使い回す
-    // バッファと、落とす候補の添字だけを持ち、最後に繋ぐ。落とす集合は走る順序に依らない。
+    // **全件のプレフィルタは塊ごとに並列で回す。** 読みだけの純 CPU で、エントリどうしは独立している。
+    // #1563 の後では、784k 件の起動で最大の区間だった（額は `PERFORMANCE.md`）。各ワーカーは、
+    // 確保を使い回すバッファと落とす候補の添字だけを持ち、最後に繋ぐ。落とす集合は走る順序に依らない。
     let rejected_idxs: Vec<usize> = (0..existing.node_count())
         .into_par_iter()
         .fold(RejectScratch::default, |mut s, i| {

@@ -90,12 +90,12 @@ fn map_font_file(path: &Path) -> Option<MappedFont> {
     Some(MappedFont { map, _file: file })
 }
 
-/// `path` を書き込みを拒む共有モードで開いてメモリマップする（フォントと `index.bin`・#1563 が共有する）。
-/// メモリマップしないとき（ローカルの固定ドライブでない・クラウドのプレースホルダ・長さ 0・開けない）は
-/// `None` を返し、呼び出し側が読んで写す。
+/// `path` を書き込みを拒む共有モードで開いてメモリマップする。フォントと `index.bin`（#1563）の
+/// 両方がこの関数を通る。メモリマップしないとき（ローカルの固定ドライブでない・クラウドの
+/// プレースホルダ・長さ 0・開けない）は `None` を返し、呼び出し側が読んで写す。
 ///
 /// **返す `File` はメモリマップより後に閉じること**（同じ値に入れ、宣言順で `Mmap` を先に置く）。
-/// 中身が変わらない根拠がそのハンドルにある（下の `SAFETY`）。
+/// 中身が変わらないことの根拠は、そのハンドルにある（下の `SAFETY`）。
 #[cfg(windows)]
 pub(crate) fn map_shared(path: &Path) -> Option<(memmap2::Mmap, File)> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
@@ -158,7 +158,7 @@ fn drive_type_of(file: &File) -> Option<u32> {
 /// （`FILE_SUPPORTS_POSIX_UNLINK_RENAME`）。判定できないときは `false`。
 ///
 /// メモリマップしたファイルを自プロセスが tmp → rename で置き換える書き手（`index.bin`・#1563）は、
-/// これが偽のボリュームではマップしない。POSIX の意味論の無い削除と置き換えは、マップ中のファイルに
+/// この判定が偽のボリュームではマップしない。POSIX の意味論の無い削除と置き換えは、マップ中のファイルに
 /// 対して `ERROR_ACCESS_DENIED` で失敗する（#1563 で、NTFS の上で非 POSIX の API を直に当てて実測）。
 #[cfg(windows)]
 pub(crate) fn replaces_while_open(file: &File) -> bool {

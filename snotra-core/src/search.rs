@@ -146,8 +146,8 @@ pub struct SearchEngine {
     /// Character-presence bitmask for lower_file_name (same layout as char_masks).
     file_name_char_masks: SegVec<u64>,
     /// エントリ名をひらがな正規化したアリーナ（katakana→hiragana、ASCII はそのまま）。
-    /// migemo 検索（ローマ字→かな変換マッチ）で使用。**`index.bin`（v11 の列ファイル）は migemo 有効で
-    /// 建てたときだけこの列を持つ**（#1563）。持たない列ファイルを読んだら組み立てが表示名から建てる
+    /// migemo 検索（ローマ字→かな変換マッチ）で使用。**`index.bin`（v11 の列ファイル）は migemo が有効で
+    /// 建てたときだけこの列を持つ**（#1563）。持たない列ファイルを読んだら、組み立てが表示名から建てる
     /// （`Self::set_kana`）。v10 の postcard には載らなかった列なので、その線上表現の制約はかからない。
     kana_lower_names: NameArena,
     /// kana_lower_names 用の損失あり文字存在マスク。migemo 有効時のみ構築し、kana
@@ -562,8 +562,8 @@ impl SearchEngine {
 ///
 /// 連結バイト列を 1 パスずつ舐める。照合が読む文字列（`entry_view` が返す 2 本）は、どれもこの
 /// 3 本のいずれかの部分文字列である（`lower_names` の `None` は表示名を指し、file name 側は `Text` なら
-/// 3 本目、共有フラグが立てば 1 本目か 2 本目に在る）。アリーナは要素の区切りを持たないので境界を
-/// またいだ偽の一致はありうるが、誤る向きは「飛ばさない＝現行どおり」である。
+/// 3 本目、共有フラグが立てば 1 本目か 2 本目に在る）。アリーナは要素の区切りを持たないので、境界を
+/// またいだ偽の一致はありうる。ただし誤る向きは「飛ばさない＝現行どおり」である。
 pub(crate) fn names_have_path_sep(
     names: [&str; 2],
     lower: &LowerNameColumn,

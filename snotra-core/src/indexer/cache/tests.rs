@@ -565,11 +565,6 @@ fn v4_index_bin_loads_through_load_cache_in_with_wave1_skipped() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// v4 形式の `index.bin` を `dir` へ書く（テスト専用の治具）。
-///
-/// **凍結バイト列（`GOLDEN_V4`）では代用できない。** あちらのエントリは固定であり、
-/// `config_hash` も治具の走査対象と噛み合わない——「その `dir` を走査した結果が
-/// v4 で載っている」状況を作るには、エントリそのものを v4 で書く必要がある。
 /// 現行版（v11 の列ファイル）を `dir` へ書く。`save_cache_sorted_in` と違い `built_at` を指定でき、
 /// 書き込みロックも取らない（テストの治具）。
 fn write_v11_in(
@@ -592,6 +587,11 @@ fn read_v11_in(dir: &Path) -> colfile::Parsed {
     colfile::parse(Arc::new(backing)).expect("v11 として読める")
 }
 
+/// v4 形式の `index.bin` を `dir` へ書く（テスト専用の治具）。
+///
+/// **凍結バイト列（`GOLDEN_V4`）では代用できない。** あちらのエントリは固定であり、
+/// `config_hash` も治具の走査対象と噛み合わない——「その `dir` を走査した結果が
+/// v4 で載っている」状況を作るには、エントリそのものを v4 で書く必要がある。
 fn write_v4_cache_in(dir: &Path, entries: &[AppEntry], config_hash: u64) {
     let lower_names: Vec<String> = entries
         .iter()
@@ -1483,7 +1483,7 @@ fn load_cache_skip_does_not_upgrade_a_legacy_format() {
     assert_eq!(result.version, 4);
 
     // ディスクは v4 のまま、書き戻しは起きていない
-    // （`index_built_at_in` は現行版の `IndexCacheV10::built_at` を読める全版共通の口——
+    // （`index_built_at_in` はヘッダー直後の `built_at` を読む全版共通の口——
     // `LegacyUpgrade::Write` が走っていればここが現在時刻へ動く）。
     assert_eq!(
         index_built_at_in(&dir),

@@ -12,16 +12,16 @@
 //! ```
 //!
 //! **`built_at` をヘッダの直後に varint で置く**——`crate::indexer::index_built_at_in` は版を問わず
-//! そこを読み、設定画面が最終構築日時に使う。
+//! そこを読み、設定画面はその値を最終構築日時に使う。
 //!
-//! kana の 3 列は任意である（migemo を有効にして建てたときだけ持つ）。持たないときは 3 列とも長さ 0。
+//! kana の 3 列は省略できる（migemo を有効にして建てたときだけ持つ）。持たないときは 3 列とも長さ 0。
 //!
 //! # 検証
 //!
 //! [`parse`] は列を使う前に全件を検証する（`crate::index_tree::IndexTree::from_parts` と同じ条件に、
-//! オフセット・UTF-8・ビット列・kana を足したもの）。**落ちたら `None`**＝呼び出し側は cache-miss として
-//! 扱う。`any_name_has_path_sep` はファイルに持たず、検証のついでに測り直す（ファイルの値を信じると、
-//! 偽が書かれた壊れたファイルで照合を飛ばし、結果が黙って欠ける）。
+//! オフセット・UTF-8・ビット列・kana を足したもの）。**落ちたら `None` を返し**、呼び出し側は
+//! cache-miss として扱う。`any_name_has_path_sep` はファイルに持たず、検証のついでに測り直す（ファイルの
+//! 値を信じると、壊れたファイルに偽が書かれていたときに照合を飛ばし、結果が黙って欠ける）。
 
 use std::sync::Arc;
 
@@ -226,9 +226,9 @@ const LABELS: [&str; col::COUNT] = [
 /// 内訳の 1 行（ラベル・バイト数・要素数）。
 pub(crate) type ByteRow = (&'static str, usize, usize);
 
-/// 列ファイルのバイト内訳。行は「ヘッダ（built_at・件数・目次）」
-/// 「8 バイト境界の詰め物」と各列で、**ヘッダの 8 バイト（magic・版）を除いた長さの和と一致する**
-/// （一致しなければ帰属が誤っている——呼び出し側が残余として出す）。
+/// 列ファイルのバイト内訳。行は「ヘッダ（built_at・件数・目次）」「8 バイト境界の詰め物」と各列である。
+/// **行のバイト数の和は、ファイル長からヘッダの 8 バイト（magic・版）を除いた長さと一致する**
+/// （一致しなければ帰属が誤っている。差は呼び出し側が残余として出す）。
 pub(crate) fn byte_rows(bytes: &[u8]) -> Option<Vec<ByteRow>> {
     let (toc, n) = header_layout(bytes)?;
     let header_end = count_pos(bytes)? + 16 + col::COUNT * 16;
@@ -298,7 +298,7 @@ fn col_of<T: Pod>(backing: &Arc<Backing>, (off, len): (usize, usize)) -> Option<
     Col::new(backing, off, len / size)
 }
 
-/// 連結バイト列とオフセットを検証して、アリーナの本体を作る。`n` 要素（オフセットは `n + 1`）。
+/// 連結バイト列とオフセットを検証して、アリーナの本体を作る。要素は `n` 個（オフセットは `n + 1` 個）。
 fn arena_of(
     backing: &Arc<Backing>,
     blob: (usize, usize),
@@ -311,7 +311,7 @@ fn arena_of(
         return None;
     }
     // 単調性・UTF-8・文字境界を、要素の境界で切った塊ごとに並列で確かめる。塊は隣と端を共有して
-    // [0, blob.len()) を隙間なく覆うので、全塊が通れば全体が UTF-8 である。
+    // [0, blob.len()) を隙間なく覆うので、すべての塊が通れば全体が UTF-8 である。
     let ok = off.par_chunks(VALIDATE_CHUNK).enumerate().all(|(k, ch)| {
         let start = k * VALIDATE_CHUNK;
         // 塊の最後の要素の終端（次の塊の先頭）まで含める。

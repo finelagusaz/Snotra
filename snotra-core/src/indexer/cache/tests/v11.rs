@@ -53,7 +53,7 @@ fn path_entries() -> Vec<AppEntry> {
 /// （`snotra-core/CLAUDE.md`「IndexCache バージョン変更チェックリスト」の 8(b)(c)）。
 ///
 /// 期待値は golden の fixture の**原文**（表示名とフルパス）である。「v10 を読んで組み直した
-/// 結果」と比べると、組み直しどうしの比較になり壊れていても落ちない（不動点）。
+/// 結果」と比べると、組み直しどうしの比較になり、壊れていても落ちない（不動点）。
 #[test]
 fn frozen_v10_upgrades_to_v11_through_load_cache_in() {
     let (entries, ..) = golden_fixture();
@@ -110,7 +110,7 @@ fn frozen_v10_is_not_rewritten_with_skip() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// **kana の書き戻しは旧版の昇格と同じ扱いである**——migemo 有効で kana の節を持たない v11 を
+/// **kana の書き戻しは旧版の昇格と同じ扱いである**——migemo が有効で kana の節を持たない v11 を
 /// `Write` で読むと kana を足して書き戻し、`Skip` では書かない。
 #[test]
 fn kana_section_is_written_back_only_on_write() {
@@ -242,7 +242,7 @@ fn mappable_dir(dir: &Path) -> bool {
 
 /// **列ファイルが持つ kana はそのまま使う**（起動のたびに建て直さない・`engine_build` の 0 ms の根拠）。
 /// migemo 有効の索引の本体は kana の列を含み、無効の索引より大きい。kana を建て直す退行では、
-/// kana が所有の末尾へ移って本体の大きさが無効と同じになる。
+/// kana が所有の末尾へ移り、本体の大きさが無効の索引と同じになる。
 #[test]
 fn kana_in_the_file_is_used_as_is() {
     let dir = temp_dir("kana_used_as_is");
@@ -316,8 +316,8 @@ fn golden_v11_bytes(kana: bool) -> Vec<u8> {
 
 /// **v11 の線上表現の凍結**（`snotra-core/CLAUDE.md`「IndexCache バージョン変更チェックリスト」の 9）。
 ///
-/// kana の節を持つ版と持たない版の 2 つを固定する——任意の節の符号化（長さ 0 の 3 列）が動いても
-/// 片方しか凍結していなければ気づかない。golden は新コードの出力であり forward-stability しか示さない
+/// kana の節を持つ版と持たない版の 2 つを固定する——省略できる節の符号化（長さ 0 の 3 列）が動いても、
+/// 片方しか凍結していなければ気づかない。golden は新コードの出力であり、forward-stability しか示さない
 /// ので、旧形式からの読みは `frozen_v10_upgrades_to_v11_through_load_cache_in` が別に持つ。
 #[test]
 fn v11_on_disk_format_is_stable() {

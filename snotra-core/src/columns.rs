@@ -4,7 +4,7 @@
 //! 本体は `index.bin`（列ファイル・`crate::indexer::colfile`）の列をそのまま指し、ヒープに写さない。
 //! 末尾は PATH エントリのように、ロードの後で足す要素を持つ。**本体を持たない列は末尾だけで
 //! 全要素を持つ**——走査して建てる側（`crate::index_tree::IndexTree`）は今までどおり末尾へ積み、
-//! 索引は列ファイルを組んで解析した本体を持つ。
+//! 索引は、列ファイルのバイト列を書き出して解析した本体を持つ。
 //!
 //! # 健全性
 //!
@@ -23,8 +23,8 @@ compile_error!("索引の列ファイルはリトルエンディアンを前提�
 
 /// 列の本体が指す記憶。
 pub(crate) enum Backing {
-    /// `index.bin` のメモリマップ。**`map` を `file` より先に置く**（宣言順に破棄するので、
-    /// マップを解いてからハンドルを閉じる・`crate::font_file::map_shared`）。
+    /// `index.bin` のメモリマップ。**`map` を `file` より先に置く**。フィールドは宣言順に
+    /// 破棄されるので、マップを解いてからハンドルを閉じることになる（`crate::font_file::map_shared`）。
     #[cfg(windows)]
     Mapped {
         map: memmap2::Mmap,
@@ -35,10 +35,14 @@ pub(crate) enum Backing {
 }
 
 impl Backing {
-    /// `path` をメモリマップで開く。マップしない場所（`crate::font_file::map_shared` が `None` を
-    /// 返すとき）、開いたままのファイルを置き換えられないボリューム
-    /// （`crate::font_file::replaces_while_open` が偽・FAT や exFAT）と Windows 以外では、読んで
-    /// 所有バッファへ写す。開けなければ `None`。
+    /// `path` をメモリマップで開く。次の場合はマップせず、読んで所有バッファへ写す。
+    ///
+    /// - マップしない場所（`crate::font_file::map_shared` が `None` を返すとき）
+    /// - 開いたままのファイルを置き換えられないボリューム
+    ///   （`crate::font_file::replaces_while_open` が偽のとき。FAT や exFAT）
+    /// - Windows 以外
+    ///
+    /// 開けなければ `None`。
     ///
     /// 置き換えられないボリュームでマップすると、自プロセスが `index.bin` を tmp → rename で
     /// 書き直せなくなる（保存が毎回失敗し、`index.bin` は古い中身のまま残る）。
@@ -105,7 +109,11 @@ impl Backing {
 ///
 /// # Safety
 ///
-/// 実装する型は、どのビットパターンも正当な値であり、**パディングを持たず**（列ファイルの書き出しが値をバイト列として読む・`crate::indexer::colfile`）、`Drop` を持たないこと。
+/// 実装する型は、次をすべて満たすこと。
+///
+/// - どのビットパターンも正当な値である
+/// - **パディングを持たない**。列ファイルの書き出し（`crate::indexer::colfile`）が、値をバイト列として読む
+/// - `Drop` を持たない
 pub(crate) unsafe trait Pod: Copy + 'static {}
 
 // SAFETY: 整数はどのビットパターンも正当である。
@@ -119,13 +127,13 @@ unsafe impl Pod for u64 {}
 pub(crate) struct Col<T> {
     ptr: *const T,
     len: usize,
-    /// 本体の記憶を生かしておく。空の列は持たない。
+    /// 本体の記憶を生かしておく。空の列では持たない。
     keep: Option<Arc<Backing>>,
     _marker: PhantomData<T>,
 }
 
-// SAFETY: `Col` は読みだけを提供し、指す中身は生きている間変わらない（`keep` が記憶を生かし、
-// マップの中身は他の書き手を拒んでいる・この module の doc）。`T: Sync` なら共有して読める。
+// SAFETY: `Col` は読みだけを提供し、指す中身は生きている間変わらない。`keep` が記憶を生かし、
+// マップの中身は他の書き手を拒んでいる（この module の doc）。`T: Sync` なら共有して読める。
 unsafe impl<T: Sync> Send for Col<T> {}
 // SAFETY: 同上。
 unsafe impl<T: Sync> Sync for Col<T> {}
@@ -275,7 +283,7 @@ impl<T> SegVec<T> {
         self.tail.push(v);
     }
 
-    /// `i` 番を書き換える口。**末尾の要素に限る**（本体は読みだけ）。本体を指したら panic。
+    /// `i` 番の要素を書き換える口。**末尾の要素に限る**（本体は読みだけ）。本体を指したら panic。
     pub(crate) fn tail_mut(&mut self, i: usize) -> &mut T {
         let base = self.base.len();
         assert!(i >= base, "SegVec: 本体の要素 {i} は書き換えられない");
@@ -295,7 +303,7 @@ impl<T> SegVec<T> {
         self.tail.shrink_to_fit();
     }
 
-    /// 末尾の確保（ヒープに在るのは末尾だけ）。
+    /// 末尾の容量（ヒープに在るのは末尾だけ）。
     pub(crate) fn tail_capacity(&self) -> usize {
         self.tail.capacity()
     }

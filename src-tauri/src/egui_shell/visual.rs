@@ -316,11 +316,11 @@ mod tests {
         let (sel, text) = ([0x07, 0x36, 0x42], [0x83, 0x94, 0x96]);
         assert_eq!(
             rgb(s.selection_on_surface),
-            snotra_core::config::contrast::distinct_from(sel, rgb(s.input_bg), text)
+            distinct_from(sel, rgb(s.input_bg), text)
         );
         assert_eq!(
             rgb(s.row.selection),
-            snotra_core::config::contrast::distinct_from(sel, rgb(s.background), text)
+            distinct_from(sel, rgb(s.background), text)
         );
     }
 

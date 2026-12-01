@@ -370,7 +370,14 @@ mod tests {
         };
         for p in PRESETS {
             let (sel, text) = (rgb(p.selected), rgb(p.text));
-            for (surface_name, under) in [("地", rgb(p.bg)), ("パネル", rgb(p.input_bg))] {
+            // 下限を決めたときの前提（`MIN_SELECTION_CONTRAST` の doc）: 寄せるのは Solarized の
+            // 2 か所と Monokai のパネルだけで、ほかは利用者に見えている色のまま描く。下限を
+            // 上げてほかのプリセットまで動くなら、ここで気づく。
+            let lifted_on_panel = matches!(p.preset, ThemePreset::Solarized | ThemePreset::Monokai);
+            for (surface_name, under, lifted) in [
+                ("地", rgb(p.bg), p.preset == ThemePreset::Solarized),
+                ("パネル", rgb(p.input_bg), lifted_on_panel),
+            ] {
                 let drawn = distinct_from(sel, under, text);
                 let ratio = contrast_ratio(drawn, under);
                 assert!(
@@ -378,11 +385,6 @@ mod tests {
                     "{}: 選択の帯が{surface_name}と見分けられない（比 {ratio:.2}）",
                     p.label
                 );
-                // 下限を決めたときの前提（`MIN_SELECTION_CONTRAST` の doc）: 寄せるのは Solarized の
-                // 2 か所と Monokai のパネルだけで、ほかは利用者に見えている色のまま描く。下限を
-                // 上げてほかのプリセットまで動くなら、ここで気づく。
-                let lifted = p.preset == ThemePreset::Solarized
-                    || (p.preset == ThemePreset::Monokai && surface_name == "パネル");
                 assert_eq!(
                     drawn != sel,
                     lifted,

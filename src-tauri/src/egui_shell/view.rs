@@ -2078,7 +2078,7 @@ mod tests {
             ),
             (
                 TEST_TEXT_COLOR,
-                TEST_TEXT_COLOR.linear_multiply(crate::egui_shell::visual::IME_INACTIVE_ALPHA)
+                crate::egui_shell::visual::ime_inactive_underline(TEST_TEXT_COLOR)
             ),
             "IME の下線が入力文字の色でない"
         );

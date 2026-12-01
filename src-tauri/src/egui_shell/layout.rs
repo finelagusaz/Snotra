@@ -75,8 +75,11 @@ pub const WINDOW_CORNER_RADIUS: f64 = 8.0;
 ///
 /// `bar_inset` は config の `bar_padding` から導かれるので、余白が狭い設定では下限より
 /// 同心の値が勝つ（余白 2 なら 6）。余白が 0 なら外側の半径と一致する（余白は負にならない）。
+/// 余白は整数 px へ丸めてから使う——入力欄の外側の `Frame` が余白を同じく丸めて置くため。
+///
+/// **status 行の角丸もこの値を使う**（入力欄と同じ塗りの面なので、角の形を揃える）。
 pub fn input_corner_radius(bar_inset: f64) -> u8 {
-    let concentric = WINDOW_CORNER_RADIUS - bar_inset;
+    let concentric = WINDOW_CORNER_RADIUS - bar_inset.round();
     let optical_floor = WINDOW_CORNER_RADIUS / 2.0;
     concentric.max(optical_floor).round() as u8
 }
@@ -854,6 +857,8 @@ mod tests {
         assert_eq!(input_corner_radius(2.0), 6);
         assert_eq!(input_corner_radius(0.0), 8);
         assert_eq!(input_corner_radius(30.0), 4);
+        // 余白は Frame と同じく整数 px へ丸めてから使う（2.5 → 3 → 8 − 3 = 5）。
+        assert_eq!(input_corner_radius(2.5), 5);
     }
 
     /// #646: main ウィンドウは bar(+status/toast)のみで、結果による伸縮をしない。

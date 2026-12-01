@@ -431,7 +431,7 @@ fn search_input_frame(visuals: &egui::Visuals, inset: f32, focused: bool) -> egu
     } else {
         egui::Color32::TRANSPARENT
     };
-    let corner_radius = crate::egui_shell::layout::input_corner_radius(f64::from(inset.round()));
+    let corner_radius = crate::egui_shell::layout::input_corner_radius(f64::from(inset));
     egui::Frame::new()
         .fill(visuals.text_edit_bg_color())
         .corner_radius(corner_radius)
@@ -1049,7 +1049,11 @@ impl EguiView for SearchWindowView {
             );
             // 色はフレーム冒頭の `visual` から（#673）。**ここは style を読まない**——config の値を
             // painter へ直接渡すので、3 値の適用との前後関係に意味は無い（#751・#949）。
-            ui.painter().rect_filled(rect, 4.0, visual.input_bg);
+            ui.painter().rect_filled(
+                rect,
+                crate::egui_shell::layout::input_corner_radius(metrics.bar_inset),
+                visual.input_bg,
+            );
             ui.painter().text(
                 egui::pos2(rect.left() + 8.0, rect.center().y),
                 egui::Align2::LEFT_CENTER,

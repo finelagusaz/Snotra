@@ -47,7 +47,8 @@ use crate::egui_shell::{RowTheme, ViewKind};
 /// 検索欄の `TextEdit` の margin。**既定に任せず明示する**——egui 0.36 までの既定は
 /// `Margin::symmetric(4, 2)` だったが、0.37 で既定がテーマの `spacing.button_padding`（既定
 /// `(8, 2)`）へ移り、黙って水平に 4 px ずつ広がった。欄の見た目と下の hint の見積もりは
-/// この値を前提にしている。
+/// この値を前提にしている。枠線の太さを含む外形の余白であり、内側の余白はここから枠線の
+/// 太さを引いたものになる（`search_input_frame`）。
 const SEARCH_INPUT_MARGIN: egui::Margin = egui::Margin::symmetric(4, 2);
 
 /// hint の内幅を出すために `ui.available_width()` から引く量（#870）。
@@ -238,6 +239,11 @@ pub(crate) struct SearchInputParams {
     pub(crate) field_height: f32,
     pub(crate) font: egui::FontId,
     pub(crate) text_color: egui::Color32,
+    /// フォーカス中の枠線の色（config の `hint_text_color`）。枠の組み立ては `search_input_ui` の
+    /// `TextEdit::frame` にある（egui 既定の枠を使わない理由もそこに書いた）。
+    pub(crate) focus_ring: egui::Color32,
+    /// 入力欄の角丸の半径（`layout::input_corner_radius`）。
+    pub(crate) corner_radius: u8,
 }
 
 /// 検索入力欄の widget 合成。**`RuntimeFrame` にも `LauncherController` にも触らない**ので、
@@ -349,6 +355,11 @@ pub(crate) fn search_input_ui(
             {
                 ctx.memory_mut(|m| m.request_focus(params.input_id));
             }
+            let frame = search_input_frame(
+                params,
+                ui.visuals().text_edit_bg_color(),
+                params.input_editable && ctx.memory(|m| m.has_focus(params.input_id)),
+            );
             let hint_text = hint(ui);
             ui.add_sized(
                 egui::vec2(ui.available_width(), params.field_height),
@@ -378,7 +389,7 @@ pub(crate) fn search_input_ui(
                     // 幅いっぱいの枠線を半端な位置へ動かす。**細い線の端 1px より枠線 1px の方が
                     // 目立つ**ため採らない。
                     .align(egui::Align2::LEFT_CENTER)
-                    .margin(SEARCH_INPUT_MARGIN)
+                    .frame(frame)
                     .font(params.font.clone())
                     .text_color(params.text_color)
                     // 色を付けない——付けても egui が weak_text_color で上書きする。
@@ -387,6 +398,40 @@ pub(crate) fn search_input_ui(
             )
         })
         .inner
+}
+
+/// 検索入力欄の枠線の太さ。フォーカスの有無で変えない（変えると中身が 1px 動く）。
+const SEARCH_INPUT_STROKE_WIDTH: f32 = 1.0;
+
+/// 検索入力欄の枠（塗り・角丸・枠線・内側の余白）を組む。
+///
+/// **egui 既定の枠を使わない。** 既定では、フォーカス中の枠線を `Visuals::selection.stroke`
+/// （egui 既定の明るい水色）で描く。ところが同じ色を、選択中の文字色にも使う
+/// （egui 0.37 `text_selection/visuals.rs`）。枠線のためにそこを書き換えると、選択した文字まで
+/// その色になる。そこで枠を自分で組み、`TextEdit::frame` で渡す。
+///
+/// **枠線は常に同じ太さで描き、フォーカスが無いときは透明にする。** `TextEdit::frame` を渡すと
+/// egui は `.margin()` を読まない（`builder.rs` の `if let Some(frame)` の分岐）。そこで内側の
+/// 余白を [`SEARCH_INPUT_MARGIN`] から枠線の太さだけ引く。`Frame::total_margin` は枠線の太さを
+/// 含むので、[`TEXT_EDIT_HINT_H_MARGIN`] の前提（外形の余白 = `SEARCH_INPUT_MARGIN`）は変わらない。
+///
+/// フォーカスの有無以外の状態（ホバー・ツール選択中）では枠線を描かない。egui 既定では、
+/// ホバーとツール選択中にも egui 既定の灰色の枠線が出ていた。
+fn search_input_frame(
+    params: &SearchInputParams,
+    fill: egui::Color32,
+    focused: bool,
+) -> egui::Frame {
+    let stroke_color = if focused {
+        params.focus_ring
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .corner_radius(params.corner_radius)
+        .stroke(egui::Stroke::new(SEARCH_INPUT_STROKE_WIDTH, stroke_color))
+        .inner_margin(SEARCH_INPUT_MARGIN - egui::Margin::from(SEARCH_INPUT_STROKE_WIDTH))
 }
 
 /// pre-widget 入力（段 13 で読み切る値）。Escape・↑↓・→← の**読み**は TextEdit 構築（段 21）
@@ -814,6 +859,10 @@ impl EguiView for SearchWindowView {
             field_height,
             font: bar_font.clone(),
             text_color: bar_theme.name_color,
+            // ヒント色を使う: 4 つのプリセットすべてで入力欄の背景と見分けられ、文字色より暗い。
+            // 選択行の色は使えない（Solarized では入力欄の背景と同じ色である）。
+            focus_ring: visual.hint,
+            corner_radius: crate::egui_shell::layout::input_corner_radius(f64::from(inset.round())),
         };
         // **テーマ 3 値の適用点はこの下——`search_input_ui` の入口である**（#949）。
         // **ここより前で新しいウィジェット・子 `Ui` を作るなら、visuals を読まないことを
@@ -1439,6 +1488,9 @@ mod tests {
         );
     }
 
+    /// 検査用のフォーカス枠の色。下の 3 値のどれとも違う非既定色にする。
+    const TEST_FOCUS_RING: egui::Color32 = egui::Color32::from_rgb(0xC0, 0x40, 0xA0);
+
     /// 検査用のテーマ 3 値。**3 値とも非既定色にする**——既定色と偶然一致すると、適用が
     /// 落ちていても通ってしまう。
     fn test_visuals() -> InputVisuals {
@@ -1499,6 +1551,8 @@ mod tests {
             field_height: 29.0,
             font: egui::FontId::proportional(15.0),
             text_color: egui::Color32::WHITE,
+            focus_ring: TEST_FOCUS_RING,
+            corner_radius: 4,
         };
         let ctx = egui::Context::default();
         let mut buf = String::new();
@@ -1690,6 +1744,8 @@ mod tests {
                         field_height: 20.0,
                         font: egui::FontId::proportional(12.0),
                         text_color: egui::Color32::WHITE,
+                        focus_ring: TEST_FOCUS_RING,
+                        corner_radius: 4,
                     };
                     let _ = search_input_ui(ui, test_visuals(), &mut st.buf, &params, |_| {
                         String::new()
@@ -1889,6 +1945,8 @@ mod tests {
             field_height: 20.0,
             font: egui::FontId::proportional(12.0),
             text_color: egui::Color32::WHITE,
+            focus_ring: TEST_FOCUS_RING,
+            corner_radius: 4,
         };
 
         let seen = std::cell::RefCell::new(None);
@@ -1909,6 +1967,84 @@ mod tests {
             seen.into_inner(),
             Some((expected.input_bg, expected.selection, expected.hint)),
             "3 値が子 Ui へ届いていない（適用が子 Ui の生成より後ろに在るか、値が欠けている）"
+        );
+    }
+
+    /// 入力欄を 2 pass 描き、塗りが `input_bg` の矩形（= 入力欄の枠）を `(枠線の色, 角丸)` で返す。
+    /// あわせて、子 `Ui` が見た `selection.stroke`（選択中の文字色）を返す。
+    fn input_frame_shapes(
+        window_focused: bool,
+        input_editable: bool,
+    ) -> (Vec<(egui::Color32, egui::CornerRadius)>, egui::Stroke) {
+        let ctx = egui::Context::default();
+        let mut buf = String::new();
+        let params = SearchInputParams {
+            input_id: egui::Id::unique("search_input"),
+            restored_search: false,
+            window_focused,
+            input_editable,
+            inset: 7.0,
+            field_height: 29.0,
+            font: egui::FontId::proportional(15.0),
+            text_color: egui::Color32::WHITE,
+            focus_ring: TEST_FOCUS_RING,
+            corner_radius: 4,
+        };
+        let input_bg = test_visuals().input_bg;
+        let mut selection_stroke = egui::Stroke::NONE;
+        let mut out = None;
+        for _ in 0..2 {
+            out = Some(run_pass(&ctx, egui::RawInput::default(), |ui| {
+                let _ = search_input_ui(ui, test_visuals(), &mut buf, &params, |child| {
+                    selection_stroke = child.visuals().selection.stroke;
+                    String::new()
+                });
+            }));
+        }
+        let rects = out
+            .expect("2 pass 走らせた")
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Rect(r) if r.fill == input_bg => {
+                    Some((r.stroke.color, r.corner_radius))
+                }
+                _ => None,
+            })
+            .collect();
+        (rects, selection_stroke)
+    }
+
+    /// フォーカス中の枠線は config の色（`focus_ring`）で描き、角丸は `corner_radius` に従う。
+    /// フォーカスが無いとき・ツール選択中（編集不可）は枠線を描かない。
+    /// 選択中の文字色（`selection.stroke`）は egui 既定のまま変えない——枠線のために
+    /// そこを書き換えると、選択した文字の色まで変わる（`search_input_frame` の doc）。
+    #[test]
+    fn search_input_frame_uses_theme_focus_ring_and_corner_radius() {
+        let (focused, selection_stroke) = input_frame_shapes(true, true);
+        assert_eq!(
+            focused,
+            vec![(TEST_FOCUS_RING, egui::CornerRadius::same(4))],
+            "フォーカス中の入力欄の枠が config の色・角丸で描かれていない"
+        );
+        assert_eq!(
+            selection_stroke,
+            egui::Visuals::dark().selection.stroke,
+            "選択中の文字色を書き換えている"
+        );
+
+        let (unfocused, _) = input_frame_shapes(false, true);
+        assert_eq!(
+            unfocused,
+            vec![(egui::Color32::TRANSPARENT, egui::CornerRadius::same(4))],
+            "フォーカスの無い入力欄に枠線が出ている"
+        );
+
+        let (tool, _) = input_frame_shapes(true, false);
+        assert_eq!(
+            tool,
+            vec![(egui::Color32::TRANSPARENT, egui::CornerRadius::same(4))],
+            "編集できない入力欄（ツール選択中）に枠線が出ている"
         );
     }
 
@@ -1971,6 +2107,8 @@ mod tests {
                     field_height: FIELD_H,
                     font: egui::FontId::proportional(15.0),
                     text_color: egui::Color32::WHITE,
+                    focus_ring: TEST_FOCUS_RING,
+                    corner_radius: 4,
                 };
                 let te = search_input_ui(ui, test_visuals(), &mut buf, &params, |_| String::new());
                 if frame == 3 {
@@ -2079,6 +2217,8 @@ mod tests {
             field_height: (metrics.bar_height as f32 - 2.0 * inset).max(1.0),
             font: egui::FontId::proportional(font_size as f32),
             text_color: egui::Color32::WHITE,
+            focus_ring: TEST_FOCUS_RING,
+            corner_radius: 4,
         };
 
         let ctx = egui::Context::default();

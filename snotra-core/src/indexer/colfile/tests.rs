@@ -38,7 +38,7 @@ fn engine(migemo: bool) -> SearchEngine {
 }
 
 fn write_engine(e: &SearchEngine) -> Vec<u8> {
-    write(&e.columns_ref(), 1234, 99)
+    write(&e.columns_ref(), 1234, 99).bytes().to_vec()
 }
 
 fn parse_bytes(bytes: &[u8]) -> Option<Parsed> {

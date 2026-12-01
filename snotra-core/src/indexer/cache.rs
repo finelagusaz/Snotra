@@ -798,8 +798,8 @@ fn save_cache_sorted(
 /// 書く。書けたら、そのファイルをメモリマップして解析した索引を返す（[`save_columns_in`]）。
 /// 計算したものを捨てて作り直さない（`PERFORMANCE.md`「採用: 保存が返した派生データを cache-miss がそのまま使う」）。
 ///
-/// **書き込みの失敗は索引に影響しない。** 書けなければ、書こうとしたバイト列を所有バッファへ写して
-/// 同じ解析を通す。次回が cache-miss になるだけで、この起動の索引は正しい。
+/// **書き込みの失敗は索引に影響しない。** 書けなければ、書こうとした所有バッファをそのまま
+/// 同じ解析へ通す。次回が cache-miss になるだけで、この起動の索引は正しい。
 ///
 /// **2 つ目の値は書けたかである**（#1456）。書けなかった走査の後の `index.bin` は、いまの索引と別の
 /// 走査の結果でありうる。走査しない再構築（[`load_cached_material`]）がそれを読まないよう、
@@ -819,7 +819,7 @@ fn save_cache_sorted_in(
 /// 組んだ索引を列ファイルとして `index.bin` へ書き、その索引の材料を返す。
 ///
 /// 書けたら書いたファイルをメモリマップして解析する（索引の列はヒープから消え、ファイルを指す）。
-/// 書けなかった・読み直しが検証に落ちたときは、書こうとしたバイト列を所有バッファへ写して解析する。
+/// 書けなかった・読み直しが検証に落ちたときは、書こうとした所有バッファをそのまま解析する（写さない）。
 ///
 /// **`INDEX_WRITE_LOCK` は取らない**（呼び出し側が保持する・[`save_cache_sorted_in`] と同じ契約）。
 fn save_columns_in(
@@ -829,18 +829,20 @@ fn save_columns_in(
     built_at: BuiltAt,
 ) -> (IndexMaterial, bool) {
     let bf = cache_bin_file_in(dir);
-    let bytes = colfile::write(&engine.columns_ref(), built_at.resolve(), config_hash);
-    let saved = bf.save_bytes(&bytes);
+    let owned = colfile::write(&engine.columns_ref(), built_at.resolve(), config_hash);
+    let saved = bf.save_bytes(owned.bytes());
     if !saved {
         eprintln!("[indexer] failed to save {}", bf.path().display());
     }
     let parse = |backing: Backing| colfile::parse(Arc::new(backing));
-    let parsed = saved
+    let mapped = saved
         .then(|| Backing::open(bf.path()))
         .flatten()
-        .and_then(parse)
-        .or_else(|| parse(Backing::owned_from(&bytes)))
-        .expect("書いたばかりの列ファイルは検証を通る");
+        .and_then(parse);
+    let parsed = match mapped {
+        Some(parsed) => parsed,
+        None => parse(owned).expect("書いたばかりの列ファイルは検証を通る"),
+    };
     (
         IndexMaterial::prepared(SearchEngine::from_columns(parsed.columns)),
         saved,
@@ -941,11 +943,12 @@ pub struct RebuildStats {
 
 /// キャッシュ読み込み結果。
 struct LoadCacheResult {
-    /// 索引の材料。**現行版はツリーをディスクから直接読み、旧版は `target_path` から建て直す。**
+    /// 索引の材料。**現行版（v11）は列ファイルを解析した索引、v10 はツリーと派生列をディスクから
+    /// 直接読み、それより前の版は `target_path` から建て直す。**
     ///
-    /// **通る構築子は `upgrade`（[`LegacyUpgrade`]）で分かれる。** `Write` はどの版でも
-    /// `upgrade_legacy_cache_in` 経由で [`IndexMaterial::derived`]（自分で導出した組・
-    /// 長さを検証しない）を通る。`Skip` はディスクの生データをそのまま使うため、
+    /// **通る構築子は `upgrade`（[`LegacyUpgrade`]）で分かれる。** `Write` はどの版でも現行版を
+    /// 書き戻し（`upgrade_legacy_cache_in`、v10 は `write_back_engine_in`）、書いた索引
+    /// （[`IndexMaterial::prepared`]）を返す。`Skip` はディスクの生データをそのまま使うため、
     /// マスクを持つ旧版（v3〜v6）は [`IndexMaterial::from_untrusted`]（列長を検証する）、
     /// マスクを持たない v2 だけ `from_tree` を通る。
     material: IndexMaterial,
@@ -1009,10 +1012,10 @@ enum LegacyUpgrade {
 /// 落としてはならない——落とすと、書けない環境（読み取り専用・ディスク満杯）で
 /// 旧版ユーザーだけが索引を失う。
 ///
-/// **`IndexMaterial::derived` を使う（`from_untrusted` ではない）。** `save_cache_sorted_in` →
-/// `derive_columns` がこの場で導出した組であり、ディスクから読んだ検証すべき組ではない
-/// （`IndexMaterial` の型 doc）。列長は `derive_columns` が 1 周で 4 本を埋める構成上の
-/// 保証であり、`Option` で失敗を返す理由が無い。
+/// **`from_untrusted` を通さない。** `save_cache_sorted_in` → `derive_columns` がこの場で
+/// 導出した組から索引を組み、書いた索引（`IndexMaterial::prepared`）を返す。ディスクから読んだ
+/// 検証すべき組ではない（`IndexMaterial` の型 doc）。列長は `derive_columns` が 1 周で 4 本を
+/// 埋める構成上の保証であり、`Option` で失敗を返す理由が無い。
 ///
 /// **`built_at` は旧版が示していた値を持ち越す**（[`BuiltAt::Carried`]）。ここは走査しない
 /// 書き手なので、現在時刻を打つと「最後に走査した時刻」の意味が壊れる（理由の正本は

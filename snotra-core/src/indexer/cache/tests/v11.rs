@@ -312,6 +312,8 @@ fn golden_v11_bytes(kana: bool) -> Vec<u8> {
     let (tree, masks) = derive_columns(entries).into_cached_masks();
     let engine = SearchEngine::new_with_cached_masks(tree, masks, kana);
     colfile::write(&engine.columns_ref(), 1_700_000_000, 12345)
+        .bytes()
+        .to_vec()
 }
 
 /// **v11 の線上表現の凍結**（`snotra-core/CLAUDE.md`「IndexCache バージョン変更チェックリスト」の 9）。

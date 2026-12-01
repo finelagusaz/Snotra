@@ -675,7 +675,11 @@ fn assemble_shrinks_parallel_vecs_to_fit() {
     //
     // **「測れないから省く」ではなく経路を足すのが正しい**——省くと、kana だけ
     // `shrink_to_fit` を外しても誰も気づかない状態が残る。
-    let grown = SearchEngine::new_with_migemo(make_entries(&names), true);
+    //
+    // **列ファイルへ写さない口で測る**（`new_from_tree`）。`new_with_migemo` の出口は
+    // `into_column_file_form` の後で、列ファイルへの写しで余剰が常に 0 になる（#1567 で、
+    // `shrink_to_fit` を外す変異が緑のまま通ることを確かめた）。
+    let grown = SearchEngine::new_from_tree(IndexTree::build(make_entries(&names)), true);
     assert!(
         !grown.kana_lower_names.is_empty(),
         "migemo 有効で kana が空では検査が空虚である"

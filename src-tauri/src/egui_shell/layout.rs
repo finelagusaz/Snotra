@@ -59,6 +59,31 @@ impl Metrics {
     }
 }
 
+/// Windows 11 の DWM が `DWMWCP_ROUND` のウィンドウへ描く角丸の半径（論理 px）。
+///
+/// DWM の値であって Snotra が選んだ値ではない（Microsoft の設計資料が top-level ウィンドウの
+/// 角丸を 8px と定め、DPI に比例する）。egui の論理 px も DPI に比例するので、論理 px のまま
+/// 比べてよい。Windows 10 では角丸が無いが、そこでも入力欄の角丸はこの値から導く（受容する残余）。
+pub const WINDOW_CORNER_RADIUS: f64 = 8.0;
+
+/// 検索入力欄の角丸の半径。ウィンドウの角丸（[`WINDOW_CORNER_RADIUS`]）と同心になるように導く。
+///
+/// **幾何学どおりの同心は `外側の半径 − 余白` である**——外の角と内の角が同じ中心を持つので、
+/// 角でも余白の幅が辺と同じになる。ただし既定（余白 7）では `8 − 7 = 1` で、ほぼ直角になる。
+/// 半径が小さい角は、柔らかい外の角の中で尖って見える。そこで**外側の半径の半分を下限にする**
+/// （錯視の補正）。角の余白は辺より少し広がるが、目は角の形の揃いのほうを強く拾う。
+///
+/// `bar_inset` は config の `bar_padding` から導かれるので、余白が狭い設定では下限より
+/// 同心の値が勝つ（余白 2 なら 6）。余白が 0 なら外側の半径と一致する（余白は負にならない）。
+/// 余白は整数 px へ丸めてから使う——入力欄の外側の `Frame` が余白を同じく丸めて置くため。
+///
+/// **status 行の角丸もこの値を使う**（入力欄と同じ塗りの面なので、角の形を揃える）。
+pub fn input_corner_radius(bar_inset: f64) -> u8 {
+    let concentric = WINDOW_CORNER_RADIUS - bar_inset.round();
+    let optical_floor = WINDOW_CORNER_RADIUS / 2.0;
+    concentric.max(optical_floor).round() as u8
+}
+
 /// **main ウィンドウの** scale factor。`ResultsScale` と取り違えられないための newtype。
 ///
 /// **フィールドは private である。** `pub f64` にすると呼び出し側で
@@ -821,6 +846,19 @@ mod tests {
         let big = Metrics::from_config(24, 6, 28);
         assert_eq!(big.bar_inset, 7.0);
         assert_eq!(big.bar_height - 2.0 * big.bar_inset, 38.0);
+    }
+
+    /// 入力欄の角丸: 既定の余白では錯視補正の下限（外側の半径の半分）が効き、狭い余白では
+    /// 同心の値が勝ち、余白 0 では外側と一致する。
+    #[test]
+    fn input_corner_radius_is_concentric_with_optical_floor() {
+        let default_inset = Metrics::from_config(15, 6, 28).bar_inset;
+        assert_eq!(input_corner_radius(default_inset), 4);
+        assert_eq!(input_corner_radius(2.0), 6);
+        assert_eq!(input_corner_radius(0.0), 8);
+        assert_eq!(input_corner_radius(30.0), 4);
+        // 余白は Frame と同じく整数 px へ丸めてから使う（2.5 → 3 → 8 − 3 = 5）。
+        assert_eq!(input_corner_radius(2.5), 5);
     }
 
     /// #646: main ウィンドウは bar(+status/toast)のみで、結果による伸縮をしない。

@@ -13,8 +13,8 @@ resolver = "2"
 # 見つからないとき egui 同梱フォントへ落ちる（`egui_shell/font_stack.rs`）ので、明示して保つ。
 egui = { version = "=0.37.0", features = ["default_fonts"] }
 tauri = { version = "=2.12.5", features = ["unstable"] }
-tauri-runtime = "=2.12.2"
-tauri-runtime-wry = "=2.12.3"
+tauri-runtime = "=2.12.4"
+tauri-runtime-wry = "=2.12.5"
 
 [workspace.package]
 version = "0.1.0"

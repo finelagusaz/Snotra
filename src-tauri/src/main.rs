@@ -239,6 +239,16 @@ fn main() {
     // フォントの解決を先読みし、索引のロード以降と重ねる（#1452・`font_stack::prefetch` の doc）。
     egui_shell::prefetch_fonts(config.visual.font_family.clone());
 
+    // **PATH の列挙は索引のロードと並行させる**（#1563）。列挙はレジストリと PATH のディレクトリを
+    // 読むだけで、既存の索引に依らない。照合（既存の索引に在るものを落とす）はロードの後に行う。
+    // スレッドは下の `join` で必ず回収する（panic なら候補なしとして続ける）。
+    let path_enumeration = config.search.include_path_env.then(|| {
+        let show_hidden_system = config.search.show_hidden_system;
+        std::thread::Builder::new()
+            .name("path-enumeration".into())
+            .spawn(move || indexer::enumerate_path_env(show_hidden_system))
+    });
+
     let (mut material, initial, cache_in_sync) = if is_first_run {
         (
             indexer::IndexMaterial::from_tree(snotra_core::index_tree::IndexTree::empty()),
@@ -248,8 +258,11 @@ fn main() {
     } else {
         // **起動の中では走査しない**（#1448）。読めなければ空の索引で起動し、setup が背景の
         // 構築を起こす（`start_initial_build`）。
-        let result =
-            indexer::load_cache_with_stats(&config.paths.scan, config.search.show_hidden_system);
+        let result = indexer::load_cache_with_stats(
+            &config.paths.scan,
+            config.search.show_hidden_system,
+            config.search.migemo_enabled,
+        );
         #[cfg(debug_assertions)]
         {
             let s = &result.stats;
@@ -286,8 +299,17 @@ fn main() {
 
     // PATH エントリのスキャン + マージ（`indexing::build_index_from_material` と同じ手順の別実装——規則を変えるなら両方）。**ツリーとマスクは組のまま持つ**ので、片方だけ伸ばす形はここでは書けない（正本は `IndexMaterial` の doc）。**空の場合のガードは持たない**——追記もツリーへの追加も、空なら何もしない。
     if config.search.include_path_env {
-        let path_entries =
-            indexer::scan_path_env(material.tree(), config.search.show_hidden_system);
+        // 列挙のスレッドを作れなかったときは、ここで、このスレッドのまま列挙する。
+        let candidates = match path_enumeration {
+            Some(Ok(handle)) => handle.join().unwrap_or_else(|_| {
+                eprintln!(
+                    "[startup] PATH の列挙のスレッドが panic した。PATH エントリなしで続ける"
+                );
+                Default::default()
+            }),
+            _ => indexer::enumerate_path_env(config.search.show_hidden_system),
+        };
+        let path_entries = material.reject_path_candidates(candidates);
         material.extend_with_path_entries(path_entries);
         // **既定（`include_path_env = false`）ではこのマークを通らない**——出力は `null` に
         // なる。0 と書いてはならない（「実行して 1 ms 未満」と区別できなくなる）。

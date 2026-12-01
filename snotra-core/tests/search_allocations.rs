@@ -505,9 +505,12 @@ fn measure_real_index() {
         println!("実 config に scan パスが無いため実 index.bin の計測をスキップします。");
         return;
     }
-    let loaded =
-        indexer::load_or_scan_with_stats(&config.paths.scan, config.search.show_hidden_system);
-    let n = loaded.material.tree().len();
+    let loaded = indexer::load_or_scan_with_stats(
+        &config.paths.scan,
+        config.search.show_hidden_system,
+        config.search.migemo_enabled,
+    );
+    let n = loaded.material.len();
     println!(
         "\n=== 実 index.bin（PATH マージなし・{n} 件・cache_hit = {}・migemo = {}・mode = {:?}）===",
         loaded.stats.cache_hit, config.search.migemo_enabled, config.search.normal_mode

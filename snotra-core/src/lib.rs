@@ -13,6 +13,7 @@
 
 pub mod autostart;
 pub mod binfmt;
+mod columns;
 pub mod config;
 pub mod engine;
 pub mod error;

@@ -7,7 +7,11 @@
 //! **走査は起動の中では走らない**——走るのは背景の構築（初回構築・`/s`・走査対象の変更による
 //! 再構築・`index.bin` を読めなかった起動・#1448）だけで、キャッシュヒットの起動は読むだけで
 //! 終わる（判断の記録は `docs/adr/ADR-rescan-explicit-only.md`）。**ただし「更新の契機」と「`index.bin` を書く契機」は
-//! 同じではない**——旧版を読んだ起動は中身を変えないまま現行版で書き直す。
+//! 同じではない**——旧版を読んだ起動は中身を変えないまま現行版で書き直す。migemo が有効なのに kana の
+//! 節を持たない現行版を読んだ起動も、kana を足して書き直す（#1563）。
+//!
+//! **現行版（v11）は列ファイルである**（[`super::colfile`]）。読むときはメモリマップして全件を検証し、
+//! 索引の列はファイルを指す（ヒープへ写さない）。
 //!
 //! 版を足すときに揃える項目は `snotra-core/CLAUDE.md`「IndexCache バージョン変更チェックリスト」。
 //! オンディスク内訳の計測は子モジュール [`breakdown`] が担う。
@@ -17,19 +21,21 @@ use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::binfmt::{BinFile, try_deserialize_with_header};
+use crate::binfmt::{BinFile, peek_version, try_deserialize_with_header};
+use crate::columns::Backing;
 use crate::config::{Config, ScanPath};
 use crate::index_tree::{IndexTree, NameArena};
+use crate::search::SearchEngine;
 use crate::str_arena::{LowerFileColumn, LowerNameColumn};
 
 use super::columns::{CachedLower, CachedMasks};
 use super::scan::scan_all;
-use super::{AppEntry, IndexMaterial, derive_columns, sort_entries_canonical};
+use super::{AppEntry, IndexMaterial, Material, colfile, derive_columns, sort_entries_canonical};
 
 // 計測専用: `index.bin` のオンディスク内訳（親の private なオンディスク構造体を直接読む）。
 mod breakdown;
@@ -38,23 +44,29 @@ pub use breakdown::{CacheByteBreakdown, CacheByteRow, cache_byte_breakdown_in};
 #[cfg(test)]
 mod tests;
 
-const INDEX_MAGIC: [u8; 4] = *b"INDX";
+pub(crate) const INDEX_MAGIC: [u8; 4] = *b"INDX";
 /// `index.bin` の現行フォーマット版。
 ///
 /// 計測ハーネス（`tests/memory_footprint.rs`）が「読めた版が現行版か」を判定するために読む。
 /// **版のリテラルを他所へ焼き込まないこと**——反復 8 で v6 へ上げたとき、ハーネスの注記だけ
 /// が `5` のまま取り残され、「現行は v5。実運用点は v6 のまま」という**それ自体が矛盾した**
 /// 文を出し続けた（現行が v5 なら v6 は存在しえない）。
-#[doc(hidden)]
-pub const INDEX_CACHE_VERSION: u32 = 10;
-
-/// 現行の線上表現（[`IndexCache`]）で書かれた最初の版。
 ///
-/// これより後の版上げは派生の列の意味だけを変えた（v8・#1309、v9・#1285、v10・#1395）。**製品はこの範囲の旧版を
-/// 読まない**が、内訳の計測コード（`cache_byte_breakdown_in`）は同じ構造体で読む——数えるのは
-/// バイトであって意味ではないからである。**線上表現を変えて版を上げるときだけ、これを
-/// 上げる**（意味だけの版上げでは触らない。版のリテラルを計測コードに焼き込むと、次の意味だけの
-/// 版上げで直前の版——実運用点に今まさに置かれている版——を計測コードが黙って落とす）。
+/// **v11 は列ファイルである**（`super::colfile`・#1563）。v10 までの postcard の線上表現は
+/// [`IndexCacheV10`] で読む旧版になった。
+#[doc(hidden)]
+pub const INDEX_CACHE_VERSION: u32 = 11;
+
+/// postcard の線上表現（[`IndexCacheV10`]）で書かれた最後の版。v10 は製品が読んで v11 へ昇格させる
+/// 旧版である（[`load_cache_in`] の v10 の分岐）。
+const INDEX_V10: u32 = 10;
+
+/// postcard の線上表現（[`IndexCacheV10`]）で書かれた最初の版。
+///
+/// これより後の postcard の版上げは派生の列の意味だけを変えた（v8・#1309、v9・#1285、v10・#1395）。
+/// **製品は v7〜v9 を読まない**が、内訳の計測コード（`cache_byte_breakdown_in`）は同じ構造体で
+/// `INDEX_WIRE_SINCE..=INDEX_V10` を読む——数えるのはバイトであって意味ではないからである。
+/// v11 からは線上表現が列ファイルに替わったので、計測コードは目次から数える。
 const INDEX_WIRE_SINCE: u32 = 7;
 
 /// 索引の読み込み（`load_cache_with_stats`・`load_or_scan_with_stats`）の各フェーズ所要時間。
@@ -72,13 +84,18 @@ pub struct LoadOrScanStats {
     pub cache_hit: bool,
     pub hash: Duration,
     pub cache_load: Duration,
-    /// `index.bin` をバイト列として読む時間。**`cache_load` の内数である**
+    /// `index.bin` を開く時間。**`cache_load` の内数である**
     /// （他の項目と違い、フェーズの和には足さない）。
     ///
-    /// `cache_load` は「読む」と「deserialize する」の 2 つを 1 つの数にしており、
+    /// `cache_load` は「開く」と「解析する」の 2 つを 1 つの数にしており、
     /// **両者はオンディスク形式の変更に対して逆向きに振る舞う**——読むバイトを減らせば前者は
     /// 減るが、形式を圧縮すれば後者は増えうる。分けずに測ると、どちらが効いたのか原理的に
     /// 区別できない。cache-miss の分岐では [`Duration::ZERO`]（読む対象が無い）。
+    ///
+    /// **v11（列ファイル・#1563）ではメモリマップを張る時間であり、ページはまだ読まれない。**
+    /// ページが読まれるのは `cache_load − cache_read`（解析と全件検証）が触ったときなので、この値は
+    /// v10 以前の「読む」と同じ区間ではない。前後の値を同じ区間として比べないこと。マップできない
+    /// 場所では、今までどおり読んで写す時間である。
     pub cache_read: Duration,
     pub scan: Duration,
     pub sort: Duration,
@@ -156,13 +173,13 @@ pub struct LoadOrScanResult {
 ///
 /// **owned/borrowed を単一 struct に統合する（`Cow<'a, [T]>`）**。save は `Cow::Borrowed` で
 /// `entries` の全件 clone を避けてシリアライズし、load は `Cow::Owned` で deserialize する
-/// （`IndexCache<'static>`）。単一 struct ゆえ「owned 版と borrowed 版でフィールド順がズレて
+/// （`IndexCacheV10<'static>`）。単一 struct ゆえ「owned 版と borrowed 版でフィールド順がズレて
 /// `index.bin` を無言破損する」footgun は型として起こり得ない。`Cow<[T]>` は Borrowed/Owned とも
 /// 内側スライスの `serialize_seq` に委譲し `Vec<T>`/`&[T]` とバイト列が一致するため、
 /// Cow 化そのものはバイト形式を変えない。形式の絶対安定は
 /// `index_cache_on_disk_format_is_stable`（golden bytes）でガードする。
 #[derive(Serialize, Deserialize)]
-struct IndexCache<'a> {
+struct IndexCacheV10<'a> {
     built_at: u64,
     /// 表示名（`AppEntry.name`）。
     ///
@@ -415,7 +432,7 @@ fn load_cached_entries_in(
     // 読む corpus テストの入口であり（`search/tests/common.rs`）、`Write` にすると
     // テストを走らせるだけで実データを書き換える。
     match load_cache_in(dir, config_hash, LegacyUpgrade::Skip) {
-        Some(result) => Ok(result.material.tree().materialize()),
+        Some(result) => Ok(result.material.materialize()),
         None => Err(classify_cache_miss(dir)),
     }
 }
@@ -496,13 +513,14 @@ fn load_or_scan_with_stats_in(
     dir: &Path,
     scan: &[ScanPath],
     show_hidden_system: bool,
+    migemo_enabled: bool,
 ) -> LoadOrScanResult {
     let MissedLoad {
         total_started,
         hash: hash_took,
         cache_load: cache_load_took,
         config_hash: current_hash,
-    } = match try_load_with_stats_in(dir, scan, show_hidden_system) {
+    } = match try_load_with_stats_in(dir, scan, show_hidden_system, migemo_enabled) {
         Ok(hit) => return hit,
         Err(missed) => missed,
     };
@@ -518,13 +536,10 @@ fn load_or_scan_with_stats_in(
         } = scan_and_sort_timed(scan, show_hidden_system, &AtomicUsize::new(0));
 
         let cache_save_started = Instant::now();
-        // **保存が返すツリーと派生データをそのまま使う。** 走査結果を保存のために建て直させると、
-        // 同じツリーを 2 回建てることになる（親解決は実測 23 ms）。派生データも同じ理屈で、
-        // 保存側が計算して書いたものをここで受け取らないと、下流が全件を実体化してから
-        // 建て直すことになる。
-        let (tree, masks, saved) =
-            save_cache_sorted_in(dir, entries, current_hash, BuiltAt::Scanned);
-        let material = IndexMaterial::derived(tree, masks);
+        // **保存が返す索引をそのまま使う**（書いた列ファイルをマップした索引・`save_columns_in`）。
+        // 走査結果を保存のために建て直させると、同じ索引を 2 回組むことになる。
+        let (material, saved) =
+            save_cache_sorted_in(dir, entries, current_hash, BuiltAt::Scanned, migemo_enabled);
         let cache_save_took = cache_save_started.elapsed();
 
         (material, saved, scan_took, sort_took, cache_save_took)
@@ -568,6 +583,7 @@ fn try_load_with_stats_in(
     dir: &Path,
     scan: &[ScanPath],
     show_hidden_system: bool,
+    migemo_enabled: bool,
 ) -> Result<LoadOrScanResult, MissedLoad> {
     let total_started = Instant::now();
 
@@ -576,7 +592,9 @@ fn try_load_with_stats_in(
     let hash_took = hash_started.elapsed();
 
     let cache_load_started = Instant::now();
-    if let Some(result) = load_cache_in(dir, current_hash, LegacyUpgrade::Write) {
+    if let Some(result) =
+        load_cache_in_with(dir, current_hash, LegacyUpgrade::Write, migemo_enabled)
+    {
         let cache_load_took = cache_load_started.elapsed();
         let stats = LoadOrScanStats {
             cache_hit: true,
@@ -614,9 +632,13 @@ fn try_load_with_stats_in(
 /// 外れたときの返り値は、`cache_hit` / `cache_changed` / `cache_in_sync` がどれも偽で、`stats` は
 /// 外れるまでに測った区間（`hash`・`cache_load`・`total`）だけを持つ。保存先が引けない環境でも
 /// 同じく空を返す。旧版は、これまでどおり当たった分岐で昇格する（[`try_load_with_stats_in`]）。
-pub fn load_cache_with_stats(scan: &[ScanPath], show_hidden_system: bool) -> LoadOrScanResult {
+pub fn load_cache_with_stats(
+    scan: &[ScanPath],
+    show_hidden_system: bool,
+    migemo_enabled: bool,
+) -> LoadOrScanResult {
     match Config::config_dir() {
-        Some(dir) => load_cache_with_stats_in(&dir, scan, show_hidden_system),
+        Some(dir) => load_cache_with_stats_in(&dir, scan, show_hidden_system, migemo_enabled),
         None => missed_without_scan(Instant::now(), Duration::ZERO, Duration::ZERO),
     }
 }
@@ -626,8 +648,9 @@ fn load_cache_with_stats_in(
     dir: &Path,
     scan: &[ScanPath],
     show_hidden_system: bool,
+    migemo_enabled: bool,
 ) -> LoadOrScanResult {
-    match try_load_with_stats_in(dir, scan, show_hidden_system) {
+    match try_load_with_stats_in(dir, scan, show_hidden_system, migemo_enabled) {
         Ok(hit) => hit,
         Err(missed) => missed_without_scan(missed.total_started, missed.hash, missed.cache_load),
     }
@@ -668,9 +691,13 @@ fn missed_without_scan(
 /// ——旧版のロードを測りたければ**先に退避すること**。2 回目以降は昇格後の姿しか測れず、
 /// しかも出力は成功時とまったく同じに見える。実データを**書き換えずに**読む口は
 /// [`load_cached_entries`]（`LegacyUpgrade::Skip`）で、既定のスイートはそちらを通る。
-pub fn load_or_scan_with_stats(scan: &[ScanPath], show_hidden_system: bool) -> LoadOrScanResult {
+pub fn load_or_scan_with_stats(
+    scan: &[ScanPath],
+    show_hidden_system: bool,
+    migemo_enabled: bool,
+) -> LoadOrScanResult {
     match Config::config_dir() {
-        Some(dir) => load_or_scan_with_stats_in(&dir, scan, show_hidden_system),
+        Some(dir) => load_or_scan_with_stats_in(&dir, scan, show_hidden_system, migemo_enabled),
         None => {
             // **ここだけ `with_index_write_lock` を経由しない。** 保存先が無いので
             // `index.bin` を書かず、保護すべき共有資源（tmp→rename の書き込み対象）が
@@ -750,12 +777,15 @@ impl BuiltAt {
 ///
 /// **2 つ目の値は `index.bin` へ書けたか**（[`save_cache_sorted_in`] の返り値）。保存先が引けない
 /// 分岐は書かないので偽である。
-fn save_cache_sorted(entries: Vec<AppEntry>, config_hash: u64) -> (IndexMaterial, bool) {
+fn save_cache_sorted(
+    entries: Vec<AppEntry>,
+    config_hash: u64,
+    migemo_enabled: bool,
+) -> (IndexMaterial, bool) {
     let Some(dir) = Config::config_dir() else {
         return (IndexMaterial::from_tree(IndexTree::build(entries)), false);
     };
-    let (tree, masks, saved) = save_cache_sorted_in(&dir, entries, config_hash, BuiltAt::Scanned);
-    (IndexMaterial::derived(tree, masks), saved)
+    save_cache_sorted_in(&dir, entries, config_hash, BuiltAt::Scanned, migemo_enabled)
 }
 
 /// `save_cache_sorted` と同じ保存処理を `dir` 注入で行う（統合テスト用、issue #429）。
@@ -764,15 +794,14 @@ fn save_cache_sorted(entries: Vec<AppEntry>, config_hash: u64) -> (IndexMaterial
 /// この契約は型に無いので、**呼び出し元をこのモジュールの中に閉じておくこと**が唯一の担保で
 /// ある（→「index.bin 書き込みの排他」）。導出だけを要する検知器は [`derive_columns`] を呼ぶ。
 ///
-/// **書いた 4 本をそのまま返す。** かつては書いた直後に捨てており、cache-miss の分岐は
-/// `new_from_tree` がツリーを実体化して Wave 1/2 を建て直していた——**計算したものを捨ててから、
-/// 同じものを作り直していた**（実測は `PERFORMANCE.md`「採用: 保存が返した派生データを cache-miss がそのまま使う」）。
+/// **書いた列ファイルをそのまま索引の材料にする**（#1563）。導出した列から索引を組んで列ファイルへ
+/// 書く。書けたら、そのファイルをメモリマップして解析した索引を返す（[`save_columns_in`]）。
+/// 計算したものを捨てて作り直さない（`PERFORMANCE.md`「採用: 保存が返した派生データを cache-miss がそのまま使う」）。
 ///
-/// **書き込みの失敗はツリーと派生データに影響しない。** 返すのは今メモリに在るツリーと、そのツリーに対して導出
-/// した派生データであり、両者の整合はディスクへ届いたかとは独立である。書けなければ次回が
-/// cache-miss になるだけで、この起動の索引は正しい。
+/// **書き込みの失敗は索引に影響しない。** 書けなければ、書こうとしたバイト列を所有バッファへ写して
+/// 同じ解析を通す。次回が cache-miss になるだけで、この起動の索引は正しい。
 ///
-/// **3 つ目の値は書けたかである**（#1456）。書けなかった走査の後の `index.bin` は、いまの索引と別の
+/// **2 つ目の値は書けたかである**（#1456）。書けなかった走査の後の `index.bin` は、いまの索引と別の
 /// 走査の結果でありうる。走査しない再構築（[`load_cached_material`]）がそれを読まないよう、
 /// engine の ledger がこの値を持つ。
 fn save_cache_sorted_in(
@@ -780,42 +809,50 @@ fn save_cache_sorted_in(
     entries: Vec<AppEntry>,
     config_hash: u64,
     built_at: BuiltAt,
-) -> (IndexTree, CachedMasks, bool) {
-    let bf = cache_bin_file_in(dir);
-    let derived = derive_columns(entries);
+    migemo_enabled: bool,
+) -> (IndexMaterial, bool) {
+    let (tree, masks) = derive_columns(entries).into_cached_masks();
+    let engine = SearchEngine::new_with_cached_masks(tree, masks, migemo_enabled);
+    save_columns_in(dir, &engine, config_hash, built_at)
+}
 
-    // Cow::Borrowed でツリーの列と派生 Vec の全件 clone を避ける。
-    // 出力バイト列は Owned 版と同一（golden テストで保証）。
-    let derived_cols = derived.tree.columns();
-    let cache = IndexCache {
-        built_at: built_at.resolve(),
-        names: Cow::Borrowed(derived_cols.names),
-        is_folder: Cow::Borrowed(derived_cols.is_folder),
-        parent: Cow::Borrowed(derived_cols.parent),
-        aux: Cow::Borrowed(derived_cols.aux),
-        table: Cow::Borrowed(derived_cols.table),
-        sorted_by_path: derived_cols.sorted_prefix_len == derived_cols.names.len(),
-        config_hash,
-        char_masks: Cow::Borrowed(&derived.char_masks),
-        file_name_char_masks: Cow::Borrowed(&derived.file_name_char_masks),
-        lower_names: Cow::Borrowed(&derived.lower_names),
-        lower_file_names: Cow::Borrowed(&derived.lower_file_names),
-    };
-    let saved = bf.save(&cache);
+/// 組んだ索引を列ファイルとして `index.bin` へ書き、その索引の材料を返す。
+///
+/// 書けたら書いたファイルをメモリマップして解析する（索引の列はヒープから消え、ファイルを指す）。
+/// 書けなかった・読み直しが検証に落ちたときは、書こうとしたバイト列を所有バッファへ写して解析する。
+///
+/// **`INDEX_WRITE_LOCK` は取らない**（呼び出し側が保持する・[`save_cache_sorted_in`] と同じ契約）。
+fn save_columns_in(
+    dir: &Path,
+    engine: &SearchEngine,
+    config_hash: u64,
+    built_at: BuiltAt,
+) -> (IndexMaterial, bool) {
+    let bf = cache_bin_file_in(dir);
+    let bytes = colfile::write(&engine.columns_ref(), built_at.resolve(), config_hash);
+    let saved = bf.save_bytes(&bytes);
     if !saved {
         eprintln!("[indexer] failed to save {}", bf.path().display());
     }
-    // **畳むのは書き終えた後である**（借用の順序）。
-    // `clone` は挟まない——上の `Cow::Borrowed` の借用は `bf.save` を最後に終わる（NLL）。
-    let (tree, masks) = derived.into_cached_masks();
-    (tree, masks, saved)
+    let parse = |backing: Backing| colfile::parse(Arc::new(backing));
+    let parsed = saved
+        .then(|| Backing::open(bf.path()))
+        .flatten()
+        .and_then(parse)
+        .or_else(|| parse(Backing::owned_from(&bytes)))
+        .expect("書いたばかりの列ファイルは検証を通る");
+    (
+        IndexMaterial::prepared(SearchEngine::from_columns(parsed.columns)),
+        saved,
+    )
 }
 
 /// `index.bin` に載っている索引の材料を、**走査も書き込みもせずに**読む（#1456）。
 ///
 /// 走査対象（`scan` と `show_hidden_system`）が同じでも、`include_path_env` と `migemo_enabled` を
-/// 切り替えれば索引は建て直しになる。その 2 つは `index.bin` の中身を変えない（PATH エントリは
-/// 保存の後にマージし、migemo の列は構築が足す）ので、読み直して建てれば全走査と同じ索引になる。
+/// 切り替えれば索引は建て直しになる。その 2 つは走査の結果を変えない（PATH エントリは保存の後に
+/// マージし、kana 列は `index.bin` が持っていれば使い、無ければ組み立て〈`SearchEngine::from_material`〉
+/// が足す・#1563）ので、読み直して建てれば全走査と同じ索引になる。
 /// 走査対象が違う・ファイルが無い・壊れているときは `None` を返し、呼び出し側は走査する。
 ///
 /// **`LegacyUpgrade::Skip` で読む。** 旧版を読んでも書き戻さない——起動の後に `index.bin` を書くのは
@@ -850,6 +887,7 @@ pub fn rebuild_and_save(
     scan: &[ScanPath],
     show_hidden_system: bool,
     dirs: &AtomicUsize,
+    migemo_enabled: bool,
 ) -> (IndexMaterial, RebuildStats) {
     // 権威的書き手: scan + sort + save を書き込みロック保持下で行い、
     // 別の書き手との index.bin 同時書き込みを防ぐ。
@@ -863,7 +901,7 @@ pub fn rebuild_and_save(
         let scanned = entries.len();
         let config_hash = compute_config_hash(scan, show_hidden_system);
         let save_started = Instant::now();
-        let (material, saved) = save_cache_sorted(entries, config_hash);
+        let (material, saved) = save_cache_sorted(entries, config_hash, migemo_enabled);
         let save_took = save_started.elapsed();
         let stats = RebuildStats {
             scan: scan_took,
@@ -884,7 +922,9 @@ pub struct RebuildStats {
     pub scan: Duration,
     /// `sort_entries_canonical` の区間。
     pub sort: Duration,
-    /// `save_cache_sorted` の呼び出しの区間。**派生列の導出（`derive_columns`）を含む**——
+    /// `save_cache_sorted` の呼び出しの区間。**派生列の導出（`derive_columns`）・索引の組み立て
+    /// （`assemble`。migemo が有効なら kana も）・列ファイルの書き出し・書いたファイルのマップと全件
+    /// 検証を含む**（v11・#1563。v10 以前は組み立てを `build` の側で払っていた）——
     /// cache-miss の分岐の `LoadOrScanStats::cache_save` と同じ区間である。**保存先が引けない
     /// 分岐ではツリーを建てるだけの時間になる**が、その分岐は `rebuild_and_save` の外から
     /// 観測できない（分岐の正本は `save_cache_sorted`）。`Option` にしないのはそのためである
@@ -944,7 +984,8 @@ struct LoadCacheResult {
     version: u32,
 }
 
-/// 旧版を読んだとき、その場で現行版へ書き戻すか。
+/// 旧版を読んだとき、その場で現行版へ書き戻すか。**migemo が有効なのに kana の節を持たない現行版
+/// （v11）を読んだときの kana の書き戻しも同じ扱いである**（#1563 の裁定）。
 ///
 /// **`Skip` が要るのは、製品の起動経路以外にも `load_cache_in` を通る入口があるからである。**
 /// `load_cached_entries` は corpus テストの入口（`search/tests/common.rs`）であり、
@@ -983,6 +1024,7 @@ fn upgrade_legacy_cache_in(
     read: Duration,
     version: u32,
     built_at: u64,
+    migemo_enabled: bool,
 ) -> LoadCacheResult {
     // **他の全呼び出し元と同じく、保存の直前に整列する。** `save_cache_sorted_in` は
     // 名前どおり整列済みの入力を前提とする——ここだけ怠ると、旧版ファイルが現在の
@@ -1002,18 +1044,51 @@ fn upgrade_legacy_cache_in(
     // `LoadOrScanStats::cache_save` へ運んだ値は `cache_load` の**内数**になる
     // （フェーズの和には足さない——doc を参照）。
     let save_started = Instant::now();
-    let (tree, masks, _) = with_index_write_lock(|| {
-        save_cache_sorted_in(dir, entries, config_hash, BuiltAt::Carried(built_at))
+    let (material, _) = with_index_write_lock(|| {
+        save_cache_sorted_in(
+            dir,
+            entries,
+            config_hash,
+            BuiltAt::Carried(built_at),
+            migemo_enabled,
+        )
     });
-    // **`Some` を作るのはこの 1 行だけである。**
-    // 昇格 save を通ったことは、時間の値ではなくこの variant が表す。
+    // **`Some` を作るのは昇格の書き手だけである**（ここと、ツリーを直に読む版・kana の書き戻しの
+    // [`write_back_engine_in`]）。昇格 save を通ったことは、時間の値ではなくこの variant が表す。
     let upgrade_save = Some(save_started.elapsed());
     LoadCacheResult {
-        material: IndexMaterial::derived(tree, masks),
+        material,
         read,
         upgrade_save,
         // **`version` は「読めた」版のままにする。** 呼び出し側はこれで「旧版だった」を
         // 知る。書き戻した後の版を入れると、その事実が消える。
+        version,
+    }
+}
+
+/// 読んだ索引を列ファイルとして書き戻す（ツリーを直に読む版 v10 の昇格と、kana を持たない列ファイルへの
+/// kana の補完・#1563）。**`LegacyUpgrade::Write` の分岐からだけ呼ぶ。**
+///
+/// ロックの取り方・`built_at` の持ち越し・`upgrade_save` の意味は [`upgrade_legacy_cache_in`] と同じ。
+/// 読んだ列ファイルをマップしたまま置き換える（自プロセスの書き手は tmp → rename で置き換えるので、
+/// 古いマップは古い中身を読み続ける・`crate::font_file::map_shared` の `SAFETY`）。
+fn write_back_engine_in(
+    dir: &Path,
+    engine: &SearchEngine,
+    config_hash: u64,
+    read: Duration,
+    version: u32,
+    built_at: u64,
+) -> LoadCacheResult {
+    let save_started = Instant::now();
+    let (material, _) = with_index_write_lock(|| {
+        save_columns_in(dir, engine, config_hash, BuiltAt::Carried(built_at))
+    });
+    LoadCacheResult {
+        material,
+        read,
+        upgrade_save: Some(save_started.elapsed()),
+        // 「読めた」版のままにする（[`upgrade_legacy_cache_in`] と同じ）。
         version,
     }
 }
@@ -1040,6 +1115,7 @@ fn finish_legacy_read(
     // フィールド名 `read` をそのまま使えない（#1178）。
     read_took: Duration,
     upgrade: LegacyUpgrade,
+    migemo_enabled: bool,
     read: LegacyRead,
 ) -> Option<LoadCacheResult> {
     match upgrade {
@@ -1050,6 +1126,7 @@ fn finish_legacy_read(
             read_took,
             read.version,
             read.built_at,
+            migemo_enabled,
         )),
         LegacyUpgrade::Skip => {
             let tree = IndexTree::build(read.entries);
@@ -1081,15 +1158,62 @@ fn finish_legacy_read(
 /// [`load_or_scan_with_stats_in`] が正本で、そこはロックの**外**でこれを呼び、cache-miss と
 /// 判ってから初めてロックを取る。
 fn load_cache_in(dir: &Path, config_hash: u64, upgrade: LegacyUpgrade) -> Option<LoadCacheResult> {
+    load_cache_in_with(dir, config_hash, upgrade, false)
+}
+
+/// [`load_cache_in`] に migemo の設定を渡す形。`migemo_enabled` が効くのは書き戻し（昇格と kana の補完）
+/// だけである——kana を持たない列ファイルを `Write` で読んだら kana を足して書き戻し、旧版の昇格は
+/// kana を入れて書く。**索引の kana を migemo に合わせるのは組み立て（`SearchEngine::from_material`）
+/// の側である**（`Skip` で読んだ材料も同じ形で組み上がる）。
+fn load_cache_in_with(
+    dir: &Path,
+    config_hash: u64,
+    upgrade: LegacyUpgrade,
+    migemo_enabled: bool,
+) -> Option<LoadCacheResult> {
     let bf = cache_bin_file_in(dir);
     let read_started = Instant::now();
-    let bytes = bf.load_bytes()?;
+    // **マップは「読み」を後へ送る。** ページはここでは読まれず、下の全件検証が触ったときに読まれる。
+    let backing = Arc::new(Backing::open(bf.path())?);
     let read_took = read_started.elapsed();
 
-    // 現行版: ツリーの列 + ビットマスク + **共有を潰した** lower names。
+    // 現行版: 列ファイル（#1563）。全件を検証してからマップした列をそのまま索引にする。
+    if backing.bytes().get(0..4) == Some(&INDEX_MAGIC[..])
+        && peek_version(backing.bytes()) == Some(INDEX_CACHE_VERSION)
+    {
+        let parsed = colfile::parse(Arc::clone(&backing))?;
+        if parsed.config_hash != config_hash {
+            return None;
+        }
+        let built_at = parsed.built_at;
+        let lacks_kana = parsed.columns.kana.is_none();
+        let mut engine = SearchEngine::from_columns(parsed.columns);
+        // **kana の書き戻しは旧版の昇格と同じ扱いである**（起動の `Write` だけ・#1563 の裁定）。
+        if upgrade == LegacyUpgrade::Write && migemo_enabled && lacks_kana && engine.len() > 0 {
+            engine.set_kana(true);
+            return Some(write_back_engine_in(
+                dir,
+                &engine,
+                config_hash,
+                read_took,
+                INDEX_CACHE_VERSION,
+                built_at,
+            ));
+        }
+        return Some(LoadCacheResult {
+            material: IndexMaterial::prepared(engine),
+            read: read_took,
+            // **書き戻さない分岐では save は起きない。**
+            upgrade_save: None,
+            version: INDEX_CACHE_VERSION,
+        });
+    }
+    let bytes = backing.bytes();
+
+    // v10: postcard の線上表現の最後の版。ツリーの列 + ビットマスク + **共有を潰した** lower names。
     // deserialize は Cow::Owned を返すため .into_owned() は clone なしの move。
     if let Ok(cache) =
-        try_deserialize_with_header::<IndexCache<'static>>(&bytes, INDEX_MAGIC, INDEX_CACHE_VERSION)
+        try_deserialize_with_header::<IndexCacheV10<'static>>(bytes, INDEX_MAGIC, INDEX_V10)
     {
         if cache.config_hash != config_hash {
             return None;
@@ -1116,12 +1240,34 @@ fn load_cache_in(dir: &Path, config_hash: u64, upgrade: LegacyUpgrade) -> Option
                 lower_file_names: cache.lower_file_names.into_owned(),
             }),
         };
-        return Some(LoadCacheResult {
-            material: IndexMaterial::from_untrusted(tree, masks)?,
-            read: read_took,
-            // **現行版は昇格しないので save は起きない。**
-            upgrade_save: None,
-            version: INDEX_CACHE_VERSION,
+        let material = IndexMaterial::from_untrusted(tree, masks)?;
+        return Some(match upgrade {
+            // **ツリーを直に読む版の昇格は、読んだツリーと派生列から列ファイルを組む**——
+            // `target_path` から作り直さない（#1326）。
+            LegacyUpgrade::Write => {
+                let Material::Tree {
+                    tree,
+                    masks: Some(masks),
+                } = material.into_inner()
+                else {
+                    unreachable!("from_untrusted はマスク付きのツリーを返す")
+                };
+                let engine = SearchEngine::new_with_cached_masks(tree, masks, migemo_enabled);
+                write_back_engine_in(
+                    dir,
+                    &engine,
+                    config_hash,
+                    read_took,
+                    INDEX_V10,
+                    cache.built_at,
+                )
+            }
+            LegacyUpgrade::Skip => LoadCacheResult {
+                material,
+                read: read_took,
+                upgrade_save: None,
+                version: INDEX_V10,
+            },
         });
     }
 
@@ -1135,7 +1281,7 @@ fn load_cache_in(dir: &Path, config_hash: u64, upgrade: LegacyUpgrade) -> Option
     //
     // v6 フォールバック: `target_path` を全件そのまま持つ形式。**読めるが確保が 312,691 回
     // 余分にかかる**——フルパスの `String` を作り、ツリーへ組み替えた段で即座に捨てる。
-    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV6>(&bytes, INDEX_MAGIC, 6) {
+    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV6>(bytes, INDEX_MAGIC, 6) {
         if cache.config_hash != config_hash {
             return None;
         }
@@ -1152,6 +1298,7 @@ fn load_cache_in(dir: &Path, config_hash: u64, upgrade: LegacyUpgrade) -> Option
             config_hash,
             read_took,
             upgrade,
+            migemo_enabled,
             LegacyRead {
                 entries: cache.entries,
                 masks: Some(masks),
@@ -1163,7 +1310,7 @@ fn load_cache_in(dir: &Path, config_hash: u64, upgrade: LegacyUpgrade) -> Option
 
     // v5 フォールバック: 派生文字列を全件そのまま持つ形式。**読めるが確保が倍以上かかる**
     // ——625,380 個の `String` を作り、うち約 527,000 個は `assemble` が測って即座に捨てる。
-    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV5>(&bytes, INDEX_MAGIC, 5) {
+    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV5>(bytes, INDEX_MAGIC, 5) {
         if cache.config_hash != config_hash {
             return None;
         }
@@ -1180,6 +1327,7 @@ fn load_cache_in(dir: &Path, config_hash: u64, upgrade: LegacyUpgrade) -> Option
             config_hash,
             read_took,
             upgrade,
+            migemo_enabled,
             LegacyRead {
                 entries: cache.entries,
                 masks: Some(masks),
@@ -1197,7 +1345,7 @@ fn load_cache_in(dir: &Path, config_hash: u64, upgrade: LegacyUpgrade) -> Option
     // 「次回の save」に賭けていたが、当時 save が来る契機は索引の中身が変わったときだけで
     // あり、変わらない限りその「次回」は来なかった——実運用点で v4 が残り続け、毎起動
     // 35.98 MiB を読んで捨てていた（2026-08-07 実測）。
-    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV4>(&bytes, INDEX_MAGIC, 4) {
+    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV4>(bytes, INDEX_MAGIC, 4) {
         if cache.config_hash != config_hash {
             return None;
         }
@@ -1214,6 +1362,7 @@ fn load_cache_in(dir: &Path, config_hash: u64, upgrade: LegacyUpgrade) -> Option
             config_hash,
             read_took,
             upgrade,
+            migemo_enabled,
             LegacyRead {
                 entries: cache.entries,
                 masks: Some(masks),
@@ -1227,7 +1376,7 @@ fn load_cache_in(dir: &Path, config_hash: u64, upgrade: LegacyUpgrade) -> Option
     // Wave 1 が実行される。**`Write` のときは `finish_legacy_read` 経由で derive し直すため、
     // v3 ユーザーも Wave 1 がスキップされるようになる**（昇格する起動 1 回ぶんの代価は
     // `upgrade_legacy_cache_in` の doc を参照）。
-    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV3>(&bytes, INDEX_MAGIC, 3) {
+    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV3>(bytes, INDEX_MAGIC, 3) {
         if cache.config_hash != config_hash {
             return None;
         }
@@ -1241,6 +1390,7 @@ fn load_cache_in(dir: &Path, config_hash: u64, upgrade: LegacyUpgrade) -> Option
             config_hash,
             read_took,
             upgrade,
+            migemo_enabled,
             LegacyRead {
                 entries: cache.entries,
                 masks: Some(masks),
@@ -1252,7 +1402,7 @@ fn load_cache_in(dir: &Path, config_hash: u64, upgrade: LegacyUpgrade) -> Option
 
     // v2 フォールバック (マスクなし)。`masks: None` を渡すと `finish_legacy_read` の `Skip` 分岐が
     // `from_tree` へ落とす（検証する列が無いため）。
-    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV2>(&bytes, INDEX_MAGIC, 2) {
+    if let Ok(cache) = try_deserialize_with_header::<IndexCacheV2>(bytes, INDEX_MAGIC, 2) {
         if cache.config_hash != config_hash {
             return None;
         }
@@ -1261,6 +1411,7 @@ fn load_cache_in(dir: &Path, config_hash: u64, upgrade: LegacyUpgrade) -> Option
             config_hash,
             read_took,
             upgrade,
+            migemo_enabled,
             LegacyRead {
                 entries: cache.entries,
                 masks: None,
@@ -1275,11 +1426,12 @@ fn load_cache_in(dir: &Path, config_hash: u64, upgrade: LegacyUpgrade) -> Option
 
 /// `index.bin` の scan + save 区間を直列化する書き込みロック。
 /// 書き手（`rebuild_and_save` / `load_or_scan_with_stats` の cache-miss save（計測ハーネスだけが
-/// 通る）/ ロードの旧版の分岐の昇格）が共有する。
+/// 通る）/ ロードの旧版の分岐の昇格 / ロードの kana の書き戻し・#1563）が共有する。
 /// `save_cache_sorted` 自体はロックを取らない（呼び出し側が保持する契約）。
 ///
-/// **形式昇格だけは、読みがロックの外にある。** 内容を決めてから保存するまでの間に別の書き手が
-/// 新しい索引を書き終えると、昇格がそれを古い内容で上書きしうる。**このウィンドウが今日開かない
+/// **形式昇格と kana の書き戻しは、読みがロックの外にある**（どちらも `LegacyUpgrade::Write` の
+/// 分岐で、[`write_back_engine_in`] か [`upgrade_legacy_cache_in`] を通る）。内容を決めてから
+/// 保存するまでの間に別の書き手が新しい索引を書き終えると、昇格がそれを古い内容で上書きしうる。**このウィンドウが今日開かない
 /// のは機構ではなく順序による**——製品でこの経路を通る呼び出し元は `main` の起動段の 1 つだけで、
 /// もう一方の書き手（索引ビルドのスレッド）は `AppHandle` を要求するためその時点でまだ存在しない。
 /// 索引ビルドのスレッドも `index.bin` を読む（走査しない再構築の [`load_cached_material`]）が、

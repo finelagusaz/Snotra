@@ -1,6 +1,7 @@
 //! `PATH` 走査のテスト——既存エントリのふるい落とし、列挙順、拡張子、ディレクトリ間の重複排除。
 
 use super::*;
+use crate::index_tree::IndexTree;
 use crate::indexer::test_support::temp_dir;
 use std::fs;
 
@@ -252,4 +253,40 @@ fn scan_path_dirs_handles_nonexistent_dir() {
 fn scan_path_dirs_handles_empty_path_list() {
     let entries = scan_path_dirs("", &IndexTree::empty(), true);
     assert!(entries.is_empty());
+}
+
+/// **全件の照合は塊ごとに並列で回る**（#1563）。既存の索引を、塊に何度も分かれる規模にし、当たる
+/// エントリを先頭・中ほど・末尾に置いて、どの塊で見つかっても候補が落ちることを確かめる。
+/// 落ちる集合は走る順序に依らない（呼び出し側がフラグへ畳む）ので、集合で見る。
+#[test]
+fn scan_path_dirs_rejects_hits_found_in_any_parallel_chunk() {
+    let dir = temp_dir("path_parallel_reject");
+    for name in ["first", "middle", "last", "kept"] {
+        fs::write(dir.join(format!("{name}.exe")), "").unwrap();
+    }
+    let hit = |name: &str| AppEntry {
+        name: name.to_string(),
+        target_path: dir
+            .join(format!("{name}.exe"))
+            .to_string_lossy()
+            .into_owned(),
+        is_folder: false,
+    };
+    let filler = |i: usize| AppEntry {
+        name: format!("f{i:05}"),
+        target_path: format!("C:\\filler\\f{i:05}.exe"),
+        is_folder: false,
+    };
+    let n = 20_000;
+    let mut existing: Vec<AppEntry> = (0..n).map(filler).collect();
+    existing.insert(0, hit("first"));
+    existing.insert(n / 2, hit("middle"));
+    existing.push(hit("last"));
+
+    let path_list = dir.to_string_lossy().to_string();
+    let entries = scan_path_dirs(&path_list, &IndexTree::build(existing), true);
+    let mut names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, vec!["kept"], "どの塊で当たった既存も候補を落とす");
+    let _ = fs::remove_dir_all(&dir);
 }

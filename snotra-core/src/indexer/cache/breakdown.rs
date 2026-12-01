@@ -7,15 +7,15 @@
 use serde::Serialize;
 use std::path::Path;
 
-use crate::binfmt::try_deserialize_with_header;
+use crate::binfmt::{peek_version, try_deserialize_with_header};
 use crate::index_tree::NameArena;
 use crate::str_arena::{LowerFileColumn, LowerNameColumn};
 
 use super::super::AppEntry;
 
 use super::{
-    INDEX_CACHE_VERSION, INDEX_MAGIC, INDEX_WIRE_SINCE, IndexCache, IndexCacheV4, IndexCacheV5,
-    IndexCacheV6, cache_bin_file_in,
+    INDEX_CACHE_VERSION, INDEX_MAGIC, INDEX_V10, INDEX_WIRE_SINCE, IndexCacheV4, IndexCacheV5,
+    IndexCacheV6, IndexCacheV10, cache_bin_file_in,
 };
 
 /// `index.bin` の 1 項目が占めるオンディスクのバイト数。
@@ -49,7 +49,7 @@ pub struct CacheByteBreakdown {
     pub file_len: usize,
     /// postcard payload の長さ（`file_len` − ヘッダ）。
     pub payload_len: usize,
-    /// `IndexCache` のフィールド別バイト数。
+    /// `IndexCacheV10` のフィールド別バイト数。
     pub rows: Vec<CacheByteRow>,
     /// `payload_len` − Σ`rows`。**0 でなければ帰属が誤っている。**
     pub residual: i64,
@@ -69,7 +69,7 @@ enum EntryRepr<'a> {
     Flat(&'a [AppEntry]),
     /// v7: ツリーの列。`target_path` は親と拡張子 id に置き換わり、実体は根のぶんだけ `table` に残る。
     ///
-    /// **`sorted_by_path` も持つ。** 1 バイトしか無いが、`IndexCache` に居る以上
+    /// **`sorted_by_path` も持つ。** 1 バイトしか無いが、`IndexCacheV10` に居る以上
     /// 帰属しなければ残余が 0 にならない——そして残余の検算は、列を 1 本落とした誤りと
     /// フラグを落とした誤りを区別しない（実際に 5 列だけを数えて +1 B で落ちた）。
     Tree {
@@ -261,16 +261,38 @@ pub fn cache_byte_breakdown_in(dir: &Path) -> Option<CacheByteBreakdown> {
     let bytes = bf.load_bytes()?;
     let file_len = bytes.len();
 
-    // **現行の線上表現で書かれた旧版も同じ構造体で読む**（範囲の理由は `INDEX_WIRE_SINCE` の
-    // doc）。直前の版は「実運用点に今まさに置かれている版」であり、ここで黙ると版を上げた
-    // 直後にだけ測れなくなる。
-    let current = (INDEX_WIRE_SINCE..=INDEX_CACHE_VERSION)
-        .rev()
-        .find_map(|v| {
-            try_deserialize_with_header::<IndexCache<'static>>(&bytes, INDEX_MAGIC, v)
-                .ok()
-                .map(|c| (v, c))
+    // **現行版（v11）は列ファイルである**（`super::super::colfile`）。目次から列ごとに数える。
+    if peek_version(&bytes) == Some(INDEX_CACHE_VERSION) {
+        let rows = super::super::colfile::byte_rows(&bytes)?;
+        let payload_len = file_len.checked_sub(8)?;
+        let rows: Vec<CacheByteRow> = rows
+            .into_iter()
+            .map(|(label, bytes, items)| CacheByteRow {
+                label,
+                bytes,
+                items,
+            })
+            .collect();
+        let sum: usize = rows.iter().map(|r| r.bytes).sum();
+        return Some(CacheByteBreakdown {
+            version: INDEX_CACHE_VERSION,
+            file_len,
+            payload_len,
+            residual: payload_len as i64 - sum as i64,
+            rows,
+            entry_rows: Vec::new(),
+            entry_residual: 0,
         });
+    }
+
+    // **postcard の線上表現で書かれた版は同じ構造体で読む**（範囲の理由は `INDEX_WIRE_SINCE` の
+    // doc）。v11 が現行になったいま、v10 は「実運用点に今まさに置かれている版」であり、ここで黙ると
+    // 版を上げた直後にだけ測れなくなる。
+    let current = (INDEX_WIRE_SINCE..=INDEX_V10).rev().find_map(|v| {
+        try_deserialize_with_header::<IndexCacheV10<'static>>(&bytes, INDEX_MAGIC, v)
+            .ok()
+            .map(|c| (v, c))
+    });
     if let Some((version, c)) = current {
         drop(bytes);
         return build_breakdown(

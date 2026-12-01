@@ -86,6 +86,18 @@ impl AsRef<[u8]> for MappedFont {
 /// を返し、呼び出し側が読んで写す。
 #[cfg(windows)]
 fn map_font_file(path: &Path) -> Option<MappedFont> {
+    let (map, file) = map_shared(path)?;
+    Some(MappedFont { map, _file: file })
+}
+
+/// `path` を書き込みを拒む共有モードで開いてメモリマップする。フォントと `index.bin`（#1563）の
+/// 両方がこの関数を通る。メモリマップしないとき（ローカルの固定ドライブでない・クラウドの
+/// プレースホルダ・長さ 0・開けない）は `None` を返し、呼び出し側が読んで写す。
+///
+/// **返す `File` はメモリマップより後に閉じること**（同じ値に入れ、宣言順で `Mmap` を先に置く）。
+/// 中身が変わらないことの根拠は、そのハンドルにある（下の `SAFETY`）。
+#[cfg(windows)]
+pub(crate) fn map_shared(path: &Path) -> Option<(memmap2::Mmap, File)> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     use windows::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
 
@@ -101,11 +113,12 @@ fn map_font_file(path: &Path) -> Option<MappedFont> {
     // SAFETY: メモリマップの背後のファイルは、`FILE_SHARE_WRITE` を含まない共有モードで開いた `file` が
     // 生きている間、他のハンドルから書き込みのために開けない（OS が拒む）。書き込みのために開いている
     // 他のハンドルが既に在れば、`file` の open 自体が共有違反で失敗する。削除と名前の変更は許す。
-    // どちらもディレクトリの項目を外すだけで、メモリマップが指す中身は閉じるまで残る（#1449 で実測）。
-    // `file` はメモリマップと同じ値（`MappedFont`）に入り、メモリマップより先に閉じない。ページの読み込みに失敗しうる
-    // 場所（ネットワーク・クラウドのプレースホルダ）は `maps_on` が除く。
+    // どちらもディレクトリの項目を外すだけで、メモリマップが指す中身は閉じるまで残る（#1449 で実測。
+    // 自プロセスが `index.bin` を tmp → remove → rename で置き換える形も #1563 で実測）。
+    // `file` は呼び出し側がメモリマップと同じ値に入れ、メモリマップより先に閉じない。ページの読み込みに
+    // 失敗しうる場所（ネットワーク・クラウドのプレースホルダ）は `maps_on` が除く。
     let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
-    Some(MappedFont { map, _file: file })
+    Some((map, file))
 }
 
 /// 開いたハンドルが指すボリュームの種類（`GetDriveTypeW` の値）。パスの文字列ではなく
@@ -139,6 +152,44 @@ fn drive_type_of(file: &File) -> Option<u32> {
     let root: Vec<u16> = path[..root_end].encode_utf16().chain([0]).collect();
     // SAFETY: `root` は NUL で終わり、呼び出しの間生きている。
     Some(unsafe { GetDriveTypeW(windows::core::PCWSTR(root.as_ptr())) })
+}
+
+/// 開いたハンドルが指すボリュームが、**開いているファイルを POSIX の意味論で削除・置き換えられるか**
+/// （`FILE_SUPPORTS_POSIX_UNLINK_RENAME`）。判定できないときは `false`。
+///
+/// メモリマップしたファイルを自プロセスが tmp → rename で置き換える書き手（`index.bin`・#1563）は、
+/// この判定が偽のボリュームではマップしない。POSIX の意味論の無い削除と置き換えは、マップ中のファイルに
+/// 対して `ERROR_ACCESS_DENIED` で失敗する（#1563 で、NTFS の上で非 POSIX の API を直に当てて実測）。
+#[cfg(windows)]
+pub(crate) fn replaces_while_open(file: &File) -> bool {
+    // `FILE_SUPPORTS_POSIX_UNLINK_RENAME`。定数を持つ feature を有効にしていないので値で書く。
+    const POSIX_UNLINK_RENAME: u32 = 0x0000_0400;
+    volume_info_of(file).is_some_and(|(flags, _)| flags & POSIX_UNLINK_RENAME != 0)
+}
+
+/// 開いたハンドルが指すボリュームのファイルシステムのフラグと名前（`GetVolumeInformationByHandleW`）。
+#[cfg(windows)]
+fn volume_info_of(file: &File) -> Option<(u32, String)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
+
+    let mut flags = 0u32;
+    let mut name = [0u16; 64];
+    // SAFETY: ハンドルは `file` が生きている間有効で、`flags` と `name` は呼び出しの間だけ貸す。
+    unsafe {
+        GetVolumeInformationByHandleW(
+            HANDLE(file.as_raw_handle()),
+            None,
+            None,
+            None,
+            Some(&mut flags),
+            Some(&mut name),
+        )
+    }
+    .ok()?;
+    let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+    Some((flags, String::from_utf16_lossy(&name[..len])))
 }
 
 /// メモリマップしてよい場所か。ローカルの固定ドライブで、クラウドのプレースホルダ・オフラインでないこと。

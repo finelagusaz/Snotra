@@ -105,7 +105,8 @@ fn assert_engines_agree(
             "{label}/migemo={migemo_enabled}: index {i} の lower_file_name がずれている"
         );
         assert_eq!(
-            va.entry.file_name_is_lower_name, vb.entry.file_name_is_lower_name,
+            va.entry.file_name_is_lower_name(),
+            vb.entry.file_name_is_lower_name(),
             "{label}/migemo={migemo_enabled}: index {i} の共有フラグがずれている"
         );
         // **表現そのものも比べる。** 読み替えが一致していても、片方だけが実体を持ち続けて
@@ -171,7 +172,7 @@ fn collapse_census(engine: &SearchEngine, range: std::ops::Range<usize>) -> Coll
     for i in range {
         let view = engine.entry_view(i);
         c.shared_name += usize::from(engine.lower_names.get(i).is_none());
-        if view.entry.file_name_is_lower_name {
+        if view.entry.file_name_is_lower_name() {
             c.shared_file += 1;
         } else if view.lower_file_name.is_none() {
             c.absent += 1;
@@ -541,7 +542,7 @@ fn path_merge_extends_the_tree_even_without_derived_data() {
         let mut material = crate::indexer::IndexMaterial::from_tree(IndexTree::build(base.clone()));
         material.extend_with_path_entries(path_entries.clone());
         assert_eq!(
-            material.tree().len(),
+            material.len(),
             total,
             "派生データが無いときツリーが伸びていない（追加が `if let Some` の内側に入った合図）"
         );
@@ -639,12 +640,12 @@ fn assemble_shrinks_parallel_vecs_to_fit() {
     // `shrink_to_fit` が消えたか、アロケータの契約が変わったかのどちらかである。
     let actual = [
         ("entries", engine.entries.capacity()),
-        ("char_masks", engine.char_masks.capacity()),
+        ("char_masks", engine.char_masks.tail_capacity()),
         (
             "file_name_char_masks",
-            engine.file_name_char_masks.capacity(),
+            engine.file_name_char_masks.tail_capacity(),
         ),
-        ("kana_char_masks", engine.kana_char_masks.capacity()),
+        ("kana_char_masks", engine.kana_char_masks.tail_capacity()),
     ];
     for (label, capacity) in actual {
         assert_eq!(capacity, n, "{label} に余剰容量が残っている（len = {n}）");
@@ -753,12 +754,12 @@ fn collapsed_cache_is_not_remeasured_and_absent_file_names_stay_absent() {
         absent.lower_file_name, None,
         "`Absent` は「`lower_name` と同一」ではない——測り直す実装だとここが Some になる"
     );
-    assert!(!absent.entry.file_name_is_lower_name);
+    assert!(!absent.entry.file_name_is_lower_name());
 
     // 2: フラグが立ち、`lower_name` へ解決される。
     let shared = engine.entry_view(1);
     assert_eq!(shared.lower_file_name, Some("same"));
-    assert!(shared.entry.file_name_is_lower_name);
+    assert!(shared.entry.file_name_is_lower_name());
     assert!(
         engine.lower_file_names.text_at(1).is_none(),
         "共有するエントリの文字列は落ちていなければ削減にならない"
@@ -767,7 +768,7 @@ fn collapsed_cache_is_not_remeasured_and_absent_file_names_stay_absent() {
     // 3: 独自の文字列がそのまま残る。
     let text = engine.entry_view(2);
     assert_eq!(text.lower_file_name, Some("firefox.lnk"));
-    assert!(!text.entry.file_name_is_lower_name);
+    assert!(!text.entry.file_name_is_lower_name());
 
     // 記録側の潰し方がそのまま索引の表現になっている（測り直していれば `Some` が復活する）。
     assert!(
@@ -817,7 +818,7 @@ fn shared_file_name_flag_is_measured_not_inferred_from_is_folder() {
             Some("tail"),
             "migemo={migemo_enabled}: 末尾成分と name が違う folder で共有してはならない"
         );
-        assert!(!mismatched.entry.file_name_is_lower_name);
+        assert!(!mismatched.entry.file_name_is_lower_name());
         assert!(
             engine.lower_file_names.text_at(0).is_some(),
             "migemo={migemo_enabled}: 共有しないエントリの文字列を落としてはならない"
@@ -829,7 +830,7 @@ fn shared_file_name_flag_is_measured_not_inferred_from_is_folder() {
             Some("same"),
             "migemo={migemo_enabled}"
         );
-        assert!(shared.entry.file_name_is_lower_name);
+        assert!(shared.entry.file_name_is_lower_name());
         assert!(
             engine.lower_file_names.text_at(1).is_none(),
             "migemo={migemo_enabled}: 共有するエントリの `Box<str>` は落ちていなければ削減にならない"
@@ -937,7 +938,7 @@ fn entry_view_shared_strings_match_derivation_over_real_index() {
             "index {i} で lower_file_name の読み替えが導出とずれている"
         );
         shared_name += usize::from(engine.lower_names.get(i).is_none());
-        shared_file_name += usize::from(view.entry.file_name_is_lower_name);
+        shared_file_name += usize::from(view.entry.file_name_is_lower_name());
     }
     let pct = |k: usize| k as f64 * 100.0 / expected.len().max(1) as f64;
     println!(

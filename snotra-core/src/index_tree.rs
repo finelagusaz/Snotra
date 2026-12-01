@@ -8,7 +8,8 @@
 //! # なぜ `search` でも `indexer` でもなくここか
 //!
 //! この表現は**両者が共有する**。`indexer` は `index.bin` へ書き、読み、PATH スキャンのプレフィルタに
-//! 使う。`search` は [`crate::search`] の索引本体としてこれを抱える。どちらか一方へ置くと
+//! 使う。`search` は走査して建てるとき（`index.bin` の列ファイルを書く前・#1563）と v10 を読んだときに
+//! これを受け取り、索引の並べ方（`PathStore`）へ組み替える。どちらか一方へ置くと
 //! 依存が逆流するので、両者が依存する側へ出してある。
 //!
 //! # 辿る規則は 1 つ
@@ -31,6 +32,7 @@ use serde::de::{SeqAccess, Visitor};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::columns::{Col, ColStr, SegStr, SegVec};
 use crate::indexer::AppEntry;
 use crate::str_arena::{StrSink, capped_capacity};
 
@@ -46,6 +48,44 @@ pub(crate) const NO_PARENT: u32 = u32::MAX;
 /// 持たせれば）、その状態は表現できなくなる。実データの最大深さは 17 段。
 pub(crate) const CHAIN_CAP: usize = 64;
 
+/// ディスクから来たツリーの形を確かめる。`node(i)` は `i` 番の `(parent, aux)`。
+///
+/// 確かめる条件は、`table` が空でない・`aux` が `table` の範囲内・親が自分より前・深さ < [`CHAIN_CAP`]
+/// である。これらが、祖先をたどる処理が止まり、添字が範囲内に収まる根拠になる。**v10 の
+/// [`IndexTree::from_parts`] と v11 の `crate::indexer::colfile` がここを通る**——片方だけ緩めると、
+/// その版の読み込みだけが停止しないか panic する。
+pub(crate) fn tree_shape_valid(
+    n: usize,
+    table_len: usize,
+    node: impl Fn(usize) -> (u32, u32),
+) -> bool {
+    if table_len == 0 {
+        return false;
+    }
+    // 値は高々 `CHAIN_CAP - 1` = 63 ゆえ `u8` で足りる（n = 312,625 で一時確保が半分）。
+    let mut depths: Vec<u8> = Vec::with_capacity(n);
+    for i in 0..n {
+        let (parent, aux) = node(i);
+        if aux as usize >= table_len {
+            return false;
+        }
+        let depth = if parent == NO_PARENT {
+            0
+        } else {
+            let pi = parent as usize;
+            if pi >= i {
+                return false;
+            }
+            depths[pi] + 1
+        };
+        if depth as usize >= CHAIN_CAP {
+            return false;
+        }
+        depths.push(depth);
+    }
+    true
+}
+
 /// 表示名を 1 本のバイト列へ連結して持つ（要素ごとの確保を持たない）。
 ///
 /// **1 エントリ 1 確保をやめるための表現である。** `Vec<String>` は 31 万件で 31 万ブロック
@@ -55,10 +95,14 @@ pub(crate) const CHAIN_CAP: usize = 64;
 /// 解放の回数に比例していた。
 ///
 /// **表示名だけは並べ方が 1 通りである**——連結バイト列 + オフセットの同じ物体を、ディスクも
-/// 索引も持つ（`PathStore::adopt` は写さずに move する）。**ただしディスクを通らない消費者が
-/// 1 つある**——`SearchEngine::kana_lower_names`（migemo 有効時のみ）は `index.bin` に保存せず
-/// [`Serialize`] / [`Deserialize`] を通らないので、線上表現の制約もかからない。
+/// 索引も持つ（`PathStore::adopt` は写さずに move する）。**ただし [`Serialize`] / [`Deserialize`] を
+/// 通らない消費者が 1 つある**——`SearchEngine::kana_lower_names`（migemo 有効時のみ）は v10 の
+/// postcard に載らなかったので、その線上表現の制約がかからない（v11 の列ファイルは
+/// `crate::indexer::colfile` が連結バイト列とオフセットのまま書く・#1563）。
 /// **共有しているのは表現の核だけである。**
+///
+/// **記憶域は本体と末尾に分かれる**（`crate::columns`）。v11 を読んだアリーナは本体が列ファイルを
+/// 指し、PATH エントリなど後から足した要素は末尾に積む。走査して建てるアリーナは末尾だけを持つ。
 ///
 /// # 線上表現は `Vec<String>` と 1 バイトも違わない
 ///
@@ -80,8 +124,9 @@ pub(crate) const CHAIN_CAP: usize = 64;
 /// [`IndexTree::from_parts`] が確かめるのは列の**長さ**の一致だけで足りる。
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct NameArena {
-    /// 全要素を連結したバイト列。
-    blob: String,
+    /// 全要素を連結したバイト列。**記憶域は本体（列ファイル）と末尾（後から足した要素）に
+    /// 分かれる**（`crate::columns`）。走査して建てる側は末尾だけを持つ。
+    blob: SegStr,
     /// 要素 `i` は `blob[offsets[i]..offsets[i + 1]]`。**末尾に番兵を持つ**ので長さは要素数 + 1
     /// であり、空でも `[0]` が入る（[`Default`] もその形になる——下の手書きの impl が根拠で
     /// あって、`derive` ではその形にならない）。
@@ -89,7 +134,7 @@ pub(crate) struct NameArena {
     /// `u32` ゆえ `blob` は 4 GiB までである。溢れた場合は切り詰めでオフセットが単調でなく
     /// なり、[`Self::get`] のスライスが**その場で panic する**——誤った名前を静かに返す形には
     /// ならない。実データの名前は合計 10 MiB である。
-    offsets: Vec<u32>,
+    offsets: SegVec<u32>,
 }
 
 /// **手書きである。** `#[derive(Default)]` は `offsets` を空にするので [`NameArena::len`] が
@@ -106,8 +151,16 @@ impl NameArena {
     /// 要素を 1 つも持たないアリーナ。
     pub(crate) fn new() -> Self {
         Self {
-            blob: String::new(),
-            offsets: vec![0],
+            blob: SegStr::new(),
+            offsets: SegVec::from_vec(vec![0]),
+        }
+    }
+
+    /// 列ファイルの本体を指すアリーナ（`crate::indexer::colfile` が検証してから作る）。
+    pub(crate) fn from_base(blob: ColStr, offsets: Col<u32>) -> Self {
+        Self {
+            blob: SegStr::from_base(blob),
+            offsets: SegVec::from_base(offsets),
         }
     }
 
@@ -119,8 +172,8 @@ impl NameArena {
         let mut offsets = Vec::with_capacity(n + 1);
         offsets.push(0);
         Self {
-            blob: String::with_capacity(bytes),
-            offsets,
+            blob: SegStr::with_capacity(bytes),
+            offsets: SegVec::from_vec(offsets),
         }
     }
 
@@ -177,7 +230,8 @@ impl NameArena {
     /// それは 312,108 個の確保を戻すことに等しい。
     #[inline]
     pub(crate) fn get(&self, i: usize) -> &str {
-        &self.blob[self.offsets[i] as usize..self.offsets[i + 1] as usize]
+        self.blob
+            .slice(self.offsets[i] as usize, self.offsets[i + 1] as usize)
     }
 
     /// 連結バイト列そのもの（**要素の境界を持たない**）。
@@ -188,8 +242,8 @@ impl NameArena {
     ///
     /// **要素を取り出す用途に使わないこと**——境界が無いので、隣接要素をまたいだ部分文字列が
     /// 偽の一致を作りうる。存在判定は「在れば必ずどれかの要素に在る」向きにしか使えない。
-    pub(crate) fn blob(&self) -> &str {
-        &self.blob
+    pub(crate) fn blobs(&self) -> [&str; 2] {
+        self.blob.parts()
     }
 
     /// 末尾へ 1 件足す（[`IndexTree::build`] / [`IndexTree::extend_with_roots`] と、
@@ -215,17 +269,28 @@ impl NameArena {
     /// 1 対 1 に対応しないため）。
     #[cfg(test)]
     pub(crate) fn excess_capacity_bytes(&self) -> usize {
-        (self.blob.capacity() - self.blob.len())
-            + (self.offsets.capacity() - self.offsets.len()) * std::mem::size_of::<u32>()
+        self.blob.tail_excess() + self.offsets.tail_excess() * std::mem::size_of::<u32>()
     }
 
     /// 常駐ヒープの内訳を数えるための素（計測専用・勘定の規約は `search/footprint.rs`）。
     /// 返すのは `(blob の確保バイト, offsets の確保バイト)`。
+    /// **ヒープに在る末尾だけを数える**——本体は列ファイルのマップか所有バッファを指す。
     pub(crate) fn footprint_bytes(&self) -> (usize, usize) {
         (
-            self.blob.capacity(),
-            self.offsets.capacity() * std::mem::size_of::<u32>(),
+            self.blob.tail_capacity(),
+            self.offsets.tail_capacity() * std::mem::size_of::<u32>(),
         )
+    }
+
+    /// 本体（列ファイル）が占めるバイト数 `(blob, offsets)`（計測専用）。
+    pub(crate) fn base_bytes(&self) -> (usize, usize) {
+        (self.blob.base_bytes(), self.offsets.base_bytes())
+    }
+
+    /// 書き出し用に、通しのオフセットと連結バイト列を本体・末尾の 2 片で返す
+    /// （`crate::indexer::colfile`）。
+    pub(crate) fn raw_parts(&self) -> ([&str; 2], (&[u32], &[u32])) {
+        (self.blob.parts(), self.offsets.parts())
     }
 }
 
@@ -265,7 +330,10 @@ impl<'de> Visitor<'de> for NameArenaVisitor {
         // 合計バイト数は事前に分からないので `blob` は伸長に任せる（列そのものは
         // 一度きりのロードであり、`build` のように毎回払う区間ではない）。
         let mut arena = NameArena::with_capacity(capped_capacity(&seq), 0);
-        while seq.next_element_seed(StrSink(&mut arena.blob))?.is_some() {
+        while seq
+            .next_element_seed(StrSink(&mut arena.blob.tail))?
+            .is_some()
+        {
             arena.offsets.push(arena.blob.len() as u32);
         }
         Ok(arena)
@@ -283,6 +351,7 @@ impl<'de> Deserialize<'de> for NameArena {
 /// **フィールドに名前を付ける。** `parent` と `aux` はどちらも `Vec<u32>` なので、タプルで
 /// 返すと**取り違えてもコンパイルが通る**——そして取り違えたツリーは panic せず、パスの組み立てが
 /// 静かに壊れる（`CachedMasks` を組で束ねているのと同じ理屈）。
+#[cfg(test)]
 pub(crate) struct TreeColumns<'a> {
     pub(crate) names: &'a NameArena,
     pub(crate) is_folder: &'a [bool],
@@ -294,7 +363,7 @@ pub(crate) struct TreeColumns<'a> {
 
 /// [`IndexTree`] を列へほどいた形（索引側が組み替えるときに使う）。
 ///
-/// **名前を付ける理由は [`TreeColumns`] と同じである。**
+/// **名前を付ける理由は `TreeColumns`（テスト専用の借りる形）と同じである。**
 pub(crate) struct OwnedTreeColumns {
     pub(crate) names: NameArena,
     pub(crate) is_folder: Vec<bool>,
@@ -323,6 +392,31 @@ pub(crate) trait TreeNodes {
     fn name_of(&self, i: usize) -> &str;
     /// intern 表の `id` 番。
     fn table_str(&self, id: u32) -> &str;
+    /// ノードの数。
+    fn node_count(&self) -> usize;
+}
+
+/// `i` の**末尾成分**を、`indexer` のプレフィルタと同じ規則で正規化して `buf` へ書く。規則と
+/// 2 つの分岐の説明は、[`IndexTree`] の `file_key_into`（テスト専用の薄い入口）の doc と、この関数の
+/// 本体にある。
+///
+/// **記憶域の並べ方を問わない**——所有のツリーでも、列ファイルを指す索引（`PathStore`）でも
+/// この 1 つを通る（PATH のプレフィルタがマップした索引の上で動くため・#1563）。
+#[inline]
+pub(crate) fn file_key_into<N: TreeNodes + ?Sized>(
+    nodes: &N,
+    buf: &mut String,
+    seg: &mut String,
+    i: usize,
+) {
+    if nodes.parent_of(i) == NO_PARENT {
+        crate::indexer::normalize_file_name_key_into(buf, nodes.table_str(nodes.aux_of(i)));
+        return;
+    }
+    seg.clear();
+    seg.push_str(nodes.name_of(i));
+    seg.push_str(nodes.table_str(nodes.aux_of(i)));
+    crate::indexer::normalize_entry_key_into(buf, seg);
 }
 
 /// 根まで辿って途中の index を積む。返すのは（根, チェーン, 段数）。`chain[0]` が `i` 自身、
@@ -405,7 +499,7 @@ pub(crate) fn raw_path_into<N: TreeNodes + ?Sized>(nodes: &N, buf: &mut String, 
 /// 同じキャッシュラインに載るほうがミスが少なく、ディスクの形は並列 Vec のほうが小さい
 /// （`Vec<u32>` は postcard の varint で詰まる）。辿る規則を 1 つに保つ仕掛けは [`TreeNodes`]。
 ///
-/// **フィールドは private である。** 列を外から見る口は [`Self::columns`]（借用・保存側が
+/// **フィールドは private である。** 列を外から見る口は `Self::columns`（借用・v10 の golden を書くテストが
 /// `Cow::Borrowed` で全件 clone を避けるため）と [`Self::into_columns`]（所有・`PathStore` が
 /// 組み替えるため）の 2 つだけで、**組む口は [`Self::from_parts`] / [`Self::build`] /
 /// [`Self::empty`] しかない**。
@@ -459,6 +553,10 @@ impl TreeNodes for IndexTree {
     fn table_str(&self, id: u32) -> &str {
         &self.table[id as usize]
     }
+    #[inline]
+    fn node_count(&self) -> usize {
+        self.names.len()
+    }
 }
 
 impl IndexTree {
@@ -495,28 +593,12 @@ impl IndexTree {
         sorted_by_path: bool,
     ) -> Option<Self> {
         let n = names.len();
-        if is_folder.len() != n || parent.len() != n || aux.len() != n || table.is_empty() {
+        if is_folder.len() != n
+            || parent.len() != n
+            || aux.len() != n
+            || !tree_shape_valid(n, table.len(), |i| (parent[i], aux[i]))
+        {
             return None;
-        }
-        // 値は高々 `CHAIN_CAP - 1` = 63 ゆえ `u8` で足りる（n = 312,625 で一時確保が半分）。
-        let mut depths: Vec<u8> = Vec::with_capacity(n);
-        for i in 0..n {
-            if aux[i] as usize >= table.len() {
-                return None;
-            }
-            let depth = if parent[i] == NO_PARENT {
-                0
-            } else {
-                let pi = parent[i] as usize;
-                if pi >= i {
-                    return None;
-                }
-                depths[pi] + 1
-            };
-            if depth as usize >= CHAIN_CAP {
-                return None;
-            }
-            depths.push(depth);
         }
         Some(Self {
             names,
@@ -554,7 +636,8 @@ impl IndexTree {
         raw_path_into(self, buf, i);
     }
 
-    /// 列を借りて見る（保存側が `Cow::Borrowed` で全件 clone を避けるための口）。
+    /// 列を借りて見る（v10 の golden を書くテストが `Cow::Borrowed` で全件 clone を避けるための口）。
+    #[cfg(test)]
     pub(crate) fn columns(&self) -> TreeColumns<'_> {
         // **`..` を書かない。** 列を足したらここが compile error になるのが要点である
         // （`SearchEngine::footprint_rows` と同じ規律）。
@@ -801,15 +884,9 @@ impl IndexTree {
     /// `index_tree_file_key_matches_normalize_file_name_key_over_real_index`（実データ全件・
     /// 開発機限定）が固定する。**合成のほうが機構としての保証を持つ**——corpus は実インデックス
     /// が無ければ自動スキップし、根は実データで 0.06% しか居ない。
+    #[cfg(test)]
     pub(crate) fn file_key_into(&self, buf: &mut String, seg: &mut String, i: usize) {
-        if self.parent[i] == NO_PARENT {
-            crate::indexer::normalize_file_name_key_into(buf, self.table_str(self.aux[i]));
-            return;
-        }
-        seg.clear();
-        seg.push_str(self.names.get(i));
-        seg.push_str(self.table_str(self.aux[i]));
-        crate::indexer::normalize_entry_key_into(buf, seg);
+        file_key_into(self, buf, seg, i);
     }
 }
 
@@ -1023,8 +1100,8 @@ mod tests {
             assert_eq!(merged.get(i), *want, "{i} 番の切り出しがずれた");
         }
         assert_eq!(
-            merged.blob(),
-            flat.blob(),
+            merged.blobs(),
+            flat.blobs(),
             "連結バイト列が 1 本組みとずれた"
         );
     }

@@ -274,10 +274,14 @@ fn measure_real_index_footprint() {
     reset_peak();
     let t0 = snap();
     let load_start = std::time::Instant::now();
-    let result = indexer::load_or_scan_with_stats(scan, config.search.show_hidden_system);
+    let result = indexer::load_or_scan_with_stats(
+        scan,
+        config.search.show_hidden_system,
+        config.search.migemo_enabled,
+    );
     let load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
     let t1 = snap();
-    let n = result.material.tree().len();
+    let n = result.material.len();
 
     if result.cache_changed {
         println!(
@@ -388,8 +392,7 @@ fn measure_real_index_footprint() {
         reset_peak();
         let tp0 = snap();
         let path_start = std::time::Instant::now();
-        let path_entries =
-            indexer::scan_path_env(material.tree(), config.search.show_hidden_system);
+        let path_entries = material.scan_path_env(config.search.show_hidden_system);
         let path_ms = path_start.elapsed().as_secs_f64() * 1000.0;
         let tp1 = snap();
         let added = path_entries.len();
@@ -427,6 +430,19 @@ fn measure_real_index_footprint() {
     let rows = engine.footprint_rows();
     let (accounted, accounted_blocks) = report_breakdown(&rows, n);
     drop(rows);
+    // **列ファイルの本体は帰属にも常駐にも足さず、別の行で出す**（#1563）。マップなら OS の
+    // ファイルのページで、計数アロケータには現れない。所有なら 8 バイト境界のバッファで、
+    // アロケータに現れて常駐に入る。
+    let (column_file, mapped) = engine.column_file_bytes();
+    println!(
+        "  列ファイルの本体: {:.2} MiB（{}）",
+        mib(column_file),
+        if mapped {
+            "メモリマップ・ヒープの外"
+        } else {
+            "所有バッファ・ヒープの内"
+        }
+    );
 
     // **帰属は実測を超えてはならない。** 超えたなら丸めではなく二重計上である。
     // 残る差の内訳は下の「drop 後の残留」が測る——engine を落としても残る額（rayon の

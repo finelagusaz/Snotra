@@ -193,10 +193,10 @@ impl SearchEngine {
             lower_file_names.len(),
         ));
 
-        rows.push(vec_body::<u64>("char_masks", char_masks.capacity()));
+        rows.push(vec_body::<u64>("char_masks", char_masks.tail_capacity()));
         rows.push(vec_body::<u64>(
             "file_name_char_masks",
-            file_name_char_masks.capacity(),
+            file_name_char_masks.tail_capacity(),
         ));
 
         // migemo 無効でも行は残る（**消さない**——「測って 0 だった」と「測っていない」は
@@ -221,11 +221,42 @@ impl SearchEngine {
         ));
         rows.push(vec_body::<u64>(
             "kana_char_masks",
-            kana_char_masks.capacity(),
+            kana_char_masks.tail_capacity(),
         ));
 
         rows.push(incremental_cache.footprint_row());
         rows
+    }
+
+    /// 列ファイルの本体（ヒープの外・#1563）が占めるバイト数と、本体がメモリマップか。
+    ///
+    /// [`Self::footprint_rows`] はヒープだけを数える（計数アロケータの実測と突き合わせるため）。
+    /// 本体はマップか所有バッファを指し、前者はアロケータに現れない——**この値を常駐ヒープへ足さない。**
+    /// 本体を持たない索引（`new_with_cached_masks` を直に呼んだもの）では `(0, false)`。
+    #[doc(hidden)]
+    pub fn column_file_bytes(&self) -> (usize, bool) {
+        let (entries, names, _, _) = self.entries.columns();
+        let (nb, no) = names.base_bytes();
+        let (lb, lo, lp) = self.lower_names.arena().base_bytes();
+        let (fstrings, fsame) = self.lower_file_names.parts();
+        let (fb, fo, fp) = fstrings.base_bytes();
+        let (kb, ko) = self.kana_lower_names.base_bytes();
+        let total = entries.base_bytes()
+            + nb
+            + no
+            + lb
+            + lo
+            + lp
+            + fb
+            + fo
+            + fp
+            + fsame.base_bytes()
+            + self.char_masks.base_bytes()
+            + self.file_name_char_masks.base_bytes()
+            + kb
+            + ko
+            + self.kana_char_masks.base_bytes();
+        (total, entries.is_mapped())
     }
 }
 

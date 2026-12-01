@@ -58,7 +58,7 @@ pub fn normalize_entry_key_into(buf: &mut String, path: &str) {
 /// `target_path` の**末尾セグメントだけ**を [`normalize_entry_key_into`] で正規化して
 /// `buf` へ書く。`buf` の中身は捨てられる。
 ///
-/// [`super::path_env::scan_path_dirs`] の事前フィルタ専用。**照合する両辺は必ずこの 1 つを通すこと**——
+/// [`super::path_env::reject_path_candidates_over`] の事前フィルタ専用。**照合する両辺は必ずこの 1 つを通すこと**——
 /// `normalize_entry_key_into` と同じ理屈で、同じ手順を通ることだけが一致の根拠になる。
 ///
 /// **これはプレフィルタであって判定ではない。** 正規化は「全体 `trim` → 文字単位の変換（小文字化と

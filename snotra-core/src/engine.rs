@@ -51,7 +51,7 @@ impl FolderListContext {
 }
 
 /// `SearchEngine` を Mutex 外で事前構築するためのラッパー型。
-/// `Engine::apply_prebuilt_index` でロック保持時間を最小化したスワップが可能。
+/// `Engine::complete_index_drain` でロック保持時間を最小化したスワップが可能。
 pub struct PrebuiltIndex(SearchEngine);
 
 impl PrebuiltIndex {
@@ -70,6 +70,21 @@ impl PrebuiltIndex {
     /// 派生データの有無で分岐しないのは、材料が組のまま来るからである（分岐は `SearchEngine::from_material` の 1 か所に閉じている）。
     pub fn from_material(material: IndexMaterial, migemo_enabled: bool) -> Self {
         Self(SearchEngine::from_material(material, migemo_enabled))
+    }
+}
+
+/// [`Engine::complete_index_drain`] が差し替えで外した索引。**呼び出し側は `Mutex<Engine>` を
+/// 外してから drop する**——列ファイルのマップの解除や大きな所有の列の解放（#1563 の実測で数 ms）を、
+/// 検索が待つロックの保持時間に入れないため。
+#[must_use = "束縛せずに捨てると、外した索引の解放がロックの中で走る"]
+pub struct RetiredIndex {
+    _engine: SearchEngine,
+}
+
+impl RetiredIndex {
+    #[cfg(test)]
+    fn entry_count(&self) -> usize {
+        self._engine.entry_count()
     }
 }
 
@@ -290,15 +305,16 @@ impl Engine {
         Arc::clone(&self.config)
     }
 
-    /// テスト専用。本番コードは `apply_prebuilt_index` を使う（H-1）。
+    /// テスト専用。本番コードは `complete_index_drain` を使う（H-1）。
     #[cfg(test)]
     pub(crate) fn replace_entries(&mut self, entries: Vec<AppEntry>) {
         self.search_engine = SearchEngine::new(entries);
     }
 
-    /// Mutex 外で事前構築した SearchEngine を高速スワップする。
-    /// インデックス再構築時のロック保持時間を最小化するために使う。
-    pub fn apply_prebuilt_index(&mut self, index: PrebuiltIndex) {
+    /// 事前構築した SearchEngine へ差し替える（**テスト専用**）。外した索引をその場で捨てるので、
+    /// 製品の差し替えは外した索引を返す `complete_index_drain` を通す（[`RetiredIndex`]）。
+    #[cfg(test)]
+    pub(crate) fn apply_prebuilt_index(&mut self, index: PrebuiltIndex) {
         self.search_engine = index.0;
     }
 
@@ -346,17 +362,21 @@ impl Engine {
     /// を取り、唯一の書き手 `update_config` も `&mut self` を取るので、両者が交錯する並びは
     /// 構築できない。**config を `RwLock` に移してもこの性質は変わらない**——読みだけが錠の
     /// 外へ出ており、書きは外側の `Mutex` の内側に留めてある。
+    ///
+    /// 外した索引を返す。呼び出し側はロックを外してから drop する（[`RetiredIndex`]）。
     pub fn complete_index_drain(
         &mut self,
         index: PrebuiltIndex,
         drain: &IndexDrain,
         outcome: DrainOutcome,
-    ) {
+    ) -> RetiredIndex {
         debug_assert!(
             !(drain.must_scan && outcome == DrainOutcome::Loaded),
             "走査が要る drain を、読み直しで済ませてはならない"
         );
-        self.apply_prebuilt_index(index);
+        let retired = RetiredIndex {
+            _engine: std::mem::replace(&mut self.search_engine, index.0),
+        };
         if let DrainOutcome::Scanned { saved } = outcome {
             // 満たしたのは begin の時点までの要求である。begin の後に来た要求は、走査が
             // それより前のファイルシステムを見ているかもしれないので満たさない。drain は CAS で
@@ -372,6 +392,7 @@ impl Engine {
         {
             self.index_stale = false;
         }
+        retired
     }
 
     /// 索引の件数。**`&[AppEntry]` を貸す `entries()` は無い**——索引は `target_path` を
@@ -649,9 +670,22 @@ mod tests {
         let mut engine = synced_engine();
         engine.mark_index_stale();
         let drain = engine.begin_index_drain().expect("snapshot");
-        engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Loaded);
+        let _ = engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Loaded);
         assert!(!engine.is_index_stale(), "config 安定→stale クリア");
         assert!(engine.begin_index_drain().is_none());
+    }
+
+    /// **外した索引は返す**（呼び出し側がロックの外で drop する・`RetiredIndex`）。新しい索引を
+    /// 返す取り違えや、ロックの中で捨てて空を返す退行では、件数が外した索引と合わない。
+    #[test]
+    fn complete_index_drain_returns_the_index_it_replaced() {
+        let mut engine = Engine::new(make_entries(&["a", "b"]), empty_history(), default_config());
+        engine.set_cache_in_sync(true);
+        engine.mark_index_stale();
+        let drain = engine.begin_index_drain().expect("snapshot");
+        let retired = engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Loaded);
+        assert_eq!(retired.entry_count(), 2, "外した索引ではない");
+        assert_eq!(engine.entry_count(), 1, "新しい索引が載っていない");
     }
 
     // --- #1456: 走査の要否を ledger に載せる ---
@@ -674,7 +708,8 @@ mod tests {
         assert!(engine.is_index_stale());
         let drain = engine.begin_index_drain().expect("snapshot");
         assert!(drain.must_scan, "/s と初回構築は必ず走査する");
-        engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Scanned { saved: true });
+        let _ =
+            engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Scanned { saved: true });
         assert!(!engine.is_index_stale(), "走査で満たした");
         assert!(engine.begin_index_drain().is_none());
     }
@@ -687,7 +722,7 @@ mod tests {
         let drain = engine.begin_index_drain().expect("snapshot");
         assert!(!drain.must_scan);
         engine.request_rescan();
-        engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Loaded);
+        let _ = engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Loaded);
         assert!(engine.is_index_stale(), "/s を取りこぼさない");
         assert!(
             engine.begin_index_drain().expect("次の反復").must_scan,
@@ -702,7 +737,8 @@ mod tests {
         engine.request_rescan();
         let drain = engine.begin_index_drain().expect("snapshot");
         engine.request_rescan();
-        engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Scanned { saved: true });
+        let _ =
+            engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Scanned { saved: true });
         assert!(
             engine.is_index_stale(),
             "begin の後の要求は、この走査では満たされない"
@@ -732,7 +768,8 @@ mod tests {
         );
 
         // 走査したが保存に失敗した → 同期していないまま。
-        engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Scanned { saved: false });
+        let _ =
+            engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Scanned { saved: false });
         assert!(!engine.is_index_stale(), "要求そのものは満たした");
         engine.mark_index_stale();
         let drain = engine.begin_index_drain().expect("snapshot");
@@ -742,7 +779,8 @@ mod tests {
         );
 
         // 走査して保存できた → 同期した。
-        engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Scanned { saved: true });
+        let _ =
+            engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Scanned { saved: true });
         engine.mark_index_stale();
         assert!(
             !engine.begin_index_drain().expect("snapshot").must_scan,
@@ -755,7 +793,7 @@ mod tests {
         let mut engine = synced_engine();
         engine.mark_index_stale();
         let drain = engine.begin_index_drain().expect("snapshot");
-        engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Loaded);
+        let _ = engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Loaded);
         engine.mark_index_stale();
         assert!(
             !engine.begin_index_drain().expect("snapshot").must_scan,
@@ -775,7 +813,7 @@ mod tests {
         changed.search.show_hidden_system = !changed.search.show_hidden_system;
         engine.update_config(changed);
         // 古いスナップショットで complete
-        engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Loaded);
+        let _ = engine.complete_index_drain(rebuilt(), &drain, DrainOutcome::Loaded);
         assert!(
             engine.is_index_stale(),
             "ビルド中に config が変わったら stale を残す（lost-update 回避）"

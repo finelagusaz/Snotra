@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use rayon::prelude::*;
 
+use crate::columns::SegVec;
 use crate::config::{SearchConfig, SearchHistoryNormalizationConfig};
 use crate::history::HistoryStore;
 use crate::index_tree::NameArena;
@@ -23,6 +24,7 @@ mod footprint;
 pub use footprint::FootprintRow;
 // `target_path` の圧縮表現（フォルダツリーの接頭辞共有）は子モジュールへ分離。
 mod path_store;
+pub(crate) use path_store::CompactEntry;
 use path_store::PathStore;
 // クエリ計画（QueryPlan・prepare_query_plan の純粋導出）は子モジュールへ分離（#599）。
 mod query_plan;
@@ -140,17 +142,17 @@ pub struct SearchEngine {
     /// that discards non-matching candidates before scoring is L1-cache-friendly.
     /// Merging this into a per-entry struct would inflate the per-entry size ~20× and
     /// cause a measured 35–120% Fuzzy search regression (see struct-level doc comment).
-    char_masks: Vec<u64>,
+    char_masks: SegVec<u64>,
     /// Character-presence bitmask for lower_file_name (same layout as char_masks).
-    file_name_char_masks: Vec<u64>,
+    file_name_char_masks: SegVec<u64>,
     /// エントリ名をひらがな正規化したアリーナ（katakana→hiragana、ASCII はそのまま）。
-    /// migemo 検索（ローマ字→かな変換マッチ）で使用。**インデックスキャッシュには保存しない**
-    /// ——ゆえに `crate::index_tree::NameArena` と同じ物体でありながら、線上表現の制約は
-    /// この列にかからない（`index_tree` の `//!`）。
+    /// migemo 検索（ローマ字→かな変換マッチ）で使用。**`index.bin`（v11 の列ファイル）は migemo が有効で
+    /// 建てたときだけこの列を持つ**（#1563）。持たない列ファイルを読んだら、組み立てが表示名から建てる
+    /// （`Self::set_kana`）。v10 の postcard には載らなかった列なので、その線上表現の制約はかからない。
     kana_lower_names: NameArena,
     /// kana_lower_names 用の損失あり文字存在マスク。migemo 有効時のみ構築し、kana
     /// pre-filter の false positive は許すが false negative は起こさない。
-    kana_char_masks: Vec<u64>,
+    kana_char_masks: SegVec<u64>,
     /// 照合に使う文字列（`entry_view` が返す `lower_name` / `lower_file_name`）のいずれかが
     /// パス区切り（`\` `/` `¥`）を含むか。**契約ではなく構築時に測った結果である**
     /// （`PathStore::sorted_by_path` と同じ形——`SearchEngine::new` は任意の `AppEntry` を
@@ -169,6 +171,14 @@ pub struct SearchEngine {
     /// 述語や状態を足したときの read/write 対称更新漏れを防ぐ（#601）。
     incremental_cache: IncrementalCache,
 }
+
+// **`SearchEngine` はスレッドをまたいで渡り（`PrebuiltIndex`）、rayon の並列走査が共有して読む。**
+// 列の本体は生ポインタを持つ `crate::columns::Col` で、自動導出が外れうる。外れたらここで
+// コンパイルが止まる。
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<SearchEngine>();
+};
 
 /// incremental search（前回候補の再利用）の状態を集約する private 型（#601）。
 /// ホットパスの並列 `Vec` とは別の小さな状態であり、専用型に閉じても cache locality は不変。
@@ -543,6 +553,27 @@ impl SearchEngine {
     pub fn entry_name(&self, i: usize) -> &str {
         self.entries.name_at(i)
     }
+}
+
+/// 照合が読む名前の列のどれかがパス区切りを含むか（`SearchEngine::any_name_has_path_sep` の測り方）。
+///
+/// **所有で組む経路（`assemble`）と列ファイルを解析する経路（`crate::indexer::colfile::parse`）が
+/// ここを通る**——舐める列を片方だけ変えると、片方の経路でだけ照合を飛ばして結果が黙って欠ける。
+///
+/// 連結バイト列を 1 パスずつ舐める。照合が読む文字列（`entry_view` が返す 2 本）は、どれもこの
+/// 3 本のいずれかの部分文字列である（`lower_names` の `None` は表示名を指し、file name 側は `Text` なら
+/// 3 本目、共有フラグが立てば 1 本目か 2 本目に在る）。アリーナは要素の区切りを持たないので、境界を
+/// またいだ偽の一致はありうる。ただし誤る向きは「飛ばさない＝現行どおり」である。
+pub(crate) fn names_have_path_sep(
+    names: [&str; 2],
+    lower: &LowerNameColumn,
+    lower_file: &LowerFileColumn,
+) -> bool {
+    names
+        .into_iter()
+        .chain(lower.blobs())
+        .chain(lower_file.blobs())
+        .any(crate::query::contains_path_sep)
 }
 
 #[cfg(test)]

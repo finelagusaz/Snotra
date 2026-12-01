@@ -344,7 +344,7 @@ pub(super) fn result_at(paths: &PathStore, scratch: &mut String, i: usize) -> Se
     SearchResult {
         name: paths.name_at(i).to_string(),
         path: scratch.as_str().to_owned(),
-        is_folder: paths.get(i).is_folder,
+        is_folder: paths.get(i).is_folder(),
         is_error: false,
         icon: IconSource::FromPath,
     }
@@ -420,7 +420,7 @@ impl SearchEngine {
             // `lower_name` と**バイト一致する**（構築時に測って落とした・`build.rs` の
             // `assemble`）。**追加のメモリ読みは無い**——`entry` も `lower_name` も既に
             // 手元にあり、分岐が読むのは同じキャッシュラインの `bool` 1 つである。
-            lower_file_name: if entry.file_name_is_lower_name {
+            lower_file_name: if entry.file_name_is_lower_name() {
                 Some(lower_name)
             } else {
                 self.lower_file_names.text_at(i)
@@ -526,7 +526,7 @@ impl SearchEngine {
             // `name_score` と同じ値になって `max` に何も足さない。実データではフォルダのほぼ
             // 全件に立ち、Fuzzy では nucleo の照合 1 回ぶんに当たる。
             let needs_fn_score = !skip_name
-                && !v.entry.file_name_is_lower_name
+                && !v.entry.file_name_is_lower_name()
                 && name_score.is_none_or(|s| s <= 9000);
             let fn_score = if needs_fn_score {
                 v.lower_file_name
@@ -622,7 +622,7 @@ impl SearchEngine {
                 .store
                 .query_count_pre_normalized(history_query_key, key) as i64;
 
-            let folder_boost = if v.entry.is_folder {
+            let folder_boost = if v.entry.is_folder() {
                 history.store.folder_expansion_count_normalized(key) as i64
                     * FOLDER_EXPANSION_WEIGHT
             } else {

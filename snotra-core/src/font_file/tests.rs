@@ -154,3 +154,18 @@ fn warm_page_cache_rejects_missing_path() {
     let dir = TempDir::new("warm");
     assert!(super::warm_page_cache(&dir.0.join("missing.bin")).is_err());
 }
+
+/// **NTFS は開いたままのファイルを置き換えられると判定する**（`replaces_while_open`）。判定が常に
+/// 偽を返す退行では、`index.bin` を黙ってマップしなくなる（v11 のテストの `mappable_dir` は同じ判定を
+/// 通るので、そのテストでは気づかない）。NTFS 以外の一時ディレクトリでは確かめない。
+#[cfg(windows)]
+#[test]
+fn ntfs_replaces_files_while_they_are_open() {
+    let dir = TempDir::new("posix");
+    let path = dir.write("probe.bin", b"x");
+    let file = std::fs::File::open(&path).expect("開ける");
+    let (_, fs_name) = super::volume_info_of(&file).expect("ボリュームの情報を引ける");
+    if fs_name == "NTFS" {
+        assert!(super::replaces_while_open(&file));
+    }
+}

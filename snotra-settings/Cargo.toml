@@ -22,7 +22,7 @@ softbuffer = { version = "=0.4.8", default-features = false }
 snotra-egui-raster = { path = "../snotra-egui-raster" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 open = "5"
-rfd = "0.17"
+rfd = "0.18"
 
 [dev-dependencies]
 # ヘッドレス UI テスト（AccessKit 経由）。default-features = false で wgpu/snapshot/x11 を

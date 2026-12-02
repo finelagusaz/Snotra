@@ -34,7 +34,9 @@ pub fn status_size(font_size: u32) -> f64 {
 pub struct Metrics {
     /// font_size + bar_padding。既定(15+28)=43、font 24 で 52 を再現。
     pub bar_height: f64,
-    /// 2 行表示(#646)の積算: font_size + path_size + row_padding + 行間 4。下限 24。
+    /// 2 行表示(#646)の積算: font_size + path_size + row_padding + 4。下限 24。公称の文字サイズで積む
+    /// ので、egui が置く 2 行（行送りを含む）より低いことがある。描画は 2 行の間に行間を置かず、
+    /// 字形のインクで縦中央に置いて収める（#1578・`results_view.rs` の `draw_result_row`）。
     pub row_height: f64,
     /// bar_height と同値(§20.3 の toast 行)。
     pub toast_height: f64,
@@ -65,6 +67,14 @@ impl Metrics {
 /// 角丸を 8px と定め、DPI に比例する）。egui の論理 px も DPI に比例するので、論理 px のまま
 /// 比べてよい。Windows 10 では角丸が無いが、そこでも入力欄の角丸はこの値から導く（受容する残余）。
 pub const WINDOW_CORNER_RADIUS: f64 = 8.0;
+
+/// results の行の帯（選択・ホバー）の角丸の半径。ウィンドウの角丸と同心にする（#1578）。
+///
+/// 帯は results ウィンドウの左右の縁まで届く（余白 0）ので、同心の半径は
+/// `WINDOW_CORNER_RADIUS − 0` でウィンドウと同じになる。先頭・末尾の行の帯はウィンドウの角に
+/// 重なり、そこで角の形が一致する。帯に左右の余白を設けるなら、入力欄と同じく
+/// `外側の半径 − 余白` で導き直す（[`input_corner_radius`]）。
+pub const RESULT_ROW_CORNER_RADIUS: f64 = WINDOW_CORNER_RADIUS;
 
 /// 検索入力欄の角丸の半径。ウィンドウの角丸（[`WINDOW_CORNER_RADIUS`]）と同心になるように導く。
 ///
@@ -792,7 +802,7 @@ mod tests {
         assert_eq!(m.toast_height, 52.0);
     }
 
-    /// #646: row_height は 2 行積算(name 行 + path 行 + 行間 4 + row_padding)。
+    /// #646: row_height は 2 行積算(name 行 + path 行 + 4 + row_padding)。
     #[test]
     fn metrics_row_is_two_line_sum() {
         let m = Metrics::from_config(15, 6, 28);

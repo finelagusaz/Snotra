@@ -376,11 +376,15 @@ pub(crate) fn draw_result_row(
     } else {
         ui.ctx().animate_bool_responsive(hover_id, hover_target)
     };
+    let band_radius = crate::egui_shell::layout::RESULT_ROW_CORNER_RADIUS as f32;
     if selected {
-        ui.painter().rect_filled(rect, 4.0, theme.selection);
+        ui.painter().rect_filled(rect, band_radius, theme.selection);
     } else if hover_progress > 0.0 {
-        ui.painter()
-            .rect_filled(rect, 4.0, theme.hover.gamma_multiply(hover_progress));
+        ui.painter().rect_filled(
+            rect,
+            band_radius,
+            theme.hover.gamma_multiply(hover_progress),
+        );
     }
     // アイコン: show_icons=true のときのみ左 28px slot の中央に 16x16 を描く。欠落
     // （icon=None）は drawn placeholder（draw_icon_fallback）で埋める。
@@ -454,14 +458,23 @@ pub(crate) fn draw_result_row(
         );
         return response.clicked();
     }
-    // 2 行ブロックを rect 縦中央へ(行間 4.0 は Metrics::row_height の +4.0 と対)
-    let total_h = name_galley.size().y + 4.0 + path_galley.size().y;
-    let top = rect.center().y - total_h / 2.0;
+    // 2 行ブロックを、**字形のインクの範囲**で rect の縦中央へ置く（#1578）。
+    //
+    // egui の galley は行送りを含み、公称の文字サイズより高い（Segoe UI で約 1.33 倍）。行の高さ
+    // （`Metrics::row_height`）は公称サイズで積むので、galley の箱を中央に置いて行間 4 を足していた頃は
+    // ブロックが行より高くなり、パスのディセンダーが選択の帯の下端を突き抜けた。そこで
+    // (1) galley の間に行間を足さない（galley の行送りが行間を兼ねる）
+    // (2) 中央に置くのは箱ではなくインク（`mesh_bounds`）——galley の上側には行送りの空きがあり、
+    //     箱で中央に置くとインクが下へ偏る。
+    // 収まることは `kittest_row_text_stays_inside_the_row` が `font_size` の全域で縛る。
     let name_h = name_galley.size().y;
+    let ink_top = name_galley.mesh_bounds.top();
+    let ink_bottom = name_h + path_galley.mesh_bounds.bottom();
+    let top = rect.center().y - (ink_top + ink_bottom) / 2.0;
     ui.painter()
         .galley(egui::pos2(text_x, top), name_galley, theme.name_color);
     ui.painter().galley(
-        egui::pos2(text_x, top + name_h + 4.0),
+        egui::pos2(text_x, top + name_h),
         path_galley,
         theme.path_color,
     );
@@ -955,6 +968,84 @@ mod tests {
         assert!(shared.publish(&rows, 0, 3, true));
         assert!(shared.publish(&std::sync::Arc::default(), 0, 3, true));
         assert!(shared.snapshot.lock().unwrap().rows.is_empty());
+    }
+
+    /// 結果行の 2 行（表示名・パス）が、行の矩形（選択の帯・ホバーの帯と同じ矩形）の中に収まる。
+    /// はみ出すと、パスの `p` のようなディセンダーが帯の下端を突き抜けて見える（実機で報告された）。
+    ///
+    /// 行の高さ（`Metrics::row_height`）は文字の**公称サイズ**で積むが、egui が置く 1 行（galley）は
+    /// 行送りを含んで公称サイズより高い。測るのは galley の外形であって字形のインクではないので、
+    /// 収まっていればインクも収まる。設定 UI の `font_size` の全域（8..=48）を回す。
+    #[test]
+    fn kittest_row_text_stays_inside_the_row() {
+        use crate::egui_shell::layout::Metrics;
+        for f in 8_u32..=48 {
+            let row_h = Metrics::from_config(f, 6, 28).row_height as f32;
+            let theme = theme_for_test(f as f32);
+            let theme = RowTheme {
+                path_size: crate::egui_shell::layout::path_size(f) as f32,
+                ..theme
+            };
+            let rows = rows_for_test(1);
+            let icons: HashMap<String, egui::TextureHandle> = HashMap::new();
+            let ctx = egui::Context::default();
+            // 製品と同じフォントの組で測る——行送りはフォントで違い、egui 既定のフォントは
+            // 既定の Segoe UI より行送りが小さいので、既定のままでは font 24 未満の超過が見えない（実測）。
+            crate::egui_shell::font_stack::configure_japanese_font(
+                &ctx,
+                &snotra_core::config::VisualConfig::default().font_family,
+            );
+            let mut row_top = None;
+            let mut out = None;
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600.0, 400.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut frame = ctx.run_ui(input, |ui| {
+                    row_top = Some(ui.cursor().top());
+                    let _ = results_list_ui(
+                        ui,
+                        &rows,
+                        0,
+                        false,
+                        false,
+                        &icons,
+                        false,
+                        &theme,
+                        TEST_SCROLLBAR,
+                        row_h,
+                    );
+                });
+                frame.textures_delta.clear();
+                out = Some(frame);
+            }
+            let top = row_top.expect("1 フレーム以上走らせた");
+            let bottom = top + row_h;
+            let texts: Vec<egui::Rect> = out
+                .expect("1 フレーム以上走らせた")
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.visual_bounding_rect()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                texts.len(),
+                2,
+                "font={f}: 表示名とパスの 2 つを描いていない"
+            );
+            for r in texts {
+                assert!(
+                    r.top() >= top - 0.01 && r.bottom() <= bottom + 0.01,
+                    "font={f}: 文字 {r:?} が行の矩形 {top}..{bottom} からはみ出している"
+                );
+            }
+        }
     }
 
     /// **行ピッチが `row_height`（を egui の UI 丸めに通した値）ちょうどである**

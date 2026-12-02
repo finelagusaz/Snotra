@@ -310,8 +310,9 @@ fn row_hover_target(hovered: bool, is_error: bool) -> bool {
 /// 単クリック=起動のみ・#532）。self を借りない関連関数
 /// （借用衝突回避）。色/サイズは呼び出し側が都度導出する `RowTheme` から取る。
 /// 2 行表示(#646): 上段名前・下段パス。行高は Metrics::row_height(呼び出し側注入)。
-/// `show_icons=false` はアイコン slot 自体を畳む（skip でなくレイアウト変更・#532）
-/// ——テキストが左端 8px 寄せになり、slot 分の空白が残らない。
+/// `show_icons=false` はアイコン枠自体を畳む（skip でなくレイアウト変更・#532）
+/// ——文字が main の文字の列（`layout::text_column`）へ寄り、枠の分の空白が残らない（#1582）。
+/// `bar_inset` は `Metrics::bar_inset`（縦の線の導出に使う。`layout::result_text_left` ほか）。
 /// `reset_hover_animation` は結果集合の世代交代フレームだけ true。固定した行 ID の進捗を
 /// 現在のポインタ状態へスナップし、古いホバーを別の行へ引き継がない（#724）。
 #[allow(clippy::too_many_arguments)] // raster.rs::fill_mesh と同型（描画関数は座標/テーマ引数が集中する）
@@ -325,6 +326,7 @@ pub(crate) fn draw_result_row(
     show_icons: bool,
     theme: &RowTheme,
     row_h: f32,
+    bar_inset: f64,
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), row_h),
@@ -386,16 +388,15 @@ pub(crate) fn draw_result_row(
             theme.hover.gamma_multiply(hover_progress),
         );
     }
-    // アイコン: show_icons=true のときのみ左 28px slot の中央に 16x16 を描く。欠落
-    // （icon=None）は drawn placeholder（draw_icon_fallback）で埋める。
-    let slot = if show_icons { 28.0 } else { 8.0 };
+    // アイコン: show_icons=true のときのみ、アイコン枠（左端は面の線）の中心にテクスチャを
+    // その一辺のまま描く。欠落（icon=None）は drawn placeholder（draw_icon_fallback）で埋める。
+    // 位置は `layout.rs` の `//!`「余白と文字の位置の文法」から導く（#1582）。
     if show_icons {
         match icon {
             Some(tex) => {
-                let icon_size = 16.0;
                 let icon_rect = egui::Rect::from_center_size(
-                    egui::pos2(rect.left() + ICON_CENTER_X, rect.center().y),
-                    egui::vec2(icon_size, icon_size),
+                    egui::pos2(rect.left() + icon_center_x(bar_inset), rect.center().y),
+                    egui::Vec2::splat(crate::icon::ICON_SIZE as f32),
                 );
                 ui.painter().image(
                     tex.id(),
@@ -406,14 +407,17 @@ pub(crate) fn draw_result_row(
             }
             // 通常の欠落のみ placeholder。エラー行（is_error＝フォルダ列挙失敗行等）には
             // アイコン形の装飾を描かない（エラーメッセージに不要・#532）。
-            None if !result.is_error => draw_icon_fallback(ui, rect, result, theme),
+            None if !result.is_error => draw_icon_fallback(ui, rect, result, theme, bar_inset),
             None => {}
         }
     }
     // 2 行表示(#646): 上段 = 名前(全幅・末尾省略)、下段 = パス(全幅・左寄せ・
     // 幅超過時のみ中間省略)。name と path は別の行なので幅を取り合わない。
-    let text_x = rect.left() + slot;
-    let avail = (rect.right() - 8.0 - text_x).max(0.0);
+    // 文字の左端はアイコンの有無で決まり、右の限界は右の縁から文字の線（左右対称）である。
+    let text_x =
+        rect.left() + crate::egui_shell::layout::result_text_left(bar_inset, show_icons) as f32;
+    let text_right = rect.right() - crate::egui_shell::layout::text_column(bar_inset) as f32;
+    let avail = (text_right - text_x).max(0.0);
     let mut name_job = egui::text::LayoutJob::single_section(
         result.name.clone(),
         egui::TextFormat {
@@ -506,6 +510,7 @@ pub(crate) fn results_list_ui(
     theme: &RowTheme,
     scrollbar: ScrollbarColors,
     row_height: f32,
+    bar_inset: f64,
 ) -> egui::scroll_area::ScrollAreaOutput<Option<usize>> {
     // **行ピッチを `row_height` ちょうどにする。** ウィンドウ高（`layout::results_window_height`）は
     // `max_results × row_height` で**行間を勘定していない**ため、egui 既定の
@@ -538,6 +543,7 @@ pub(crate) fn results_list_ui(
                     show_icons,
                     theme,
                     row_height,
+                    bar_inset,
                 ) {
                     clicked = Some(i);
                 }
@@ -592,30 +598,42 @@ fn styled_scroll_area(ui: &mut egui::Ui, colors: ScrollbarColors) -> egui::Scrol
 
 /// アイコン欠落時の fallback（drawn placeholder）。§3.4 は 📁📄 を規定するが softbuffer +
 /// 単一 TTF で色 emoji が描けない懸念があるため単色プレースホルダにする（#532）。
-fn draw_icon_fallback(ui: &egui::Ui, rect: egui::Rect, result: &SearchResult, theme: &RowTheme) {
-    let center = egui::pos2(rect.left() + ICON_CENTER_X, rect.center().y);
-    let r = egui::Rect::from_center_size(center, egui::Vec2::splat(FALLBACK_GLYPH_SIZE));
+fn draw_icon_fallback(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    result: &SearchResult,
+    theme: &RowTheme,
+    bar_inset: f64,
+) {
+    let center = egui::pos2(rect.left() + icon_center_x(bar_inset), rect.center().y);
+    let r = egui::Rect::from_center_size(
+        center,
+        egui::Vec2::splat(crate::egui_shell::layout::ICON_FRAME_SIZE as f32),
+    );
     let col = if result.is_folder {
         theme.glyph_folder
     } else {
         theme.glyph_file
     };
     ui.painter()
-        .rect_filled(r, fallback_glyph_corner_radius(), col);
+        .rect_filled(r, fallback_glyph_corner_radius(bar_inset), col);
 }
 
-/// アイコンの代わりの図形の一辺（論理 px）。
-const FALLBACK_GLYPH_SIZE: f32 = 14.0;
-/// 行の左端からアイコンの枠の中心までの距離（論理 px）。アイコンも代わりの図形もここに置く。
-const ICON_CENTER_X: f32 = 14.0;
+/// 行の左端からアイコン枠の中心までの距離（`layout::icon_frame_center_x`）。アイコンも代わりの
+/// 図形もここに置く。
+fn icon_center_x(bar_inset: f64) -> f32 {
+    crate::egui_shell::layout::icon_frame_center_x(bar_inset) as f32
+}
 
-/// アイコンの代わりの図形の角丸（#1580）。入れ子の規則で、外側は行の帯・余白は帯の左端から
-/// 図形の左端まで（既定 7）である（規則の表は `layout.rs` の `//!`「角丸の文法」）。帯が
+/// アイコンの代わりの図形の角丸（#1580）。図形はアイコン枠いっぱいに描き、枠の左端は面の線
+/// （`layout::surface_inset`）にある。入れ子の規則で、外側は行の帯・余白は帯の左端から図形の
+/// 左端まで（= 面の余白。既定 7）である（規則の表は `layout.rs` の `//!`「角丸の文法」）。帯が
 /// 描かれない行（選択もホバーもない）でも同じ値にする——帯の有無で図形の形を変えない。
-fn fallback_glyph_corner_radius() -> f32 {
-    use crate::egui_shell::layout::{RESULT_ROW_CORNER_RADIUS, nested_corner_radius};
-    let inset = ICON_CENTER_X - FALLBACK_GLYPH_SIZE / 2.0;
-    nested_corner_radius(RESULT_ROW_CORNER_RADIUS, f64::from(inset)) as f32
+fn fallback_glyph_corner_radius(bar_inset: f64) -> f32 {
+    use crate::egui_shell::layout::{
+        RESULT_ROW_CORNER_RADIUS, nested_corner_radius, surface_inset,
+    };
+    nested_corner_radius(RESULT_ROW_CORNER_RADIUS, surface_inset(bar_inset)) as f32
 }
 
 /// path を avail_px におよそ収める中間省略（`C:\a\...\app.exe`）。`per_char_px` は呼び出し側が
@@ -729,6 +747,7 @@ impl snotra_egui_runtime::EguiView for ResultsView {
             theme,
             visual.scrollbar,
             row_height,
+            metrics.bar_inset,
         );
         let clicked = list_out.inner;
         if do_scroll {
@@ -839,6 +858,9 @@ mod tests {
         track: egui::Color32::from_rgb(0x20, 0x60, 0xA0),
     };
 
+    /// 検査用の `bar_inset`（既定の `bar_padding` 28 の 1/4。`Metrics::from_config` の値と同じ）。
+    const TEST_BAR_INSET: f64 = 7.0;
+
     fn rows_for_test(n: usize) -> Vec<SearchResult> {
         (0..n)
             .map(|i| SearchResult {
@@ -878,6 +900,7 @@ mod tests {
                         &theme,
                         TEST_SCROLLBAR,
                         row_height,
+                        TEST_BAR_INSET,
                     );
                     *measured = out.content_size.y;
                 },
@@ -921,6 +944,7 @@ mod tests {
                         &theme,
                         TEST_SCROLLBAR,
                         row_height,
+                        TEST_BAR_INSET,
                     );
                 });
             // galley キャッシュとフォントアトラスをウォームアップする（cold 初回を混ぜない）。
@@ -1050,6 +1074,7 @@ mod tests {
                         &theme,
                         TEST_SCROLLBAR,
                         row_h,
+                        TEST_BAR_INSET,
                     );
                 });
                 frame.textures_delta.clear();
@@ -1169,7 +1194,42 @@ mod tests {
         show_icons: bool,
         scroll: Option<egui::style::ScrollStyle>,
     ) -> (Vec<egui::epaint::RectShape>, egui::style::ScrollStyle) {
-        let icons: HashMap<String, egui::TextureHandle> = HashMap::new();
+        let (shapes, used) = list_frame_shapes(
+            ctx,
+            events,
+            rows,
+            show_icons,
+            scroll,
+            &HashMap::new(),
+            TEST_BAR_INSET,
+        );
+        let rects = shapes
+            .into_iter()
+            .filter_map(|s| match s {
+                egui::Shape::Rect(r) => Some(r),
+                _ => None,
+            })
+            .collect();
+        (rects, used)
+    }
+
+    /// [`list_frame_rects`] の一般形: アイコンのテクスチャと `bar_inset` を渡し、1 フレームの図形を
+    /// すべて返す（`Shape::Vec` は平らにする）。
+    fn list_frame_shapes(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        rows: &[SearchResult],
+        show_icons: bool,
+        scroll: Option<egui::style::ScrollStyle>,
+        icons: &HashMap<String, egui::TextureHandle>,
+        bar_inset: f64,
+    ) -> (Vec<egui::Shape>, egui::style::ScrollStyle) {
+        fn flatten(shape: egui::Shape, out: &mut Vec<egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(v) => v.into_iter().for_each(|s| flatten(s, out)),
+                s => out.push(s),
+            }
+        }
         let theme = theme_for_test(12.0);
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -1192,24 +1252,21 @@ mod tests {
                 0,
                 false,
                 false,
-                &icons,
+                icons,
                 show_icons,
                 &theme,
                 TEST_SCROLLBAR,
                 34.0,
+                bar_inset,
             );
         });
         // 描画しないので、フォントアトラスの差分は捨てる（捨てずに drop すると epaint が panic する）。
         frame.textures_delta.clear();
-        let rects = frame
-            .shapes
-            .iter()
-            .filter_map(|c| match &c.shape {
-                egui::Shape::Rect(r) => Some(r.clone()),
-                _ => None,
-            })
-            .collect();
-        (rects, used.expect("1 フレーム走らせた"))
+        let mut shapes = Vec::new();
+        for c in frame.shapes {
+            flatten(c.shape, &mut shapes);
+        }
+        (shapes, used.expect("1 フレーム走らせた"))
     }
 
     /// #1578: results のスクロールバーのつまみとトラックは、テーマから渡した色で描く（egui 既定の暗い
@@ -1324,7 +1381,8 @@ mod tests {
             .iter()
             .filter(|r| {
                 r.fill == theme.glyph_file
-                    && r.rect.size() == egui::Vec2::splat(super::FALLBACK_GLYPH_SIZE)
+                    && r.rect.size()
+                        == egui::Vec2::splat(crate::egui_shell::layout::ICON_FRAME_SIZE as f32)
             })
             .map(|r| r.corner_radius)
             .collect();
@@ -1335,6 +1393,136 @@ mod tests {
                 egui::CornerRadius::same(4),
                 "図形の角が入れ子の規則の値でない"
             );
+        }
+    }
+
+    /// 1 フレームの図形から、文字（`Shape::Text`）の左端・代わりの図形の矩形・画像（テクスチャを
+    /// 貼った `Shape::Mesh`）の矩形を集める。
+    fn row_columns(
+        shapes: &[egui::Shape],
+        theme: &RowTheme,
+    ) -> (Vec<f32>, Vec<egui::Rect>, Vec<egui::Rect>) {
+        let mut text_left = Vec::new();
+        let mut glyphs = Vec::new();
+        let mut images = Vec::new();
+        for s in shapes {
+            match s {
+                egui::Shape::Text(t) => text_left.push(t.pos.x),
+                egui::Shape::Rect(r) if r.fill == theme.glyph_file => glyphs.push(r.rect),
+                egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
+                    images.push(m.calc_bounds());
+                }
+                _ => {}
+            }
+        }
+        (text_left, glyphs, images)
+    }
+
+    /// #1582: results の文字の左端は、アイコンなしで main の文字の列（既定 11）、アイコンありで
+    /// アイコン枠の右端 + 面の余白（既定 28）にある。代わりの図形はアイコン枠いっぱい（既定 7〜21）で、
+    /// 枠の左端は面の線である。`bar_inset` が小数（2.5）でも、入力欄の `Frame` と同じ丸め（3）で
+    /// 面の線に置く。
+    #[test]
+    fn row_text_and_icon_frame_sit_on_the_vertical_lines() {
+        let theme = theme_for_test(12.0);
+        let rows = rows_for_test(3);
+        let none = HashMap::new();
+        // (bar_inset, 図形の左端, アイコンありの文字, アイコンなしの文字)
+        for (inset, glyph_left, icon_text, plain_text) in
+            [(7.0, 7.0, 28.0, 11.0), (2.5, 3.0, 20.0, 7.0)]
+        {
+            let ctx = egui::Context::default();
+            let (shapes, _) = list_frame_shapes(&ctx, Vec::new(), &rows, true, None, &none, inset);
+            let (text_left, glyphs, _) = row_columns(&shapes, &theme);
+            assert_eq!(glyphs.len(), rows.len(), "bar_inset {inset}: 図形の数");
+            for g in &glyphs {
+                assert_eq!(g.left(), glyph_left, "bar_inset {inset}: 図形の左端");
+                assert_eq!(g.width(), 14.0, "bar_inset {inset}: 図形の幅");
+            }
+            assert!(!text_left.is_empty());
+            for x in &text_left {
+                assert_eq!(*x, icon_text, "bar_inset {inset}: アイコンありの文字の左端");
+            }
+            let (shapes, _) = list_frame_shapes(&ctx, Vec::new(), &rows, false, None, &none, inset);
+            let (text_left, glyphs, _) = row_columns(&shapes, &theme);
+            assert!(glyphs.is_empty(), "アイコンなしで図形を描いた");
+            assert!(!text_left.is_empty());
+            for x in &text_left {
+                assert_eq!(
+                    *x, plain_text,
+                    "bar_inset {inset}: アイコンなしの文字の左端"
+                );
+            }
+        }
+    }
+
+    /// #1582: results の文字の右の限界は、右の縁から文字の線（左と対称。既定 11）である。名前の行は
+    /// 末尾省略の幅（`wrap.max_width`）で右の限界を持つので、`左端 + 幅` が限界に一致することで測る
+    /// （パスの行は `layout_no_wrap` で描くので幅が無限大になり、ここでは除く）。
+    #[test]
+    fn row_text_right_limit_mirrors_the_text_column() {
+        let rows = rows_for_test(3);
+        let none = HashMap::new();
+        let right_limit = 600.0 - crate::egui_shell::layout::text_column(TEST_BAR_INSET) as f32;
+        for show_icons in [true, false] {
+            let ctx = egui::Context::default();
+            let (shapes, _) = list_frame_shapes(
+                &ctx,
+                Vec::new(),
+                &rows,
+                show_icons,
+                None,
+                &none,
+                TEST_BAR_INSET,
+            );
+            let limits: Vec<f32> = shapes
+                .iter()
+                .filter_map(|s| match s {
+                    egui::Shape::Text(t) if t.galley.job.wrap.max_width.is_finite() => {
+                        Some(t.pos.x + t.galley.job.wrap.max_width)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                limits.len(),
+                rows.len(),
+                "show_icons {show_icons}: 名前の行の数"
+            );
+            for x in limits {
+                assert_eq!(x, right_limit, "show_icons {show_icons}: 文字の右の限界");
+            }
+        }
+    }
+
+    /// #1582: 実アイコン（テクスチャ）は、アイコン枠の中心にテクスチャの一辺（16）のまま描く。
+    /// 既定では x 6〜22 で、#1582 より前と同じ位置である（枠より 1px ずつはみ出す）。既存の
+    /// kittest は `icons` を空で渡し、この分岐を描かない。
+    #[test]
+    fn real_icon_is_centered_on_the_icon_frame() {
+        let theme = theme_for_test(12.0);
+        let rows = rows_for_test(3);
+        let ctx = egui::Context::default();
+        let tex = ctx.load_texture(
+            "test-icon",
+            egui::ColorImage::filled([16, 16], egui::Color32::WHITE),
+            egui::TextureOptions::default(),
+        );
+        let icons: HashMap<String, egui::TextureHandle> =
+            rows.iter().map(|r| (r.path.clone(), tex.clone())).collect();
+        let (shapes, _) =
+            list_frame_shapes(&ctx, Vec::new(), &rows, true, None, &icons, TEST_BAR_INSET);
+        let (text_left, glyphs, images) = row_columns(&shapes, &theme);
+        assert!(
+            glyphs.is_empty(),
+            "テクスチャがあるのに代わりの図形を描いた"
+        );
+        assert_eq!(images.len(), rows.len(), "アイコンが行ごとに描かれていない");
+        for r in images {
+            assert_eq!((r.left(), r.right()), (6.0, 22.0), "アイコンの x の範囲");
+        }
+        for x in text_left {
+            assert_eq!(x, 28.0, "アイコンありの文字の左端");
         }
     }
 

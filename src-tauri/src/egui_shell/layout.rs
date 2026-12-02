@@ -1,7 +1,8 @@
 //! egui 検索ウィンドウの純粋レイアウト/タイミングヘルパー（#532）。ウィンドウ高さ算出・
 //! results ウィンドウの可視性の導出（SPEC §8.6 の 4 連言）・幾何（上端 y・バー矩形）・
 //! 検索 debounce の判定・**表示幅に合わせたテキストの中間省略**（`truncate_middle_chars` /
-//! `fit_middle_by_measure`・#870）を Win32 非依存で持つ。ユニットテスト対象。
+//! `fit_middle_by_measure`・#870）・検索 UI の角丸と余白の導出（下の 2 つの文法）を Win32 非依存で
+//! 持つ。ユニットテスト対象。
 //!
 //! **`egui` へ問うのは行高の丸め規則ただ 1 つである**（`GuiRounding`・`results_window_height`）。
 //! egui に依存しない形は「egui が行をどう積むか」を**写して持つ**ことでしか成り立たず、
@@ -19,11 +20,11 @@
 //!
 //! | 形 | 規則 | 外側 | 余白 | 半径（既定） |
 //! |---|---|---|---|---|
-//! | 入力欄の枠（`view.rs`） | 入れ子 | ウィンドウ | `bar_inset` | 4（[`input_corner_radius`]） |
-//! | status 行（`view.rs`） | 入れ子 | ウィンドウ | `bar_inset`（左右と下） | 4（同上） |
-//! | トーストのボタン（`view.rs`） | 入れ子 | ウィンドウ（行に塗りの面が無い） | `bar_inset`（右。status 行の塗りの右端に揃える） | 4（同上） |
+//! | 入力欄の枠（`view.rs`） | 入れ子 | ウィンドウ | 面の余白（[`surface_inset`]） | 4（[`input_corner_radius`]） |
+//! | status 行（`view.rs`） | 入れ子 | ウィンドウ | 面の余白（左右と下） | 4（同上） |
+//! | トーストのボタン（`view.rs`） | 入れ子 | ウィンドウ（行に塗りの面が無い） | 面の余白（右。status 行の塗りの右端に揃える） | 4（同上） |
 //! | 選択とホバーの帯（`results_view.rs`） | 入れ子 | ウィンドウ | 0 | 8（[`RESULT_ROW_CORNER_RADIUS`]） |
-//! | アイコンの代わりの図形（`results_view.rs`） | 入れ子 | 行の帯 | 帯の左端から 7 | 4 |
+//! | アイコンの代わりの図形（`results_view.rs`） | 入れ子 | 行の帯 | 面の余白（図形はアイコン枠いっぱいで、枠の左端は面の線） | 4 |
 //! | スクロールバーのつまみとトラック（`results_view.rs`） | ピル | — | 縁から [`scrollbar_edge_inset`] | 幅の半分（5） |
 //!
 //! スクロールバーは両方の規則に従う。縁から離す余白を `角の半径 − 幅/2` にすると、幅いっぱいの
@@ -31,6 +32,52 @@
 //!
 //! ウィンドウの角は DWM が描く（[`WINDOW_CORNER_RADIUS`]）。egui の文字選択の帯とキャレットは
 //! 角丸を持たず、この文法の対象外である（文字の一部として描かれる）。
+//!
+//! # 余白と文字の位置の文法
+//!
+//! 検索 UI（main / results）の余白と文字の位置は、2 つの間隔の段と、そこから引く縦の線
+//! （揃える列）から導く（#1582）。どの余白と文字の位置も、この節が正本である（`SPEC.md` §11 が指す）。
+//!
+//! 間隔の段:
+//!
+//! - **面の余白**（surface inset）: `bar_inset` を整数 px へ丸めた値（[`surface_inset`]。既定 7）。
+//!   ウィンドウの縁から面まで、面と面の間、アイコン枠と文字の間の距離である。`bar_padding` に追従する
+//! - **文字の余白**（text inset）: 面の端から、その面に置く文字までの距離（[`TEXT_INSET`]。4）。
+//!   入力欄の `TextEdit` の左右の margin と同じ値である
+//!
+//! 縦の線（左右対称。右は右の縁から同じ距離）:
+//!
+//! | 線 | 位置（既定） | 置くもの |
+//! |---|---|---|
+//! | 縁 | 0 | results の選択・ホバーの帯 |
+//! | 面の線 | 面の余白（7） | 入力欄の枠・status 行の塗り・トーストのボタン群の右端・results のアイコン枠の左端 |
+//! | 文字の線（[`text_column`]） | 面の余白 + 文字の余白（11） | 入力欄・status 行・トーストの本文の左端、アイコンなしの results の文字の左端、results の文字の右の限界 |
+//! | アイコンの後の文字の線（[`result_text_left`]） | 面の余白 + アイコン枠 + 面の余白（28） | アイコンありの results の文字の左端 |
+//!
+//! **main と results の文字の列を揃える。** results ウィンドウは main と同じ x・同じ幅に置かれる
+//! （`window_coordinator.rs` の `position_results_below_main`）ので、上下の 2 つのウィンドウで
+//! 文字の線が同じ画面の列になる。アイコンありの results は、アイコン枠の分だけ文字が右にあり、
+//! アイコン枠の左端が面の線に揃う。
+//!
+//! 縦（横の線）は面ごとに決まる。バー行の入力欄は行の上下から面の余白の位置にあり、
+//! 中身の高さは [`field_height`] である。トーストのボタンも同じ高さで同じ位置に置く。トースト行は
+//! バー行の直下にあるので、入力欄の下端からボタンの上端までは面の余白の 2 倍になる（status 行の
+//! 塗りは上を縮めず、入力欄との隙間が面の余白 1 つ分である。ボタンの下端は status 行の塗りの下端と揃う）。
+//! ボタンの幅は文字幅に左右の文字の余白を足した値で、ボタンどうしの間隔とボタン群と本文の間は
+//! 面の余白である。
+//!
+//! 固定 px として残すもの（`SPEC.md` §11 が許す余白・アイコン枠・境界線の太さ）は、
+//! [`TEXT_INSET`]・アイコン枠（[`ICON_FRAME_SIZE`]。14）・アイコンのテクスチャの一辺
+//! （`crate::icon::ICON_SIZE`。16。枠より 1px ずつはみ出す）・`TextEdit` の縦の margin（2）・
+//! 枠線の太さ（1）である。
+//!
+//! 受容する残余:
+//!
+//! - `bar_padding` が 0〜1 だと面の余白が 0 になる。トーストのボタンどうしが接し、ボタンの高さが
+//!   行の高さに等しくなり、ボタンの文字がボタンの高さを超えうる。アイコンは 1px ウィンドウの外へ出て、
+//!   文字と 1px 重なる。入力欄もウィンドウの縁に接する設定であり、この文法どおりの帰結である
+//! - results の文字の右の限界は、幅いっぱいのスクロールバーのつまみと 2px 重なる。スクロールバーは
+//!   行の幅を減らさず（floating）、休止中は透明なので、重なりが見えるのはつまみが出ている間だけである
 
 use egui::emath::GuiRounding as _;
 use std::time::{Duration, Instant};
@@ -65,7 +112,7 @@ pub struct Metrics {
     /// bar_height と同値(§20.3 の toast 行)。
     pub toast_height: f64,
     /// バー帯の内側に取る**四辺一様**の余白(#646・実機目視で追加)。入力欄はこの余白の
-    /// 内側いっぱい(高さ `bar_height - 2*bar_inset`)を占めるため、上下左右の見た目の枠が
+    /// 内側いっぱい(高さ [`field_height`]。余白は [`surface_inset`] で整数 px へ丸めて使う)を占めるため、上下左右の見た目の枠が
     /// 等しくなる。`bar_padding / 4` は「font_size に対する入力欄の内部余白」も同値に保つ
     /// 導出(既定 28/4=7 のとき font 15 で欄高 29・font 24 で欄高 38——どちらも文字の上下に 7)。
     pub bar_inset: f64,
@@ -137,7 +184,64 @@ pub fn scrollbar_edge_inset(bar_width: f64) -> f64 {
 ///
 /// **status 行の角丸もこの値を使う**（入力欄と同じ余白で置く同じ塗りの面なので、角の形を揃える）。
 pub fn input_corner_radius(bar_inset: f64) -> u8 {
-    nested_corner_radius(WINDOW_CORNER_RADIUS, bar_inset.round()).round() as u8
+    nested_corner_radius(WINDOW_CORNER_RADIUS, surface_inset(bar_inset)).round() as u8
+}
+
+/// 面の余白（surface inset）: `bar_inset` を整数 px へ丸めた値（#1582）。ウィンドウの縁から面
+/// まで・面と面の間・アイコン枠と文字の間の距離である（当て方はこのモジュールの `//!`
+/// 「余白と文字の位置の文法」）。
+///
+/// **同じ線に揃えるものは、すべてこの関数を通す。** 入力欄の外側の `Frame` は余白を整数の
+/// margin で置くので、丸めない値で引いた位置は、`bar_inset` が小数のとき（`bar_padding` 30 →
+/// 7.5）入力欄の枠と 1px ずれる。
+pub fn surface_inset(bar_inset: f64) -> f64 {
+    bar_inset.round()
+}
+
+/// 文字の余白（text inset）: 面の端から、その面に置く文字までの距離（#1582）。
+///
+/// 入力欄の `TextEdit` の左右の margin と同じ値で、`view.rs` の `SEARCH_INPUT_MARGIN` は
+/// この定数から作る。固定 px なのは、文字と面の端の間の余白は設定で変える量ではなく、
+/// `TextEdit` の margin も固定だからである（`SPEC.md` §11 は余白に固定 px を許す）。
+pub const TEXT_INSET: f64 = 4.0;
+
+/// 文字の線: ウィンドウの縁から、面の中の文字までの距離（`面の余白 + 文字の余白`。既定 11）。
+/// main の入力欄・status 行・トーストの本文と、アイコンなしの results の文字が、この線に揃う。
+/// results の文字の右の限界も、右の縁から同じ距離である（#1582）。
+pub fn text_column(bar_inset: f64) -> f64 {
+    surface_inset(bar_inset) + TEXT_INSET
+}
+
+/// results のアイコン枠の一辺（#1582）。アイコンの代わりの図形はこの大きさで描く。
+///
+/// アイコンのテクスチャ（`crate::icon::ICON_SIZE`。16）は枠より 1px ずつはみ出す。テクスチャを
+/// 枠へ縮めると補間でぼやけるので、縮めない。
+pub const ICON_FRAME_SIZE: f64 = 14.0;
+
+/// results の行の左端から、アイコン枠の中心までの距離（#1582）。枠の左端を面の線
+/// （[`surface_inset`]）に置く。既定で 14。
+pub fn icon_frame_center_x(bar_inset: f64) -> f64 {
+    surface_inset(bar_inset) + ICON_FRAME_SIZE / 2.0
+}
+
+/// results の行の左端から、文字の左端までの距離（#1582）。
+///
+/// アイコンなしは文字の線（[`text_column`]）で、main の文字の列に揃う。アイコンありは、
+/// アイコン枠の右端から面の余白だけ離す（既定 `7 + 14 + 7 = 28`）。
+pub fn result_text_left(bar_inset: f64, show_icons: bool) -> f64 {
+    if show_icons {
+        let inset = surface_inset(bar_inset);
+        inset + ICON_FRAME_SIZE + inset
+    } else {
+        text_column(bar_inset)
+    }
+}
+
+/// 入力欄の中身の高さ: バーの高さから、上下の面の余白を引いた値（#1582）。下限 1。
+///
+/// トーストのボタンの高さもこの値にする（同じ高さの面を、行の上下から面の余白の位置に置く）。
+pub fn field_height(bar_height: f64, bar_inset: f64) -> f64 {
+    (bar_height - 2.0 * surface_inset(bar_inset)).max(1.0)
 }
 
 /// **main ウィンドウの** scale factor。`ResultsScale` と取り違えられないための newtype。
@@ -892,16 +996,76 @@ mod tests {
         assert!((path_size(15) - 11.7).abs() < 1e-9);
     }
 
-    /// #646: バー内の一様余白。入力欄は帯の内側いっぱい（bar_height - 2*inset）を占める。
+    /// #646: バー内の一様余白。入力欄は帯の内側いっぱい（[`field_height`]）を占める。
     #[test]
     fn bar_inset_leaves_symmetric_room_for_field() {
         let m = Metrics::from_config(15, 6, 28);
         assert_eq!(m.bar_inset, 7.0);
-        assert_eq!(m.bar_height - 2.0 * m.bar_inset, 29.0); // 文字 15 + 上下 7 ずつ
+        assert_eq!(field_height(m.bar_height, m.bar_inset), 29.0); // 文字 15 + 上下 7 ずつ
         // font 24（52px バー）でも内部余白は同値に保たれる
         let big = Metrics::from_config(24, 6, 28);
         assert_eq!(big.bar_inset, 7.0);
-        assert_eq!(big.bar_height - 2.0 * big.bar_inset, 38.0);
+        assert_eq!(field_height(big.bar_height, big.bar_inset), 38.0);
+    }
+
+    /// #1582: 既定（`bar_padding` 28 → 面の余白 7）の縦の線。main の文字の列は 11、アイコンなしの
+    /// results の文字も同じ 11 に揃う。アイコンありは枠の中心 14・文字 28 で、#1582 より前の値のまま。
+    #[test]
+    fn default_vertical_lines() {
+        let inset = Metrics::from_config(15, 6, 28).bar_inset;
+        assert_eq!(surface_inset(inset), 7.0);
+        assert_eq!(text_column(inset), 11.0);
+        assert_eq!(icon_frame_center_x(inset), 14.0);
+        assert_eq!(result_text_left(inset, true), 28.0);
+        assert_eq!(result_text_left(inset, false), 11.0);
+    }
+
+    /// #1582: アイコンなしの results の文字は、どの `bar_padding` でも main の文字の列に揃う。
+    /// 面の余白は整数 px へ丸める（入力欄の `Frame` と同じ丸め）。
+    #[test]
+    fn vertical_lines_follow_bar_padding() {
+        // (bar_padding, 面の余白, 文字の列, 枠の中心, アイコンありの文字)
+        let cases = [
+            (0, 0.0, 4.0, 7.0, 14.0),
+            (2, 1.0, 5.0, 8.0, 16.0),
+            (10, 3.0, 7.0, 10.0, 20.0),
+            (30, 8.0, 12.0, 15.0, 30.0),
+            (100, 25.0, 29.0, 32.0, 64.0),
+        ];
+        for (padding, surface, text, center, icon_text) in cases {
+            let inset = Metrics::from_config(15, 6, padding).bar_inset;
+            assert_eq!(surface_inset(inset), surface, "bar_padding {padding}");
+            assert_eq!(text_column(inset), text, "bar_padding {padding}");
+            assert_eq!(icon_frame_center_x(inset), center, "bar_padding {padding}");
+            assert_eq!(
+                result_text_left(inset, true),
+                icon_text,
+                "bar_padding {padding}"
+            );
+            assert_eq!(
+                result_text_left(inset, false),
+                text_column(inset),
+                "bar_padding {padding}: アイコンなしの results の文字が main の列からずれた"
+            );
+        }
+    }
+
+    /// #1582: 入力欄の中身の高さは、丸めた面の余白で引く（`Frame` が置く余白と同じ値）。
+    /// 余白が小数（`bar_padding` 30 → 7.5）でも、余白 8 と中身の高さの和がバーの高さに一致する。
+    #[test]
+    fn field_height_uses_the_rounded_surface_inset() {
+        let m = Metrics::from_config(15, 6, 30);
+        assert_eq!(m.bar_inset, 7.5);
+        assert_eq!(field_height(m.bar_height, m.bar_inset), 45.0 - 16.0);
+        assert_eq!(
+            field_height(m.bar_height, m.bar_inset) + 2.0 * surface_inset(m.bar_inset),
+            m.bar_height
+        );
+        // 面の余白 0 では行の高さそのもの。
+        let flat = Metrics::from_config(15, 6, 0);
+        assert_eq!(field_height(flat.bar_height, flat.bar_inset), 15.0);
+        // 下限 1（余白が行より厚い異常値でも負の高さを返さない）。
+        assert_eq!(field_height(10.0, 20.0), 1.0);
     }
 
     /// 入力欄の角丸: 既定の余白では錯視補正の下限（外側の半径の半分）が効き、狭い余白では

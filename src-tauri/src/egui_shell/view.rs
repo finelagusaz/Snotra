@@ -159,28 +159,20 @@ impl SearchWindowView {
 /// これを id salt に使う）。
 ///
 /// 文字サイズは `theme.button_size`（正本は `layout::status_size` × 0.92）。固定値を
-/// 置かない（SPEC §11「文字サイズに固定値を書かない」・#672）。寸法は [`toast_button_rect`]、
-/// 文字はボタンの左端から文字の余白（`layout::TEXT_INSET`）の位置に置く。
-///
-/// `right` はこのボタンの右端。返す矩形の左端から面の余白だけ左が、次のボタン（または本文の
-/// 省略の境界）の右端になる——間隔を足す場所は呼び出し側の 1 か所だけである。
+/// 置かない（SPEC §11「文字サイズに固定値を書かない」・#672）。`galley` は呼び出し側が
+/// [`toast_button_galley`] で作り、その幅で [`toast_layout`] が `rect` を決める。文字はボタンの
+/// 左端から文字の余白（`layout::TEXT_INSET`）の位置に置く。
 #[allow(clippy::too_many_arguments)] // draw_result_row と同型（描画関数は座標/テーマ引数が集中する）
 fn draw_toast_button(
     ui: &mut egui::Ui,
-    right: f32,
-    center_y: f32,
-    height: f32,
+    rect: egui::Rect,
+    galley: std::sync::Arc<egui::Galley>,
     label: &str,
     enabled: bool,
     theme: &RowTheme,
     corner_radius: f32,
-) -> (bool, egui::Rect) {
-    let galley = ui.painter().layout_no_wrap(
-        label.to_string(),
-        egui::FontId::proportional(theme.button_size),
-        theme.name_color,
-    );
-    let rect = toast_button_rect(right, center_y, galley.size().x, height);
+) -> bool {
+    let center_y = rect.center().y;
     let id = ui.scope_id().with(("toast_btn", label));
     let response = ui.interact(rect, id, egui::Sense::click());
     let color = if enabled {
@@ -202,20 +194,50 @@ fn draw_toast_button(
         galley,
         color,
     );
-    (enabled && response.clicked(), rect)
+    enabled && response.clicked()
 }
 
-/// トーストのボタンの矩形（#1582）。右端を `right` に置き、幅は文字幅に左右の文字の余白
-/// （`layout::TEXT_INSET`。入力欄の `TextEdit` の margin と同じ）を足した値、高さは `height`
-/// （呼び出し側が `layout::field_height` を渡す。入力欄と同じ高さ）で、行の縦中央に置く。
-/// 行の高さはバーと同じなので、ボタンの上下は行の上下から面の余白の位置に来る
-/// （`layout.rs` の `//!`「余白と文字の位置の文法」）。
-fn toast_button_rect(right: f32, center_y: f32, text_width: f32, height: f32) -> egui::Rect {
-    let w = text_width + 2.0 * crate::egui_shell::layout::TEXT_INSET as f32;
-    egui::Rect::from_min_max(
-        egui::pos2(right - w, center_y - height / 2.0),
-        egui::pos2(right, center_y + height / 2.0),
+/// トーストのボタンの文字の galley（幅を [`toast_layout`] へ渡すため、描く前に作る）。
+fn toast_button_galley(
+    ui: &egui::Ui,
+    label: &str,
+    theme: &RowTheme,
+) -> std::sync::Arc<egui::Galley> {
+    ui.painter().layout_no_wrap(
+        label.to_string(),
+        egui::FontId::proportional(theme.button_size),
+        theme.name_color,
     )
+}
+
+/// トースト行のボタンの並べ方（#1582）。`label_widths` は右から順のボタンの文字幅で、
+/// 同じ順のボタンの矩形と、本文の右の限界（省略の境界）を返す。
+///
+/// 寸法は `layout.rs` の `//!`「余白と文字の位置の文法」から導く:
+///
+/// - ボタン群の右端は status 行の塗りの右端（[`status_fill_rect`]。右の縁から面の余白）
+/// - 幅は文字幅に左右の文字の余白（`layout::TEXT_INSET`。入力欄の `TextEdit` の margin と同じ）を足した値
+/// - 高さは入力欄と同じ（`layout::field_height`。行の高さはバーと同じ）で、行の縦中央に置く。
+///   ボタンの上下は行の上下から面の余白の位置に来る
+/// - ボタンどうしの間隔と、ボタン群と本文の間は面の余白（`layout::surface_inset`）。
+///   間隔を足すのはこの関数の中の 1 か所だけである
+fn toast_layout(row: egui::Rect, bar_inset: f64, label_widths: &[f32]) -> (Vec<egui::Rect>, f32) {
+    use crate::egui_shell::layout::{TEXT_INSET, field_height, surface_inset};
+    let gap = surface_inset(bar_inset) as f32;
+    let height = field_height(f64::from(row.height()), bar_inset) as f32;
+    let center_y = row.center().y;
+    let mut right = status_fill_rect(row, bar_inset).right();
+    let mut rects = Vec::with_capacity(label_widths.len());
+    for w in label_widths {
+        let width = w + 2.0 * TEXT_INSET as f32;
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(right - width, center_y - height / 2.0),
+            egui::pos2(right, center_y + height / 2.0),
+        );
+        right = rect.left() - gap;
+        rects.push(rect);
+    }
+    (rects, right)
 }
 
 /// トーストのボタンの角丸（#1580）。トースト行は塗りの面を持たず、ボタンはウィンドウの地に
@@ -1169,54 +1191,42 @@ impl EguiView for SearchWindowView {
             // toast_height（= bar_height・既定 43px）しか無く、2 行に積むと間隔が取れずに
             // 「左上のテキストと右下のボタン」というちぐはぐな配置になる。
             //
-            // **ボタンを先に描く**——右から詰めた `next_right` が、最後に本文の右端になるので、
+            // **ボタンを先に並べる**——[`toast_layout`] が右から詰めて、本文の右の限界を返すので、
             // それをメッセージの省略の境界に使える。1 行に置くので、
             // 「長いメッセージがボタンへ潜り込む」衝突が生じうる
             // （ボタンは stroke だけで塗り潰さないため、下のテキストが透けて重なる）。
-            //
-            // 寸法は `layout.rs` の `//!`「余白と文字の位置の文法」から導く（#1582）: 右端は
-            // status 行の塗りの右端、高さは入力欄と同じ、ボタンどうしとボタン群と本文の間は
-            // 面の余白である。
-            let gap = crate::egui_shell::layout::surface_inset(metrics.bar_inset) as f32;
-            let button_h =
-                crate::egui_shell::layout::field_height(metrics.toast_height, metrics.bar_inset)
-                    as f32;
-            let mut next_right = status_fill_rect(rect, metrics.bar_inset).right();
+            // 寸法の導き方は `toast_layout` の doc（#1582）。
             let button_radius = toast_button_corner_radius(metrics.bar_inset);
-            let btn_y = rect.center().y;
             let dismiss_label = crate::egui_shell::ui_strings::update_dismiss(l);
-            let (dismissed, dismiss_rect) = draw_toast_button(
-                ui,
-                next_right,
-                btn_y,
-                button_h,
+            let install_label = crate::egui_shell::ui_strings::update_install_now(l);
+            let mut buttons = vec![(
+                ToastAction::Dismiss,
                 dismiss_label,
-                row.buttons_enabled,
-                theme,
-                button_radius,
-            );
-            if dismissed {
-                toast_action = Some(ToastAction::Dismiss);
-            }
-            next_right = dismiss_rect.left() - gap;
+                toast_button_galley(ui, dismiss_label, theme),
+            )];
             if row.show_install {
-                let install_label = crate::egui_shell::ui_strings::update_install_now(l);
-                let (installed, install_rect) = draw_toast_button(
-                    ui,
-                    next_right,
-                    btn_y,
-                    button_h,
+                buttons.push((
+                    ToastAction::Install,
                     install_label,
+                    toast_button_galley(ui, install_label, theme),
+                ));
+            }
+            let widths: Vec<f32> = buttons.iter().map(|(_, _, g)| g.size().x).collect();
+            let (button_rects, text_right) = toast_layout(rect, metrics.bar_inset, &widths);
+            for ((action, label, galley), button_rect) in buttons.into_iter().zip(button_rects) {
+                if draw_toast_button(
+                    ui,
+                    button_rect,
+                    galley,
+                    label,
                     row.buttons_enabled,
                     theme,
                     button_radius,
-                );
-                if installed {
-                    toast_action = Some(ToastAction::Install);
+                ) {
+                    toast_action = Some(action);
                 }
-                next_right = install_rect.left() - gap;
             }
-            // メッセージはボタン群の左端から面の余白だけ手前（`next_right`）で**末尾省略**する
+            // メッセージはボタン群の左端から面の余白だけ手前（`text_right`）で**末尾省略**する
             // （衝突回避）。
             //
             // クリップではなく省略にするのは、失敗理由（#654）が幅を超えたときに「続きがある」
@@ -1227,7 +1237,7 @@ impl EguiView for SearchWindowView {
             // 省略で表す（既定幅では両者とも可用幅に収まる）。
             // 「Failed だけ省略」は分岐を足さないと書けず、その分岐に価値が無い。
             let text_x = bar_row_text_left(rect, metrics.bar_inset);
-            let avail = (next_right - text_x).max(0.0);
+            let avail = (text_right - text_x).max(0.0);
             let mut job = egui::text::LayoutJob::single_section(
                 line1,
                 egui::TextFormat {
@@ -1482,7 +1492,7 @@ mod tests {
 
     use super::{
         InputVisuals, SearchInputParams, bar_row_text_left, move_text_cursor_to_end,
-        search_input_ui, status_fill_rect, toast_button_corner_radius, toast_button_rect,
+        search_input_ui, status_fill_rect, toast_button_corner_radius, toast_layout,
     };
 
     /// #1582: 入力欄の `TextEdit` の左右の margin は、文法の文字の余白（`layout::TEXT_INSET`）と
@@ -1501,20 +1511,30 @@ mod tests {
 
     /// #1582: トーストのボタンは、幅が文字幅 + 左右の文字の余白（4 ずつ）、高さが入力欄と同じ
     /// （既定 29）で、行の縦中央に置く。既定の行（高さ 43）では、上下が行から面の余白（7）の位置に来る。
+    /// ボタン群の右端は status 行の塗りの右端、ボタンどうしの間隔とボタン群と本文の間は面の余白である。
     #[test]
-    fn toast_button_is_sized_like_the_input_field() {
+    fn toast_buttons_are_laid_out_on_the_spacing_grammar() {
         let m = crate::egui_shell::layout::Metrics::from_config(15, 6, 28);
-        let h = crate::egui_shell::layout::field_height(m.toast_height, m.bar_inset) as f32;
         let row = egui::Rect::from_min_max(egui::pos2(0.0, 43.0), egui::pos2(600.0, 86.0));
-        let right = status_fill_rect(row, m.bar_inset).right();
-        let b = toast_button_rect(right, row.center().y, 50.0, h);
-        assert_eq!(b.right(), 593.0);
-        assert_eq!(b.width(), 58.0);
-        assert_eq!(b.height(), 29.0);
-        assert_eq!(b.top() - row.top(), 7.0);
-        assert_eq!(row.bottom() - b.bottom(), 7.0);
-        // 下端は status 行の塗りの下端と揃う。
-        assert_eq!(b.bottom(), status_fill_rect(row, m.bar_inset).bottom());
+        let (rects, text_right) = toast_layout(row, m.bar_inset, &[50.0, 30.0]);
+        let [dismiss, install] = rects[..] else {
+            panic!("ボタンが 2 つでない: {rects:?}");
+        };
+        assert_eq!(dismiss.right(), 593.0);
+        assert_eq!(dismiss.width(), 58.0);
+        assert_eq!(install.width(), 38.0);
+        assert_eq!(dismiss.left() - install.right(), 7.0, "ボタンの間隔");
+        assert_eq!(install.left() - text_right, 7.0, "ボタン群と本文の間");
+        for b in [dismiss, install] {
+            assert_eq!(b.height(), 29.0);
+            assert_eq!(b.top() - row.top(), 7.0);
+            assert_eq!(row.bottom() - b.bottom(), 7.0);
+            // 下端は status 行の塗りの下端と揃う。
+            assert_eq!(b.bottom(), status_fill_rect(row, m.bar_inset).bottom());
+        }
+        // ボタン 1 つ（install なし）では、本文の右の限界はそのボタンの左端から面の余白だけ手前。
+        let (rects, text_right) = toast_layout(row, m.bar_inset, &[50.0]);
+        assert_eq!(rects[0].left() - text_right, 7.0);
     }
 
     /// #1580: トーストのボタンの角は、入れ子の規則（外側はウィンドウ・余白は `bar_inset`）で入力欄と同じ値になる。

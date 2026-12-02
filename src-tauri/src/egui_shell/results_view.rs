@@ -852,14 +852,14 @@ mod tests {
 
     /// 検査用のスクロールバーの色。**3 色とも egui のどの既定色とも違う非既定色にする**——
     /// 既定色と偶然一致すると、適用が抜けても検査が通る。
-    /// 検査用の `bar_inset`（既定の `bar_padding` 28 の 1/4。`Metrics::from_config` の値と同じ）。
-    const TEST_BAR_INSET: f64 = 7.0;
-
     const TEST_SCROLLBAR: ScrollbarColors = ScrollbarColors {
         handle: egui::Color32::from_rgb(0xC0, 0x40, 0x80),
         handle_active: egui::Color32::from_rgb(0x40, 0xC0, 0x80),
         track: egui::Color32::from_rgb(0x20, 0x60, 0xA0),
     };
+
+    /// 検査用の `bar_inset`（既定の `bar_padding` 28 の 1/4。`Metrics::from_config` の値と同じ）。
+    const TEST_BAR_INSET: f64 = 7.0;
 
     fn rows_for_test(n: usize) -> Vec<SearchResult> {
         (0..n)
@@ -1452,6 +1452,45 @@ mod tests {
                     *x, plain_text,
                     "bar_inset {inset}: アイコンなしの文字の左端"
                 );
+            }
+        }
+    }
+
+    /// #1582: results の文字の右の限界は、右の縁から文字の線（左と対称。既定 11）である。名前の行は
+    /// 末尾省略の幅（`wrap.max_width`）で右の限界を持つので、`左端 + 幅` が限界に一致することで測る
+    /// （パスの行は `layout_no_wrap` で描くので幅が無限大になり、ここでは除く）。
+    #[test]
+    fn row_text_right_limit_mirrors_the_text_column() {
+        let rows = rows_for_test(3);
+        let none = HashMap::new();
+        let right_limit = 600.0 - crate::egui_shell::layout::text_column(TEST_BAR_INSET) as f32;
+        for show_icons in [true, false] {
+            let ctx = egui::Context::default();
+            let (shapes, _) = list_frame_shapes(
+                &ctx,
+                Vec::new(),
+                &rows,
+                show_icons,
+                None,
+                &none,
+                TEST_BAR_INSET,
+            );
+            let limits: Vec<f32> = shapes
+                .iter()
+                .filter_map(|s| match s {
+                    egui::Shape::Text(t) if t.galley.job.wrap.max_width.is_finite() => {
+                        Some(t.pos.x + t.galley.job.wrap.max_width)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                limits.len(),
+                rows.len(),
+                "show_icons {show_icons}: 名前の行の数"
+            );
+            for x in limits {
+                assert_eq!(x, right_limit, "show_icons {show_icons}: 文字の右の限界");
             }
         }
     }

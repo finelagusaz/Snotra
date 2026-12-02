@@ -162,7 +162,6 @@ impl SearchWindowView {
 /// 置かない（SPEC §11「文字サイズに固定値を書かない」・#672）。`galley` は呼び出し側が
 /// [`toast_button_galley`] で作り、その幅で [`toast_layout`] が `rect` を決める。文字はボタンの
 /// 左端から文字の余白（`layout::TEXT_INSET`）の位置に置く。
-#[allow(clippy::too_many_arguments)] // draw_result_row と同型（描画関数は座標/テーマ引数が集中する）
 fn draw_toast_button(
     ui: &mut egui::Ui,
     rect: egui::Rect,
@@ -210,8 +209,19 @@ fn toast_button_galley(
     )
 }
 
-/// トースト行のボタンの並べ方（#1582）。`label_widths` は右から順のボタンの文字幅で、
-/// 同じ順のボタンの矩形と、本文の右の限界（省略の境界）を返す。
+/// トースト行に置くボタンを、右から順に返す（#1582）。閉じるが右端で、更新できるときだけ
+/// その左に今すぐ更新を置く。
+fn toast_buttons(show_install: bool) -> Vec<ToastAction> {
+    let mut buttons = vec![ToastAction::Dismiss];
+    if show_install {
+        buttons.push(ToastAction::Install);
+    }
+    buttons
+}
+
+/// トースト行のボタンの並べ方（#1582）。`buttons` は右から順の（ボタン, 文字幅）で、
+/// 各ボタンを自分の矩形と組にして同じ順で返し、本文の右の限界（省略の境界）も返す。ボタンと
+/// 矩形を組のまま運ぶので、呼び出し側で対応を取り直す（`zip` する）ことがない。
 ///
 /// 寸法は `layout.rs` の `//!`「余白と文字の位置の文法」から導く:
 ///
@@ -221,23 +231,27 @@ fn toast_button_galley(
 ///   ボタンの上下は行の上下から面の余白の位置に来る
 /// - ボタンどうしの間隔と、ボタン群と本文の間は面の余白（`layout::surface_inset`）。
 ///   間隔を足すのはこの関数の中の 1 か所だけである
-fn toast_layout(row: egui::Rect, bar_inset: f64, label_widths: &[f32]) -> (Vec<egui::Rect>, f32) {
+fn toast_layout<T>(
+    row: egui::Rect,
+    bar_inset: f64,
+    buttons: Vec<(T, f32)>,
+) -> (Vec<(T, egui::Rect)>, f32) {
     use crate::egui_shell::layout::{TEXT_INSET, field_height, surface_inset};
     let gap = surface_inset(bar_inset) as f32;
     let height = field_height(f64::from(row.height()), bar_inset) as f32;
     let center_y = row.center().y;
     let mut right = status_fill_rect(row, bar_inset).right();
-    let mut rects = Vec::with_capacity(label_widths.len());
-    for w in label_widths {
-        let width = w + 2.0 * TEXT_INSET as f32;
+    let mut placed = Vec::with_capacity(buttons.len());
+    for (button, text_width) in buttons {
+        let width = text_width + 2.0 * TEXT_INSET as f32;
         let rect = egui::Rect::from_min_max(
             egui::pos2(right - width, center_y - height / 2.0),
             egui::pos2(right, center_y + height / 2.0),
         );
         right = rect.left() - gap;
-        rects.push(rect);
+        placed.push((button, rect));
     }
-    (rects, right)
+    (placed, right)
 }
 
 /// トーストのボタンの角丸（#1580）。トースト行は塗りの面を持たず、ボタンはウィンドウの地に
@@ -1197,23 +1211,22 @@ impl EguiView for SearchWindowView {
             // （ボタンは stroke だけで塗り潰さないため、下のテキストが透けて重なる）。
             // 寸法の導き方は `toast_layout` の doc（#1582）。
             let button_radius = toast_button_corner_radius(metrics.bar_inset);
-            let dismiss_label = crate::egui_shell::ui_strings::update_dismiss(l);
-            let install_label = crate::egui_shell::ui_strings::update_install_now(l);
-            let mut buttons = vec![(
-                ToastAction::Dismiss,
-                dismiss_label,
-                toast_button_galley(ui, dismiss_label, theme),
-            )];
-            if row.show_install {
-                buttons.push((
-                    ToastAction::Install,
-                    install_label,
-                    toast_button_galley(ui, install_label, theme),
-                ));
-            }
-            let widths: Vec<f32> = buttons.iter().map(|(_, _, g)| g.size().x).collect();
-            let (button_rects, text_right) = toast_layout(rect, metrics.bar_inset, &widths);
-            for ((action, label, galley), button_rect) in buttons.into_iter().zip(button_rects) {
+            let buttons: Vec<_> = toast_buttons(row.show_install)
+                .into_iter()
+                .map(|action| {
+                    let label = match action {
+                        ToastAction::Dismiss => crate::egui_shell::ui_strings::update_dismiss(l),
+                        ToastAction::Install => {
+                            crate::egui_shell::ui_strings::update_install_now(l)
+                        }
+                    };
+                    let galley = toast_button_galley(ui, label, theme);
+                    let width = galley.size().x;
+                    ((action, label, galley), width)
+                })
+                .collect();
+            let (placed, text_right) = toast_layout(rect, metrics.bar_inset, buttons);
+            for ((action, label, galley), button_rect) in placed {
                 if draw_toast_button(
                     ui,
                     button_rect,
@@ -1492,7 +1505,7 @@ mod tests {
 
     use super::{
         InputVisuals, SearchInputParams, bar_row_text_left, move_text_cursor_to_end,
-        search_input_ui, status_fill_rect, toast_button_corner_radius, toast_layout,
+        search_input_ui, status_fill_rect, toast_button_corner_radius, toast_buttons, toast_layout,
     };
 
     /// #1582: 入力欄の `TextEdit` の左右の margin は、文法の文字の余白（`layout::TEXT_INSET`）と
@@ -1516,9 +1529,10 @@ mod tests {
     fn toast_buttons_are_laid_out_on_the_spacing_grammar() {
         let m = crate::egui_shell::layout::Metrics::from_config(15, 6, 28);
         let row = egui::Rect::from_min_max(egui::pos2(0.0, 43.0), egui::pos2(600.0, 86.0));
-        let (rects, text_right) = toast_layout(row, m.bar_inset, &[50.0, 30.0]);
-        let [dismiss, install] = rects[..] else {
-            panic!("ボタンが 2 つでない: {rects:?}");
+        let (placed, text_right) =
+            toast_layout(row, m.bar_inset, vec![("dismiss", 50.0), ("install", 30.0)]);
+        let [("dismiss", dismiss), ("install", install)] = placed[..] else {
+            panic!("ボタンと矩形の組が右から dismiss・install の順でない: {placed:?}");
         };
         assert_eq!(dismiss.right(), 593.0);
         assert_eq!(dismiss.width(), 58.0);
@@ -1533,8 +1547,19 @@ mod tests {
             assert_eq!(b.bottom(), status_fill_rect(row, m.bar_inset).bottom());
         }
         // ボタン 1 つ（install なし）では、本文の右の限界はそのボタンの左端から面の余白だけ手前。
-        let (rects, text_right) = toast_layout(row, m.bar_inset, &[50.0]);
-        assert_eq!(rects[0].left() - text_right, 7.0);
+        let (placed, text_right) = toast_layout(row, m.bar_inset, vec![((), 50.0)]);
+        assert_eq!(placed[0].1.left() - text_right, 7.0);
+    }
+
+    /// #1582: トーストのボタンは右から閉じる・今すぐ更新の順に置き、更新できないときは閉じるだけである。
+    #[test]
+    fn toast_buttons_are_ordered_dismiss_first_from_the_right() {
+        use crate::egui_shell::launcher_controller::ToastAction;
+        assert!(matches!(
+            toast_buttons(true)[..],
+            [ToastAction::Dismiss, ToastAction::Install]
+        ));
+        assert!(matches!(toast_buttons(false)[..], [ToastAction::Dismiss]));
     }
 
     /// #1580: トーストのボタンの角は、入れ子の規則（外側はウィンドウ・余白は `bar_inset`）で入力欄と同じ値になる。

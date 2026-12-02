@@ -7,6 +7,30 @@
 //! egui に依存しない形は「egui が行をどう積むか」を**写して持つ**ことでしか成り立たず、
 //! 実際に 1/32 の丸めを写し忘れてウィンドウと中身がずれた（#945）。
 //! 規則は写さず SSOT へ問う（`AGENTS.md`「検証の作法」の「照合は SSOT に対して行う」）。
+//!
+//! # 角丸の文法
+//!
+//! 検索 UI（main / results）の角丸は、次の 2 つの規則から導く（#1580）。どの形の角丸も、
+//! この節が正本である（`SPEC.md` §11 が指す）。
+//!
+//! - **入れ子**: 外側の形の中に置く形は、外側と同心にする。半径は `外側 − 余白` で、外側の
+//!   半分を下限にする（[`nested_corner_radius`]）。縁に触れる形は、余白 0 の場合に当たる
+//! - **ピル**（両端が半円の形）: 細い形は、半径を短辺の半分にする（[`pill_corner_radius`]）
+//!
+//! | 形 | 規則 | 外側 | 余白 | 半径（既定） |
+//! |---|---|---|---|---|
+//! | 入力欄の枠（`view.rs`） | 入れ子 | ウィンドウ | `bar_inset` | 4（[`input_corner_radius`]） |
+//! | status 行（`view.rs`） | 入れ子 | ウィンドウ | `bar_inset`（左右と下） | 4（同上） |
+//! | トーストのボタン（`view.rs`） | 入れ子 | ウィンドウ（行に塗りの面が無い） | `bar_inset`（右。status 行の塗りの右端に揃える） | 4（同上） |
+//! | 選択とホバーの帯（`results_view.rs`） | 入れ子 | ウィンドウ | 0 | 8（[`RESULT_ROW_CORNER_RADIUS`]） |
+//! | アイコンの代わりの図形（`results_view.rs`） | 入れ子 | 行の帯 | 帯の左端から 7 | 4 |
+//! | スクロールバーのつまみとトラック（`results_view.rs`） | ピル | — | 縁から [`scrollbar_edge_inset`] | 幅の半分（5） |
+//!
+//! スクロールバーは両方の規則に従う。縁から離す余白を `角の半径 − 幅/2` にすると、幅いっぱいの
+//! ときにピルの半円がウィンドウの角と同心になる（[`scrollbar_edge_inset`]）。
+//!
+//! ウィンドウの角は DWM が描く（[`WINDOW_CORNER_RADIUS`]）。egui の文字選択の帯とキャレットは
+//! 角丸を持たず、この文法の対象外である（文字の一部として描かれる）。
 
 use egui::emath::GuiRounding as _;
 use std::time::{Duration, Instant};
@@ -68,30 +92,52 @@ impl Metrics {
 /// 比べてよい。Windows 10 では角丸が無いが、そこでも入力欄の角丸はこの値から導く（受容する残余）。
 pub const WINDOW_CORNER_RADIUS: f64 = 8.0;
 
-/// results の行の帯（選択・ホバー）の角丸の半径。ウィンドウの角丸と同心にする（#1578）。
+/// results の行の帯（選択・ホバー）の角丸の半径（#1578）。
 ///
-/// 帯は results ウィンドウの左右の縁まで届く（余白 0）ので、同心の半径は
-/// `WINDOW_CORNER_RADIUS − 0` でウィンドウと同じになる。先頭・末尾の行の帯はウィンドウの角に
-/// 重なり、そこで角の形が一致する。帯に左右の余白を設けるなら、入力欄と同じく
-/// `外側の半径 − 余白` で導き直す（[`input_corner_radius`]）。
+/// 帯は results ウィンドウの左右の縁まで届く。入れ子の規則で、外側はウィンドウ・余白は 0
+/// なので、ウィンドウと同じ値になる（[`nested_corner_radius`]。当て方の表はこのモジュールの
+/// `//!`「角丸の文法」）。先頭・末尾の行の帯はウィンドウの角に重なり、そこで角の形が一致する。
 pub const RESULT_ROW_CORNER_RADIUS: f64 = WINDOW_CORNER_RADIUS;
 
-/// 検索入力欄の角丸の半径。ウィンドウの角丸（[`WINDOW_CORNER_RADIUS`]）と同心になるように導く。
+/// 入れ子の角丸: 外側の形の中に `inset` だけ離して置く形の角丸の半径（#1580）。
 ///
 /// **幾何学どおりの同心は `外側の半径 − 余白` である**——外の角と内の角が同じ中心を持つので、
-/// 角でも余白の幅が辺と同じになる。ただし既定（余白 7）では `8 − 7 = 1` で、ほぼ直角になる。
-/// 半径が小さい角は、柔らかい外の角の中で尖って見える。そこで**外側の半径の半分を下限にする**
-/// （錯視の補正）。角の余白は辺より少し広がるが、目は角の形の揃いのほうを強く拾う。
+/// 角でも余白の幅が辺と同じになる。ただし余白が外側の半径に近いと、ほぼ直角になる（入力欄の
+/// 既定の余白 7 では `8 − 7 = 1`）。半径が小さい角は、柔らかい外の角の中で尖って見える。そこで
+/// **外側の半径の半分を下限にする**（錯視の補正）。角の余白は辺より少し広がるが、目は角の形の
+/// 揃いのほうを強く拾う。
+///
+/// 余白が 0 なら外側と一致する。負の余白は 0 として扱う（外側より大きな角にしない）。
+pub fn nested_corner_radius(outer: f64, inset: f64) -> f64 {
+    let concentric = outer - inset.max(0.0);
+    concentric.max(outer / 2.0)
+}
+
+/// ピルの角丸: 細い形の両端を半円にする半径（#1580）。短辺の半分である。
+pub fn pill_corner_radius(short_side: f64) -> f64 {
+    short_side / 2.0
+}
+
+/// results のスクロールバーを縁から離す余白（#1580）。
+///
+/// 幅いっぱいのとき、ピルの半円の中心は縁から `余白 + 幅/2` にある。それをウィンドウの角の
+/// 中心（縁から [`WINDOW_CORNER_RADIUS`]）と一致させる値なので、半円はウィンドウの角と同心に
+/// なり、角でも余白が辺と同じになる（既定の幅 10 なら 3）。入れ子とピルの 2 つの規則が、
+/// この値でぶつからない。幅が角の直径を超えると同心にはできないので、0 で止める。
+pub fn scrollbar_edge_inset(bar_width: f64) -> f64 {
+    (WINDOW_CORNER_RADIUS - pill_corner_radius(bar_width)).max(0.0)
+}
+
+/// 検索入力欄の角丸の半径。入れ子の規則で、外側はウィンドウ・余白は `bar_inset` である
+/// （[`nested_corner_radius`]）。
 ///
 /// `bar_inset` は config の `bar_padding` から導かれるので、余白が狭い設定では下限より
-/// 同心の値が勝つ（余白 2 なら 6）。余白が 0 なら外側の半径と一致する（余白は負にならない）。
-/// 余白は整数 px へ丸めてから使う——入力欄の外側の `Frame` が余白を同じく丸めて置くため。
+/// 同心の値が勝つ（余白 2 なら 6）。余白は整数 px へ丸めてから使う——入力欄の外側の `Frame` が
+/// 余白を同じく丸めて置くため。
 ///
-/// **status 行の角丸もこの値を使う**（入力欄と同じ塗りの面なので、角の形を揃える）。
+/// **status 行の角丸もこの値を使う**（入力欄と同じ余白で置く同じ塗りの面なので、角の形を揃える）。
 pub fn input_corner_radius(bar_inset: f64) -> u8 {
-    let concentric = WINDOW_CORNER_RADIUS - bar_inset.round();
-    let optical_floor = WINDOW_CORNER_RADIUS / 2.0;
-    concentric.max(optical_floor).round() as u8
+    nested_corner_radius(WINDOW_CORNER_RADIUS, bar_inset.round()).round() as u8
 }
 
 /// **main ウィンドウの** scale factor。`ResultsScale` と取り違えられないための newtype。
@@ -869,6 +915,40 @@ mod tests {
         assert_eq!(input_corner_radius(30.0), 4);
         // 余白は Frame と同じく整数 px へ丸めてから使う（2.5 → 3 → 8 − 3 = 5）。
         assert_eq!(input_corner_radius(2.5), 5);
+    }
+
+    /// 入れ子の角丸: 同心（`外側 − 余白`）に、外側の半分の下限を掛ける。余白 0 は外側と一致し、
+    /// 負の余白は 0 として扱う（外側より大きな角にしない）。
+    #[test]
+    fn nested_corner_radius_is_concentric_with_half_floor() {
+        assert_eq!(nested_corner_radius(8.0, 2.0), 6.0);
+        assert_eq!(nested_corner_radius(8.0, 0.0), 8.0);
+        assert_eq!(nested_corner_radius(8.0, 7.0), 4.0);
+        assert_eq!(nested_corner_radius(8.0, 30.0), 4.0);
+        assert_eq!(nested_corner_radius(8.0, -1.0), 8.0);
+        assert_eq!(nested_corner_radius(4.0, 1.0), 3.0);
+    }
+
+    #[test]
+    fn pill_corner_radius_is_half_the_short_side() {
+        assert_eq!(pill_corner_radius(10.0), 5.0);
+        assert_eq!(pill_corner_radius(2.0), 1.0);
+    }
+
+    /// スクロールバーの縁からの余白は、幅いっぱいのピルの半円をウィンドウの角と同心にする値で
+    /// ある: 半円の中心は縁から `余白 + 幅/2` にあり、それが角の中心（縁から角の半径）と一致する。
+    #[test]
+    fn scrollbar_edge_inset_makes_the_pill_concentric_with_the_window() {
+        assert_eq!(scrollbar_edge_inset(10.0), 3.0);
+        for w in [2.0, 6.0, 10.0, 16.0] {
+            assert_eq!(
+                scrollbar_edge_inset(w) + pill_corner_radius(w),
+                WINDOW_CORNER_RADIUS,
+                "幅 {w}"
+            );
+        }
+        // 幅が角の直径を超えると同心にできない。余白は負にせず 0 で止める。
+        assert_eq!(scrollbar_edge_inset(20.0), 0.0);
     }
 
     /// #646: main ウィンドウは bar(+status/toast)のみで、結果による伸縮をしない。

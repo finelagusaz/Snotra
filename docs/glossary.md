@@ -42,3 +42,4 @@
 | 列ファイル | columnar file | `index.bin` の v11 の形（#1563）。`SearchEngine` の列を列ごとに 8 バイト境界の固定幅で並べたファイル。読むときはメモリマップし、そのまま索引の列にする（`snotra-core` の `indexer/colfile.rs`） |
 | 本体・末尾 | base / tail | 索引の列の記憶域を成す 2 つの部分。本体は列ファイルのマップか所有バッファを指す。末尾は、PATH エントリなどロードの後で足した要素を所有で持つ（`snotra-core` の `columns.rs`） |
 | 地・パネル・文字・控えめな文字・選択（色の役割） | canvas / surface / ink / muted ink / selection | 検索 UI の config の 5 色（`[visual]`）を、使う場所ではなく役割として呼ぶ名前。地 = 背景色、パネル = 地の上に載る入力欄背景色、文字 = テキスト色、控えめな文字 = ヒント文字色、選択 = 選択行色。どの場所のどの要素がどれを使うかの正本は `src-tauri/src/egui_shell/visual.rs` の `//!`（`SPEC.md` §11） |
+| 入れ子・ピル（角丸の文法） | nested / pill | 検索 UI の角丸を導く 2 つの規則。入れ子 = 外側の形の中に置く形を外側と同心にする（半径は「外側 − 余白」、下限は外側の半分）。ピル = 細い形の両端を半円にする（半径は短辺の半分）。どの形にどちらを当てるかの正本は `src-tauri/src/egui_shell/layout.rs` の `//!`「角丸の文法」（`SPEC.md` §11） |

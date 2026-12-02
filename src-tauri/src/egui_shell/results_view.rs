@@ -13,7 +13,7 @@ use tauri::Manager;
 
 use crate::commands::IconOutcome;
 use crate::egui_shell::icon_textures::ICON_MAX_ATTEMPTS;
-use crate::egui_shell::{IconMsg, RowTheme, retain_visible};
+use crate::egui_shell::{IconMsg, RowTheme, ScrollbarColors, retain_visible};
 
 /// main が毎フレーム発行する描画用スナップショット（#646）。
 #[derive(Clone, Default, PartialEq)]
@@ -376,11 +376,15 @@ pub(crate) fn draw_result_row(
     } else {
         ui.ctx().animate_bool_responsive(hover_id, hover_target)
     };
+    let band_radius = crate::egui_shell::layout::RESULT_ROW_CORNER_RADIUS as f32;
     if selected {
-        ui.painter().rect_filled(rect, 4.0, theme.selection);
+        ui.painter().rect_filled(rect, band_radius, theme.selection);
     } else if hover_progress > 0.0 {
-        ui.painter()
-            .rect_filled(rect, 4.0, theme.hover.gamma_multiply(hover_progress));
+        ui.painter().rect_filled(
+            rect,
+            band_radius,
+            theme.hover.gamma_multiply(hover_progress),
+        );
     }
     // アイコン: show_icons=true のときのみ左 28px slot の中央に 16x16 を描く。欠落
     // （icon=None）は drawn placeholder（draw_icon_fallback）で埋める。
@@ -454,14 +458,23 @@ pub(crate) fn draw_result_row(
         );
         return response.clicked();
     }
-    // 2 行ブロックを rect 縦中央へ(行間 4.0 は Metrics::row_height の +4.0 と対)
-    let total_h = name_galley.size().y + 4.0 + path_galley.size().y;
-    let top = rect.center().y - total_h / 2.0;
+    // 2 行ブロックを、**字形のインクの範囲**で rect の縦中央へ置く（#1578）。
+    //
+    // egui の galley は行送りを含み、公称の文字サイズより高い（Segoe UI で約 1.33 倍）。行の高さ
+    // （`Metrics::row_height`）は公称サイズで積むので、galley の箱を中央に置いて行間 4 を足していた頃は
+    // ブロックが行より高くなり、パスのディセンダーが選択の帯の下端を突き抜けた。そこで
+    // (1) galley の間に行間を足さない（galley の行送りが行間を兼ねる）
+    // (2) 中央に置くのは箱ではなくインク（`mesh_bounds`）——galley の上側には行送りの空きがあり、
+    //     箱で中央に置くとインクが下へ偏る。
+    // 収まることは `kittest_row_text_stays_inside_the_row` が `font_size` の全域で縛る。
     let name_h = name_galley.size().y;
+    let ink_top = name_galley.mesh_bounds.top();
+    let ink_bottom = name_h + path_galley.mesh_bounds.bottom();
+    let top = rect.center().y - (ink_top + ink_bottom) / 2.0;
     ui.painter()
         .galley(egui::pos2(text_x, top), name_galley, theme.name_color);
     ui.painter().galley(
-        egui::pos2(text_x, top + name_h + 4.0),
+        egui::pos2(text_x, top + name_h),
         path_galley,
         theme.path_color,
     );
@@ -491,6 +504,7 @@ pub(crate) fn results_list_ui(
     icons: &HashMap<String, egui::TextureHandle>,
     show_icons: bool,
     theme: &RowTheme,
+    scrollbar: ScrollbarColors,
     row_height: f32,
 ) -> egui::scroll_area::ScrollAreaOutput<Option<usize>> {
     // **行ピッチを `row_height` ちょうどにする。** ウィンドウ高（`layout::results_window_height`）は
@@ -507,26 +521,56 @@ pub(crate) fn results_list_ui(
     // 順序制約であり、後ろへ動かすと既定の spacing で積まれる。**この位置は
     // `kittest_row_pitch_equals_row_height` が縛る**（後ろへ動かすと落ちる）。
     ui.spacing_mut().item_spacing.y = 0.0;
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        let mut clicked: Option<usize> = None;
-        for (i, result) in rows.iter().enumerate() {
-            let sel = i == selected;
-            if draw_result_row(
-                ui,
-                result,
-                sel,
-                scroll_directive(sel, do_scroll, generation_changed),
-                generation_changed,
-                crate::egui_shell::icon_for_row(icons, result),
-                show_icons,
-                theme,
-                row_height,
-            ) {
-                clicked = Some(i);
+    // スクロールバーの色も同じ順序制約を負う（`ScrollArea` の構築より前・#1578）。書き換えは
+    // `scope` の内側に閉じる（`apply_scrollbar_visuals` の doc）。
+    ui.scope(|ui| {
+        apply_scrollbar_visuals(ui, scrollbar);
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let mut clicked: Option<usize> = None;
+            for (i, result) in rows.iter().enumerate() {
+                let sel = i == selected;
+                if draw_result_row(
+                    ui,
+                    result,
+                    sel,
+                    scroll_directive(sel, do_scroll, generation_changed),
+                    generation_changed,
+                    crate::egui_shell::icon_for_row(icons, result),
+                    show_icons,
+                    theme,
+                    row_height,
+                ) {
+                    clicked = Some(i);
+                }
             }
-        }
-        clicked
+            clicked
+        })
     })
+    .inner
+}
+
+/// results のスクロールバーの色を `ui` へ適用する（#1578）。**results ウィンドウは他に visuals を
+/// 書かないので、これが無いとスクロールバーは egui 既定の暗いテーマの灰色で描かれる。**
+///
+/// つまみの色は、`spacing.scroll.foreground_color` が真なら `widgets.*.fg_stroke.color`、偽なら
+/// `widgets.*.bg_fill` から来る（egui 0.37 `scroll_area.rs`）。既定（`ScrollStyle::floating`・真）に
+/// 頼らないよう、両方へ同じ値を書く。`widgets` の 3 状態は休止中・ホバー中・つかんでいる間に当たる。
+/// トラックは `extreme_bg_color` である。
+///
+/// **呼び出し側は `ui.scope` の内側で呼ぶ**（`results_list_ui`）。`widgets` と `extreme_bg_color` は
+/// ほかのウィジェットも読む値なので、書き換えをスクロール領域の外へ漏らさない。領域の中の行は
+/// painter で直接描き、`widgets` を読まない（`draw_result_row`）。
+fn apply_scrollbar_visuals(ui: &mut egui::Ui, colors: ScrollbarColors) {
+    let visuals = ui.visuals_mut();
+    for (widget, color) in [
+        (&mut visuals.widgets.inactive, colors.handle),
+        (&mut visuals.widgets.hovered, colors.handle),
+        (&mut visuals.widgets.active, colors.handle_active),
+    ] {
+        widget.fg_stroke.color = color;
+        widget.bg_fill = color;
+    }
+    visuals.extreme_bg_color = colors.track;
 }
 
 /// アイコン欠落時の fallback（drawn placeholder）。§3.4 は 📁📄 を規定するが softbuffer +
@@ -535,11 +579,11 @@ fn draw_icon_fallback(ui: &egui::Ui, rect: egui::Rect, result: &SearchResult, th
     let center = egui::pos2(rect.left() + 14.0, rect.center().y);
     let r = egui::Rect::from_center_size(center, egui::vec2(14.0, 14.0));
     let col = if result.is_folder {
-        theme.name_color
+        theme.glyph_folder
     } else {
-        theme.path_color
+        theme.glyph_file
     };
-    ui.painter().rect_filled(r, 2.0, col.linear_multiply(0.5));
+    ui.painter().rect_filled(r, 2.0, col);
 }
 
 /// path を avail_px におよそ収める中間省略（`C:\a\...\app.exe`）。`per_char_px` は呼び出し側が
@@ -651,6 +695,7 @@ impl snotra_egui_runtime::EguiView for ResultsView {
             &self.icon_textures,
             show_icons,
             theme,
+            visual.scrollbar,
             row_height,
         );
         let clicked = list_out.inner;
@@ -728,8 +773,8 @@ mod tests {
     use super::truncate_middle;
     use super::{ClickTake, ResultsShared};
     use super::{RowScroll, row_hover_target, scroll_directive};
-    use crate::egui_shell::RowTheme;
     use crate::egui_shell::layout::results_window_height;
+    use crate::egui_shell::{RowTheme, ScrollbarColors};
     use snotra_core::ui_types::{IconSource, SearchResult};
     use std::collections::HashMap;
 
@@ -745,12 +790,22 @@ mod tests {
             path_color: egui::Color32::GRAY,
             selection: egui::Color32::DARK_BLUE,
             hover: egui::Color32::DARK_GRAY,
+            glyph_folder: egui::Color32::WHITE,
+            glyph_file: egui::Color32::GRAY,
             name_size: row_font,
             path_size: row_font * 0.78,
             status_size: row_font,
             button_size: row_font,
         }
     }
+
+    /// 検査用のスクロールバーの色。**3 色とも egui のどの既定色とも違う非既定色にする**——
+    /// 既定色と偶然一致すると、適用が抜けても検査が通る。
+    const TEST_SCROLLBAR: ScrollbarColors = ScrollbarColors {
+        handle: egui::Color32::from_rgb(0xC0, 0x40, 0x80),
+        handle_active: egui::Color32::from_rgb(0x40, 0xC0, 0x80),
+        track: egui::Color32::from_rgb(0x20, 0x60, 0xA0),
+    };
 
     fn rows_for_test(n: usize) -> Vec<SearchResult> {
         (0..n)
@@ -781,7 +836,16 @@ mod tests {
             .build_ui_state(
                 move |ui, measured: &mut f32| {
                     let out = results_list_ui(
-                        ui, &rows, 0, false, false, &icons, true, &theme, row_height,
+                        ui,
+                        &rows,
+                        0,
+                        false,
+                        false,
+                        &icons,
+                        true,
+                        &theme,
+                        TEST_SCROLLBAR,
+                        row_height,
                     );
                     *measured = out.content_size.y;
                 },
@@ -815,7 +879,16 @@ mod tests {
                 .with_size(egui::vec2(600.0, row_height * 8.0))
                 .build_ui(move |ui| {
                     let _ = results_list_ui(
-                        ui, &rows, 0, false, false, &icons, true, &theme, row_height,
+                        ui,
+                        &rows,
+                        0,
+                        false,
+                        false,
+                        &icons,
+                        true,
+                        &theme,
+                        TEST_SCROLLBAR,
+                        row_height,
                     );
                 });
             // galley キャッシュとフォントアトラスをウォームアップする（cold 初回を混ぜない）。
@@ -897,6 +970,84 @@ mod tests {
         assert!(shared.snapshot.lock().unwrap().rows.is_empty());
     }
 
+    /// 結果行の 2 行（表示名・パス）が、行の矩形（選択の帯・ホバーの帯と同じ矩形）の中に収まる。
+    /// はみ出すと、パスの `p` のようなディセンダーが帯の下端を突き抜けて見える（実機で報告された）。
+    ///
+    /// 行の高さ（`Metrics::row_height`）は文字の**公称サイズ**で積むが、egui が置く 1 行（galley）は
+    /// 行送りを含んで公称サイズより高い。測るのは galley の外形であって字形のインクではないので、
+    /// 収まっていればインクも収まる。設定 UI の `font_size` の全域（8..=48）を回す。
+    #[test]
+    fn kittest_row_text_stays_inside_the_row() {
+        use crate::egui_shell::layout::Metrics;
+        for f in 8_u32..=48 {
+            let row_h = Metrics::from_config(f, 6, 28).row_height as f32;
+            let theme = theme_for_test(f as f32);
+            let theme = RowTheme {
+                path_size: crate::egui_shell::layout::path_size(f) as f32,
+                ..theme
+            };
+            let rows = rows_for_test(1);
+            let icons: HashMap<String, egui::TextureHandle> = HashMap::new();
+            let ctx = egui::Context::default();
+            // 製品と同じフォントの組で測る——行送りはフォントで違い、egui 既定のフォントは
+            // 既定の Segoe UI より行送りが小さいので、既定のままでは font 24 未満の超過が見えない（実測）。
+            crate::egui_shell::font_stack::configure_japanese_font(
+                &ctx,
+                &snotra_core::config::VisualConfig::default().font_family,
+            );
+            let mut row_top = None;
+            let mut out = None;
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600.0, 400.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut frame = ctx.run_ui(input, |ui| {
+                    row_top = Some(ui.cursor().top());
+                    let _ = results_list_ui(
+                        ui,
+                        &rows,
+                        0,
+                        false,
+                        false,
+                        &icons,
+                        false,
+                        &theme,
+                        TEST_SCROLLBAR,
+                        row_h,
+                    );
+                });
+                frame.textures_delta.clear();
+                out = Some(frame);
+            }
+            let top = row_top.expect("1 フレーム以上走らせた");
+            let bottom = top + row_h;
+            let texts: Vec<egui::Rect> = out
+                .expect("1 フレーム以上走らせた")
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.visual_bounding_rect()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                texts.len(),
+                2,
+                "font={f}: 表示名とパスの 2 つを描いていない"
+            );
+            for r in texts {
+                assert!(
+                    r.top() >= top - 0.01 && r.bottom() <= bottom + 0.01,
+                    "font={f}: 文字 {r:?} が行の矩形 {top}..{bottom} からはみ出している"
+                );
+            }
+        }
+    }
+
     /// **行ピッチが `row_height`（を egui の UI 丸めに通した値）ちょうどである**
     /// ——`item_spacing.y = 0.0` の代入が消えるか、`ScrollArea::show` の後ろへ動くと落ちる
     /// （どちらも今日は他のどの検査にも掛からない）。
@@ -921,6 +1072,134 @@ mod tests {
                  一致しない。総高 {total}・1 行あたり {} の超過は行間に余白が入っている徴候",
                 pitch - expected
             );
+        }
+    }
+
+    /// スクロールバーの上でポインタが居る場所。つまみの色は、この 3 つで `widgets` の別の状態から来る。
+    #[derive(Clone, Copy, Debug)]
+    enum Pointer {
+        /// つまみの外（トラックの上）→ `widgets.inactive`
+        OffHandle,
+        /// つまみの上 → `widgets.hovered`
+        OnHandle,
+        /// つまみを押している → `widgets.active`
+        Pressing,
+    }
+
+    /// 行がウィンドウに収まらないリストを描き、ポインタをスクロールバーの上に置いたフレームの
+    /// 塗りの色を集める。`scroll` を渡すとスクロールバーの様式を差し替える（`None` は egui 既定）。
+    ///
+    /// **ポインタを置くのは、置かないとスクロールバーが描かれないからである**——既定の
+    /// `ScrollStyle::floating` は休止中の不透明度が 0 で、つまみもトラックも透明な色になる。
+    ///
+    /// 選択行は 0 でスクロールしていないので、つまみはトラックの上端にある（40 行 × 34px を
+    /// 高さ 200px で見せると、つまみの長さはおよそ 29px）。
+    fn scrollbar_fills(
+        scroll: Option<egui::style::ScrollStyle>,
+        at: Pointer,
+    ) -> (Vec<egui::Color32>, egui::style::ScrollStyle) {
+        let ctx = egui::Context::default();
+        let mut used = None;
+        let icons: HashMap<String, egui::TextureHandle> = HashMap::new();
+        let theme = theme_for_test(12.0);
+        let rows = rows_for_test(40);
+        let size = egui::vec2(600.0, 200.0);
+        let y = match at {
+            Pointer::OffHandle => 150.0,
+            Pointer::OnHandle | Pointer::Pressing => 8.0,
+        };
+        let pointer = egui::pos2(size.x - 4.0, y);
+        let mut out = None;
+        // ホバーの判定は前のフレームの応答から決まり、不透明度も数フレームかけて上がる。
+        // 押すのは途中の 1 フレームで、以後は押したまま（離さない）。
+        for frame_no in 0..30 {
+            let mut events = vec![egui::Event::PointerMoved(pointer)];
+            if matches!(at, Pointer::Pressing) && frame_no == 20 {
+                events.push(egui::Event::PointerButton {
+                    pos: pointer,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            let mut frame = ctx.run_ui(input, |ui| {
+                // 様式は製品と同じく `ui` へ書く（`global_style_mut` は同じ pass に届かない・#751）。
+                if let Some(scroll) = scroll {
+                    ui.spacing_mut().scroll = scroll;
+                }
+                used = Some(ui.spacing().scroll);
+                let _ = results_list_ui(
+                    ui,
+                    &rows,
+                    0,
+                    false,
+                    false,
+                    &icons,
+                    false,
+                    &theme,
+                    TEST_SCROLLBAR,
+                    34.0,
+                );
+            });
+            // 描画しないので、フォントアトラスの差分は捨てる（捨てずに drop すると epaint が panic する）。
+            frame.textures_delta.clear();
+            out = Some(frame);
+        }
+        let fills = out
+            .expect("1 フレーム以上走らせた")
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Rect(r) => Some(r.fill),
+                _ => None,
+            })
+            .collect();
+        (fills, used.expect("1 フレーム以上走らせた"))
+    }
+
+    /// #1578: results のスクロールバーのつまみとトラックは、テーマから渡した色で描く（egui 既定の暗い
+    /// テーマの灰色に委ねない）。ポインタを載せた状態の不透明度は egui の様式から読む。
+    ///
+    /// つまみの色の出所は様式で分かれる（`apply_scrollbar_visuals` の doc）ので、既定の
+    /// `floating`（`fg_stroke`）と `solid`（`bg_fill`）の両方で見る。`widgets` の 3 状態
+    /// （つまみの外・つまみの上・押している）を 1 つずつ通す——1 状態だけでは、残りの状態の
+    /// 書き換えが抜けても通る。
+    #[test]
+    fn scrollbar_is_painted_with_theme_colors() {
+        for (name, scroll) in [
+            ("floating（既定）", None),
+            ("solid", Some(egui::style::ScrollStyle::solid())),
+        ] {
+            for at in [Pointer::OffHandle, Pointer::OnHandle, Pointer::Pressing] {
+                let (fills, style) = scrollbar_fills(scroll, at);
+                let (handle_opacity, track_opacity) = if style.floating {
+                    (
+                        style.interact_handle_opacity,
+                        style.interact_background_opacity,
+                    )
+                } else {
+                    (1.0, 1.0)
+                };
+                let expected_handle = match at {
+                    Pointer::Pressing => TEST_SCROLLBAR.handle_active,
+                    Pointer::OffHandle | Pointer::OnHandle => TEST_SCROLLBAR.handle,
+                };
+                let handle = expected_handle.gamma_multiply(handle_opacity);
+                let track = TEST_SCROLLBAR.track.gamma_multiply(track_opacity);
+                assert!(
+                    fills.contains(&handle),
+                    "{name} {at:?}: つまみがテーマの色 {handle:?} で描かれていない（塗り: {fills:?}）"
+                );
+                assert!(
+                    fills.contains(&track),
+                    "{name} {at:?}: トラックがテーマの色 {track:?} で描かれていない（塗り: {fills:?}）"
+                );
+            }
         }
     }
 

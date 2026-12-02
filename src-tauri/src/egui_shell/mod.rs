@@ -56,7 +56,7 @@ pub(crate) use results_view::ResultsShared;
 pub(crate) use results_window::ResultsWindow;
 
 // view.rs / results_view.rs が毎フレームの描画で消費する（#673）。
-pub(crate) use visual::{RowTheme, VisualSnapshot};
+pub(crate) use visual::{RowTheme, ScrollbarColors, VisualSnapshot};
 
 // results_view.rs の icon texture driver（worker spawn / load_texture 適用）が消費する（#532・#646）。
 // `needs_extraction` は re-export しない——**要求側の消費点は `wanted_icon_keys` に一本化した**

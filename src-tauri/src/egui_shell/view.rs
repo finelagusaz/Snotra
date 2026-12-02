@@ -217,7 +217,8 @@ fn move_text_cursor_to_end(ctx: &egui::Context, id: egui::Id, text: &str) {
 pub(crate) struct InputVisuals {
     /// `TextEdit` の背景（`Visuals::extreme_bg_color`）。
     pub(crate) input_bg: egui::Color32,
-    /// 選択帯（`Visuals::selection.bg_fill`）。
+    /// 選択帯（`Visuals::selection.bg_fill`）。パネル（入力欄背景色）の上に置く選択色
+    /// （`VisualSnapshot::selection_on_surface`。入力欄の背景から見分けられるよう寄せてある・#1578）。
     pub(crate) selection: egui::Color32,
     /// hint 文字色（`Visuals::weak_text_color`）。**TextEdit の hint はこれだけが効く**
     /// （egui が `RichText::color()` を無条件に上書きする・#654。機序は TextEdit 構築部のコメント）。
@@ -311,14 +312,20 @@ pub(crate) fn search_input_ui(
     // 一度も参照しない**（`egui/src/widgets/text_edit/builder.rs`）。切り替えて初めて、未確定の
     // 全体に細い下線・変換対象の節に太い下線が出る（実機で確認・`ime::active_range_chars` の doc）。
     visuals.ime_composition.legacy_visuals = false;
-    // **キャレットと IME の下線は入力文字の色（`text_color`）で描く。** egui 既定は明るい水色で、
-    // どのテーマでも浮く。下線の未確定部分は、egui 既定と同じく変換対象の半分の不透明度にする
-    // （`ime_composition` の 2 本の差が「変換対象の節か」を表す）。selection.stroke は書かない
-    // （理由は `search_input_frame` の doc）。
+    // **キャレット・IME の下線・選択中の文字は入力文字の色（`text_color`）で描く。** egui 既定は
+    // 明るい水色で、どのテーマでも浮く（明るい Paper では選択した文字が読めなくなる）。下線の
+    // 未確定部分は、egui 既定と同じ式で薄める（`ime_composition` の 2 本の差が「変換対象の節か」を
+    // 表す。係数の正本は `visual::IME_INACTIVE_ALPHA`）。
+    //
+    // **選択中の文字の色は `selection.stroke.color` である**（egui 0.37 `text_selection/visuals.rs`）。
+    // egui 既定の枠（`theme/default_style.rs`）はフォーカス枠にも同じ値を使うが、枠は
+    // `search_input_frame` で自前に組んで `TextEdit::frame` で渡しており、そのとき既定の枠は使われない
+    // （`text_edit/builder.rs` の `if let Some(frame)`）。ゆえにここを書いても枠は変わらない（#1578）。
     visuals.text_cursor.stroke.color = params.text_color;
+    visuals.selection.stroke.color = params.text_color;
     visuals.ime_composition.active_underline_stroke.color = params.text_color;
     visuals.ime_composition.inactive_underline_stroke.color =
-        params.text_color.linear_multiply(0.5);
+        crate::egui_shell::visual::ime_inactive_underline(params.text_color);
 
     egui::Frame::new()
         .inner_margin(egui::Margin::same(params.inset.round() as i8))
@@ -410,8 +417,9 @@ const SEARCH_INPUT_STROKE_WIDTH: f32 = 1.0;
 ///
 /// **egui 既定の枠を使わない。** 既定では、フォーカス中の枠線を `Visuals::selection.stroke`
 /// （egui 既定の明るい水色）で描く。ところが同じ色を、選択中の文字色にも使う
-/// （egui 0.37 `text_selection/visuals.rs`）。枠線のためにそこを書き換えると、選択した文字まで
-/// その色になる。そこで枠を自分で組み、`TextEdit::frame` で渡す。
+/// （egui 0.37 `text_selection/visuals.rs`）。枠線と選択中の文字を別の色にしたいので、枠を自分で
+/// 組み、`TextEdit::frame` で渡す。枠が自前なので、`selection.stroke` は選択中の文字色の
+/// 専用になり、`search_input_ui` が文字色を書く（#1578）。
 ///
 /// **枠線は常に同じ太さで描き、フォーカスが無いときは透明にする。** `TextEdit::frame` を渡すと
 /// egui は `.margin()` を読まない（`builder.rs` の `if let Some(frame)` の分岐）。そこで内側の
@@ -876,7 +884,7 @@ impl EguiView for SearchWindowView {
         // 矩形を積むだけで visuals を読まず、status 行と toast は raw painter へ色を明示渡しする。
         let input_visuals = InputVisuals {
             input_bg: visual.input_bg,
-            selection: visual.selection,
+            selection: visual.selection_on_surface,
             hint: visual.hint,
         };
         let response = search_input_ui(ui, input_visuals, &mut buf, &params, |ui| {
@@ -1545,7 +1553,7 @@ mod tests {
     /// 色や太さで分けると `Visuals` の既定値に依存するが、向きは表示方式そのものに属する。
     ///
     /// **不透明かどうかが「変換対象の節か」を表す**。`search_input_ui` が `inactive_underline_stroke`
-    /// を `text_color` の `linear_multiply(0.5)` にする（egui 既定と同じ式）ため、未確定の残りは
+    /// を `text_color` から `visual::ime_inactive_underline` で薄める（egui 既定と同じ式）ため、未確定の残りは
     /// 半透明で描かれる。ゆえにこの判定は、テストの `text_color` が不透明であることを前提にする。
     ///
     /// **preedit を載せた次のフレームを見る**——`TextEdit` がその内容を描くのは 1 フレーム後で、
@@ -2018,20 +2026,20 @@ mod tests {
     /// フォーカス中の枠線は config のヒント色で描き、角丸は余白から導いた値（余白 7 で 4）にする。
     /// フォーカスが無いときは枠線を描かない。フォーカスを持ったままツール選択（編集不可）へ
     /// 移ったときも描かない。
-    /// 選択中の文字色（`selection.stroke`）は egui 既定のまま変えない——枠線のために
-    /// そこを書き換えると、選択した文字の色まで変わる（`search_input_frame` の doc）。
+    /// 枠線は選択中の文字色（`selection.stroke`）と別の色である——枠は自前なので、文字色を
+    /// 書いても枠へ漏れない（`search_input_frame` の doc・#1578）。
     #[test]
     fn search_input_frame_uses_theme_focus_ring_and_corner_radius() {
-        let (focused, visuals) = input_frame_shapes(true, &[true, true]);
+        let (focused, _) = input_frame_shapes(true, &[true, true]);
         assert_eq!(
             focused,
             vec![(test_visuals().hint, egui::CornerRadius::same(4))],
             "フォーカス中の入力欄の枠が config の色・角丸で描かれていない"
         );
-        assert_eq!(
-            visuals.selection.stroke,
-            egui::Visuals::dark().selection.stroke,
-            "選択中の文字色を書き換えている"
+        assert_ne!(
+            test_visuals().hint,
+            TEST_TEXT_COLOR,
+            "検査の前提: 枠の色と選択中の文字色が同じだと、取り違えを見分けられない"
         );
 
         let (unfocused, _) = input_frame_shapes(false, &[true, true]);
@@ -2049,21 +2057,29 @@ mod tests {
         );
     }
 
-    /// キャレットと IME の下線は入力文字の色で描く。下線の未確定部分は変換対象の半分の
-    /// 不透明度にする（2 本の差が「変換対象の節か」を表す）。
+    /// キャレット・IME の下線・選択中の文字は入力文字の色で描く。下線の未確定部分は
+    /// `IME_INACTIVE_ALPHA` で薄める（2 本の差が「変換対象の節か」を表す）。選択中の文字が
+    /// egui 既定の水色のままだと、明るいテーマで読めない（#1578）。
     #[test]
-    fn search_input_caret_and_ime_underline_use_text_color() {
+    fn search_input_caret_ime_underline_and_selected_text_use_text_color() {
         let (_, v) = input_frame_shapes(true, &[true, true]);
         assert_eq!(
             v.text_cursor.stroke.color, TEST_TEXT_COLOR,
             "キャレットが入力文字の色でない"
         );
         assert_eq!(
+            v.selection.stroke.color, TEST_TEXT_COLOR,
+            "選択中の文字が入力文字の色でない（egui 既定の色が残っている）"
+        );
+        assert_eq!(
             (
                 v.ime_composition.active_underline_stroke.color,
                 v.ime_composition.inactive_underline_stroke.color,
             ),
-            (TEST_TEXT_COLOR, TEST_TEXT_COLOR.linear_multiply(0.5)),
+            (
+                TEST_TEXT_COLOR,
+                crate::egui_shell::visual::ime_inactive_underline(TEST_TEXT_COLOR)
+            ),
             "IME の下線が入力文字の色でない"
         );
     }

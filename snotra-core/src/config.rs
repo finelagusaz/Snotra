@@ -16,6 +16,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod contrast;
 mod io;
 mod location;
 mod migrate;

@@ -111,28 +111,32 @@ main と results は同じ x・同じ幅に置かれる（`window_coordinator.rs
 
 ### Phase 1 — 規則の導出（layout.rs）
 
-- [ ] `surface_inset`・`TEXT_INSET`・`text_column`・`ICON_FRAME_SIZE`・`icon_frame_center_x`・`result_text_left`・`field_height` を足し、単体テスト（既定と境界）を先に書く
-- [ ] `input_corner_radius` の丸めを `surface_inset` 経由にする
+- [x] `surface_inset`・`TEXT_INSET`・`text_column`・`ICON_FRAME_SIZE`・`icon_frame_center_x`・`result_text_left`・`field_height` を足し、単体テスト（既定と境界）を先に書く
+- [x] `input_corner_radius` の丸めを `surface_inset` 経由にする
 
 ### Phase 2 — main（view.rs）
 
-- [ ] `SEARCH_INPUT_MARGIN`・入力欄の `Frame`・バーの `inset` と `field_height`・`status_fill_rect`・`bar_row_text_left` を導出へ置き換える（既定で値不変をテストで確かめる）
-- [ ] `draw_toast_button` とトーストの描画部を導出へ置き換え、省略の境界の `+ 8.0` を消す。トーストのボタンの幾何のテストを足す
+- [x] `SEARCH_INPUT_MARGIN`・入力欄の `Frame`・バーの `inset` と `field_height`・`status_fill_rect`・`bar_row_text_left` を導出へ置き換える（既定で値不変をテストで確かめる）
+- [x] `draw_toast_button` とトーストの描画部を導出へ置き換え、省略の境界の `+ 8.0` を消す。トーストのボタンの幾何のテストを足す
 
 ### Phase 3 — results（results_view.rs）
 
-- [ ] `icon.rs` の `ICON_SIZE` を `pub(crate)` にし、`bar_inset` を `results_list_ui` → `draw_result_row` へ引き回し、呼び出し元（テストを含む全件）を直す
-- [ ] `slot`・`ICON_CENTER_X`・アイコンの `16.0`・右の限界 `8.0`・`FALLBACK_GLYPH_SIZE` を導出へ置き換える。kittest で文字の左端・代わりの図形・実アイコン（`load_texture`）の位置を測る
+- [x] `icon.rs` の `ICON_SIZE` を `pub(crate)` にし、`bar_inset` を `results_list_ui` → `draw_result_row` へ引き回し、呼び出し元（テストを含む全件）を直す
+- [x] `slot`・`ICON_CENTER_X`・アイコンの `16.0`・右の限界 `8.0`・`FALLBACK_GLYPH_SIZE` を導出へ置き換える。kittest で文字の左端・代わりの図形・実アイコン（`load_texture`）の位置を測る
 
 ### Phase 4 — 文書
 
-- [ ] `layout.rs` の `//!` に「余白と文字の位置の文法」を書き、「角丸の文法」の表と、触った関数の doc・コメントの px 値を直す
-- [ ] `SPEC.md` §11 の規範の箇条と as-built、`docs/glossary.md` を直す
+- [x] `layout.rs` の `//!` に「余白と文字の位置の文法」を書き、「角丸の文法」の表と、触った関数の doc・コメントの px 値を直す
+- [x] `SPEC.md` §11 の規範の箇条と as-built、`docs/glossary.md` を直す
 
 ### Phase 5 — 検証
 
-- [ ] カテゴリ A と `npm run governance:check` を通す
-- [ ] 変更前後を撮影し、results の文字の左端（アイコンなし 8 → 11・アイコンあり 28 のまま）・トーストのボタンの寸法を画素で測る
+- [x] カテゴリ A と `npm run governance:check` を通す
+- [x] 変更前後を撮影し、results の文字の左端（アイコンなし 8 → 11・アイコンあり 28 のまま）・トーストのボタンの寸法を画素で測る
+
+### 実行記録
+
+- 撮影（2026-12-02・DPI 100%・既定 `font_size` 15 / `bar_padding` 28。変更前は `origin/main` 446939f4 を別 target でビルド。画像の x は論理 px + 左の枠 1）: results の文字の左端（アイコンなし）9 → 12（論理 8 → 11）で、main の入力欄・トースト本文の文字の左端 12 と一致。アイコンありの results の文字 29 → 29・main の文字 12 → 12（不変）。トーストのボタンの枠の行 55..76 → 51..79（高さ 22 → 29）、ボタンの間隔 8 → 7、右端の列 593 → 593（不変）。results の文字の右端のインク 583 → 580（アイコンなし。中間省略の粒度があるので目安）
 
 ## 未確定（実装前に潰す）
 

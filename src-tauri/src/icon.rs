@@ -19,7 +19,9 @@ use windows::Win32::Storage::FileSystem::{FILE_FLAGS_AND_ATTRIBUTES, SearchPathW
 use windows::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_SMALLICON, SHGetFileInfoW};
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 
-const ICON_SIZE: i32 = 16;
+/// 抽出するアイコンのテクスチャの一辺（px）。results の行はテクスチャをこの一辺のまま描く
+/// （アイコン枠 `layout::ICON_FRAME_SIZE` より大きいが、縮めると補間でぼやけるので縮めない・#1582）。
+pub(crate) const ICON_SIZE: i32 = 16;
 const ICON_MAGIC: [u8; 4] = *b"ICON";
 const ICON_VERSION: u32 = 5; // v4: base64 String, v5: raw PNG bytes
 

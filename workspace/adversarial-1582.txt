@@ -1,0 +1,77 @@
+敵対的調査 #1582 (research.md の反証)
+
+## 壊せた項目（記述が不正確・範囲が足りない）
+
+1. 争点3「休止中は細い」は不正確。
+   証拠: egui 0.37 style.rs の ScrollStyle::floating() が dormant_handle_opacity = 0.0・dormant_background_opacity = 0.0 を書く。
+   floating_width 2 は solid() 由来の値で、幅は 2 だが休止中は透明（不透明度 0）。つまみが見えるのは、スクロール中（active 0.6）かホバー中（幅 10・不透明度 1.0）。
+   文字の右の限界とつまみの重なりが見えるのは、ホバー・ドラッグ・スクロール中だけ。また、行が可視行数以内ならバー自体が出ない。
+   偽にする手順: results_view.rs の list_frame_rects 流の kittest で、休止中のつまみの色の alpha を読む（既存テスト 1125 付近が「休止中の不透明度が 0」と書いている）。
+   「右の縁から 3〜13」「−11 で 2px 重なる」の算術は正しい（scroll_area.rs: max_cross = outer_rect.max − bar_outer_margin = 3、幅 bar_width 10）。
+
+2. 測定環境（計測コードが測る分岐と、変更が触る分岐が違う）— 実在した。
+   - 本番で頻度の高い分岐は「実アイコン Some(tex)（16 角・中心 14）」。既存テストは icons を空の HashMap で渡すので、この分岐を一度も描かない。
+     - fallback_glyph_corner_is_nested_in_the_row_band: show_icons=true・空の map。見るのは代わりの図形（FALLBACK_GLYPH_SIZE 14）だけ。
+     - kittest_row_text_stays_inside_the_row: show_icons=false（アイコン slot なし）で、見るのは y 方向だけ。x は一度も見ない。
+     - list_frame_rects: スクロールバー系は false、図形のテストだけ true。
+   - ゆえに「既定でアイコンありの見た目が 1px も変わらない」（争点2）は、実アイコンの x（6〜22）と文字の x（28）について、既存テストが何も保証しない。
+   - 実装でアイコンの中心を ICON_CENTER_X の固定値から導出（inset + 7）に変えると、実アイコン（16 角）は inset − 1 から始まる。
+     既定 7 → 6（同じ）。テストの無い分岐で退行しうる。
+   - 偽にする手順: 実アイコンの分岐を対象にするテストを足す（egui::Context::load_texture で TextureHandle を作り、icons に入れる）。または位置の導出を純粋関数にして値を固定する。
+
+3. 争点5の縦の線は、status 行とトースト行で規則が違う（research の「バー行の入力欄と同じ横の線」は半分だけ正しい）。
+   - status 行の塗り（view.rs status_fill_rect）は、上を縮めず、下だけ bar_inset 縮める（高さ 36、行の上端から始まる）。
+   - ボタンを高さ 29 で行の中央に置くと、行の上端から 7 下がる。バーの入力欄の下端からは 7 + 7 = 14 下になる。
+   - 下端は status 行の塗りの下端と一致する（row.bottom − 7）。上端は一致しない。
+   - 偽にする手順: toast 行と status 行の rect を同じ行高で作り、ボタンの top と fill.top を比べる。
+   - 「トースト行の高さの中に収まる」は真（f + p/2 < f + p は常に成り立つ）。
+
+4. 争点5のボタンの高さの式 `bar_height − 2·bar_inset` は、bar_inset が小数のとき、どの丸めか決まっていない。
+   - view.rs:889-890 の field_height は丸めない inset（f32）で作る。Frame の inner_margin は inset.round() を使う（view.rs:360）。
+   - bar_padding = 30 → inset 7.5 なら、Frame の余白は 8、field_height は bar_height − 15。入力欄の外形は bar_height + 1 になり、既存の時点でバーが 1px あふれる。
+   - ボタンの高さに同じ式を使うと、どの inset を使うかで 1px ずれる。status_fill_rect は丸める。規則の側で丸めを決める必要がある。
+   - 偽にする手順: Metrics::from_config(15, 6, 30) で bar_inset と field_height を出し、Frame の外形と比べる。
+
+5. 未解決の疑問の「bar_inset 0 のとき図形が帯の縁に触れる」は、アイコン側が足りない。
+   - 中心を inset + 7 にすると、16 角のアイコンは inset − 1 から始まり、inset.round() = 0（bar_padding ≤ 1）で x = −1 になる（窓の外・クリップ）。
+   - 文字は 図形右端 + inset = 14 + 2·inset。アイコン右端は inset + 15。inset = 0 で文字 14 < アイコン右端 15 → 1px の重なり。
+   - bar_padding は u32 で上限を見ていない（schema.rs）。設定 UI 側の下限は未確認。
+
+## 壊せなかった項目（確かめて成立）
+
+- 争点1の前半（同じ x・同じ幅）:
+  - x: window_coordinator.rs 1347 の results.set_position(pos.x, top)。pos = main.outer_position()。
+  - 幅: main は set_size(LogicalSize(width, …))（同 410）、results は set_size(i.width, …)（同 1478）。どちらも read_window_width 由来の同じ論理幅。
+- 争点1の後半（results の行の rect は x = 0 から。外側の余白なし）:
+  - 本番の ui は runtime.rs:453 の ctx.run_ui の root ui。egui の Context::root_ui は max_rect(viewport_rect) で作る（context.rs:1040）。Frame・Panel は無い。
+  - results update（results_view.rs:645-）と results_list_ui の外側にも Frame は無い。ScrollArea の content_margin は solid() 由来で ZERO。行は allocate_exact_size(available_width, row_h) で x = 0 から。
+- main の文字 11: Frame の inner_margin(round(inset)) 7 + 枠線 1 + 内側の余白 3（SEARCH_INPUT_MARGIN 4 − 枠線 1）= 11。枠線はフォーカスが無くても透明で同じ太さを取る（view.rs:441-476）。
+- 争点2の値: 図形の左端 7〜21、アイコン 6〜22、文字 28、図形右端 21 + 7 = 28（既定）。
+- 争点3の他の点: floating_allocated_width 0（行の幅を減らさない）、バー幅 10・WINDOW_CORNER_RADIUS 8 から scrollbar_edge_inset 3、バーの範囲は右の縁から 3〜13。文字の右の限界は −8。重なりは 5px（−8）、2px（−11）。
+- 争点4: results update は metrics を持つ（results_view.rs:674 の let metrics = &visual.metrics、720 で row_height を渡している）。呼び出し元の全数:
+  - draw_result_row: results_view.rs:531（results_list_ui 内）の 1 件のみ。リポジトリ全体を grep（target 除外）。
+  - results_list_ui: 本番 721。テスト 870（measure_content_height）・913・1042（kittest_row_text_stays_inside_the_row）・1189（list_frame_rects）。計 5 件。すべて results_view.rs 内で、他のファイル・crate には無い。
+- 争点5の数値と意味:
+  - 幅 +16（view.rs:172）、高さ 22（174-175）、文字の左 8（192）、間隔 8（177）。
+  - 本文の省略の境界 (cursor_x + 8) − text_x（1188）は、最後のボタンの左端ちょうどで、本文とボタンの間に隙間は 0。
+  - ボタン群の右端は status_fill_rect().right()（1148）= 右の縁 − 7。
+- 争点6: 「関連するファイル・シンボル」の名前は実在する（SEARCH_INPUT_MARGIN・TEXT_EDIT_HINT_H_MARGIN・status_fill_rect・bar_row_text_left・draw_toast_button・toast_button_corner_radius、テスト 3 件、layout.rs の「角丸の文法」、SPEC.md 691 行の §11）。
+  - 行番号の参照（view.rs 52/212/223/172-192/1148/1188、results_view.rs 391/395/416/608/610/615/720）も一致。
+  - 「技術的な制約」の各項（bar_inset は f64、Frame は round() して i8、SEARCH_INPUT_MARGIN を変えない、row_h のみ受け取る、図形の角丸の導出）も一致。
+  - 「未解決の疑問」のうち「results の幅は main と同じか」は、論理幅としては同じ（下の ⚠️ を除く）。
+
+## 実機の設定（%APPDATA%\Snotra\config.toml）と前提の照合
+
+- [visual] bar_padding = 28, row_padding = 6, font_size = 15, window_gap = 4, preset = "solarized"。
+- [appearance] show_icons = true, window_width = 600, visible_rows = 10。
+- research.md の前提（bar_padding 28 → bar_inset 7、アイコンあり）と一致。
+- DPI: HKCU WindowMetrics AppliedDPI = 96、モニター 1 枚（1920x1080）。この機体は 100% で、物理 px への丸めを伴う差（125% で 7 → 8.75 など）はここでは測れない。
+
+## ⚠️ 確信の持てない所見
+
+- ⚠️ 論理 px の比較が壊れうる条件: window_coordinator.rs の doc が「main と results が別 DPI のモニターへ跨る配置で横がずれる。その実測はしていない」と書いている。
+  - results の左端が main と揃うのは、左右の不可視枠が等しいという観測値（DPI 125% で左右 8）に依存する。本機（100%）では測れなかった。
+  - 撮影して測る段階で 125% 機（コメントの実測機）か、DPI を変えた環境での確認が要る。
+- ⚠️ ボタンの文字の高さ（button_size = status_size x 0.92）が、f + p/2（p = 0 では f）の高さのボタンに収まるかは、全域では未確認。
+- ⚠️ SPEC §11 には規範と、as-built の px 値（status 行・トースト・結果行）の記述がある。変更後に写しが残らないか、一覧は数えていない。
+- ⚠️ 実アイコン（Some(tex)）が 16 角のテクスチャをどう拡縮するか（DPI 125% で 20 物理 px）と、ピクセルへの吸着は読んでいない。

@@ -21,7 +21,7 @@
 //! |---|---|---|---|---|
 //! | 入力欄の枠（`view.rs`） | 入れ子 | ウィンドウ | `bar_inset` | 4（[`input_corner_radius`]） |
 //! | status 行（`view.rs`） | 入れ子 | ウィンドウ | `bar_inset`（左右と下） | 4（同上） |
-//! | トーストのボタン（`view.rs`） | 入れ子 | ウィンドウ（行に塗りの面が無い） | 右の縁から 8 | 4 |
+//! | トーストのボタン（`view.rs`） | 入れ子 | ウィンドウ（行に塗りの面が無い） | `bar_inset`（右。status 行の塗りの右端に揃える） | 4（同上） |
 //! | 選択とホバーの帯（`results_view.rs`） | 入れ子 | ウィンドウ | 0 | 8（[`RESULT_ROW_CORNER_RADIUS`]） |
 //! | アイコンの代わりの図形（`results_view.rs`） | 入れ子 | 行の帯 | 帯の左端から 7 | 4 |
 //! | スクロールバーのつまみとトラック（`results_view.rs`） | ピル | — | 縁から [`scrollbar_edge_inset`] | 幅の半分（5） |

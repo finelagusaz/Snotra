@@ -162,6 +162,7 @@ fn draw_toast_button(
     label: &str,
     enabled: bool,
     theme: &RowTheme,
+    corner_radius: f32,
 ) -> bool {
     let galley = ui.painter().layout_no_wrap(
         label.to_string(),
@@ -183,7 +184,7 @@ fn draw_toast_button(
     };
     ui.painter().rect_stroke(
         rect,
-        toast_button_corner_radius(),
+        corner_radius,
         egui::Stroke::new(1.0, color),
         egui::StrokeKind::Inside,
     );
@@ -195,21 +196,19 @@ fn draw_toast_button(
     enabled && response.clicked()
 }
 
-/// トーストのボタン群をウィンドウの右の縁から離す余白（論理 px）。
-const TOAST_BUTTON_EDGE_INSET: f32 = 8.0;
-
 /// トーストのボタンの角丸（#1580）。トースト行は塗りの面を持たず、ボタンはウィンドウの地に
-/// 直接置かれる。そこで入れ子の規則を、外側はウィンドウ・余白は右の縁からの距離として当てる
-/// （規則の表は `layout.rs` の `//!`「角丸の文法」）。
-fn toast_button_corner_radius() -> f32 {
-    use crate::egui_shell::layout::{WINDOW_CORNER_RADIUS, nested_corner_radius};
-    nested_corner_radius(WINDOW_CORNER_RADIUS, f64::from(TOAST_BUTTON_EDGE_INSET)) as f32
+/// 直接置かれる。ボタン群の右端は、入力欄と status 行の右端に揃える（ウィンドウの右の縁から
+/// `bar_inset` を丸めた値）。そこで入れ子の規則を、外側はウィンドウ・余白は `bar_inset` として
+/// 当てる——入力欄と同じ値になる（規則の表は `layout.rs` の `//!`「角丸の文法」）。
+fn toast_button_corner_radius(bar_inset: f64) -> f32 {
+    f32::from(crate::egui_shell::layout::input_corner_radius(bar_inset))
 }
 
 /// status 行の塗りの矩形（#1580）。行の矩形から、左右と下へ入力欄と同じ余白（`bar_inset` を
 /// 丸めた値）だけ縮める。上は縮めない——バーの下の余白がすでにあるので、入力欄との隙間も
 /// 同じ余白になる。入力欄と同じ余白で置くので、角丸も入力欄と同じ値になる
-/// （`layout::input_corner_radius`）。
+/// （`layout::input_corner_radius`）。トースト行は塗りを持たないが、文字の左端とボタン群の
+/// 右端をこの矩形から導き、status 行・入力欄と縦の線を揃える。
 fn status_fill_rect(row: egui::Rect, bar_inset: f64) -> egui::Rect {
     let inset = bar_inset.round() as f32;
     egui::Rect::from_min_max(
@@ -218,10 +217,11 @@ fn status_fill_rect(row: egui::Rect, bar_inset: f64) -> egui::Rect {
     )
 }
 
-/// バーの下に積む行（status 行・トースト行）の文字の左端（#1580）。status 行の塗りの左端から
-/// 8px である。トースト行は塗りを持たないが、同じ値を使う——両方が出たときに文字の左端を揃える。
+/// バーの下に積む行（status 行・トースト行）の文字の左端（#1580）。入力欄の文字と同じ列に置く:
+/// 入力欄の枠（status 行の塗りと同じ左端）から、`TextEdit` の左の margin
+/// （[`SEARCH_INPUT_MARGIN`]）だけ内側である。
 fn bar_row_text_left(row: egui::Rect, bar_inset: f64) -> f32 {
-    status_fill_rect(row, bar_inset).left() + 8.0
+    status_fill_rect(row, bar_inset).left() + SEARCH_INPUT_MARGIN.leftf()
 }
 
 fn move_text_cursor_to_end(ctx: &egui::Context, id: egui::Id, text: &str) {
@@ -1145,7 +1145,8 @@ impl EguiView for SearchWindowView {
             // それをメッセージの clip 境界に使える。1 行に置くので、
             // 「長いメッセージがボタンへ潜り込む」衝突が生じうる
             // （ボタンは stroke だけで塗り潰さないため、下のテキストが透けて重なる）。
-            let mut cursor_x = rect.right() - TOAST_BUTTON_EDGE_INSET;
+            let mut cursor_x = status_fill_rect(rect, metrics.bar_inset).right();
+            let button_radius = toast_button_corner_radius(metrics.bar_inset);
             let btn_y = rect.center().y;
             let dismiss_label = crate::egui_shell::ui_strings::update_dismiss(l);
             if draw_toast_button(
@@ -1155,6 +1156,7 @@ impl EguiView for SearchWindowView {
                 dismiss_label,
                 row.buttons_enabled,
                 theme,
+                button_radius,
             ) {
                 toast_action = Some(ToastAction::Dismiss);
             }
@@ -1167,6 +1169,7 @@ impl EguiView for SearchWindowView {
                     install_label,
                     row.buttons_enabled,
                     theme,
+                    button_radius,
                 ) {
                     toast_action = Some(ToastAction::Install);
                 }
@@ -1440,17 +1443,18 @@ mod tests {
         search_input_ui, status_fill_rect, toast_button_corner_radius,
     };
 
-    /// #1580: トーストのボタンの角は、入れ子の規則（外側はウィンドウ・余白は右の縁から 8）で 4 になる。
+    /// #1580: トーストのボタンの角は、入れ子の規則（外側はウィンドウ・余白は `bar_inset`）で入力欄と同じ値になる。
     #[test]
     fn toast_button_corner_is_nested_in_the_window() {
-        assert_eq!(toast_button_corner_radius(), 4.0);
+        assert_eq!(toast_button_corner_radius(7.0), 4.0);
+        assert_eq!(toast_button_corner_radius(2.0), 6.0);
     }
 
-    /// #1580: バーの下の行の文字は、status 行の塗りの左端から 8px に置く（トースト行も同じ値）。
+    /// #1580: バーの下の行の文字は、入力欄の文字と同じ列（塗りの左端 + `TextEdit` の左の margin）に置く。
     #[test]
     fn bar_row_text_starts_inside_the_status_fill() {
         let row = egui::Rect::from_min_max(egui::pos2(0.0, 43.0), egui::pos2(600.0, 86.0));
-        assert_eq!(bar_row_text_left(row, 7.0), 15.0);
+        assert_eq!(bar_row_text_left(row, 7.0), 11.0);
     }
 
     /// #1580: status 行の塗りは、左右と下に入力欄と同じ余白（丸めた `bar_inset`）を取り、上は取らない。

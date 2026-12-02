@@ -37,7 +37,7 @@ impl EventLoopProof {
 
 /// フレームの外からイベントループスレッドへ入る唯一の口。
 ///
-/// **遅延 primitive ではない。** `AppHandle::run_on_main_thread` は `tauri-runtime-wry` の `send_user_message` へ落ち、**イベントループスレッドから呼ぶとその場で同期・再入的に実行される**（2.13.0 の `src/lib.rs:262-279` の `current_thread().id() == self.main_thread_id` 分岐）。別スレッドからは `PostMessageW` で post して即座に戻る。ゆえにフレーム内から出た要求は今日と同じフレーム内順序を保つ。
+/// **遅延 primitive ではない。** `AppHandle::run_on_main_thread` は `tauri-runtime-wry` の `send_user_message` へ落ち、**イベントループスレッドから呼ぶとその場で同期・再入的に実行される**（2.13.0 の `src/lib.rs:262-284` の `current_thread().id() == self.main_thread_id` 分岐。2.13.0 からこの分岐はイベントループの `window_target` を `Weak` から upgrade し、失敗すると実行せずに `EventLoopClosed` を返す——下の「送信失敗」と同じ、ループが閉じた後の場合である）。別スレッドからは `PostMessageW` で post して即座に戻る。ゆえにフレーム内から出た要求は今日と同じフレーム内順序を保つ。
 ///
 /// **hidden なウィンドウでも走る。** Task の受け口は tao が別に建てる `thread_msg_target`
 /// （0×0・`WS_EX_LAYERED` ゆえ不可視・イベントループの寿命と同じ）であり、アプリウィンドウの可視性とは

@@ -183,7 +183,7 @@ fn draw_toast_button(
     };
     ui.painter().rect_stroke(
         rect,
-        4.0,
+        toast_button_corner_radius(),
         egui::Stroke::new(1.0, color),
         egui::StrokeKind::Inside,
     );
@@ -193,6 +193,29 @@ fn draw_toast_button(
         color,
     );
     enabled && response.clicked()
+}
+
+/// トーストのボタン群をウィンドウの右の縁から離す余白（論理 px）。
+const TOAST_BUTTON_EDGE_INSET: f32 = 8.0;
+
+/// トーストのボタンの角丸（#1580）。トースト行は塗りの面を持たず、ボタンはウィンドウの地に
+/// 直接置かれる。そこで入れ子の規則を、外側はウィンドウ・余白は右の縁からの距離として当てる
+/// （規則の表は `layout.rs` の `//!`「角丸の文法」）。
+fn toast_button_corner_radius() -> f32 {
+    use crate::egui_shell::layout::{WINDOW_CORNER_RADIUS, nested_corner_radius};
+    nested_corner_radius(WINDOW_CORNER_RADIUS, f64::from(TOAST_BUTTON_EDGE_INSET)) as f32
+}
+
+/// status 行の塗りの矩形（#1580）。行の矩形から、左右と下へ入力欄と同じ余白（`bar_inset` を
+/// 丸めた値）だけ縮める。上は縮めない——バーの下の余白がすでにあるので、入力欄との隙間も
+/// 同じ余白になる。入力欄と同じ余白で置くので、角丸も入力欄と同じ値になる
+/// （`layout::input_corner_radius`）。
+fn status_fill_rect(row: egui::Rect, bar_inset: f64) -> egui::Rect {
+    let inset = bar_inset.round() as f32;
+    egui::Rect::from_min_max(
+        egui::pos2(row.left() + inset, row.top()),
+        egui::pos2(row.right() - inset, row.bottom() - inset),
+    )
 }
 
 fn move_text_cursor_to_end(ctx: &egui::Context, id: egui::Id, text: &str) {
@@ -887,6 +910,14 @@ impl EguiView for SearchWindowView {
             selection: visual.selection_on_surface,
             hint: visual.hint,
         };
+        // **バーと、その下に積む行（status 行・トースト行）の間に行間を入れない**（#1580）。ウィンドウ高
+        // （`layout::main_window_height`）は行の高さを足すだけで行間を勘定していないため、egui 既定の
+        // `item_spacing.y`（3.0）が入ると行が 3px ずつ下へずれ、最後の行がウィンドウの下端から
+        // はみ出す（status 行の塗りを内側に置いて、隙間が上 10・下 4 と食い違ったことで見つかった）。
+        // results の行ピッチと同じ処置である（`results_view::results_list_ui`）。egui は置き終えた
+        // ウィジェットの後ろで行間を進めるので、バーを置く前に書く（バーの中は `TextEdit` 1 つで、
+        // 行間を読む相手がいない）。
+        ui.spacing_mut().item_spacing.y = 0.0;
         let response = search_input_ui(ui, input_visuals, &mut buf, &params, |ui| {
             // hint の書式化（#870）。**フォルダ現在地だけが幅を要る**——収まらないパスを
             // 中間省略し、ドライブと leaf の両方を残す。`add_sized` に渡すのと同じ
@@ -1057,13 +1088,14 @@ impl EguiView for SearchWindowView {
             );
             // 色はフレーム冒頭の `visual` から（#673）。**ここは style を読まない**——config の値を
             // painter へ直接渡すので、3 値の適用との前後関係に意味は無い（#751・#949）。
+            let fill = status_fill_rect(rect, metrics.bar_inset);
             ui.painter().rect_filled(
-                rect,
+                fill,
                 crate::egui_shell::layout::input_corner_radius(metrics.bar_inset),
                 visual.input_bg,
             );
             ui.painter().text(
-                egui::pos2(rect.left() + 8.0, rect.center().y),
+                egui::pos2(fill.left() + 8.0, fill.center().y),
                 egui::Align2::LEFT_CENTER,
                 &text,
                 egui::FontId::proportional(visual.row.status_size),
@@ -1107,7 +1139,7 @@ impl EguiView for SearchWindowView {
             // それをメッセージの clip 境界に使える。1 行に置くので、
             // 「長いメッセージがボタンへ潜り込む」衝突が生じうる
             // （ボタンは stroke だけで塗り潰さないため、下のテキストが透けて重なる）。
-            let mut cursor_x = rect.right() - 8.0;
+            let mut cursor_x = rect.right() - TOAST_BUTTON_EDGE_INSET;
             let btn_y = rect.center().y;
             let dismiss_label = crate::egui_shell::ui_strings::update_dismiss(l);
             if draw_toast_button(
@@ -1397,7 +1429,31 @@ mod tests {
     use egui::text::{CCursor, CCursorRange};
     use egui::text_edit::TextEditState;
 
-    use super::{InputVisuals, SearchInputParams, move_text_cursor_to_end, search_input_ui};
+    use super::{
+        InputVisuals, SearchInputParams, move_text_cursor_to_end, search_input_ui,
+        status_fill_rect, toast_button_corner_radius,
+    };
+
+    /// #1580: トーストのボタンの角は、入れ子の規則（外側はウィンドウ・余白は右の縁から 8）で 4 になる。
+    #[test]
+    fn toast_button_corner_is_nested_in_the_window() {
+        assert_eq!(toast_button_corner_radius(), 4.0);
+    }
+
+    /// #1580: status 行の塗りは、左右と下に入力欄と同じ余白（丸めた `bar_inset`）を取り、上は取らない。
+    #[test]
+    fn status_fill_is_inset_like_the_input_field() {
+        let row = egui::Rect::from_min_max(egui::pos2(0.0, 43.0), egui::pos2(600.0, 86.0));
+        assert_eq!(
+            status_fill_rect(row, 7.0),
+            egui::Rect::from_min_max(egui::pos2(7.0, 43.0), egui::pos2(593.0, 79.0))
+        );
+        // 余白は入力欄の `Frame` と同じく整数 px へ丸める（2.5 → 3）。
+        assert_eq!(
+            status_fill_rect(row, 2.5),
+            egui::Rect::from_min_max(egui::pos2(3.0, 43.0), egui::pos2(597.0, 83.0))
+        );
+    }
 
     /// `indexing` をこのファイルが読むのは**フレームで 1 回だけ**であることを固定する（#1077）。
     ///

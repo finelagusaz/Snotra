@@ -109,31 +109,32 @@
 
 ### フェーズ 1 — 純粋核
 
-- [ ] `nested_corner_radius`・`pill_corner_radius`・`scrollbar_edge_inset` を足し、テストを先に落としてから通す
-- [ ] `input_corner_radius` を `nested_corner_radius` で書き直し、既存テストが通ることを確かめる
+- [x] `nested_corner_radius`・`pill_corner_radius`・`scrollbar_edge_inset` を足し、テストを先に落としてから通す
+- [x] `input_corner_radius` を `nested_corner_radius` で書き直し、既存テストが通ることを確かめる
 
 ### フェーズ 2 — スクロールバー
 
-- [ ] `apply_scrollbar_style`（形と色）と `scroll_bar_rect` の配線
-- [ ] スクロールバーの形の kittest（2 様式・同心の位置）
+- [x] `apply_scrollbar_style`（形と色）と `scroll_bar_rect` の配線
+- [x] スクロールバーの形の kittest（2 様式・同心の位置）
 
 ### フェーズ 3 — 図形とトーストのボタン
 
-- [ ] `draw_icon_fallback` の角丸を入れ子の規則で導き、kittest で 4 を確かめる
-- [ ] `draw_toast_button` の角丸と右の余白を名前付きにし、テストで 4 を確かめる
+- [x] `draw_icon_fallback` の角丸を入れ子の規則で導き、kittest で 4 を確かめる
+- [x] `draw_toast_button` の角丸と右の余白を名前付きにし、テストで 4 を確かめる
 
-- [ ] status 行の塗りを `status_fill_rect` で内側へ置き、ユニットテストで左右と下の余白を確かめる
+- [x] status 行の塗りを `status_fill_rect` で内側へ置き、ユニットテストで左右と下の余白を確かめる
 
 ### フェーズ 4 — 文書
 
-- [ ] `layout.rs` の `//!` に角丸の文法の節と表を書く
-- [ ] SPEC §11（規範と as-built）と `docs/glossary.md`
+- [x] `layout.rs` の `//!` に角丸の文法の節と表を書く
+- [x] SPEC §11（規範と as-built）と `docs/glossary.md`
 
 ### フェーズ 5 — 目視
 
-- [ ] 開発版を 4 プリセットで撮影し、スクロールバーの角と図形を拡大して確かめる
-- [ ] status 行を出した状態（索引の構築中）の main を撮影し、入力欄と左右の端が揃っていることを確かめる
-- [ ] スクロールバーの拡大で、つまみの半円とウィンドウの角の間の余白が、辺の余白と同じかを測る（クライアント領域の端と DWM の見える端が 1px ずれる可能性。敵対的調査の ⚠️）
+- [x] 開発版を 4 プリセットで撮影し、スクロールバーの角と図形を拡大して確かめる
+- [x] status 行を出した状態（索引の構築中）の main を撮影し、入力欄と左右の端が揃っていることを確かめる
+- [x] スクロールバーの拡大で、つまみの半円とウィンドウの角の間の余白が、辺の余白と同じかを測る（クライアント領域の端と DWM の見える端が 1px ずれる可能性。敵対的調査の ⚠️） — 100% の倍率で、つまみは DWM の枠線から右 3px・上 3px（4 プリセットの撮影）。125% 以上は測っていない
+- [x] （計画外）バーとその下の行の間の egui 既定の行間（3px）を 0 にする — status 行の撮影で、隙間が上 10・下 4 と食い違った。行間ぶん status 行が下へずれ、ウィンドウの下端から 3px はみ出していた（#1580 より前からのずれ）。直したあとは、上の余白・入力欄との隙間・下の余白がすべて 7px（撮影で測った）
 
 ## 未確定（実装前に潰す）
 

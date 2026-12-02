@@ -83,6 +83,10 @@ $script:InvariantNames = Get-SnotraTraceInvariantNames
 # **同じ `I7` が項目 1 では「raw 3 操作」・項目 6 では「z-order の所在」という別の不変条件を
 # 指していた**。`.claude/rules/governance-docs.md`「ガバナンス文書の参照と命名のルール」の「序数で他を指してはならない」——
 # 番号は構造を凍らせ、ずれても誰も気づかない——が名指しで禁じる形そのものである。
+#
+# **`steps` / `expect` は端末へそのまま出す——テスターが画面で何を見て判定するかだけを書く。**
+# なぜ壊れるかは項目の上のコメントへ書く。Markdown 記法（`**`・バッククォート）は使わない:
+# 端末は描画しないうえ、`"..."` の中のバッククォートはエスケープ文字で、`` `abc `` が BEL + `bc` に化けていた。
 $items = @(
   @{ id = 1; title = "show → 1 文字打鍵でフォーカスを奪わない"
      inv = "#646 PR2（results は raw 3 操作・tao の SW_SHOW は活性化する）"
@@ -92,38 +96,41 @@ $items = @(
   @{ id = 2; title = "hide で両ウィンドウが同時に消える"
      inv = "#671 PR A′（main の hide に results の hide が伴う）・#646 PR2（raw 3 操作）"
      steps = @("results が出ている状態にする", "ホットキーで隠す")
-     expect = "main と results が同時に消える。**results だけが最前面に残らない**"
+     expect = "main と results が同時に消える。results だけが最前面に残ったら FAIL"
      trace = @("egui_hide:done", "egui_results:hide") }
   @{ id = 3; title = "行クリック起動で古い行がちらつかない"
      inv = "#752 F2（result_count はクリック逆流の消費**後**に読む）"
      steps = @("複数件ヒットするクエリを打つ", "行をマウスでクリックして起動する")
-     expect = "起動の瞬間に**古い行が 1 フレーム残らない**。results はそのまま消える"
+     expect = "起動の瞬間に古い行が 1 フレームも残らず、results がそのまま消える"
      trace = @("egui_launch", "egui_results:hide") }
   @{ id = 4; title = "main のドラッグに results が追従する"
      inv = "#646 PR2 決定 10（position_results_below_main の第 2 消費者 = Moved リスナー）"
      steps = @("results を出した状態で、入力欄以外の余白をドラッグしてウィンドウを動かす")
-     expect = "ドラッグ**中**も results が main の直下に追従する（離した後だけでなく）"
+     expect = "ドラッグ中も results が main の直下に追従する。離した後にだけ追従するなら FAIL"
      trace = @() }
   @{ id = 5; title = "visual 設定の変更が results に反映される"
      inv = "#673 決定 5 / #697（drive 末尾の無条件 wake_results・level-triggered）"
      steps = @("results を出したまま設定画面を開く", "背景色か font_size を変える", "設定を適用する")
-     expect = "results が**キー入力なしで**新しい見た目に描き直される"
+     expect = "キー入力なしで results が新しい見た目に描き直される"
      trace = @() }
   @{ id = 6; title = "設定画面の間だけ最前面が外れる"
      inv = "#749（z-order は window_coordinator の責務に含めなかった: main は commands/window.rs・results は ResultsWindow）"
      steps = @("results を出した状態で設定画面を開く", "設定画面を閉じる")
      expect = "開いている間は両ウィンドウが設定画面の背後へ回り、閉じると両方とも最前面に戻る"
      trace = @() }
+  # 高さが動くなら、実件数フィットか下端クランプが復活している。仕様の境界は `SPEC.md`「4.5 最大列挙数」
+  # （#835 でクランプを撤去）・「表示中の作業領域への復帰」（#738: 離した時点でバー矩形を作業領域内へ戻す）・
+  # 「4.7 結果表示制御（2 ウィンドウ構成）」（バーの位置は行の出没で動かさない）にある。
+  # 仕様であって FAIL ではないはみ出しを expect に残すのは、テスターの誤 FAIL を防ぐため。
   @{ id = 7; title = "件数でも表示位置でも results の高さが変わらない"
      inv = "#835（高さは visible_rows 分の固定・作業領域でクランプしない）"
-     steps = @("main を画面の中ほどへ置き、**数件だけ**ヒットするクエリを打って results の高さを覚える",
-               "同じ位置で**多数**ヒットするクエリを打つ",
-               "main を下端ぎりぎりまで下げて、また数件だけヒットするクエリを打つ")
+     steps = @("main を画面の中ほどへ置き、数件（8 件未満）だけヒットするクエリを打って results の高さを覚える",
+               "同じ位置で多数（8 件以上）ヒットするクエリを打つ",
+               "main を作業領域の下端を少し超えるまでドラッグして離し、また数件だけヒットするクエリを打つ")
      expect = @"
-**3 回とも results の高さが同じ**（visible_rows 分・既定 8 行）。候補が 1 件でも 200 件でも、画面のどこにいても変わらない。
-  → **高さが動いたら FAIL**（実件数フィットか下端クランプが復活している）
-3 番目では results が作業領域からはみ出し、タスクバーの下・画面の外へ沈む——**これは仕様である**（SPEC.md §4.5・#835 でクランプを撤去した）。**最下端では 1 行も見えないことがあり、それも仕様**（位置を動かせば直る）
-main ウィンドウ自身は別軸で見る: **バー（帯）そのものが作業領域の下端を超えていたら FAIL**——#738 で「ポインタを離した時点でバー矩形を作業領域内へ戻す」を入れた（SPEC.md §8.2「表示中の作業領域への復帰」）。ただし status 行・toast 行が出て**伸びた分**のはみ出しは仕様である（§4.7・バーの位置は行の出没で動かさない）
+results の高さが件数でも位置でも変わらない（既定 8 行分）。
+  3 回目に results が画面の下へはみ出す・1 行も見えないのは仕様。作業領域に収まるよう縮んだら FAIL。
+  離した時点で main のバーが作業領域内に戻らなければ FAIL（status 行・toast 行で伸びた分のはみ出しは仕様）。
 "@
      trace = @() }
   @{ id = 8; title = "hide → 再 show で位置が保たれる"
@@ -133,50 +140,43 @@ main ウィンドウ自身は別軸で見る: **バー（帯）そのものが�
      trace = @("egui_show:done") }
   @{ id = 9; title = "カーソルのあるモニターに出る"
      inv = "#749（位置復元側 position_on_target_monitor の移設確認）"
-     steps = @("別モニターへマウスカーソルを移す（`follow_cursor_monitor = true` の場合）", "ホットキーを押す")
-     expect = "カーソルのあるモニターに出る。単一モニター環境では **skip** してよい"
+     steps = @("検索ウィンドウを隠した状態で、別モニターへマウスカーソルを移す", "ホットキーを押す")
+     expect = "カーソルのあるモニターに出る。単一モニター環境や follow_cursor_monitor = false では skip してよい"
      trace = @("egui_show:done") }
   @{ id = 10; title = "hide 中の font_size 変更が再 show の 1 フレーム目から効く"
      inv = "#749（reset_size_guard は同一フレームの drive より前）"
      steps = @("検索ウィンドウを隠す", "隠したまま設定画面で font_size を変える", "ホットキーで出して 1 文字打つ")
-     expect = "results が**最初のフレームから**新しい行高で出る（一瞬だけ旧行高で出て直る、が無い）"
+     expect = "results が最初のフレームから新しい行高で出る。一瞬でも旧行高で出たら FAIL"
      trace = @("egui_show:done", "egui_results:show") }
   # --- #666 段 3（view.rs の責務分割）で追加した 3 項目 ---
   # 既存の 3 と 10 が「クリック起動で古い行がちらつかない」（#699）と「reset-on-show と
   # results driver の順序」を既にカバーするため、重複させていない。
+  # 先頭に入るのは #700 の再発である。分割で ↑ の消費が TextEdit の後ろへ落ちると、
+  # focus を保持したままの TextEdit が同じ ↑ を処理してキャレットをクエリ先頭へ飛ばす。
   @{ id = 11; title = "結果を ↑ で選び直した直後の打鍵が末尾に入る"
      inv = "#700（↑↓ の消費 events.retain は TextEdit の構築より前）"
-     steps = @("複数件ヒットするクエリ（例: `abc`）を打つ", "↑ を 1 回押して選択を動かす", "続けて 1 文字打つ（例: `x`）")
-     expect = @"
-打った文字が**キャレット位置（末尾）**に入る（`abc` → ↑ → `x` で `abcx`）。
-**先頭に入ったら FAIL**（`xabc` になる）——#700 の再発である。分割で消費が TextEdit の後ろへ落ちると、
-focus を保持したままの TextEdit が同じ ↑ を処理してキャレットをクエリ先頭へ飛ばす。
-"@
+     steps = @("複数件ヒットするクエリ（例: abc）を打つ", "↑ を 1 回押して選択を動かす", "続けて 1 文字打つ（例: x）")
+     expect = "打った文字が末尾に入る（abc → ↑ → x で abcx）。先頭に入ったら（xabc）FAIL"
      trace = @() }
+  # softbuffer はカバレッジ AA を持たないため、2 フォント間の分数 px の差が整数 px へ丸められて
+  # 目に見える段差になる（glow / wgpu 期は sub-pixel AA が同じ差を隠していた）。
+  # この項目の検出器は目視だけである——`font_definitions_*` テストは index 0 への insert を
+  # 固定するが、実際のベースラインは測っていない。
   @{ id = 12; title = "Latin と CJK が混在する行のベースラインが揃う"
      inv = "#399 / #579（フォント登録は index 0 への insert・push = 末尾ではない）"
-     steps = @("Latin と日本語が 1 行に混ざるクエリを打つ（例: `README` と `設定` が同居するパス）",
+     steps = @("Latin と日本語が 1 行に混ざるクエリを打つ（例: README と 設定 が同居するパス）",
                "検索バーの入力欄と、results の行（名前・パスの 2 行とも）を見る",
-               "config の `visual.font_family` を CJK をカバーしないフォント（例: `Segoe UI`）にして繰り返す")
-     expect = @"
-Latin の文字と日本語の文字の**下端が同じ高さに揃う**。片方だけ数 px 上下していたら FAIL。
-softbuffer はカバレッジ AA を持たないため、2 フォント間の分数 px の差が整数 px へ丸められて
-**目に見える段差**になる（glow / wgpu 期は sub-pixel AA が同じ差を隠していた）。
-**この項目の検出器は目視だけである**——`font_definitions_*` テスト 4 件は index 0 への insert を
-固定するが、実際のベースラインは測っていない。
-"@
+               "config の visual.font_family を CJK をカバーしないフォント（例: Segoe UI）にして繰り返す")
+     expect = "Latin と日本語の文字の下端が同じ高さに揃う。片方だけ数 px 上下していたら FAIL"
      trace = @() }
+  # `drain_launch` は自前の `request_repaint` を持たず、deadline を張っているのは `notice.remaining()`
+  # の 1 か所だけである。分割でこの 2 つが同じフレームで呼ばれなくなると、入力するまで通知が消えない形で壊れる。
   @{ id = 13; title = "起動失敗の通知が数秒で自然に消える"
      inv = "#666 段 3（通知の期限を張る唯一の主体は notice.remaining() ブロック——分割で drain_launch と別モジュールへ割れた）"
-     steps = @("存在しないパス、または起動に失敗する項目を Enter で起動する（削除済みのショートカット等）",
-               "検索バー直下に赤系の失敗通知が出ることを確認する",
-               "**何も操作せずに**放置する")
-     expect = @"
-通知が**数秒で自然に消える**（マウスを動かしたり打鍵したりしなくても）。
-消えずに残り、無関係な入力を与えて初めて消えるなら FAIL——`drain_launch` の 3 分岐は自前の
-`request_repaint` を持たず、deadline を張っているのは `notice.remaining()` の 1 か所だけである。
-分割でこの 2 つが同じフレームで呼ばれなくなると、この形で壊れる。
-"@
+     steps = @("起動に失敗する項目を Enter で起動する（存在しないパス・削除済みのショートカットなど）",
+               "検索バー直下に赤系の失敗通知が出ることを確かめる",
+               "マウスもキーボードも触らずに待つ")
+     expect = "何も操作しなくても、通知が数秒で消える。何か入力するまで消えないなら FAIL"
      trace = @("egui_launch_done") }
 )
 

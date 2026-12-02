@@ -28,7 +28,7 @@ fontdb = "0.24"
 # cmap 実測で user_font が CJK をカバーするかを判定する（jp_font fallback の要否）。
 ttf-parser = "0.25"
 rayon = "1"
-notify = "8"
+notify = "9"
 arboard = "3"
 indexmap = { version = "2", features = ["serde"] }
 

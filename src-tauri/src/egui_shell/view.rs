@@ -218,6 +218,12 @@ fn status_fill_rect(row: egui::Rect, bar_inset: f64) -> egui::Rect {
     )
 }
 
+/// バーの下に積む行（status 行・トースト行）の文字の左端（#1580）。status 行の塗りの左端から
+/// 8px である。トースト行は塗りを持たないが、同じ値を使う——両方が出たときに文字の左端を揃える。
+fn bar_row_text_left(row: egui::Rect, bar_inset: f64) -> f32 {
+    status_fill_rect(row, bar_inset).left() + 8.0
+}
+
 fn move_text_cursor_to_end(ctx: &egui::Context, id: egui::Id, text: &str) {
     if let Some(mut state) = egui::TextEdit::load_state(ctx, id) {
         let end = egui::text::CCursor::new(text.chars().count());
@@ -1095,7 +1101,7 @@ impl EguiView for SearchWindowView {
                 visual.input_bg,
             );
             ui.painter().text(
-                egui::pos2(fill.left() + 8.0, fill.center().y),
+                egui::pos2(bar_row_text_left(rect, metrics.bar_inset), fill.center().y),
                 egui::Align2::LEFT_CENTER,
                 &text,
                 egui::FontId::proportional(visual.row.status_size),
@@ -1175,7 +1181,7 @@ impl EguiView for SearchWindowView {
             // **3 variant 共通の描画点である**: Available / Installing の溢れも
             // 省略で表す（既定幅では両者 117px 以下で可用幅 532px に収まる）。
             // 「Failed だけ省略」は分岐を足さないと書けず、その分岐に価値が無い。
-            let text_x = rect.left() + 8.0;
+            let text_x = bar_row_text_left(rect, metrics.bar_inset);
             let avail = ((cursor_x + 8.0) - text_x).max(0.0);
             let mut job = egui::text::LayoutJob::single_section(
                 line1,
@@ -1430,14 +1436,21 @@ mod tests {
     use egui::text_edit::TextEditState;
 
     use super::{
-        InputVisuals, SearchInputParams, move_text_cursor_to_end, search_input_ui,
-        status_fill_rect, toast_button_corner_radius,
+        InputVisuals, SearchInputParams, bar_row_text_left, move_text_cursor_to_end,
+        search_input_ui, status_fill_rect, toast_button_corner_radius,
     };
 
     /// #1580: トーストのボタンの角は、入れ子の規則（外側はウィンドウ・余白は右の縁から 8）で 4 になる。
     #[test]
     fn toast_button_corner_is_nested_in_the_window() {
         assert_eq!(toast_button_corner_radius(), 4.0);
+    }
+
+    /// #1580: バーの下の行の文字は、status 行の塗りの左端から 8px に置く（トースト行も同じ値）。
+    #[test]
+    fn bar_row_text_starts_inside_the_status_fill() {
+        let row = egui::Rect::from_min_max(egui::pos2(0.0, 43.0), egui::pos2(600.0, 86.0));
+        assert_eq!(bar_row_text_left(row, 7.0), 15.0);
     }
 
     /// #1580: status 行の塗りは、左右と下に入力欄と同じ余白（丸めた `bar_inset`）を取り、上は取らない。

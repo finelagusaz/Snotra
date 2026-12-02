@@ -522,40 +522,34 @@ pub(crate) fn results_list_ui(
     // `kittest_row_pitch_equals_row_height` が縛る**（後ろへ動かすと落ちる）。
     ui.spacing_mut().item_spacing.y = 0.0;
     // スクロールバーの色と形も同じ順序制約を負う（`ScrollArea` の構築より前・#1578・#1580）。
-    // 書き換えは `scope` の内側に閉じる（`apply_scrollbar_style` の doc）。
+    // 書き換えは `scope` の内側に閉じる（`styled_scroll_area` の doc）。
     ui.scope(|ui| {
-        let inset = apply_scrollbar_style(ui, scrollbar);
-        // 縦の余白は `scroll_bar_rect` の y の範囲で取る（横の余白は `bar_outer_margin`）。
-        let track = ui
-            .available_rect_before_wrap()
-            .shrink2(egui::vec2(0.0, inset));
-        egui::ScrollArea::vertical()
-            .scroll_bar_rect(track)
-            .show(ui, |ui| {
-                let mut clicked: Option<usize> = None;
-                for (i, result) in rows.iter().enumerate() {
-                    let sel = i == selected;
-                    if draw_result_row(
-                        ui,
-                        result,
-                        sel,
-                        scroll_directive(sel, do_scroll, generation_changed),
-                        generation_changed,
-                        crate::egui_shell::icon_for_row(icons, result),
-                        show_icons,
-                        theme,
-                        row_height,
-                    ) {
-                        clicked = Some(i);
-                    }
+        styled_scroll_area(ui, scrollbar).show(ui, |ui| {
+            let mut clicked: Option<usize> = None;
+            for (i, result) in rows.iter().enumerate() {
+                let sel = i == selected;
+                if draw_result_row(
+                    ui,
+                    result,
+                    sel,
+                    scroll_directive(sel, do_scroll, generation_changed),
+                    generation_changed,
+                    crate::egui_shell::icon_for_row(icons, result),
+                    show_icons,
+                    theme,
+                    row_height,
+                ) {
+                    clicked = Some(i);
                 }
-                clicked
-            })
+            }
+            clicked
+        })
     })
     .inner
 }
 
-/// results のスクロールバーの色と形を `ui` へ適用し、縁から離す余白を返す（#1578・#1580）。
+/// results のスクロールバーの色と形を `ui` へ適用し、そのスクロールバーで描く縦の
+/// `ScrollArea` を返す（#1578・#1580）。
 /// **results ウィンドウは他に visuals を書かないので、これが無いとスクロールバーは egui 既定の
 /// 暗いテーマの灰色で、ウィンドウの縁に貼り付いて描かれる。**
 ///
@@ -564,7 +558,8 @@ pub(crate) fn results_list_ui(
 ///   （`ScrollStyle::floating`・真）に頼らないよう、両方へ同じ値を書く。`widgets` の 3 状態は
 ///   休止中・ホバー中・つかんでいる間に当たる。トラックは `extreme_bg_color` である
 /// - 形: つまみもトラックも `widgets.*.corner_radius` で描かれるので、そこへピルの半径を書く。
-///   右の余白は `bar_outer_margin` に書き、上下の余白は呼び出し側が `scroll_bar_rect` で取る。
+///   右の余白は `bar_outer_margin` に書き、上下の余白は `scroll_bar_rect` の y の範囲で取る
+///   （egui には縦の余白を渡す口が無い）。
 ///   どちらも `bar_width` から導く（[`layout::scrollbar_edge_inset`](crate::egui_shell::layout::scrollbar_edge_inset)。
 ///   規則の表は `layout.rs` の `//!`「角丸の文法」）。floating の休止中は幅が `floating_width`
 ///   へ縮むが、半径はそのまま渡す——epaint が短辺の半分へ切り詰めるので、細いピルになる
@@ -572,7 +567,7 @@ pub(crate) fn results_list_ui(
 /// **呼び出し側は `ui.scope` の内側で呼ぶ**（`results_list_ui`）。`widgets`・`extreme_bg_color`・
 /// `spacing.scroll` はほかのウィジェットも読む値なので、書き換えをスクロール領域の外へ漏らさない。
 /// 領域の中の行は painter で直接描き、`widgets` を読まない（`draw_result_row`）。
-fn apply_scrollbar_style(ui: &mut egui::Ui, colors: ScrollbarColors) -> f32 {
+fn styled_scroll_area(ui: &mut egui::Ui, colors: ScrollbarColors) -> egui::ScrollArea {
     use crate::egui_shell::layout::{pill_corner_radius, scrollbar_edge_inset};
     let bar_width = f64::from(ui.spacing().scroll.bar_width);
     let inset = scrollbar_edge_inset(bar_width) as f32;
@@ -589,7 +584,10 @@ fn apply_scrollbar_style(ui: &mut egui::Ui, colors: ScrollbarColors) -> f32 {
         widget.corner_radius = radius;
     }
     visuals.extreme_bg_color = colors.track;
-    inset
+    let track = ui
+        .available_rect_before_wrap()
+        .shrink2(egui::vec2(0.0, inset));
+    egui::ScrollArea::vertical().scroll_bar_rect(track)
 }
 
 /// アイコン欠落時の fallback（drawn placeholder）。§3.4 は 📁📄 を規定するが softbuffer +
@@ -1133,16 +1131,13 @@ mod tests {
         at: Pointer,
     ) -> (Vec<egui::epaint::RectShape>, egui::style::ScrollStyle) {
         let ctx = egui::Context::default();
-        let mut used = None;
-        let icons: HashMap<String, egui::TextureHandle> = HashMap::new();
-        let theme = theme_for_test(12.0);
         let rows = rows_for_test(40);
         let size = egui::vec2(600.0, 200.0);
         let y = match at {
             Pointer::OffHandle => 150.0,
             Pointer::OnHandle | Pointer::Pressing => 8.0,
         };
-        // バーの幅の中央に置く。バーは縁から離れて浮くので（`apply_scrollbar_style`）、
+        // バーの幅の中央に置く。バーは縁から離れて浮くので（`styled_scroll_area`）、
         // 縁からの距離は様式の幅から導く。
         let bar_width = scroll.unwrap_or_default().bar_width;
         let inset = crate::egui_shell::layout::scrollbar_edge_inset(f64::from(bar_width)) as f32;
@@ -1160,36 +1155,53 @@ mod tests {
                     modifiers: egui::Modifiers::NONE,
                 });
             }
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                events,
-                ..Default::default()
-            };
-            let mut frame = ctx.run_ui(input, |ui| {
-                // 様式は製品と同じく `ui` へ書く（`global_style_mut` は同じ pass に届かない・#751）。
-                if let Some(scroll) = scroll {
-                    ui.spacing_mut().scroll = scroll;
-                }
-                used = Some(ui.spacing().scroll);
-                let _ = results_list_ui(
-                    ui,
-                    &rows,
-                    0,
-                    false,
-                    false,
-                    &icons,
-                    false,
-                    &theme,
-                    TEST_SCROLLBAR,
-                    34.0,
-                );
-            });
-            // 描画しないので、フォントアトラスの差分は捨てる（捨てずに drop すると epaint が panic する）。
-            frame.textures_delta.clear();
-            out = Some(frame);
+            out = Some(list_frame_rects(&ctx, events, &rows, false, scroll));
         }
-        let rects = out
-            .expect("1 フレーム以上走らせた")
+        out.expect("1 フレーム以上走らせた")
+    }
+
+    /// 600×200 の領域に `rows` のリストを 1 フレーム描き、塗りの矩形と、そのフレームで使った
+    /// スクロールバーの様式を返す。`scroll` を渡すと様式を差し替える（`None` は egui 既定）。
+    fn list_frame_rects(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        rows: &[SearchResult],
+        show_icons: bool,
+        scroll: Option<egui::style::ScrollStyle>,
+    ) -> (Vec<egui::epaint::RectShape>, egui::style::ScrollStyle) {
+        let icons: HashMap<String, egui::TextureHandle> = HashMap::new();
+        let theme = theme_for_test(12.0);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 200.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut used = None;
+        let mut frame = ctx.run_ui(input, |ui| {
+            // 様式は製品と同じく `ui` へ書く（`global_style_mut` は同じ pass に届かない・#751）。
+            if let Some(scroll) = scroll {
+                ui.spacing_mut().scroll = scroll;
+            }
+            used = Some(ui.spacing().scroll);
+            let _ = results_list_ui(
+                ui,
+                rows,
+                0,
+                false,
+                false,
+                &icons,
+                show_icons,
+                &theme,
+                TEST_SCROLLBAR,
+                34.0,
+            );
+        });
+        // 描画しないので、フォントアトラスの差分は捨てる（捨てずに drop すると epaint が panic する）。
+        frame.textures_delta.clear();
+        let rects = frame
             .shapes
             .iter()
             .filter_map(|c| match &c.shape {
@@ -1197,13 +1209,13 @@ mod tests {
                 _ => None,
             })
             .collect();
-        (rects, used.expect("1 フレーム以上走らせた"))
+        (rects, used.expect("1 フレーム走らせた"))
     }
 
     /// #1578: results のスクロールバーのつまみとトラックは、テーマから渡した色で描く（egui 既定の暗い
     /// テーマの灰色に委ねない）。ポインタを載せた状態の不透明度は egui の様式から読む。
     ///
-    /// つまみの色の出所は様式で分かれる（`apply_scrollbar_style` の doc）ので、既定の
+    /// つまみの色の出所は様式で分かれる（`styled_scroll_area` の doc）ので、既定の
     /// `floating`（`fg_stroke`）と `solid`（`bg_fill`）の両方で見る。`widgets` の 3 状態
     /// （つまみの外・つまみの上・押している）を 1 つずつ通す——1 状態だけでは、残りの状態の
     /// 書き換えが抜けても通る。
@@ -1250,7 +1262,9 @@ mod tests {
     /// 幅が違う（floating 10・solid 6）ので、余白と半径は様式の幅から導いて比べる。
     #[test]
     fn scrollbar_floats_off_the_edges_as_a_concentric_pill() {
-        use crate::egui_shell::layout::WINDOW_CORNER_RADIUS;
+        use crate::egui_shell::layout::{
+            WINDOW_CORNER_RADIUS, pill_corner_radius, scrollbar_edge_inset,
+        };
         let (right, bottom) = (600.0_f32, 200.0_f32);
         for (name, scroll) in [
             ("floating（既定）", None),
@@ -1258,7 +1272,8 @@ mod tests {
         ] {
             let (shapes, style) = scrollbar_shapes(scroll, Pointer::OnHandle);
             let w = style.bar_width;
-            let inset = (WINDOW_CORNER_RADIUS as f32) - w / 2.0;
+            let inset = scrollbar_edge_inset(f64::from(w)) as f32;
+            let radius = pill_corner_radius(f64::from(w)) as f32;
             let pick = |base: egui::Color32, opacity: f32| {
                 let color = base.gamma_multiply(if style.floating { opacity } else { 1.0 });
                 shapes
@@ -1274,7 +1289,7 @@ mod tests {
                 assert_eq!(r.rect.width(), w, "{name} {part}: 幅いっぱいでない");
                 assert_eq!(
                     r.corner_radius,
-                    egui::CornerRadius::from(w / 2.0),
+                    egui::CornerRadius::from(radius),
                     "{name} {part}: ピルでない"
                 );
             }
@@ -1289,15 +1304,12 @@ mod tests {
                 inset,
                 "{name}: つまみがトラックの上端に無い"
             );
-            if (w / 2.0) <= WINDOW_CORNER_RADIUS as f32 {
-                let cap_center =
-                    egui::pos2(handle.rect.right() - w / 2.0, handle.rect.top() + w / 2.0);
-                let corner_center = egui::pos2(
-                    right - WINDOW_CORNER_RADIUS as f32,
-                    WINDOW_CORNER_RADIUS as f32,
-                );
-                assert_eq!(cap_center, corner_center, "{name}: 半円が角と同心でない");
-            }
+            let cap_center = egui::pos2(handle.rect.right() - radius, handle.rect.top() + radius);
+            let corner_center = egui::pos2(
+                right - WINDOW_CORNER_RADIUS as f32,
+                WINDOW_CORNER_RADIUS as f32,
+            );
+            assert_eq!(cap_center, corner_center, "{name}: 半円が角と同心でない");
         }
     }
 
@@ -1305,44 +1317,16 @@ mod tests {
     /// 描く。帯の無い行（選択していない行）でも同じ角である。
     #[test]
     fn fallback_glyph_corner_is_nested_in_the_row_band() {
-        let ctx = egui::Context::default();
-        let icons: HashMap<String, egui::TextureHandle> = HashMap::new();
         let theme = theme_for_test(12.0);
         let rows = rows_for_test(3);
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(600.0, 200.0),
-            )),
-            ..Default::default()
-        };
-        let mut frame = ctx.run_ui(input, |ui| {
-            let _ = results_list_ui(
-                ui,
-                &rows,
-                0,
-                false,
-                false,
-                &icons,
-                true,
-                &theme,
-                TEST_SCROLLBAR,
-                34.0,
-            );
-        });
-        frame.textures_delta.clear();
-        let glyphs: Vec<egui::CornerRadius> = frame
-            .shapes
+        let (rects, _) = list_frame_rects(&egui::Context::default(), Vec::new(), &rows, true, None);
+        let glyphs: Vec<egui::CornerRadius> = rects
             .iter()
-            .filter_map(|c| match &c.shape {
-                egui::Shape::Rect(r)
-                    if r.fill == theme.glyph_file
-                        && r.rect.size() == egui::Vec2::splat(super::FALLBACK_GLYPH_SIZE) =>
-                {
-                    Some(r.corner_radius)
-                }
-                _ => None,
+            .filter(|r| {
+                r.fill == theme.glyph_file
+                    && r.rect.size() == egui::Vec2::splat(super::FALLBACK_GLYPH_SIZE)
             })
+            .map(|r| r.corner_radius)
             .collect();
         assert_eq!(glyphs.len(), rows.len(), "図形が行ごとに描かれていない");
         for r in glyphs {

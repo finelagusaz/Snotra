@@ -38,8 +38,9 @@ pub(super) struct QueryPlan<'a> {
     /// **`needle_u32` が**パス区切りを含むか（[`Self::has_path_sep`] は**生クエリ**を見る）。
     ///
     /// **2 つを取り違えてはならない。** クエリに区切りが在っても needle には無いことがある
-    /// （前置文字の直後の区切りは、書記素の先頭でないので needle から消える・#1588）。`has_path_sep` を
-    /// 条件に name の照合を飛ばすと、**その入力で name マッチだけが静かに消える**。
+    /// （Grapheme_Cluster_Break=Prepend の文字〈U+0600 など〉の直後の区切りは、書記素の先頭でないので
+    /// needle から消える・#1588）。`has_path_sep` を条件に name の照合を飛ばすと、**その入力で
+    /// name マッチだけが静かに消える**。
     /// パスマッチの発火（`path_query`）は `has_path_sep` が決める。
     pub(super) needle_has_path_sep: bool,
     /// ビットマスク pre-filter 用のクエリマスク。

@@ -1060,7 +1060,8 @@ fn premise_skip_name_case_fold_creates_no_separator() {
 
 /// **Fuzzy の名前の一致が、無関係なエントリの名前に区切りがあるかどうかで変わらない**（#1588）。
 ///
-/// 照合器へ渡す needle は書記素ごとの先頭の 1 文字なので、前置文字（U+0600）の直後の区切りは消える。
+/// 照合器へ渡す needle は書記素ごとの先頭の 1 文字なので、Grapheme_Cluster_Break=Prepend の文字（U+0600）の
+/// 直後の区切りは消える。
 /// name の照合を飛ばすかを、needle ではなくクエリの文字列で判定すると、`p\q` の有無で結果が変わる。
 #[test]
 fn fuzzy_name_match_does_not_depend_on_unrelated_names() {

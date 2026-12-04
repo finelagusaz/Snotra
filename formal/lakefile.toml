@@ -1,0 +1,5 @@
+name = "snotra-formal"
+defaultTargets = ["Snotra"]
+
+[[lean_lib]]
+name = "Snotra"

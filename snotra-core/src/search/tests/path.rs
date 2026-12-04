@@ -638,7 +638,7 @@ fn assert_key_tail_matches_cursor(entries: Vec<AppEntry>) {
 ///
 /// `score_one_entry` はパスクエリのとき name の照合を飛ばすが、それが許されるのは、
 /// 区切りを含まない名前に区切りを含む needle が当たりえないときだけである（論証の正本は
-/// `search/scoring.rs` の `skip_name` のコメント）。**表示名が区切りを含むエントリではその前提が
+/// `search/scoring.rs` の `skips_name_match` の doc）。**表示名が区切りを含むエントリではその前提が
 /// 崩れる**ので、飛ばす条件は `SearchEngine::any_name_has_path_sep` が測った実測値で閉じている。
 ///
 /// このテストは**その閉じ方が効いていることの唯一の検知器**である——#1057 の実装当時、素朴に
@@ -1031,5 +1031,78 @@ fn assert_sides_agree(inputs: impl Iterator<Item = String> + Send, min_compared:
         "{} 件: {:?}",
         failures.len(),
         &failures[..failures.len().min(10)]
+    );
+}
+
+/// 1 文字がパス区切りか。判定の正本は `query::contains_path_sep` で、その述語を 1 文字に当てる（写さない）。
+fn is_path_sep(c: char) -> bool {
+    crate::query::contains_path_sep(c.encode_utf8(&mut [0; 4]))
+}
+
+/// パス区切りの全体。`is_path_sep` を全コードポイントに当てて導く。
+fn path_seps() -> Vec<char> {
+    (0..=0x10FFFF_u32)
+        .filter_map(char::from_u32)
+        .filter(|&c| is_path_sep(c))
+        .collect()
+}
+
+/// **`formal/Snotra/Search/SkipName.lean` の仮定 (Z2) を、全コードポイントで測る。**
+/// nucleo は `ignore_case` で haystack の文字を `chars::to_lower_case` で畳んでから比べる。区切りでない文字が
+/// 区切りへ畳まれると、区切りを含む needle が区切りを含まない名前に当たりうる。
+#[test]
+fn premise_skip_name_case_fold_creates_no_separator() {
+    // 区切りの判定が常に偽になる退行では、下の検査が空振りして緑になる。
+    assert!(is_path_sep('\\'), "`\\` が区切りと判定されない");
+    let broken: Vec<u32> = (0..=0x10FFFF_u32)
+        .filter_map(char::from_u32)
+        .filter(|&d| is_path_sep(nucleo_matcher::chars::to_lower_case(d)) && !is_path_sep(d))
+        .map(|d| d as u32)
+        .collect();
+    assert!(broken.is_empty(), "区切りへ畳まれる文字がある: {broken:X?}");
+}
+
+/// **`formal/Snotra/Search/SkipName.lean` の仮定 (U2) は破れている（#1588）。破れる入力の集合を固定する。**
+///
+/// 照合器へ渡す needle は `Utf32String::from(norm_query)` で、非 ASCII では書記素ごとに先頭の 1 文字しか
+/// 残らない。前置文字の直後の区切りは同じ書記素の 2 文字目になり、needle から消える。
+///
+/// 測るのは「1 字 + 区切り」の形だけである。区切りを書記素の 2 文字目へ押しやるのは直前の文字だけで決まる
+/// 規則（UAX #29 の GB9b）だと読んでいる。Unicode の版が変わったら、この読みも測り直す。
+///
+/// **集合が変わったら赤になる。** #1588 を直したら空になるはずで、そのときは `SkipName.lean` の注記と
+/// この検知器を、新しい仮定に合わせて書き直す。全コードポイント × 区切りの約 330 万通りなので、rayon で
+/// 並列に回す（debug ビルドで逐次だと約 10 秒かかった）。
+#[test]
+fn premise_skip_name_needle_keeps_separator() {
+    use crate::query::{contains_path_sep, normalize_for_match};
+    use nucleo_matcher::Utf32String;
+    use rayon::prelude::*;
+    let seps = path_seps();
+    let breaks = |c: char| {
+        seps.iter().any(|&s| {
+            let nq = normalize_for_match(&format!("{c}{s}")).into_owned();
+            contains_path_sep(&nq)
+                && !Utf32String::from(nq.as_str())
+                    .slice(..)
+                    .chars()
+                    .any(is_path_sep)
+        })
+    };
+    let mut broken: Vec<u32> = (0..=0x10FFFF_u32)
+        .into_par_iter()
+        .filter_map(char::from_u32)
+        .filter(|&c| breaks(c))
+        .map(|c| c as u32)
+        .collect();
+    broken.sort_unstable();
+    const KNOWN_1588: [u32; 27] = [
+        0x600, 0x601, 0x602, 0x603, 0x604, 0x605, 0x6DD, 0x70F, 0x890, 0x891, 0x8E2, 0xD4E,
+        0x110BD, 0x110CD, 0x111C2, 0x111C3, 0x113D1, 0x1193F, 0x11941, 0x11A84, 0x11A85, 0x11A86,
+        0x11A87, 0x11A88, 0x11A89, 0x11D46, 0x11F02,
+    ];
+    assert_eq!(
+        broken, KNOWN_1588,
+        "needle から区切りが消える入力の集合が変わった（#1588）"
     );
 }

@@ -158,10 +158,10 @@ pub struct SearchEngine {
     /// （`PathStore::sorted_by_path` と同じ形——`SearchEngine::new` は任意の `AppEntry` を
     /// 受け取れるので、「名前に区切りは入らない」を前提にしない）。
     ///
-    /// **false のとき、区切りを含む needle は名前に当たりえない**——ゆえに
-    /// パスクエリでは name/file_name の照合を**証明として**飛ばせる（論証の正本は
-    /// `search/scoring.rs` の `skip_name` のコメント）。外れた入力（区切りを含む表示名）は
-    /// 従来どおり照合を通るだけで**結果は変わらない**。
+    /// false のとき、パスクエリでは name/file_name の照合を飛ばす。区切りを含む needle は区切りを含まない名前に
+    /// 当たりえないことに拠る（論証の正本は `search/scoring.rs` の `skips_name_match` の doc が指す Lean の定理）。
+    /// **Prefix/Substring では成り立つが、Fuzzy では仮定の 1 つが破れており、結果が変わる入力がある**（#1588）。
+    /// 外れた入力（区切りを含む表示名）は従来どおり照合を通る。
     ///
     /// 判定述語は [`crate::query::contains_path_sep`] 1 本で、クエリ側
     /// （`QueryPlan::norm_query_has_path_sep`）と**必ず同じ関数を通る**。
@@ -212,7 +212,7 @@ impl IncrementalCache {
     /// **`plan.has_path_sep` と `plan.norm_query_has_path_sep` の取り違えについて。** 2 つは
     /// 同じ型の隣接フィールドで、**現在の `nucleo-matcher` の下では外延的に一致する**ため、
     /// ここを書き換えても挙動テストは緑のまま通る（前提と適用範囲は `search/scoring.rs` の
-    /// `skip_name` のコメントが条件つきで記録している）。**その前提が崩れた版では結果が変わる**
+    /// `skips_name_match` の doc が条件つきで記録している）。**その前提が崩れた版では結果が変わる**
     /// ——`has_path_sep` が真で `norm_query_has_path_sep` が偽のクエリに対し、
     /// [`Self::can_reuse`] が単調性の無いまま真を返しうるからである。
     ///

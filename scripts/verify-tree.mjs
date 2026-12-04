@@ -1,6 +1,6 @@
 // scripts/verify-tree.mjs
 //
-// `/implement` Step 3 の権威ある検証（`docs/build-commands.md` のカテゴリ A〜F）を、sha に固定した
+// `/implement` Step 3 の権威ある検証（`docs/build-commands.md` のカテゴリ A〜G）を、sha に固定した
 // worktree で回すツール（issue #1298）。HEAD 合わせと「対象が無いから緑」の拒否を、指示文ではなく
 // このツールの構造に置く。
 //
@@ -15,7 +15,8 @@
 //
 // - コマンドの正本は `docs/build-commands.md` である。各カテゴリの節の、最初の bash フェンスを読む
 //   （写しを持たない）。読めたコマンドが 0 件なら exit 2（文書の改題・フェンスの書き換えで黙って空にしない）
-// - E と F は要求に依らず常に回す（数秒で終わり、該当の判定に意味判断が混じるため）。D は回さず
+// - E と F は要求に依らず常に回す（数秒で終わり、該当の判定に意味判断が混じるため）。G（Lean の定理）は要求されたときだけ回す
+//   （Lean の toolchain を要るので、常に回すと toolchain の無い機体で毎回赤になる）。D は回さず
 //   `handoff` と書く（`smoke:manual` は人間専用）。B はコマンドを持たないので受け付けない
 // - ツールの worktree は `.claude/worktrees/agent-verify-<branch>`。`agent-` 接頭辞は `clean:worktrees` が
 //   取りこぼしを拾うため。node_modules の junction は張らない（`.claude/rules/safety-nets.md`）
@@ -32,7 +33,7 @@ import { deleteMergedBranch } from "./delete-merged-branch.mjs";
 import { sectionOf } from "./governance/lib.mjs";
 
 const DOC = "docs/build-commands.md";
-const RUNNABLE = ["A", "C", "E", "F"];
+const RUNNABLE = ["A", "C", "E", "F", "G"];
 const ALWAYS = ["E", "F"];
 const DELEGATE_DIR = ".delegate";
 /**

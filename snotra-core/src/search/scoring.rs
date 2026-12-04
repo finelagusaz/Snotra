@@ -273,6 +273,41 @@ fn kana_substring_score(kana_lower_name: &str, kana_query: &Finder<'_>) -> Optio
         .map(|pos| (score_tier::KANA_BASE - pos as i64).max(1))
 }
 
+/// パスクエリで、このエントリの name/file_name の照合を飛ばすか。
+///
+/// **区切りを含む needle は、区切りを含まない名前に当たりえない**ことに拠る（Fuzzy は #1057、
+/// 全モードへは #1526）。**論証の正本は
+/// `formal/Snotra/Search/SkipName.lean` の `skip_name_sound` である**（`SearchEngine::any_name_has_path_sep`
+/// と `query::contains_path_sep` の doc はここを経てそこを指す）。
+/// **仮定 (U2)「照合器へ渡す needle に区切りが残る」は破れている**——nucleo の `Utf32String::from` は
+/// 書記素の先頭の 1 文字しか残さず、前置文字（U+0600 など）の直後の区切りが消える。その入力では
+/// Fuzzy の結果が、索引の他の名前に区切りがあるかどうかで変わる（#1588。破れる入力の集合は
+/// 同ファイルの仮定 (U2) の注記が名指す検知器が固定する）。
+/// この関数を変えると G-formal-links の指紋が赤になる（`formal/CLAUDE.md`「指紋が赤になったら」）。
+/// 額は `PERFORMANCE.md`「採用: パスクエリで name の Fuzzy スコアリングを行わない」
+/// （Fuzzy）と「採用: パスクエリで name の照合を飛ばす条件を全モードへ広げる」
+/// （Substring/Prefix）が正本である（**ここへ写さない**——計測コードを回すたびに古くなる）。
+///
+/// **2 つの条件はどれも落とせない**:
+/// - `norm_query_has_path_sep` — **`has_path_sep`（生クエリ）ではない**。needle は
+///   `norm_query` であり、**正規化が区切りに触る版では両者がずれる**
+///   （条件の正本は `QueryPlan` の当該フィールドの doc。今の nucleo では `¥` は畳まれず
+///   2 述語は外延的に一致するので、**この条件だけは変異を当てても落ちる検知器を置けない**。
+///   ずれる版では 3 モードとも同じ影響を受ける）
+/// - `!any_name_has_path_sep` — 前提そのもの。**契約ではなく構築時の実測**で、
+///   表示名・`lower_names`・`lower_file_names` の 3 本を測る（正規化後の 2 本も含む。
+///   取りこぼさない理由は `search/build.rs` の測る行のコメント）。外れた入力
+///   （区切りを含む表示名）はここを通って照合を受ける
+///
+/// テストの検知器は `search/tests/path.rs` の
+/// `name_match_survives_when_display_name_contains_path_separator_in_every_mode`
+/// **だけ**である——`has_path_sep` だけで飛ばす変異を当てると既存テストと clippy は
+/// 全て通り、これ 1 本だけが落ちる（#1057 で実測）。
+#[inline]
+fn skips_name_match(plan: &QueryPlan, any_name_has_path_sep: bool) -> bool {
+    plan.norm_query_has_path_sep && !any_name_has_path_sep
+}
+
 /// 小文字化済みの名前 1 つをスコアリングする。照合の材料（`norm_query` とその UTF-32 形・
 /// 部分文字列の照合器）は `plan` が検索 1 回に 1 度だけ作ったものを使う。Fuzzy の照合は
 /// [`fuzzy_match_score`] が行う。
@@ -478,33 +513,8 @@ impl SearchEngine {
         let v = self.entry_view(i);
         let norm_query_str: &str = plan.norm_query.as_ref();
 
-        // **区切りを含む needle は、区切りを含まない名前に当たりえない**——どのモードでも
-        // needle は `norm_query` で、Fuzzy は部分列、Prefix は接頭辞（`starts_with`）、
-        // Substring は連続一致（`substring_finder` は `norm_query` から作る）を要求する。
-        // どれも needle の各文字が名前に現れることを要求するので、name/file_name の照合は
-        // **証明として**飛ばせる（Fuzzy は #1057、全モードへは #1526）。
-        // **この論証の正本はここである**（`SearchEngine::any_name_has_path_sep` と
-        // `query::contains_path_sep` の doc はここを指す）。
-        // 額は `PERFORMANCE.md`「採用: パスクエリで name の Fuzzy スコアリングを行わない」
-        // （Fuzzy）と「採用: パスクエリで name の照合を飛ばす条件を全モードへ広げる」
-        // （Substring/Prefix）が正本である（**ここへ写さない**——計測コードを回すたびに古くなる）。
-        //
-        // **2 つの条件はどれも落とせない**:
-        // - `norm_query_has_path_sep` — **`has_path_sep`（生クエリ）ではない**。needle は
-        //   `norm_query` であり、**正規化が区切りに触る版では両者がずれる**
-        //   （条件の正本は `QueryPlan` の当該フィールドの doc。今の nucleo では `¥` は畳まれず
-        //   2 述語は外延的に一致するので、**この条件だけは変異を当てても落ちる検知器を置けない**。
-        //   ずれる版では 3 モードとも同じ影響を受ける）
-        // - `!any_name_has_path_sep` — 前提そのもの。**契約ではなく構築時の実測**で、
-        //   表示名・`lower_names`・`lower_file_names` の 3 本を測る（正規化後の 2 本も含む。
-        //   取りこぼさない理由は `search/build.rs` の測る行のコメント）。外れた入力
-        //   （区切りを含む表示名）はここを通って照合を受ける
-        //
-        // 検知器は `search/tests/path.rs` の
-        // `name_match_survives_when_display_name_contains_path_separator_in_every_mode`
-        // **だけ**である——`has_path_sep` だけで飛ばす変異を当てると既存テストと clippy は
-        // 全て通り、これ 1 本だけが落ちる（#1057 で実測）。
-        let skip_name = plan.norm_query_has_path_sep && !self.any_name_has_path_sep;
+        // 飛ばす条件と論証は [`skips_name_match`] の doc。
+        let skip_name = skips_name_match(plan, self.any_name_has_path_sep);
 
         let name_score = if skip_name {
             None

@@ -62,6 +62,12 @@ function checklist({ c = 'node -e "process.exit(0)"', e = 'node -e "process.exit
     'node -e "0"   # 必須: f（E と字面を変える——同じコマンドは 1 回しか回らない）',
     "```",
     "",
+    "### G. g",
+    "",
+    "```bash",
+    'node -e "1"   # 必須: g',
+    "```",
+    "",
     "## その他",
     "",
   ].join("\n");
@@ -107,8 +113,8 @@ const summaryOf = (repo) => JSON.parse(readFileSync(`${verifyTree(repo)}.summary
 describe("parseCategoryCommands — 実際の docs/build-commands.md", () => {
   const doc = readFileSync(path.join(HERE, "..", "docs", "build-commands.md"), "utf8");
 
-  it("ツールが回すカテゴリ（A・C・E・F）は、どれもコマンドを 1 件以上持つ", () => {
-    for (const c of ["A", "C", "E", "F"]) {
+  it("ツールが回すカテゴリ（A・C・E・F・G）は、どれもコマンドを 1 件以上持つ", () => {
+    for (const c of ["A", "C", "E", "F", "G"]) {
       const r = parseCategoryCommands(doc, c);
       expect(r.findings, c).toEqual([]);
       expect(r.commands.length, c).toBeGreaterThan(0);
@@ -160,6 +166,16 @@ describe("verify-tree run", () => {
     expect(s.results.map((x) => x.exit)).toEqual([0, 0]);
     expect(git(verifyTree(repo), ["rev-parse", "HEAD"])).toBe(sha);
     expect(s.worktree.includes("\\")).toBe(false);
+  });
+
+  it("G は要求されたときだけ回す（Lean の toolchain を要るので、常には回さない）", { timeout: T }, () => {
+    const repo = initRepo();
+    const sha = git(repo, ["rev-parse", "HEAD"]);
+    expect(runScript(repo, ["run", "--sha", sha]).status).toBe(0);
+    expect(summaryOf(repo).categories_run).toEqual(["E", "F"]);
+    const r = runScript(repo, ["run", "--sha", sha, "--categories", "G"]);
+    expect(r.status, r.output).toBe(0);
+    expect(summaryOf(repo).categories_run).toEqual(["E", "F", "G"]);
   });
 
   it("--sha は短い sha も ref も 40 桁へ解決し、HEAD との照合と要約にその値を使う（#1316）", { timeout: T }, () => {

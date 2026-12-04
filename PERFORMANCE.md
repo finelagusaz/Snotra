@@ -2031,8 +2031,9 @@ lower_name が全同値のときだけ走る）。**したがって、`include_p
 ### 採用: パスクエリで name の照合を飛ばす条件を全モードへ広げる（#1526）
 
 #1057 は `skip_name` を Fuzzy に限り、Prefix/Substring は「安いので飛ばす価値が無い」として測らずに外していた。
-論証（区切りを含む needle は、区切りを含まない名前に当たりえない）は 3 モードで同じ形に立つ
-（正本は `search/scoring.rs` の `skip_name` のコメント）。条件から `mode == SearchMode::Fuzzy` を外した。
+論証（区切りを含む needle は、区切りを含まない名前に当たりえない）は 3 モードで同じ形に立つと読んだ
+（正本は `search/scoring.rs` の `skips_name_match` の doc）。のちに Lean で検査すると、Fuzzy では照合器へ渡す needle から
+区切りが消える入力があり、論証が成り立たなかった（#1588。Prefix/Substring では成り立つ）。条件から `mode == SearchMode::Fuzzy` を外した。
 
 **測定条件**: 2026-11-25 / 機体 **HAL9000**（Ryzen 7 9700X・16 論理コア）/ release / 実 `index.bin`（v10・784,020 件・PATH マージで +251 件）/
 実 config（`normal_mode = "substring"`・migemo on・`include_path_env = true`）/ `measure_path_query_frame_cost_at_operating_point`

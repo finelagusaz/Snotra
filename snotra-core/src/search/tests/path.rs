@@ -638,7 +638,7 @@ fn assert_key_tail_matches_cursor(entries: Vec<AppEntry>) {
 ///
 /// `score_one_entry` はパスクエリのとき name の照合を飛ばすが、それが許されるのは、
 /// 区切りを含まない名前に区切りを含む needle が当たりえないときだけである（論証の正本は
-/// `search/scoring.rs` の `skip_name` のコメント）。**表示名が区切りを含むエントリではその前提が
+/// `search/scoring.rs` の `skips_name_match` の doc）。**表示名が区切りを含むエントリではその前提が
 /// 崩れる**ので、飛ばす条件は `SearchEngine::any_name_has_path_sep` が測った実測値で閉じている。
 ///
 /// このテストは**その閉じ方が効いていることの唯一の検知器**である——#1057 の実装当時、素朴に
@@ -1034,19 +1034,29 @@ fn assert_sides_agree(inputs: impl Iterator<Item = String> + Send, min_compared:
     );
 }
 
-/// パス区切り。`query::contains_path_sep` と同じ 3 文字。
-const PATH_SEPS: [char; 3] = ['\\', '/', '\u{00a5}'];
+/// 1 文字がパス区切りか。判定の正本は `query::contains_path_sep` で、その述語を 1 文字に当てる（写さない）。
+fn is_path_sep(c: char) -> bool {
+    crate::query::contains_path_sep(c.encode_utf8(&mut [0; 4]))
+}
+
+/// パス区切りの全体。`is_path_sep` を全コードポイントに当てて導く。
+fn path_seps() -> Vec<char> {
+    (0..=0x10FFFF_u32)
+        .filter_map(char::from_u32)
+        .filter(|&c| is_path_sep(c))
+        .collect()
+}
 
 /// **`formal/Snotra/Search/SkipName.lean` の仮定 (Z2) を、全コードポイントで測る。**
 /// nucleo は `ignore_case` で haystack の文字を `chars::to_lower_case` で畳んでから比べる。区切りでない文字が
 /// 区切りへ畳まれると、区切りを含む needle が区切りを含まない名前に当たりうる。
 #[test]
 fn premise_skip_name_case_fold_creates_no_separator() {
+    // 区切りの判定が常に偽になる退行では、下の検査が空振りして緑になる。
+    assert!(is_path_sep('\\'), "`\\` が区切りと判定されない");
     let broken: Vec<u32> = (0..=0x10FFFF_u32)
         .filter_map(char::from_u32)
-        .filter(|&d| {
-            PATH_SEPS.contains(&nucleo_matcher::chars::to_lower_case(d)) && !PATH_SEPS.contains(&d)
-        })
+        .filter(|&d| is_path_sep(nucleo_matcher::chars::to_lower_case(d)) && !is_path_sep(d))
         .map(|d| d as u32)
         .collect();
     assert!(broken.is_empty(), "区切りへ畳まれる文字がある: {broken:X?}");
@@ -1061,29 +1071,31 @@ fn premise_skip_name_case_fold_creates_no_separator() {
 /// 規則（UAX #29 の GB9b）だと読んでいる。Unicode の版が変わったら、この読みも測り直す。
 ///
 /// **集合が変わったら赤になる。** #1588 を直したら空になるはずで、そのときは `SkipName.lean` の注記と
-/// この検知器を、新しい仮定に合わせて書き直す。
+/// この検知器を、新しい仮定に合わせて書き直す。全コードポイント × 区切りの約 330 万通りなので、rayon で
+/// 並列に回す（debug ビルドで逐次だと約 10 秒かかった）。
 #[test]
 fn premise_skip_name_needle_keeps_separator() {
     use crate::query::{contains_path_sep, normalize_for_match};
     use nucleo_matcher::Utf32String;
-    let needle_has_sep = |s: &str| match Utf32String::from(s) {
-        Utf32String::Ascii(b) => b.chars().any(|c| PATH_SEPS.contains(&c)),
-        Utf32String::Unicode(v) => v.iter().any(|c| PATH_SEPS.contains(c)),
+    use rayon::prelude::*;
+    let seps = path_seps();
+    let breaks = |c: char| {
+        seps.iter().any(|&s| {
+            let nq = normalize_for_match(&format!("{c}{s}")).into_owned();
+            contains_path_sep(&nq)
+                && !Utf32String::from(nq.as_str())
+                    .slice(..)
+                    .chars()
+                    .any(is_path_sep)
+        })
     };
-    let mut broken: Vec<u32> = Vec::new();
-    let mut q = String::new();
-    for c in (0..=0x10FFFF_u32).filter_map(char::from_u32) {
-        for s in PATH_SEPS {
-            q.clear();
-            q.push(c);
-            q.push(s);
-            let nq = normalize_for_match(&q);
-            if contains_path_sep(&nq) && !needle_has_sep(&nq) {
-                broken.push(c as u32);
-            }
-        }
-    }
-    broken.dedup();
+    let mut broken: Vec<u32> = (0..=0x10FFFF_u32)
+        .into_par_iter()
+        .filter_map(char::from_u32)
+        .filter(|&c| breaks(c))
+        .map(|c| c as u32)
+        .collect();
+    broken.sort_unstable();
     const KNOWN_1588: [u32; 27] = [
         0x600, 0x601, 0x602, 0x603, 0x604, 0x605, 0x6DD, 0x70F, 0x890, 0x891, 0x8E2, 0xD4E,
         0x110BD, 0x110CD, 0x111C2, 0x111C3, 0x113D1, 0x1193F, 0x11941, 0x11A84, 0x11A85, 0x11A86,

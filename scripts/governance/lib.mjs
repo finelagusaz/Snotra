@@ -328,9 +328,10 @@ export function workspaceMembers(snapshot) {
 export function governanceDocs(snapshot) {
   return snapshot.files.filter(
     (f) =>
-      ["CLAUDE.md", "AGENTS.md", "CONTRIBUTING.md", "SPEC.md", "formal/CLAUDE.md"].includes(f) ||
+      ["CLAUDE.md", "AGENTS.md", "CONTRIBUTING.md", "SPEC.md"].includes(f) ||
       (f.startsWith("docs/") && f.endsWith(".md") && !f.startsWith("docs/superpowers/") && !f.startsWith("docs/adr/")) ||
-      /^(snotra-core|snotra-egui-raster|snotra-egui-runtime|src-tauri|snotra-settings)\/CLAUDE\.md$/.test(f) ||
+      // 1 段下の入れ子の CLAUDE.md（crate と formal/）。ディレクトリ名を列挙すると、足したディレクトリが黙って漏れる
+      /^[^/]+\/CLAUDE\.md$/.test(f) ||
       RULE_FILE_RE.test(f) ||
       /^\.claude\/agents\/[^/]+\.md$/.test(f) ||
       /^\.claude\/skills\/.*\.md$/.test(f),

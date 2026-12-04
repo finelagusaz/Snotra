@@ -68,9 +68,9 @@ pub fn normalize_entry_key_into(buf: &mut String, path: &str) {
 /// **偽陰性を出さないことの論証の正本は `formal/Snotra/Indexer/Keys.lean` の
 /// `fileKey_eq_of_normKey_eq` である。** 仮定（同ファイルの `Premises`）は標準ライブラリの小文字化と
 /// 空白の性質で、ASCII 高速路の 2 分岐が一致することも含む（フルパスとその末尾セグメントは別の分岐を
-/// 通りうる）。仮定は `indexer/path_env/tests.rs` の `premise_path_key_char_properties` が全コード
-/// ポイントで測る。この関数か [`normalize_entry_key_into`] を変えると、G-formal-links の指紋が赤になる——
-/// 定理のモデルを読み直してから指紋を直すこと（`formal/CLAUDE.md`）。
+/// 通りうる）。各仮定を測る Rust のテストは、同ファイルの注記が名指す。この関数か
+/// [`normalize_entry_key_into`] を変えると、G-formal-links の指紋が赤になる——定理のモデルを
+/// 読み直してから指紋を直すこと（`formal/CLAUDE.md`）。
 pub(crate) fn normalize_file_name_key_into(buf: &mut String, target_path: &str) {
     let trimmed = target_path.trim();
     let segment = match trimmed.rfind(['\\', '/']) {

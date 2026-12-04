@@ -68,8 +68,10 @@ jobs:
 
   # `formal/` の Lean の定理を組み、標準の公理しか使っていないことを確かめる（規則は `formal/CLAUDE.md`）。
   # Rust の対応する関数が変わったことは、ここではなく governance-check の G-formal-links が見る。
-  # governance-check と同じく skip-ci ガードも paths フィルタも付けない（toolchain はキャッシュし、組むのは数秒）。
-  # toolchain は `formal/lean-toolchain` の版の linux 版を配布元から取って展開する（elan のインストーラは使わない）。
+  # governance-check と同じく skip-ci ガードも paths フィルタも付けない（組むのは数秒）。
+  # toolchain は `formal/lean-toolchain` の版の linux 版を配布元から毎回取って展開する（elan のインストーラは使わない）。
+  # キャッシュしない: 取得と展開は 7 秒で、キャッシュの保存（10 秒）より安く、展開後の約 600 MB を
+  # Rust のキャッシュと同じ容量に載せずに済む（#1589 の初回の run で実測）。
   formal-check:
     runs-on: ubuntu-latest
     permissions:
@@ -88,15 +90,7 @@ jobs:
         id: lean
         run: echo "version=$(sed -E 's#^leanprover/lean4:v##' formal/lean-toolchain)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Lean toolchain
-        id: cache
-        uses: actions/cache@v4
-        with:
-          path: ~/lean-toolchain
-          key: lean-${{ steps.lean.outputs.version }}-linux
-
       - name: Install Lean toolchain
-        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/lean-toolchain
           curl -sSfL "https://releases.lean-lang.org/lean4/v${{ steps.lean.outputs.version }}/lean-${{ steps.lean.outputs.version }}-linux.tar.zst" \

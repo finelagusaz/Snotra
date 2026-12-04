@@ -48,12 +48,6 @@ def segBs (s : List Char) : List Char :=
 
 /-! ## 一般の補題 -/
 
-theorem reverse_flatMap {α β} (g : α → List β) (l : List α) :
-    (l.flatMap g).reverse = l.reverse.flatMap (fun x => (g x).reverse) := by
-  induction l with
-  | nil => simp
-  | cons x r ih => simp [List.flatMap_cons, List.reverse_append, ih, List.flatMap_append]
-
 /-- 各文字の像が「空白なら全部空白、非空白なら空でなく全部非空白」なら、
 `dropWhile` は像の外へ出せる。 -/
 theorem dropWhile_flatMap (p : Char → Bool) (g : Char → List Char)
@@ -65,15 +59,7 @@ theorem dropWhile_flatMap (p : Char → Bool) (g : Char → List Char)
   | cons c r ih =>
     cases hc : p c with
     | true =>
-      have hall : ∀ d ∈ g c, p d = true := hP c hc
-      have key : ∀ (l1 l2 : List Char), (∀ d ∈ l1, p d = true) →
-          (l1 ++ l2).dropWhile p = l2.dropWhile p := by
-        intro l1 l2 h1
-        induction l1 with
-        | nil => simp
-        | cons d t iht =>
-          simp [h1 d (by simp), iht (fun e he => h1 e (by simp [he]))]
-      simp [List.flatMap_cons, hc, key _ _ hall, ih]
+      simp [List.flatMap_cons, hc, List.dropWhile_append_of_pos (hP c hc), ih]
     | false =>
       obtain ⟨hne, hall⟩ := hN c hc
       obtain ⟨d, t, hdt⟩ : ∃ d t, g c = d :: t := by
@@ -94,8 +80,8 @@ theorem trim_flatMap (ws : Char → Bool) (g : Char → List Char)
     obtain ⟨h1, h2⟩ := hN c hc
     exact ⟨by simpa using h1, fun d hd => h2 d (List.mem_reverse.mp hd)⟩
   unfold trim
-  rw [dropWhile_flatMap ws g hP hN, reverse_flatMap,
-    dropWhile_flatMap ws (fun x => (g x).reverse) hP' hN', reverse_flatMap]
+  rw [dropWhile_flatMap ws g hP hN, List.reverse_flatMap, Function.comp_def,
+    dropWhile_flatMap ws (fun x => (g x).reverse) hP' hN', List.reverse_flatMap, Function.comp_def]
   simp
 
 /-- 像が `\` を含むのは区切りの文字だけで、区切りの像は `['\\']` なら、
@@ -111,16 +97,9 @@ theorem takeWhile_flatMap (g : Char → List Char)
     cases hc : isRawSep c with
     | true => simp [List.flatMap_cons, hc, hSep c hc]
     | false =>
-      have key : ∀ (l1 l2 : List Char), '\\' ∉ l1 →
-          (l1 ++ l2).takeWhile (fun c => c != '\\') = l1 ++ l2.takeWhile (fun c => c != '\\') := by
-        intro l1 l2 h1
-        induction l1 with
-        | nil => simp
-        | cons d t iht =>
-          have hd : d ≠ '\\' := fun h => h1 (by simp [h])
-          have ht : '\\' ∉ t := fun h => h1 (by simp [h])
-          simp [hd, iht ht]
-      simp [List.flatMap_cons, hc, key _ _ (hNo c hc), ih]
+      have hall : ∀ a ∈ g c, (a != '\\') = true := by
+        intro a ha; simp only [bne_iff_ne, ne_eq]; rintro rfl; exact hNo c hc ha
+      simp [List.flatMap_cons, hc, List.takeWhile_append_of_pos hall, ih]
 
 theorem segBs_flatMap (g : Char → List Char)
     (hSep : ∀ c, isRawSep c = true → g c = ['\\'])
@@ -131,7 +110,8 @@ theorem segBs_flatMap (g : Char → List Char)
   have hNo' : ∀ c, isRawSep c = false → '\\' ∉ (g c).reverse := by
     intro c hc h; exact hNo c hc (List.mem_reverse.mp h)
   unfold segBs seg
-  rw [reverse_flatMap, takeWhile_flatMap (fun x => (g x).reverse) hSep' hNo', reverse_flatMap]
+  rw [List.reverse_flatMap, Function.comp_def, takeWhile_flatMap (fun x => (g x).reverse) hSep' hNo',
+    List.reverse_flatMap, Function.comp_def]
   simp
 
 /-! ## 本体 -/

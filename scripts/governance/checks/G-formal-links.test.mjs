@@ -116,6 +116,10 @@ describe("G-formal-links（formal の定理と Rust のつながり）", () => {
     expect(m).toHaveLength(2);
   });
 
+  it("不混入: コメントと文字列の中の `fn premise_x(` は数えない", () => {
+    expect(run({ "a/src/lib.rs": RS + '\n// fn premise_in_comment() {}\nconst S: &str = "fn premise_in_str() {}";\n' })).toEqual([]);
+  });
+
   it("不混入: workspace member の外の .rs にある premise_ は数えない", () => {
     expect(run({ "scripts/x.rs": "fn premise_elsewhere() {}" })).toEqual([]);
   });

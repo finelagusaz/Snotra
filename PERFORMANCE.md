@@ -2032,7 +2032,7 @@ lower_name が全同値のときだけ走る）。**したがって、`include_p
 
 #1057 は `skip_name` を Fuzzy に限り、Prefix/Substring は「安いので飛ばす価値が無い」として測らずに外していた。
 論証（区切りを含む needle は、区切りを含まない名前に当たりえない）は 3 モードで同じ形に立つ
-（正本は `search/scoring.rs` の `skip_name` のコメント）。条件から `mode == SearchMode::Fuzzy` を外した。
+（正本は `search/scoring.rs` の `skips_name_match` の doc）。条件から `mode == SearchMode::Fuzzy` を外した。
 
 **測定条件**: 2026-11-25 / 機体 **HAL9000**（Ryzen 7 9700X・16 論理コア）/ release / 実 `index.bin`（v10・784,020 件・PATH マージで +251 件）/
 実 config（`normal_mode = "substring"`・migemo on・`include_path_env = true`）/ `measure_path_query_frame_cost_at_operating_point`

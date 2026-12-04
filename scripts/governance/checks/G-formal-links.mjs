@@ -29,6 +29,10 @@ export function run(snapshot, ctx) {
 const LEAN_DIR = "formal/Snotra/";
 const LEAN_ROOT = "formal/Snotra.lean";
 const CLAUDE_MD = "formal/CLAUDE.md";
+/** 仮定のラベルの行（`-- (A) …`）。 */
+const LABEL_RE = /^\s*--\s*\([A-Z][0-9]*\)/;
+/** `fn <名前>` の宣言。名前を渡さなければ任意の名前を捕まえる。 */
+const fnDeclRe = (name = "([A-Za-z_][A-Za-z0-9_]*)") => new RegExp(`\\bfn\\s+${name}\\s*[<(]`, "g");
 
 export function checkFormalLinks(snapshot) {
   const findings = [];
@@ -49,14 +53,16 @@ export function checkFormalLinks(snapshot) {
     }
   }
 
-  // Rust の母集団: workspace member 配下の .rs（src と tests）
+  // Rust の母集団: workspace member 配下の .rs。検知器はテストなので、`src/` だけを見る `crateSourceFiles` ではなく
+  // crate 直下の `tests/` も含める
   const { members, error } = workspaceMembers(snapshot);
   if (error) findings.push(finding("Cargo.toml", 0, error));
   const rustFiles = snapshot.files.filter((f) => f.endsWith(".rs") && members.some((m) => f.startsWith(`${m}/`)));
   const rustFnNames = new Set();
   const premiseFns = new Map(); // name -> file
   for (const f of rustFiles) {
-    for (const m of (snapshot.read(f) ?? "").matchAll(/\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\s*[<(]/g)) {
+    // コメントと文字列の中の `fn premise_x(` を数えないよう、コードの区間だけを見る
+    for (const m of codeOf(scanRust(snapshot.read(f) ?? "")).matchAll(fnDeclRe())) {
       rustFnNames.add(m[1]);
       if (m[1].startsWith("premise_")) premiseFns.set(m[1], f);
     }
@@ -113,7 +119,7 @@ export function checkFormalLinks(snapshot) {
         if (fm == null) continue;
         fields++;
         const prev = lines[j - 1];
-        if (!/^\s*--\s*\([A-Z][0-9]*\)/.test(prev)) {
+        if (!LABEL_RE.test(prev)) {
           findings.push(finding(f, j + 1, `仮定 ${fm[1]} の直前にラベル（\`-- (X) …\`）が無い`));
         }
       }
@@ -123,7 +129,7 @@ export function checkFormalLinks(snapshot) {
 
     // ラベルの中身と 4. 検知器の在否
     lines.forEach((line, i) => {
-      if (!/^\s*--\s*\([A-Z][0-9]*\)/.test(line)) return;
+      if (!LABEL_RE.test(line)) return;
       const dets = [...line.matchAll(/検知器:\s*`([A-Za-z0-9_]+)`/g)].map((m) => m[1]);
       if (dets.length === 0 && !/契約:/.test(line)) {
         findings.push(finding(f, i + 1, "仮定のラベルに `検知器: `<テスト関数名>`` も `契約:` も無い"));
@@ -150,11 +156,9 @@ export function checkFormalLinks(snapshot) {
  */
 export function rustFnFingerprint(src, name) {
   const segs = scanRust(src);
-  // コメントを落としたコードと文字列を、元の順でつなぎ直す（文字列の中の `fn` や波括弧は数えない）
-  const code = segs.map((s) => (s.kind === "code" ? s.text : "\u0000".repeat(s.text.length))).join("");
+  const code = codeOf(segs);
   const plain = segs.map((s) => s.text).join("");
-  const re = new RegExp(`\\bfn\\s+${name}\\s*[<(]`, "g");
-  const hits = [...code.matchAll(re)];
+  const hits = [...code.matchAll(fnDeclRe(name))];
   if (hits.length === 0) return { error: "関数が見つからない" };
   if (hits.length > 1) return { error: `同名の関数が ${hits.length} 個ある（指紋の対象が決まらない）` };
   const start = hits[0].index;
@@ -176,10 +180,15 @@ export function rustFnFingerprint(src, name) {
   // コードの区間の空白はすべて落とす（rustfmt の整形・字下げの変更で赤にしない）。文字列の中身は残す
   let body = "";
   for (let k = start; k <= end; k++) {
-    if (code[k] === "\u0000") body += plain[k];
-    else if (!/\s/.test(plain[k])) body += plain[k];
+    if (code[k] === "\u0000" || !/\s/.test(code[k])) body += plain[k];
   }
   return { hash: createHash("sha256").update(body, "utf8").digest("hex").slice(0, 16) };
+}
+
+/** コメントを落としたコードと文字列を元の順でつなぎ、文字列の区間を NUL で塞ぐ（位置は `segs` の連結と揃う）。
+ *  文字列の中の `fn` や波括弧を数えないための形である。 */
+function codeOf(segs) {
+  return segs.map((s) => (s.kind === "code" ? s.text : "\u0000".repeat(s.text.length))).join("");
 }
 
 /**

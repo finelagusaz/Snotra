@@ -66,7 +66,7 @@ pub(crate) fn compose_for_path_match<'a>(buf: &'a mut String, s: &'a str) -> &'a
 ///
 /// **クエリ側とエントリ側が同じ述語を通ることが、#1057 の最適化の根拠である。** パスクエリで
 /// name の照合を飛ばしてよいのは「区切りを含む needle は、区切りを含まない名前に当たりえない」
-/// からで（論証の正本は `search/scoring.rs` の `skip_name` のコメント）、**両辺を別々の判定で
+/// からで（論証の正本は `search/scoring.rs` の `skips_name_match` の doc）、**両辺を別々の判定で
 /// 見た瞬間にその論証が切れる**。
 /// ゆえに片方だけを書き換えられない形（この 1 関数）に閉じる。
 ///

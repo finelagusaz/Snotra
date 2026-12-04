@@ -17,10 +17,14 @@ Rust の該当部（`match_score_single_cached`）:
 - `eqIC`: nucleo が `ignore_case` で文字を比べる規則
 
 要る性質は `Premises` に書く（注記の書式は `formal/CLAUDE.md`）。
+
+`score_one_entry` が `skips_name_match` の真で name/file_name の照合を飛ばす呼び出しの形は、指紋に入れない
+（約 200 行の関数を丸ごと数えると、定理と無関係な変更でも赤になる）。
 -/
 -- 対応: snotra-core/src/search/scoring.rs match_score_single_cached 14e7b2aa4d9918ce
 -- 対応: snotra-core/src/search/scoring.rs fuzzy_match_score a662a620d27e4f89
--- 対応: snotra-core/src/search/scoring.rs score_one_entry 300b62196ac808fd
+-- 対応: snotra-core/src/search/scoring.rs skips_name_match 8c7b7462a2a3851f
+-- 対応: snotra-core/src/search.rs names_have_path_sep c2766a420c981087
 -- 対応: snotra-core/src/query.rs contains_path_sep 4900087808b64d66
 namespace Snotra.SkipName
 
@@ -39,7 +43,7 @@ def hits (find : List Char → List Char → Option Nat) (toU32 : List Char → 
   | .sub => (find nq name).isSome
   | .fuz => (fuzzy (toU32 name) (toU32 nq)).isSome
 
-theorem not_hasSep_of_sublist {l1 l2 : List Char} (h : ∀ c ∈ l1, c ∈ l2) (hs : hasSep l1) :
+theorem hasSep_of_subset {l1 l2 : List Char} (h : ∀ c ∈ l1, c ∈ l2) (hs : hasSep l1) :
     hasSep l2 := by
   obtain ⟨c, hc, hsep⟩ := hs
   exact ⟨c, h c hc, hsep⟩
@@ -73,14 +77,14 @@ theorem skip_name_sound
     | false => rfl
     | true =>
       have hpre : nq <+: name := List.isPrefixOf_iff_prefix.mp h
-      exact absurd (not_hasSep_of_sublist (fun c hc => hpre.subset hc) hq) hn
+      exact absurd (hasSep_of_subset (fun c hc => hpre.subset hc) hq) hn
   | sub =>
     simp only [hits]
     cases h : (find nq name).isSome with
     | false => rfl
     | true =>
       have hi := hp.find_infix nq name h
-      exact absurd (not_hasSep_of_sublist (fun c hc => hi.subset hc) hq) hn
+      exact absurd (hasSep_of_subset (fun c hc => hi.subset hc) hq) hn
   | fuz =>
     simp only [hits]
     cases h : (fuzzy (toU32 name) (toU32 nq)).isSome with

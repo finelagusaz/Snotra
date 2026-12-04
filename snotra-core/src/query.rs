@@ -66,7 +66,7 @@ pub(crate) fn compose_for_path_match<'a>(buf: &'a mut String, s: &'a str) -> &'a
 ///
 /// **クエリ側とエントリ側が同じ述語を通ることが、#1057 の最適化の根拠である。** パスクエリで
 /// name の照合を飛ばしてよいのは「区切りを含む needle は、区切りを含まない名前に当たりえない」
-/// からで（論証の正本は `search/scoring.rs` の `skips_name_match` の doc。Fuzzy では別の仮定が破れている・#1588）、
+/// からで（論証の正本は `search/scoring.rs` の `skips_name_match` の doc）、
 /// **両辺を別々の判定で見た瞬間にその論証が切れる**。
 /// ゆえに片方だけを書き換えられない形（この 1 関数）に閉じる。
 ///
@@ -79,6 +79,12 @@ pub(crate) fn compose_for_path_match<'a>(buf: &'a mut String, s: &'a str) -> &'a
 #[inline]
 pub fn contains_path_sep(s: &str) -> bool {
     s.contains('\\') || s.contains('/') || s.contains('\u{00a5}')
+}
+
+/// 1 文字がパス区切りか。[`contains_path_sep`] をその文字に当てる（区切りの一覧を写さない）。
+#[inline]
+pub(crate) fn is_path_sep(c: char) -> bool {
+    contains_path_sep(c.encode_utf8(&mut [0; 4]))
 }
 
 /// Compute a character-presence bitmask for a lowercase ASCII string.

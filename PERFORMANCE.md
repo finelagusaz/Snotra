@@ -1941,9 +1941,8 @@ name の Fuzzy スコアリング（`Utf32String` の確保 + nucleo マッチ�
 **#1526 で Substring/Prefix へも広げた**（額は下の「採用: パスクエリで name の照合を飛ばす条件を全モードへ広げる」）。
 
 `SearchEngine::any_name_has_path_sep` を**構築時に測って**持ち（契約ではない・`sorted_by_path`
-と同じ形）、false のときだけ飛ばす。ガードは `QueryPlan::norm_query_has_path_sep` を見る
-——**`has_path_sep`（生クエリ）ではない**。needle は `norm_query` であり、正規化が区切りに
-触る版では両者がずれる。
+と同じ形）、false のときだけ飛ばす。ガードは `QueryPlan::needle_has_path_sep` を見る
+——**`has_path_sep`（生クエリ）ではない**。クエリの区切りは needle から消えうる（#1588）。
 
 #### 対のレイテンシ実測（**開発機 GPD WIN MINI**・Ryzen 7 8840U・23.8 GB）
 
@@ -2002,7 +2001,7 @@ name の Fuzzy スコアリング（`Utf32String` の確保 + nucleo マッチ�
 - **結果は集合・順序とも不変**——`skipping_name_scoring_changes_nothing_over_real_index` が
   **フラグを強制的に立てて最適化を無効にした同じエンジン**と実 index 312,108 件 × 10 クエリで突き合わせた（#1526 で 3 モードへ広げた。下の節の「検証」）。
   **件数の一致では足りない**（パスマッチは同点が出やすく、tie-break の経路が変われば順序だけが動く）
-- 検知器は `name_match_survives_when_display_name_contains_path_separator_in_every_mode`（#1526 で全モードへ広げて改名した）**だけ**である
+- 当時の検知器は `name_match_survives_when_display_name_contains_path_separator_in_every_mode`（#1526 で全モードへ広げて改名した）**だけ**だった
   ——`has_path_sep` だけで飛ばす変異を当てると**当時の既存 572 本**と clippy は全て通り、これ 1 本が落ちた
 - フラグが**静かに立つ**向き（削減だけが全損し、結果は正しいまま）には
   `path_env_merge_does_not_raise_any_name_has_path_sep` を置いた。**PATH 併合の経路
@@ -2033,7 +2032,7 @@ lower_name が全同値のときだけ走る）。**したがって、`include_p
 #1057 は `skip_name` を Fuzzy に限り、Prefix/Substring は「安いので飛ばす価値が無い」として測らずに外していた。
 論証（区切りを含む needle は、区切りを含まない名前に当たりえない）は 3 モードで同じ形に立つと読んだ
 （正本は `search/scoring.rs` の `skips_name_match` の doc）。のちに Lean で検査すると、Fuzzy では照合器へ渡す needle から
-区切りが消える入力があり、論証が成り立たなかった（#1588。Prefix/Substring では成り立つ）。条件から `mode == SearchMode::Fuzzy` を外した。
+区切りが消える入力があり、論証が成り立たなかった（Prefix/Substring では成り立つ）。#1588 で、区切りの判定を needle で行う形に直した。#1526 では、条件から `mode == SearchMode::Fuzzy` を外した。
 
 **測定条件**: 2026-11-25 / 機体 **HAL9000**（Ryzen 7 9700X・16 論理コア）/ release / 実 `index.bin`（v10・784,020 件・PATH マージで +251 件）/
 実 config（`normal_mode = "substring"`・migemo on・`include_path_env = true`）/ `measure_path_query_frame_cost_at_operating_point`

@@ -160,11 +160,10 @@ pub struct SearchEngine {
     ///
     /// false のとき、パスクエリでは name/file_name の照合を飛ばす。区切りを含む needle は区切りを含まない名前に
     /// 当たりえないことに拠る（論証の正本は `search/scoring.rs` の `skips_name_match` の doc が指す Lean の定理）。
-    /// **Prefix/Substring では成り立つが、Fuzzy では仮定の 1 つが破れており、結果が変わる入力がある**（#1588）。
     /// 外れた入力（区切りを含む表示名）は従来どおり照合を通る。
     ///
     /// 判定述語は [`crate::query::contains_path_sep`] 1 本で、クエリ側
-    /// （`QueryPlan::norm_query_has_path_sep`）と**必ず同じ関数を通る**。
+    /// （`QueryPlan::needle_has_path_sep`）と**必ず同じ関数を通る**。
     any_name_has_path_sep: bool,
     /// incremental search の再利用状態（前回クエリ・候補・mode・kana query）。
     /// read（再利用判定）と write（検索後更新）を [`IncrementalCache`] のメソッドに閉じ、
@@ -209,16 +208,10 @@ impl IncrementalCache {
     /// 呼び出し点を 1 本の関数へ寄せることでしか防げない
     /// （`normalize_entry_key_into` / `measure_derived_sharing` と同じ理屈）。
     ///
-    /// **`plan.has_path_sep` と `plan.norm_query_has_path_sep` の取り違えについて。** 2 つは
-    /// 同じ型の隣接フィールドで、**現在の `nucleo-matcher` の下では外延的に一致する**ため、
-    /// ここを書き換えても挙動テストは緑のまま通る（前提と適用範囲は `search/scoring.rs` の
-    /// `skips_name_match` の doc が条件つきで記録している）。**その前提が崩れた版では結果が変わる**
-    /// ——`has_path_sep` が真で `norm_query_has_path_sep` が偽のクエリに対し、
-    /// [`Self::can_reuse`] が単調性の無いまま真を返しうるからである。
-    ///
-    /// 構造が禁じたのは**2 か所の食い違い**であって、この 1 か所での取り違えではない。
-    /// 述語を 1 本にしたことで read と write が別々のフィールドを見る形は書けなくなったが、
-    /// **どちらのフィールドを見るかの誤りはここに残る**。
+    /// **`plan.has_path_sep` と `plan.needle_has_path_sep` を取り違えない。** 2 つは同じ型の
+    /// 隣接フィールドで、`has_path_sep` が真で `needle_has_path_sep` が偽のクエリがある。そこで
+    /// 後者を見ると、[`Self::can_reuse`] が単調性の無いまま真を返しうる（検知器は `search/tests/path.rs` の
+    /// `path_query_whose_needle_has_no_separator_does_not_reuse_candidates`）。
     ///
     /// **収集を止めることの安全性は、正規化の詳細に依存しない**（上の段の「取り違え」とは
     /// 別の話であり、こちらの適用範囲は述語が**偽になったとき**に限る）。集めなければ

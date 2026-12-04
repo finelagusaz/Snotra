@@ -17,7 +17,6 @@
 - `snotra-core/src/search/scoring.rs` — `skips_name_match` が `needle_has_path_sep` を読む。doc を直す（破れ・「外延的に一致」・「検知器を置けない」・「検知器はこれだけ」を、今の事実へ）
 - `snotra-core/src/search.rs` — `any_name_has_path_sep` の doc（破れの記述・フィールド名）と `IncrementalCache::caches_candidates` の doc（「外延的に一致するため緑のまま通る」は偽になる。下の検知器を指す）
 - `snotra-core/src/search/tests/path.rs` — 下のテスト方針。`is_path_sep` は `crate::query` のものを使う。`premise_skip_name_needle_keeps_separator` を消す。`name_match_survives_when_display_name_contains_path_separator_in_every_mode` の doc の「唯一の検知器」が指す範囲を確かめる
-- `snotra-core/src/search/tests/incremental.rs` — 下のテスト方針
 - `formal/Snotra/Search/SkipName.lean` — 下の「Lean のモデル」
 - `PERFORMANCE.md` — #1057 の節の「ガードは `QueryPlan::norm_query_has_path_sep` を見る」「検知器は…だけである」と、#1526 の節の「Fuzzy では…論証が成り立たなかった」に、#1588 で needle の判定へ直したことを足す。計測値は変えない
 
@@ -42,7 +41,7 @@
 Red → Green。どちらも先に書く。
 
 - `search/tests/path.rs` `fuzzy_name_match_does_not_depend_on_unrelated_names`: `path_seps()` の各区切りで、クエリ `"\u{600}<区切り>"`・名前 `"\u{600}abc"`（パスは当たらない）を、名前 `p\q` のエントリが無い索引と有る索引で引き、3 モードとも結果が同じで、Fuzzy は 1 件であること。前提として「`norm_query` に区切りがあり needle に無い」も assert する（nucleo が変わると空振りするため）。**変更前は Fuzzy で赤になる**。`needle_has_path_sep` を `norm_query` の判定や `has_path_sep` へ戻す変異で落ちる
-- `search/tests/incremental.rs` `path_query_whose_needle_has_no_separator_does_not_reuse_candidates`: 名前 `"\u{600}abc"` と、パスにだけ `\u{600}\` を含むエントリで、`"\u{600}"` → `"\u{600}\\"` と打った結果が新品の engine と一致すること。変更前の版でも緑（`caches_candidates` の述語を `needle_has_path_sep` へ取り違える変異で落ちる）
+- `search/tests/path.rs` `path_query_whose_needle_has_no_separator_does_not_reuse_candidates`: 名前 `"\u{600}abc"` と、パスにだけ `\u{600}\` を含むエントリで、`"\u{600}"` → `"\u{600}\\"` と打った結果が新品の engine と一致すること。変更前の版でも緑（`caches_candidates` の述語を `needle_has_path_sep` へ取り違える変異で落ちる）
 
 検証: `docs/build-commands.md`「変更後の検証チェックリスト」のカテゴリ A（snotra-core）・G（定理）と、文書を変えたときの governance の検査。`formal:check` は `~/.elan/bin` を PATH に足して打つ。
 
@@ -50,15 +49,15 @@ Red → Green。どちらも先に書く。
 
 ### フェーズ 1: Rust
 
-- [ ] 2 本のテストを足し、1 本目が Fuzzy で赤になることを確かめる
-- [ ] `is_path_sep` を移し、`matcher_inputs`・`QueryPlan`・`skips_name_match` を needle の判定へ直す（改名を含む）
-- [ ] `premise_skip_name_needle_keeps_separator` を消し、Rust の doc を直す
+- [x] 2 本のテストを足し、1 本目が Fuzzy で赤になることを確かめる
+- [x] `is_path_sep` を移し、`matcher_inputs`・`QueryPlan`・`skips_name_match` を needle の判定へ直す（改名を含む）
+- [x] `premise_skip_name_needle_keeps_separator` を消し、Rust の doc を直す
 
 ### フェーズ 2: 定理と文書
 
-- [ ] `SkipName.lean` のモデルと証明を直し、指紋を書き換える
-- [ ] `PERFORMANCE.md` の 2 節を直す
-- [ ] 旧名 `norm_query_has_path_sep` と #1588 の出現を `git grep` で数え、現在形で偽になるものが無いことを確かめる（`formal/experiment/` は凍結した記録なので残す）
+- [x] `SkipName.lean` のモデルと証明を直し、指紋を書き換える
+- [x] `PERFORMANCE.md` の 2 節を直す
+- [x] 旧名 `norm_query_has_path_sep` と #1588 の出現を `git grep` で数え、現在形で偽になるものが無いことを確かめる（`formal/experiment/` は凍結した記録なので残す）
 - [ ] 検証コマンドをすべて通す
 
 ## 未確定（実装前に潰す）

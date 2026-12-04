@@ -3,6 +3,7 @@
 use super::common::{empty_history, pool_of, read_real_config_read_only, real_index_entries};
 use crate::history::HistoryStore;
 use crate::indexer::AppEntry;
+use crate::query::is_path_sep;
 use crate::search::*;
 
 fn make_entry(name: &str, path: &str) -> AppEntry {
@@ -641,7 +642,7 @@ fn assert_key_tail_matches_cursor(entries: Vec<AppEntry>) {
 /// `search/scoring.rs` の `skips_name_match` の doc）。**表示名が区切りを含むエントリではその前提が
 /// 崩れる**ので、飛ばす条件は `SearchEngine::any_name_has_path_sep` が測った実測値で閉じている。
 ///
-/// このテストは**その閉じ方が効いていることの唯一の検知器**である——#1057 の実装当時、素朴に
+/// このテストは**その閉じ方（表示名の側の条件）が効いていることの検知器**である——#1057 の実装当時、素朴に
 /// `has_path_sep` だけで飛ばす変異を当てると既存テストと clippy は全て通り、これだけが落ちた
 /// （実測）。パスにはわざと当たらないクエリを使うので、**name の照合が唯一のマッチ経路**である。
 /// 3 モードを回すのは、飛ばす条件がモードを問わないからである（#1526）。
@@ -1034,11 +1035,6 @@ fn assert_sides_agree(inputs: impl Iterator<Item = String> + Send, min_compared:
     );
 }
 
-/// 1 文字がパス区切りか。判定の正本は `query::contains_path_sep` で、その述語を 1 文字に当てる（写さない）。
-fn is_path_sep(c: char) -> bool {
-    crate::query::contains_path_sep(c.encode_utf8(&mut [0; 4]))
-}
-
 /// パス区切りの全体。`is_path_sep` を全コードポイントに当てて導く。
 fn path_seps() -> Vec<char> {
     (0..=0x10FFFF_u32)
@@ -1062,47 +1058,77 @@ fn premise_skip_name_case_fold_creates_no_separator() {
     assert!(broken.is_empty(), "区切りへ畳まれる文字がある: {broken:X?}");
 }
 
-/// **`formal/Snotra/Search/SkipName.lean` の仮定 (U2) は破れている（#1588）。破れる入力の集合を固定する。**
+/// **Fuzzy の名前の一致が、無関係なエントリの名前に区切りがあるかどうかで変わらない**（#1588）。
 ///
-/// 照合器へ渡す needle は `Utf32String::from(norm_query)` で、非 ASCII では書記素ごとに先頭の 1 文字しか
-/// 残らない。前置文字の直後の区切りは同じ書記素の 2 文字目になり、needle から消える。
-///
-/// 測るのは「1 字 + 区切り」の形だけである。区切りを書記素の 2 文字目へ押しやるのは直前の文字だけで決まる
-/// 規則（UAX #29 の GB9b）だと読んでいる。Unicode の版が変わったら、この読みも測り直す。
-///
-/// **集合が変わったら赤になる。** #1588 を直したら空になるはずで、そのときは `SkipName.lean` の注記と
-/// この検知器を、新しい仮定に合わせて書き直す。全コードポイント × 区切りの約 330 万通りなので、rayon で
-/// 並列に回す（debug ビルドで逐次だと約 10 秒かかった）。
+/// 照合器へ渡す needle は書記素ごとの先頭の 1 文字なので、Grapheme_Cluster_Break=Prepend の文字（U+0600）の
+/// 直後の区切りは消える。
+/// name の照合を飛ばすかを、needle ではなくクエリの文字列で判定すると、`p\q` の有無で結果が変わる。
 #[test]
-fn premise_skip_name_needle_keeps_separator() {
-    use crate::query::{contains_path_sep, normalize_for_match};
-    use nucleo_matcher::Utf32String;
-    use rayon::prelude::*;
+fn fuzzy_name_match_does_not_depend_on_unrelated_names() {
     let seps = path_seps();
-    let breaks = |c: char| {
-        seps.iter().any(|&s| {
-            let nq = normalize_for_match(&format!("{c}{s}")).into_owned();
-            contains_path_sep(&nq)
-                && !Utf32String::from(nq.as_str())
-                    .slice(..)
-                    .chars()
-                    .any(is_path_sep)
-        })
+    assert!(
+        !seps.is_empty(),
+        "区切りが 1 つも無いと、下の検査が空振りする"
+    );
+    for sep in seps {
+        let query = format!("\u{600}{sep}");
+        // この 2 つが成り立たなくなったら、このテストは何も見ていない（nucleo が変わった）。
+        assert!(crate::query::contains_path_sep(
+            &crate::query::normalize_for_match(&query)
+        ));
+        assert!(
+            !nucleo_matcher::Utf32String::from(query.as_str())
+                .slice(..)
+                .chars()
+                .any(is_path_sep),
+            "{query:?}: needle に区切りが残っている"
+        );
+
+        // パスは当たらないので、名前の照合が唯一の経路である。
+        let target = || make_entry("\u{600}abc", "D:\\x\\y.exe");
+        let names = |entries: Vec<AppEntry>, mode| -> Vec<String> {
+            SearchEngine::new(entries)
+                .search(&query, 8, &empty_history(), mode)
+                .into_iter()
+                .map(|r| r.name)
+                .collect()
+        };
+        for mode in [SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy] {
+            let alone = names(vec![target()], mode);
+            let with_unrelated = names(vec![target(), make_entry("p\\q", "D:\\x\\z.exe")], mode);
+            assert_eq!(alone, with_unrelated, "{mode:?} {query:?}");
+            assert_eq!(
+                alone.len(),
+                usize::from(mode == SearchMode::Fuzzy),
+                "{mode:?} {query:?}"
+            );
+        }
+    }
+}
+
+/// 照合器の needle に区切りが残らないパスクエリでも、前回の候補を再利用しない（`SPEC.md`「4.2.1
+/// インクリメンタル検索の不変条件」）。再利用すると、パスでだけ当たる `tool` が落ちる。
+/// `IncrementalCache::caches_candidates` が `has_path_sep` ではなく needle の区切りを見る取り違えを検出する。
+#[test]
+fn path_query_whose_needle_has_no_separator_does_not_reuse_candidates() {
+    let entries = || {
+        vec![
+            make_entry("\u{600}abc", "D:\\x\\y.exe"),
+            make_entry("tool", "D:\\\u{600}\\z.exe"),
+        ]
     };
-    let mut broken: Vec<u32> = (0..=0x10FFFF_u32)
-        .into_par_iter()
-        .filter_map(char::from_u32)
-        .filter(|&c| breaks(c))
-        .map(|c| c as u32)
+    let h = empty_history();
+    let mut engine = SearchEngine::new(entries());
+    let first = engine.search("\u{600}", 8, &h, SearchMode::Fuzzy);
+    assert_eq!(first.len(), 1, "1 打鍵目は名前だけで当たる");
+
+    let names: Vec<String> = engine
+        .search("\u{600}\\", 8, &h, SearchMode::Fuzzy)
+        .into_iter()
+        .map(|r| r.name)
         .collect();
-    broken.sort_unstable();
-    const KNOWN_1588: [u32; 27] = [
-        0x600, 0x601, 0x602, 0x603, 0x604, 0x605, 0x6DD, 0x70F, 0x890, 0x891, 0x8E2, 0xD4E,
-        0x110BD, 0x110CD, 0x111C2, 0x111C3, 0x113D1, 0x1193F, 0x11941, 0x11A84, 0x11A85, 0x11A86,
-        0x11A87, 0x11A88, 0x11A89, 0x11D46, 0x11F02,
-    ];
-    assert_eq!(
-        broken, KNOWN_1588,
-        "needle から区切りが消える入力の集合が変わった（#1588）"
+    assert!(
+        names.iter().any(|n| n == "tool"),
+        "パスで当たるエントリが候補の再利用で落ちた: {names:?}"
     );
 }

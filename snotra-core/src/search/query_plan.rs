@@ -17,7 +17,7 @@ use nucleo_matcher::Utf32String;
 
 use crate::indexer::normalize_entry_key;
 use crate::query::{
-    char_bitmask, compose_for_path_match, contains_path_sep, normalize_for_match,
+    char_bitmask, compose_for_path_match, contains_path_sep, is_path_sep, normalize_for_match,
     normalize_history_query_key, to_kana,
 };
 
@@ -35,14 +35,14 @@ pub(super) struct QueryPlan<'a> {
     pub(super) has_dot: bool,
     /// 生クエリがパス区切り（`\` `/` `¥`）を含むか。
     pub(super) has_path_sep: bool,
-    /// **`norm_query` が**パス区切りを含むか（[`Self::has_path_sep`] は**生クエリ**を見る）。
+    /// **`needle_u32` が**パス区切りを含むか（[`Self::has_path_sep`] は**生クエリ**を見る）。
     ///
-    /// **2 つを取り違えてはならない。** name の照合（3 モードとも）が使う needle は `norm_query` で
-    /// あり、`normalize_for_match` はアクセントを畳む。`¥`(U+00A5) が畳まれる版では生クエリに
-    /// 区切りが在っても needle には無く、`has_path_sep` を条件に name スコアリングを飛ばすと
-    /// **`¥` 入りクエリで name マッチだけが静かに消える**（#1057）。
-    /// パスマッチの発火（`path_query`）は従来どおり `has_path_sep` が決める。
-    pub(super) norm_query_has_path_sep: bool,
+    /// **2 つを取り違えてはならない。** クエリに区切りが在っても needle には無いことがある
+    /// （Grapheme_Cluster_Break=Prepend の文字〈U+0600 など〉の直後の区切りは、書記素の先頭でないので
+    /// needle から消える・#1588）。`has_path_sep` を条件に name の照合を飛ばすと、**その入力で
+    /// name マッチだけが静かに消える**。
+    /// パスマッチの発火（`path_query`）は `has_path_sep` が決める。
+    pub(super) needle_has_path_sep: bool,
     /// ビットマスク pre-filter 用のクエリマスク。
     pub(super) query_mask: u64,
     /// migemo 用ひらがな変換クエリ（ASCII 残留や条件未達のとき `None`）。
@@ -105,7 +105,7 @@ pub(super) fn prepare_query_plan<'a>(
 
     // Pre-compute needle as UTF-32 once per search call and share it across threads.
     // Reusing the same Utf32String avoids repeated O(|query|) char conversion per entry.
-    let (needle_u32, substring_finder, norm_query_has_path_sep) =
+    let (needle_u32, substring_finder, needle_has_path_sep) =
         matcher_inputs(norm_query.as_ref(), mode);
 
     // Path matching: クエリにパス区切り文字（\ / ¥）を含む場合、normalized_key（フルパス）
@@ -143,7 +143,7 @@ pub(super) fn prepare_query_plan<'a>(
         norm_query,
         has_dot,
         has_path_sep,
-        norm_query_has_path_sep,
+        needle_has_path_sep,
         query_mask,
         kana_query,
         kana_query_mask,
@@ -157,8 +157,8 @@ pub(super) fn prepare_query_plan<'a>(
 ///
 /// **3 つを同じ 1 つの文字列から作ることが、`skips_name_match` の論証の前提である**（正本は
 /// `formal/Snotra/Search/SkipName.lean` の `skip_name_sound`。モデルは needle を `toU32 nq`、照合器を
-/// `find nq` と写す）。区切りの判定を生クエリでせず `norm_query` でするのも同じ理由である——生クエリで
-/// 判定すると `¥` の正規化でずれる（`QueryPlan::norm_query_has_path_sep` の doc が正本）。
+/// `find nq` と写す）。区切りの判定は needle で行う（理由は `QueryPlan::needle_has_path_sep` の doc）。
+/// needle の文字はすべて `norm_query` の文字なので、この 1 つの判定で 3 モードとも足りる。
 /// この関数を変えると G-formal-links の指紋が赤になる（`formal/CLAUDE.md`「指紋が赤になったら」）。
 fn matcher_inputs(
     norm_query: &str,
@@ -167,5 +167,6 @@ fn matcher_inputs(
     let needle_u32 = Utf32String::from(norm_query);
     let substring_finder =
         (mode == SearchMode::Substring).then(|| Finder::new(norm_query.as_bytes()).into_owned());
-    (needle_u32, substring_finder, contains_path_sep(norm_query))
+    let needle_has_path_sep = needle_u32.slice(..).chars().any(is_path_sep);
+    (needle_u32, substring_finder, needle_has_path_sep)
 }

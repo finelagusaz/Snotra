@@ -46,6 +46,7 @@
 4. Lean の仮定 (D) を落とす → 証明が通らない
 5. `CheckAxioms.lean` のカナリアの定理を消す → 公理検査が赤
 6. 挙動のテストの「該当する字を導く関数」が空を返す → 空振り防止の assert が赤
+8. `latin_mask_passes` の呼び出しで、name と file_name のマスクを入れ替える → 挙動のテストが赤
 7. `prepare_query_plan` の `query_mask` を、正規化前のクエリから作る → どのテストが赤になるかを測る（この作り方は指紋に入れない。赤が無ければ、その事実を報告する）
 
 ## 検証コマンド
@@ -56,17 +57,17 @@
 
 ### フェーズ 1: テスト（Red を確かめる）
 
-- [ ] 挙動のテストと検知器 2 本を足し、現行コードで緑になることを確かめる（Red は変異 1 で確かめる。今の製品に不具合は無いため）
+- [x] 挙動のテストと検知器 2 本を足し、現行コードで緑になることを確かめる（Red は変異 1 で確かめる。今の製品に不具合は無いため）
 
 ### フェーズ 2: 切り出しと定理
 
-- [ ] `latin_mask_passes` を切り出し、`score_one_entry` から呼ぶ
-- [ ] `SkipName.lean` のモデルを直し、`Prefilter.lean`・`Snotra.lean` の import・`CheckAxioms.lean` のカナリアを足して、指紋を写す
-- [ ] `npm run formal:check` と `npm run governance:check` が緑
+- [x] `latin_mask_passes` を切り出し、`score_one_entry` から呼ぶ
+- [x] `SkipName.lean` のモデルを直し、`Prefilter.lean`・`Snotra.lean` の import・`CheckAxioms.lean` のカナリアを足して、指紋を写す
+- [x] `npm run formal:check` と `npm run governance:check` が緑
 
 ### フェーズ 3: 散文
 
-- [ ] `scoring.rs`・`query.rs`・`build.rs` の doc、`docs/architecture.md`、`PERFORMANCE.md` を定理へ向ける
+- [x] `scoring.rs`・`query.rs`・`build.rs` の doc、`docs/architecture.md`、`PERFORMANCE.md` を定理へ向ける
 
 ## 未確定（実装前に潰す）
 

@@ -16,7 +16,8 @@ def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
 /-- カナリア。各モジュールの主定理を 1 つずつ名指す。 -/
 def canaryTheorems : List Name :=
-  [`Snotra.PathKey.fileKey_eq_of_normKey_eq, `Snotra.SkipName.skip_name_sound]
+  [`Snotra.PathKey.fileKey_eq_of_normKey_eq, `Snotra.SkipName.skip_name_sound,
+    `Snotra.Prefilter.prefilter_sound]
 
 elab "#check_formal_axioms" : command => do
   let env ← getEnv

@@ -236,6 +236,14 @@ fn bitmask_filter_keeps_fuzzy_matches_when_needle_drops_alnum() {
     }
 }
 
+/// `formal/Snotra/Search/Prefilter.lean` の定理は、クエリのマスクが正規化したクエリから作られることを前提にする。
+#[test]
+fn query_mask_is_taken_from_normalized_query() {
+    let plan = prepare_query_plan("CAFÉ", SearchMode::Fuzzy, &SearchOptions::default())
+        .expect("非空クエリは QueryPlan を生成する");
+    assert_eq!(plan.query_mask, char_bitmask("cafe"));
+}
+
 /// **`formal/Snotra/Search/Prefilter.lean` の仮定 (A) を、正規化した文字列に現れる文字で測る。**
 /// nucleo は `chars::to_lower_case` で畳んでから比べる。ASCII へ畳まれる別の文字が正規化の後に残ると、その文字が
 /// ASCII の文字に当たる。

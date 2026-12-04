@@ -1056,6 +1056,15 @@ fn premise_skip_name_case_fold_creates_no_separator() {
         .map(|d| d as u32)
         .collect();
     assert!(broken.is_empty(), "区切りへ畳まれる文字がある: {broken:X?}");
+    // nucleo は needle の側も畳むことがある。区切りが別の文字へ畳まれると、その文字に当たる。
+    let moved: Vec<char> = path_seps()
+        .into_iter()
+        .filter(|&s| nucleo_matcher::chars::to_lower_case(s) != s)
+        .collect();
+    assert!(
+        moved.is_empty(),
+        "別の文字へ畳まれる区切りがある: {moved:?}"
+    );
 }
 
 /// **Fuzzy の名前の一致が、無関係なエントリの名前に区切りがあるかどうかで変わらない**（#1588）。

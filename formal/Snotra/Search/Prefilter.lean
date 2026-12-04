@@ -215,21 +215,30 @@ theorem eq_ascii_necessary :
   · intro s d hd; exact hd
   · rintro s ⟨c, hc, _, hn⟩; exact absurd hc hn
 
-/-- **非 ASCII の名前のマスクを全ビットにすることは外せない**: 仮定 (D) を満たす変換でも、名前のマスクを
-`charBitmask` で作ると、当たる名前を棄却する（U+0600 の直後の字が needle から消える形・#1591）。 -/
+/-- **非 ASCII の名前のマスクを `charBitmask` で作ってはならない**: 定理の仮定をすべて満たしても、当たる名前を
+棄却する（U+0600 の直後の字が needle から消える形・#1591）。 -/
 theorem all_bits_necessary : ∃ toU32 : List Char → List Char,
-    (∀ s, ∀ d ∈ toU32 s, d ∈ s) ∧
-    (∀ s, (∃ c ∈ s, (bitIdx c).isSome ∧ c ∉ toU32 s) → ∃ e ∈ toU32 s, isAscii e = false) ∧
+    PrefilterPremises (U := List Char) (fun _ _ => none) toU32 id containsAll (fun c d => c == d) id ∧
     hits (fun _ _ => none) toU32 containsAll .fuz ['\u0600', 'x'] ['\u0600', 'a'] = true ∧
     passes false (charBitmask ['\u0600', 'a']) (charBitmask ['\u0600', 'x']) 0 = false := by
-  refine ⟨fun s => if s.contains '\u0600' then ['\u0600'] else s, ?_, ?_, by decide, by decide⟩
+  refine ⟨fun s => if s.contains '\u0600' then ['\u0600'] else s,
+    ⟨⟨?_, ?_, ?_, ?_⟩, ?_, ?_⟩, by decide, by decide⟩
+  · intro _ _ h; simp at h
+  · intro hs nd h c hc
+    simp only [containsAll] at h
+    split at h
+    · rename_i hall
+      exact ⟨c, by simpa using (List.all_eq_true.mp hall) c hc, by simp⟩
+    · simp at h
+  · intro c d hc h; simp at h; subst h; exact hc
   · intro s d hd
-    dsimp only at hd
+    dsimp only [id] at hd
     split at hd
     · rename_i hc; simp at hd; subst hd; simpa using hc
     · exact hd
+  · intro _ _ c _ d _ _ h; simpa using h
   · rintro s ⟨c, hc, _, hn⟩
-    dsimp only at hn ⊢
+    dsimp only [id] at hn ⊢
     split
     · exact ⟨'\u0600', by simp, by decide⟩
     · rename_i hc'; rw [ite_eq_right hc'] at hn; exact absurd hc hn

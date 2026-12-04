@@ -106,8 +106,8 @@ pub fn char_bitmask(lower: &str) -> u64 {
 /// ASCII strings get the bit-exact mask from [`char_bitmask`]; non-ASCII strings
 /// (typically CJK, Arabic, etc. — `normalize_for_match` already folds Latin accents to
 /// ASCII) get `u64::MAX` so `(query_mask & u64::MAX) == query_mask` always holds and
-/// the entry is never excluded by the bitmask pre-filter. A narrower mask would drop Fuzzy
-/// matches: see `all_bits_necessary` in `formal/Snotra/Search/Prefilter.lean`.
+/// the entry is never excluded by the bitmask pre-filter. Using [`char_bitmask`] for them too
+/// would drop Fuzzy matches: see `all_bits_necessary` in `formal/Snotra/Search/Prefilter.lean`.
 ///
 /// Single definition shared by `search.rs` (Wave 2) and `indexer.rs` (cache build /
 /// incremental extend) — previously duplicated in 3 call sites (issue #437).

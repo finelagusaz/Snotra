@@ -18,7 +18,7 @@ Rust の該当部（`match_score_single_cached`）:
 - `chars`: `Utf32Str::chars`
 - `fuzzy`: nucleo の `fuzzy_match`
 - `eqIC`: nucleo が `ignore_case` で文字を比べる規則。両側を `chars::to_lower_case` で畳んで等しいことである
-  （両側を畳むのは needle と haystack の長さが同じときで、ほかは haystack だけを畳む。広い方を取る）
+  （照合の経路によっては haystack だけを畳む。広い方を取る）
 
 要る性質は `Premises` に書く（注記の書式は `formal/CLAUDE.md`）。
 

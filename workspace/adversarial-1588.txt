@@ -1,0 +1,153 @@
+adversarial-1588: research.md (#1588 skip_name) の反証
+================================================================
+
+結論: research.md の主張は、5 つの争点とも反証できなかった。直し方（照合器に渡す needle の区切りを見る）は、
+測った範囲では正しい。壊せたのは主張の正しさではなく、書いていないことと表現の甘さ（下の「壊せた項目」）。
+
+測定方法
+- 使い捨て worktree（HEAD e7307068）で、matcher_inputs を needle ベースに直し、旧版と切り替えられるようにした
+  （環境変数で旧条件へ戻す）。一時テスト search/tests/adv.rs・adv2.rs で測った。worktree は削除済み。本体の作業ツリーは変えていない。
+  git status は ?? workspace/ のみ（開始時と同じ）。
+- 実 %APPDATA%\Snotra は読むだけ。index.bin は製品の read-only 入口（load_cached_entries）で読んだ。
+  測定の前後で mtime 不変（index.bin 2026-12-03 22:29:38）。
+- 測定環境の注意: 最初に MSYS のパス変換で git worktree add が C:/c/Users/... に作られた（C:\c の空ディレクトリが残った）。
+  Remove-Item が保護パスとして拒否したので、C:\c は手で消す必要がある（中身は空ディレクトリのみ）。
+
+----------------------------------------------------------------
+A. 壊せた項目（research.md の記述・抜けを偽にできたもの）
+----------------------------------------------------------------
+
+A1. 「未解決なし」は言い過ぎ。測定環境の前提が一度も確かめられていない（実 config を読んでいない）。
+  偽にする手順: 実 config.toml を読む。
+  根拠（実測）:
+  - %APPDATA%\Snotra\config.toml の [search]: normal_mode = "substring"、folder_mode = "fuzzy"。
+    issue の再現は Fuzzy。この所有者の通常検索（Engine::search は normal_mode を使う: engine.rs:215）は Substring で、
+    #1588 の破れの対象外（Prefix/Substring では論証が成り立つ）。
+  - folder_mode = fuzzy は folder.rs の絞り込みで、skip の最適化を持たない（folder.rs は Utf32String::from と fuzzy_match_score のみ。
+    path_sep・skip の語は 0 件）。
+  - 実 index（1,572,555 件）: 区切りを含む表示名 0 件、前置文字（27 種）を名前かパスに含むエントリ 0 件、
+    非 ASCII の名前 2,272 件、any_name_has_path_sep = false。
+  - 結論: この所有者の実運用では、現行の挙動（飛ばす）も直した挙動も、結果に差が出ない。実害は 0 と見積もれる。
+    schema の既定は Fuzzy（config/schema.rs default_search_mode）なので、既定のままのユーザーは対象になりうる。
+  - research.md は、実害の見積もり・実運用の mode・実 index の前提のいずれにも触れていない。
+    直すこと自体の正しさは変わらない。変わるのは優先度と、「この所有者の実機では再現しない」ことを PR 本文に書く点。
+
+A2. 事実 5「飛ばせなくなるのは、norm_query の区切りがすべて needle から消えるクエリだけ」は、条件の値の変化としては正しいが、
+    性能の帰結が書かれていない。
+  偽にする手順: Prefix/Substring で前置文字 + 区切りのクエリを打つ。
+  根拠: 直すと、この形の入力は Prefix/Substring でも飛ばさなくなる（旧条件は norm_query の区切りで飛ばせていた。
+    Prefix/Substring の照合器は norm_query 自身を見るので、旧条件で正しかった）。
+    実測: 3 モード × 前置文字 27 種 × 区切り 3 種 = 243 ケースで、結果は旧版（81 件が A != B）・新版（0 件）とも
+    Prefix/Substring は 0 件のまま。結果は変わらず、全件走査の name 照合だけが増える。
+  → 「Fuzzy だけ needle、他は norm_query」を却下した理由は「分岐が不要」だけで、この性能の差は却下理由に書かれていない
+    （研究の事実 4 の「モード分岐は不要」は結果については真）。⚠️ 性能は、前置文字を含むパスクエリが極めてまれなので無視できると見るが、測っていない。
+
+A3. 関連ファイル一覧は、識別子の grep では尽きているが、散文の追従先が 2 つ足りない。
+  偽にする手順: git grep（formal/experiment・docs/superpowers・workspace を除く）で、識別子と文言
+    （norm_query_has_path_sep / skips_name_match / skip_name / #1588 / U2 / 外延的 / 区切りを含む needle / 当たりえない）を数える。
+  根拠: 出現ファイルは PERFORMANCE.md、formal/CLAUDE.md、formal/CheckAxioms.lean、SkipName.lean、index_tree.rs、colfile.rs、
+    colfile/tests.rs、query.rs、search.rs、build.rs、footprint.rs、str_arena.rs、query_plan.rs、scoring.rs、tests/path.rs。
+    このうち index_tree.rs・colfile.rs・build.rs・footprint.rs・str_arena.rs・colfile/tests.rs・CheckAxioms.lean は
+    any_name_has_path_sep の測り方か定理名の参照で、needle の論証を述べていない。変えなくてよい（偽にならない）。
+    研究の一覧に載っていて実際に直すもの: query_plan.rs・scoring.rs・query.rs・search.rs・tests/path.rs・SkipName.lean・PERFORMANCE.md。
+  足りないもの（一覧にない・直す必要がある）:
+  (a) SkipName.lean の needle_sep_necessary 定理。「(U2) は外せない」と書いてあり、U2 を消すと意味が変わる
+      （仮定が前提へ移るので「外せない」は偽になる）。実測: U2 を消して前提を hasSep (toU32 nq) へ替えても、
+      この定理は残ったままビルドできる（意味だけが古くなる）。消すか書き換える対象に入る。
+  (b) tests/path.rs の次の 2 つの doc と、関連の散文: name_match_survives_when_display_name_contains_path_separator_in_every_mode
+      （639-645 行付近: 「区切りを含まない名前に区切りを含む needle が当たりえない」）と
+      skipping_name_scoring_changes_nothing_over_real_index（776-788 行付近）。ファイル単位では一覧に載っているが、
+      研究が挙げたシンボルに含まれていない。
+  ⚠️ 本体の散文（query_plan.rs 38-45 行のフィールド doc）は、フィールド名 norm_query_has_path_sep が嘘になる
+      （needle を見るようになる）。改名するかどうかを研究は決めていない。改名すれば search.rs の
+      caches_candidates の doc（「取り違え」の段落）・PERFORMANCE.md 1944 行も追従が要る。
+      「変更で偽になる散文」は一覧に載ったファイルで尽きるが、改名の有無で数が変わる。
+
+A4. 研究の規範的な判断（争点 1）は、事実ではなく選択である。偽にはできなかったが、根拠の書き方が弱い。
+  偽にする手順: 「飛ばした結果」を基準にする案を立てる。
+  根拠: 実運用（A1 の実 index）では常に any_name_has_path_sep = false なので、出荷されている挙動は「飛ばす」側である。
+    「飛ばさない結果が基準」は SPEC.md 4.1「エントリ名に加えて」と、skips_name_match の doc（最適化は結果を変えない）から来る解釈で、
+    SPEC.md に前置文字・書記素の記述はない。直すと、索引 A（区切りを含む名前が無い）で 0 件だったクエリが
+    1 件を返すようになる（実測: 旧 0 件 → 新 1 件、81 ケース）。利用者の目に見える挙動の変更である。
+    これを「バグ修正」と呼ぶのは SPEC の文言から妥当（AGENTS.md「バグか仕様変更か」: SPEC に合わせるなら修正）だが、
+    issue の「あるべき姿」は「同じクエリの結果が無関係な名前に左右されない」までで、どちらの結果に揃えるかは
+    「修正時に SPEC と合わせて決める」と書いてある。⚠️ 研究はこれを決定済みとして書いている。人に確認してよい。
+    なお、反対側（常に飛ばす）に揃えると、区切りを含む名前のエントリ（SPEC 上は名前照合を受ける）を落とすので、
+    SPEC 違反になる。選択肢は事実上 1 つだが、その理由は研究に書かれていない。
+
+----------------------------------------------------------------
+B. 壊せなかった項目（反証を試みて、成り立った）
+----------------------------------------------------------------
+
+B1. 争点 2: 「needle_u32 に区切りがあり、どの名前にも区切りが無ければ、3 モードとも名前は当たりえない」
+  偽にする手順（試した）: nucleo の normalize / 大文字小文字の畳み込みで、区切り以外の文字が区切りに当たる経路を探す。
+  結果: 見つからない。
+  - 全コードポイント d × 区切り s（\ / ¥）で fuzzy_match_score(haystack=d, needle=s) を実際に呼び、
+    d が区切りでないのに当たるものを数えた: 0 件（adv_z2_fuzzy_sep_needle_vs_single_char_haystack）。
+    既存の検知器 premise_skip_name_case_fold_creates_no_separator は to_lower_case しか見ておらず、
+    nucleo の normalize を通らない。そこは測っていなかったが、上の実測で穴は無いと分かった（⚠️ 検知器の観点の狭さ。偽陰性ではない）。
+  - needle の文字は norm_query の文字（chars::graphemes は書記素の先頭の文字を返す。chars.rs 189 行）。
+    Prefix は starts_with(norm_query)、Substring は Finder(norm_query) で、needle_u32 の区切りが norm_query の区切りを含意する。
+  - Lean で確認した: SkipName.lean の複製で、U2 を消し、前提を hasSep (toU32 nq) へ替え、pre/sub は hay_sub で hasSep nq を導いた。
+    lake build Snotra.Search.SkipName が通った（Build completed successfully）。研究の記述どおり。
+
+B2. 争点 3: 直せば、同じクエリの結果は無関係な名前に左右されなくなる
+  偽にする手順（試した）: 無関係な区切り名を足す、skip を全面無効にする、1 打鍵ずつ打つ（incremental）、migemo を入れる、
+    file_name（拡張子ありのパス）を入れる、のそれぞれで結果を比べる。
+  結果: 差は 0 件。
+  - 差分テスト: 40 ラウンド × migemo の有無 × 3 モード × 60 クエリ = 14,400 クエリ（前置文字 27 種・区切り 3 種・ａ（全角）・é・結合文字・
+    ドット・空白を混ぜた乱数。名前とパスも同じ文字の乱数）。
+    比べた相手: (1) any_name_has_path_sep を強制 true にした同じ索引（飛ばさない基準）、
+    (2) 区切り名 p\q を 1 件足した索引（足した 1 件を除いて比較）、(3) 1 打鍵ずつ打った索引（incremental の連鎖）。
+    旧条件: 基準との差 48 件、足した索引との差 48 件、連鎖との差 0 件。
+    新条件: 3 つとも 0 件（diffs_baseline=0 diffs_extra=0 diffs_incr=0）。
+  - issue の再現行列: 前置文字 27 × 区切り 3 × 3 モード = 243 ケース。旧条件で A != B が 81 件（issue の 81 通りと一致）、新条件で 0 件。
+  - 補足: 生クエリに区切りが無いのに norm_query に区切りが現れる文字は無い（全コードポイント × 5 つの形。adv_norm_creates_sep: 0 件）。
+    つまり has_path_sep が偽で skip が真になる（path_query が None のまま名前を落とす）経路は無い。直した条件でもこの前提は要らない
+    （needle の区切りは norm_query の区切りの部分集合）が、あれば別の穴になるところで、無いことは確かめた。
+  - 既存テスト: 直した版で search:: の 147 件中 145 件が通った。落ちた 2 件は release ビルドの debug_assert 依存の should_panic
+    （mismatched_*_length_reports_the_diagnostic_not_an_index_panic）で、直しとは無関係（release でテストしたため）。
+    premise_skip_name_needle_keeps_separator と name_match_survives_* は直した版でも通る。
+
+B3. 争点 4: bitmask pre-filter に同じ型の破れは無い
+  偽にする手順（試した）: needle から消える英数字を要求して、Fuzzy の一致を落とす入力を探す。
+  結果: 見つからない。
+  - 英数字（a, z, 0, 9, A）と区切り（\ / ¥）の直前に置くと、1 字目の書記素に飲まれる文字は、どちらも同じ 27 種で、過不足 0
+    （adv_prepend_set_for_alnum_and_sep。unicode-segmentation 1.13.3）。つまり英数字が needle から消えるのは前置文字の直後だけで、
+    その前置文字は needle に非 ASCII のまま残る。
+  - nucleo の normalize / 小文字化で、27 種のどれも ASCII にならない（adv_prepend_normalize_ascii が通った）。ASCII の名前は、
+    needle に残る前置文字に当たらないので、mask が落としても結果は変わらない。非 ASCII の名前は name_char_mask が u64::MAX を返す。
+  - 直接測定: 前置文字・区切り・ａ・é・結合文字を混ぜた 40 万組のクエリ × ASCII の名前で、Fuzzy が当たった 3,571 件に mask の不一致は 0 件
+    （adv_mask_vs_fuzzy）。サンプルが乱数なので、網羅ではない（⚠️ 母集団は 4 字以内のクエリ・5 字以内の ASCII 名前に限る）。
+    網羅ではなく論証（上 2 点）を根拠にしている。
+  - 研究の事実 6 のクエリ "\u{600}a" と名前 "\u{600}b" の一致は、論理的に正しい（非 ASCII の名前は MAX）。
+
+B4. 争点 5: 散文の追従先は、識別子と文言の grep で、research の一覧に載ったファイルで尽きる（A3 の足りない 2 点を除く）
+  偽にする手順（試した）: 識別子と文言を grep し、一覧外のファイルを探す。
+  結果: 一覧外に、needle の論証を述べる散文は無い（A3 の根拠を参照。index_tree.rs・colfile.rs・build.rs・footprint.rs・str_arena.rs は
+    any_name_has_path_sep の測り方で、偽にならない）。AGENTS.md・SPEC.md・docs/・.claude/ に該当は無い（SPEC.md 4.1 は変わらない）。
+    formal/CLAUDE.md の 16 行と 29 行は一般論と歴史で、偽にならない。
+  ⚠️ grep は識別子と私が選んだ文言だけが対象で、他の言い回しで書かれた散文は拾えない。全称の「尽きている」は下限の主張にとどまる。
+
+B5. 事実 1: 再現した（243 ケースの行列で旧条件が 81 件の差。issue の「81 通り」と一致）。
+    事実 3: 条件を作るのは matcher_inputs、読むのは skips_name_match だけ（git grep で確認）。
+    事実 7: folder.rs は Utf32String::from を使い、skip の最適化を持たない（確認）。
+    事実 8: has_path_sep と needle の区切りが実際にずれる（旧版の A != B と、直した版で skip が偽になる経路から確認）。
+    却下した案「needle の作り方を変える」: folder.rs 35・165 行と haystack が同じ Utf32String::from を使い、#1276 の注記どおり。
+    制約: premise_ 検知器は Lean の注記から名指されなければならない（G-formal-links.mjs 22・156-159 行で確認）。
+    lake が ~/.elan/bin にあり、lake build が通る（確認）。
+
+----------------------------------------------------------------
+C. 確信の持てない所見（⚠️ のまとめ）
+----------------------------------------------------------------
+
+C1. ⚠️ A2: 前置文字を含むパスクエリで、Prefix/Substring の全件走査が増える。まれなので無視してよい見込みだが、測っていない。
+C2. ⚠️ A3: フィールド名 norm_query_has_path_sep を改名するかを研究が決めていない。改名しなければ名前が嘘になり、
+    改名すれば散文の追従先が増える。
+C3. ⚠️ A4: 「飛ばさない結果が基準」は SPEC 4.1 の読みで、出荷されている挙動（飛ばす）と逆向きの選択である。issue は
+    SPEC と合わせて決めるよう書いている。
+C4. ⚠️ B3: mask の直接測定は乱数標本で、網羅ではない。論証（前置文字だけが英数字を落とし、その前置文字は ASCII に落ちない）が根拠である。
+C5. ⚠️ B4: 散文の追従先が「尽きている」は、grep が拾える範囲の主張にとどまる。
+C6. ⚠️ B1: 既存の Z2 検知器は nucleo の normalize を通らない（to_lower_case だけ）。今は穴が無いが、nucleo を上げて normalize の表が
+    変わったときは見落とす。研究は触れていない。
+C7. ⚠️ 測定環境: MSYS のパス変換で C:\c\Users\... の空ディレクトリが残った（削除は保護パスとして拒否された）。手で消す必要がある。

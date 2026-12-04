@@ -17,7 +17,7 @@
 - 仮定は `structure <名前>Premises`（または `Premises`）の field にまとめ、定理はそれを 1 つの引数として受け取る。定理の引数に生の仮定を足さない（G-formal-links は field しか見ない）
 - `axiom` と `sorry` を使わない（`CheckAxioms.lean` が赤にする）。`example` も使わない——環境に残らないので、中の `sorry` を `CheckAxioms.lean` が見られない
 - 各 `<名前>Premises` に、すべての仮定を同時に満たす具体例を、定理 `<名前の先頭を小文字にしたもの>_satisfiable : ∃ …, <名前>Premises …` で置く（G-formal-links が在否を見る）。仮定が満たせない定理は、空虚に真である
-- 自明でない仮定には、外すと結論が偽になる反例を定理で置く（`Snotra/Search/SkipName.lean` の `needle_sep_necessary` の形）
+- 自明でない仮定や定理の前提には、外す・弱めると結論が偽になる反例を定理で置く（`Snotra/Search/SkipName.lean` の `needle_sep_necessary` の形）
 - 新しいファイルの主定理は、`CheckAxioms.lean` の `canaryTheorems` へ足す
 
 ## 注記の書式（G-formal-links が照合する）

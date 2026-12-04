@@ -105,7 +105,8 @@ pub(super) fn prepare_query_plan<'a>(
 
     // Pre-compute needle as UTF-32 once per search call and share it across threads.
     // Reusing the same Utf32String avoids repeated O(|query|) char conversion per entry.
-    let needle_u32 = Utf32String::from(norm_query.as_ref());
+    let (needle_u32, substring_finder, norm_query_has_path_sep) =
+        matcher_inputs(norm_query.as_ref(), mode);
 
     // Path matching: クエリにパス区切り文字（\ / ¥）を含む場合、normalized_key（フルパス）
     // に対して Substring マッチを試みる。
@@ -114,9 +115,6 @@ pub(super) fn prepare_query_plan<'a>(
     // これにより "C:\My  Tools\" のような連続スペースを含むパスにもマッチする。
     // ¥（U+00A5）は日本語 Windows でバックスラッシュとして使われるため対象に含める。
     let has_path_sep = contains_path_sep(query.trim());
-    // **needle は `norm_query` である。** 生クエリで判定すると `¥` の正規化でずれる
-    // （フィールドの doc が正本）。
-    let norm_query_has_path_sep = contains_path_sep(norm_query.as_ref());
     let path_query: Option<String> = if has_path_sep {
         // パス側と同じ関数列を通す: `¥` を `\` に揃えてから `normalize_entry_key`（trim・小文字化・
         // `/` → `\`）、そのあとに照合用の合成（`compose_for_path_match`・#1394）。`¥` の置換だけが
@@ -135,8 +133,6 @@ pub(super) fn prepare_query_plan<'a>(
         None
     };
 
-    let substring_finder =
-        (mode == SearchMode::Substring).then(|| Finder::new(norm_query.as_bytes()).into_owned());
     let kana_finder = kana_query.as_deref().map(|k| Finder::new(k).into_owned());
     let path_finder = path_query.as_deref().map(|p| Finder::new(p).into_owned());
 
@@ -155,4 +151,21 @@ pub(super) fn prepare_query_plan<'a>(
         path_query,
         path_history_key,
     })
+}
+
+/// 照合器へ渡すもの（Fuzzy の needle・Substring の照合器）と、needle が区切りを含むかを `norm_query` から作る。
+///
+/// **3 つを同じ 1 つの文字列から作ることが、`skips_name_match` の論証の前提である**（正本は
+/// `formal/Snotra/Search/SkipName.lean` の `skip_name_sound`。モデルは needle を `toU32 nq`、照合器を
+/// `find nq` と写す）。区切りの判定を生クエリでせず `norm_query` でするのも同じ理由である——生クエリで
+/// 判定すると `¥` の正規化でずれる（`QueryPlan::norm_query_has_path_sep` の doc が正本）。
+/// この関数を変えると G-formal-links の指紋が赤になる（`formal/CLAUDE.md`「指紋が赤になったら」）。
+fn matcher_inputs(
+    norm_query: &str,
+    mode: SearchMode,
+) -> (Utf32String, Option<Finder<'static>>, bool) {
+    let needle_u32 = Utf32String::from(norm_query);
+    let substring_finder =
+        (mode == SearchMode::Substring).then(|| Finder::new(norm_query.as_bytes()).into_owned());
+    (needle_u32, substring_finder, contains_path_sep(norm_query))
 }

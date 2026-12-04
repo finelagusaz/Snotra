@@ -3,6 +3,8 @@
 //! 走らせ方: `snotra-core/src/search/tests/` へ置き、同ディレクトリの `mod.rs` に `mod lean_premises;` を足す。
 //! Linux で走らせるときは `snotra-core/src/indexer/scan.rs` の Windows 専用 API（3 か所）を `cfg(windows)` で
 //! 包む必要がある。Linux では `Path::file_name` が `\` を区切りにしないので、パスは `/` 区切りで書いてある。
+//! 関数名は `premise_` で始めない（`premise_` は formal の検知器の名前で、G-formal-links がどの Lean の仮定からも
+//! 名指されていない `premise_` を赤にする）。
 use super::common::empty_history;
 use crate::indexer::AppEntry;
 use crate::query::{contains_path_sep, normalize_for_match};
@@ -24,7 +26,7 @@ fn u32_chars(s: &str) -> Vec<char> {
 
 /// T2 (U2): needle の変換（`Utf32String::from`）は区切りを残すか。
 #[test]
-fn premise_u2_needle_keeps_separator() {
+fn experiment_premise_u2_needle_keeps_separator() {
     let mut raw_fail = Vec::new();
     let mut reachable = Vec::new();
     for c in all_chars() {
@@ -52,7 +54,7 @@ fn premise_u2_needle_keeps_separator() {
 
 /// T2 (Z2): ignore_case の小文字化（nucleo の to_lower_case）が区切りを作らないか。
 #[test]
-fn premise_z2_case_fold_does_not_create_separator() {
+fn experiment_premise_z2_case_fold_does_not_create_separator() {
     let bad: Vec<char> = all_chars()
         .filter(|&d| SEPS.contains(&nucleo_matcher::chars::to_lower_case(d)) && !SEPS.contains(&d))
         .collect();

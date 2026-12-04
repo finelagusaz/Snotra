@@ -21,6 +21,8 @@ structure Premises (f : Nat → Nat) : Prop where
   a : ∀ n, f n = n
   -- (B) 外部の約束。契約: なにか の API
   b : f 0 = 0
+
+theorem premises_satisfiable : ∃ f, Premises f := ⟨id, ⟨fun _ => rfl, rfl⟩⟩
 ${extra}
 end X
 `;
@@ -92,6 +94,19 @@ describe("G-formal-links（formal の定理と Rust のつながり）", () => {
   it("赤: Premises の field の直前にラベルが無い", () => {
     const lean = LEAN().replace("  -- (B) 外部の約束。契約: なにか の API\n", "");
     expect(msgs({ "formal/Snotra/M.lean": lean })).toEqual([expect.stringContaining("仮定 b の直前にラベル")]);
+  });
+
+  it("赤: 空行の後に足した field もラベルを要る（本体の読み取りは空行で止まらない）", () => {
+    const lean = LEAN().replace("  b : f 0 = 0\n", "  b : f 0 = 0\n\n  c : f 1 = 1\n");
+    expect(msgs({ "formal/Snotra/M.lean": lean })).toEqual([expect.stringContaining("仮定 c の直前にラベル")]);
+  });
+
+  it("赤: 仮定が同時に満たせることを示す定理が無く、example で置いた（公理の検査が sorry を見られない）", () => {
+    const lean = LEAN().replace("theorem premises_satisfiable", "example");
+    expect(msgs({ "formal/Snotra/M.lean": lean })).toEqual([
+      expect.stringContaining("premises_satisfiable が無い"),
+      expect.stringContaining("`example` を使わない"),
+    ]);
   });
 
   it("赤: ラベルに検知器も契約も無い", () => {

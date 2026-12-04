@@ -18,11 +18,14 @@ Rust の該当部（`match_score_single_cached`）:
 
 要る性質は `Premises` に書く（注記の書式は `formal/CLAUDE.md`）。
 
-`score_one_entry` が `skips_name_match` の真で name/file_name の照合を飛ばす呼び出しの形は、指紋に入れない
-（約 200 行の関数を丸ごと数えると、定理と無関係な変更でも赤になる）。
+呼び出しの形は指紋に入れない——`score_one_entry` が `skips_name_match` の真で name/file_name の照合を
+飛ばす形と、`prepare_query_plan` が `matcher_inputs` へ `norm_query` を渡す形である（大きな関数を丸ごと
+数えると、定理と無関係な変更でも赤になる）。
 -/
 -- 対応: snotra-core/src/search/scoring.rs match_score_single_cached 14e7b2aa4d9918ce
 -- 対応: snotra-core/src/search/scoring.rs fuzzy_match_score a662a620d27e4f89
+-- 対応: snotra-core/src/search/query_plan.rs matcher_inputs 8b7914c2415f42cc
+-- 対応: snotra-core/src/search/scoring.rs utf32_haystack 9341a188d4c28788
 -- 対応: snotra-core/src/search/scoring.rs skips_name_match 8c7b7462a2a3851f
 -- 対応: snotra-core/src/search.rs names_have_path_sep c2766a420c981087
 -- 対応: snotra-core/src/query.rs contains_path_sep 4900087808b64d66
@@ -95,7 +98,7 @@ theorem skip_name_sound
       exact absurd ⟨d, hp.hay_sub name d hd, hp.eq_sep c d hsep heq⟩ hn
 
 /-- 仮定が同時に満たせる（定理が空虚に真でない）。 -/
-example : ∃ find toU32 fuzzy eqIC, Premises find toU32 fuzzy eqIC := by
+theorem premises_satisfiable : ∃ find toU32 fuzzy eqIC, Premises find toU32 fuzzy eqIC := by
   refine ⟨fun _ _ => none, id, fun _ _ => none, fun c d => c == d, ⟨?_, ?_, ?_, ?_, ?_⟩⟩
   · intro _ _ h; simp at h
   · intro _ _ h; simp at h
@@ -105,7 +108,7 @@ example : ∃ find toU32 fuzzy eqIC, Premises find toU32 fuzzy eqIC := by
 
 /-- **(U2) は外せない**: 区切りを落とす変換では、定理の結論が偽になる反例がある。
 （nucleo の `graphemes` は書記素の先頭の 1 文字だけを残すので、区切りが書記素の先頭でないと落ちる。） -/
-example : ¬ ∀ (toU32 : List Char → List Char) (fuzzy : List Char → List Char → Option Nat),
+theorem needle_sep_necessary : ¬ ∀ (toU32 : List Char → List Char) (fuzzy : List Char → List Char → Option Nat),
     (∀ hs nd, (fuzzy hs nd).isSome → ∀ c ∈ nd, ∃ d ∈ hs, c = d) →
     (∀ s, ∀ d ∈ toU32 s, d ∈ s) →
     hits (fun _ _ => none) toU32 fuzzy .fuz ['x'] ['x', '/'] = false := by

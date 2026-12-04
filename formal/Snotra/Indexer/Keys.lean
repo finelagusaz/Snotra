@@ -213,7 +213,7 @@ theorem asciiLower_eq_only_from (t : Char)
   · simp [asciiLower, hr] at h; exact h
 
 /-- 空白を `' '` だけ、小文字化を ASCII の小文字化だけとする世界で、`Premises` はすべて成り立つ。 -/
-example : ∃ ws lower, Premises ws lower := by
+theorem premises_satisfiable : ∃ ws lower, Premises ws lower := by
   refine ⟨fun c => c == ' ', fun c => [asciiLower c], ⟨fun _ _ _ => rfl, by decide, ?_, ?_, ?_, by decide⟩⟩
   · intro c _ hc h
     simp at h

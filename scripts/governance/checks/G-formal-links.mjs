@@ -15,7 +15,9 @@ export function run(snapshot, ctx) {
 //      組まれず、`CheckAxioms.lean` の母集団からも漏れる）
 //   2. 各 `.lean` は `-- 対応:` を 1 行以上持ち、名指した Rust 関数の指紋が今のコードと一致する
 //   3. 各 `.lean` は `Premises` で終わる名前の structure を 1 つ以上持ち、その全 field の直前に
-//      仮定のラベル（`-- (X) …`）がある。ラベルは `検知器:` か `契約:` を持つ
+//      仮定のラベル（`-- (X) …`）がある。ラベルは `検知器:` か `契約:` を持つ。structure ごとに、仮定が同時に
+//      満たせることを示す定理 `<名前の先頭を小文字にしたもの>_satisfiable` がある（`example` は環境に残らず、
+//      `CheckAxioms.lean` が `sorry` を見られないので、定理で置く）
 //   4. `検知器:` が名指す Rust の関数が workspace member のどこかに在る
 //   5. `premise_` で始まる Rust の関数は、どれかのラベルの `検知器:` から名指されている
 //
@@ -108,13 +110,18 @@ export function checkFormalLinks(snapshot) {
     // 3. Premises の field とラベル
     let structures = 0;
     for (let i = 0; i < lines.length; i++) {
-      if (!/^structure\s+\S*Premises\b/.test(lines[i])) continue;
+      const sm = lines[i].match(/^structure\s+(\S*Premises)\b/);
+      if (sm == null) continue;
       structures++;
-      // 見出しの行（`where` まで）を飛ばし、字下げされた行が続くあいだを本体とする
+      const witness = `${sm[1][0].toLowerCase()}${sm[1].slice(1)}_satisfiable`;
+      if (!lines.some((l) => new RegExp(`^theorem\\s+${witness}\\b`).test(l))) {
+        findings.push(finding(f, i + 1, `${sm[1]} の仮定が同時に満たせることを示す定理 ${witness} が無い`));
+      }
+      // 見出しの行（`where` まで）を飛ばし、字下げの無い空でない行が来るまでを本体とする（空行はまたぐ）
       let j = i;
       while (j < lines.length && !/\bwhere\s*$/.test(lines[j])) j++;
       let fields = 0;
-      for (j = j + 1; j < lines.length && /^\s+\S/.test(lines[j]); j++) {
+      for (j = j + 1; j < lines.length && !/^\S/.test(lines[j]); j++) {
         const fm = lines[j].match(/^\s+([a-z_][A-Za-z0-9_']*)\s*:/);
         if (fm == null) continue;
         fields++;
@@ -126,6 +133,11 @@ export function checkFormalLinks(snapshot) {
       if (fields === 0) findings.push(finding(f, i + 1, "Premises に field が 1 つも無い（読み取りの形が変わった）"));
     }
     if (structures === 0) findings.push(finding(f, 0, "`Premises` で終わる名前の structure が無い"));
+
+    // `example` は環境に残らず、`CheckAxioms.lean` が中の `sorry` を見られない
+    lines.forEach((line, i) => {
+      if (/^example\b/.test(line)) findings.push(finding(f, i + 1, "`example` を使わない（名前付きの定理にする）"));
+    });
 
     // ラベルの中身と 4. 検知器の在否
     lines.forEach((line, i) => {

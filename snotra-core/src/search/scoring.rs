@@ -478,13 +478,15 @@ impl SearchEngine {
         let v = self.entry_view(i);
         let norm_query_str: &str = plan.norm_query.as_ref();
 
-        // **区切りを含む needle は、区切りを含まない名前に当たりえない**——どのモードでも
-        // needle は `norm_query` で、Fuzzy は部分列、Prefix は接頭辞（`starts_with`）、
-        // Substring は連続一致（`substring_finder` は `norm_query` から作る）を要求する。
-        // どれも needle の各文字が名前に現れることを要求するので、name/file_name の照合は
-        // **証明として**飛ばせる（Fuzzy は #1057、全モードへは #1526）。
-        // **この論証の正本はここである**（`SearchEngine::any_name_has_path_sep` と
-        // `query::contains_path_sep` の doc はここを指す）。
+        // **区切りを含む needle は、区切りを含まない名前に当たりえない**ので、name/file_name の
+        // 照合を飛ばす（Fuzzy は #1057、全モードへは #1526）。**論証の正本は
+        // `formal/Snotra/Search/SkipName.lean` の `skip_name_sound` である**（`SearchEngine::any_name_has_path_sep`
+        // と `query::contains_path_sep` の doc はここを経てそこを指す）。
+        // **仮定 (U2)「照合器へ渡す needle に区切りが残る」は破れている**——nucleo の `Utf32String::from` は
+        // 書記素の先頭の 1 文字しか残さず、前置文字（U+0600 など）の直後の区切りが消える。その入力では
+        // Fuzzy の結果が、索引の他の名前に区切りがあるかどうかで変わる（#1588。破れる入力の集合は
+        // `search/tests/path.rs` の `premise_skip_name_needle_keeps_separator` が固定する）。
+        // この関数を変えると G-formal-links の指紋が赤になる（`formal/CLAUDE.md`「指紋が赤になったら」）。
         // 額は `PERFORMANCE.md`「採用: パスクエリで name の Fuzzy スコアリングを行わない」
         // （Fuzzy）と「採用: パスクエリで name の照合を飛ばす条件を全モードへ広げる」
         // （Substring/Prefix）が正本である（**ここへ写さない**——計測コードを回すたびに古くなる）。

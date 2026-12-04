@@ -66,6 +66,47 @@ jobs:
       - name: governance check
         run: node scripts/governance-check.mjs
 
+  # `formal/` の Lean の定理を組み、標準の公理しか使っていないことを確かめる（規則は `formal/CLAUDE.md`）。
+  # Rust の対応する関数が変わったことは、ここではなく governance-check の G-formal-links が見る。
+  # governance-check と同じく skip-ci ガードも paths フィルタも付けない（toolchain はキャッシュし、組むのは数秒）。
+  # toolchain は `formal/lean-toolchain` の版の linux 版を配布元から取って展開する（elan のインストーラは使わない）。
+  formal-check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Read Lean version
+        id: lean
+        run: echo "version=$(sed -E 's#^leanprover/lean4:v##' formal/lean-toolchain)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Lean toolchain
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/lean-toolchain
+          key: lean-${{ steps.lean.outputs.version }}-linux
+
+      - name: Install Lean toolchain
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/lean-toolchain
+          curl -sSfL "https://releases.lean-lang.org/lean4/v${{ steps.lean.outputs.version }}/lean-${{ steps.lean.outputs.version }}-linux.tar.zst" \
+            | tar --zstd -x -C ~/lean-toolchain
+
+      - name: formal check
+        run: |
+          export PATH="$HOME/lean-toolchain/lean-${{ steps.lean.outputs.version }}-linux/bin:$PATH"
+          npm run formal:check
+
   # 変更が .md だけの PR では、判定の step より後をすべて飛ばし、SUCCESS で終える（#1508。判定は `scripts/ci-rust-scope.mjs`）。
   # job ではなく step を飛ばすのは、job の結論を SUCCESS に保つためである。`merge:pr` は mergeStateStatus の
   # CLEAN を要求し、SKIPPED の job で CLEAN になるかは測っていない。

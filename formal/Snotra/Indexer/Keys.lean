@@ -7,8 +7,10 @@ Rust の該当部:
 - `normalize_file_name_key_into`: `trim` → `rfind(['\\', '/'])` の後ろ → `normalize_entry_key_into`。
 
 外部の関数（`char::is_whitespace` = `ws`、`char::to_lowercase` = `lower`）は変数で置き、
-要る性質は定理の仮定に書く。
+要る性質は `Premises` に書く（注記の書式は `formal/CLAUDE.md`）。
 -/
+-- 対応: snotra-core/src/indexer/keys.rs normalize_entry_key_into f69de3b63fb1cc77
+-- 対応: snotra-core/src/indexer/keys.rs normalize_file_name_key_into b16df0adfb04d5d7
 namespace Snotra.PathKey
 
 /-- `str::trim`。 -/
@@ -163,50 +165,88 @@ theorem normKey_eq_flatMap (ws : Char → Bool) (lower : Char → List Char)
     simpa using (List.all_eq_true.mp hall) c hc
   · rfl
 
-/-- **T1 の定理**: 正規化キーが一致すれば、末尾セグメントのキーも一致する（偽陰性を出さない）。
-仮定はすべて Rust の標準ライブラリ（`to_lowercase`・`is_whitespace`）についての性質である。 -/
+/-- T1 の仮定。すべて Rust の標準ライブラリ（`to_lowercase`・`is_whitespace`）についての性質である。 -/
+structure Premises (ws : Char → Bool) (lower : Char → List Char) : Prop where
+  -- (A) ASCII では `to_lowercase` と `to_ascii_lowercase` が一致する。検知器: `premise_path_key_char_properties`
+  ascii : ∀ c, c.toNat < 128 → c ≠ '/' → lower c = [asciiLower c]
+  -- (B) `\` は小文字化で `\` のまま。検知器: `premise_path_key_char_properties`
+  bs : lower '\\' = ['\\']
+  -- (C) 区切りでない文字の小文字化は `\` を生まない。検知器: `premise_path_key_char_properties`
+  no_bs : ∀ c, c ≠ '/' → c ≠ '\\' → '\\' ∉ lower c
+  -- (D) 空白の小文字化は空白だけ。検知器: `premise_path_key_char_properties`
+  ws_ws : ∀ c, ws c = true → ∀ d ∈ lower c, ws d = true
+  -- (E) 非空白の小文字化は空でなく、空白を含まない。検知器: `premise_path_key_char_properties`
+  nws_nws : ∀ c, ws c = false → lower c ≠ [] ∧ ∀ d ∈ lower c, ws d = false
+  -- (F) 区切りは空白ではない。検知器: `premise_path_key_char_properties`
+  sep_nws : ws '\\' = false ∧ ws '/' = false
+
+/-- **T1 の定理**: 正規化キーが一致すれば、末尾セグメントのキーも一致する（偽陰性を出さない）。 -/
 theorem fileKey_eq_of_normKey_eq (ws : Char → Bool) (lower : Char → List Char)
-    -- (A) ASCII では `to_lowercase` と `to_ascii_lowercase` が一致する（散文の前提 1）
-    (hAscii : ∀ c, c.toNat < 128 → c ≠ '/' → lower c = [asciiLower c])
-    -- (B) `\` は小文字化で `\` のまま
-    (hBs : lower '\\' = ['\\'])
-    -- (C) 区切りでない文字の小文字化は `\` を生まない（散文の本文「新たな `\` を生まない」）
-    (hNoBs : ∀ c, c ≠ '/' → c ≠ '\\' → '\\' ∉ lower c)
-    -- (D) 空白の小文字化は空白だけ（散文の前提 2「空白を作らず消さない」の片側）
-    (hWs : ∀ c, ws c = true → ∀ d ∈ lower c, ws d = true)
-    -- (E) 非空白の小文字化は空でなく、空白を含まない（散文の前提 2 のもう片側）
-    (hNws : ∀ c, ws c = false → lower c ≠ [] ∧ ∀ d ∈ lower c, ws d = false)
-    -- (F) 区切りは空白ではない
-    (hSepWs : ws '\\' = false ∧ ws '/' = false)
-    (a b : List Char) (h : normKey ws lower a = normKey ws lower b) :
+    (hp : Premises ws lower) (a b : List Char) (h : normKey ws lower a = normKey ws lower b) :
     fileKey ws lower a = fileKey ws lower b := by
   -- 1 文字の像 `f lower` が trim・区切りの補題の条件を満たすこと
   have gP : ∀ c, ws c = true → ∀ d ∈ f lower c, ws d = true := by
     intro c hc d hd
     by_cases h1 : c = '/'
-    · subst h1; rw [hSepWs.2] at hc; contradiction
-    · simp [f, h1] at hd; exact hWs c hc d hd
+    · subst h1; rw [hp.sep_nws.2] at hc; contradiction
+    · simp [f, h1] at hd; exact hp.ws_ws c hc d hd
   have gN : ∀ c, ws c = false → f lower c ≠ [] ∧ ∀ d ∈ f lower c, ws d = false := by
     intro c hc
     by_cases h1 : c = '/'
-    · subst h1; simp [f, hSepWs.1]
-    · simp only [f, h1, ite_false]; exact hNws c hc
+    · subst h1; simp [f, hp.sep_nws.1]
+    · simp only [f, h1, ite_false]; exact hp.nws_nws c hc
   have gSep : ∀ c, isRawSep c = true → f lower c = ['\\'] := by
     intro c hc
     simp [isRawSep] at hc
-    rcases hc with h1 | h1 <;> subst h1 <;> simp [f, hBs]
+    rcases hc with h1 | h1 <;> subst h1 <;> simp [f, hp.bs]
   have gNo : ∀ c, isRawSep c = false → '\\' ∉ f lower c := by
     intro c hc
     simp [isRawSep] at hc
     simp only [f, hc.2, ite_false]
-    exact hNoBs c hc.2 hc.1
+    exact hp.no_bs c hc.2 hc.1
   -- fileKey は normKey だけから決まる: fileKey s = trim (segBs (normKey s))
   have hfk : ∀ s, fileKey ws lower s = trim ws (segBs (normKey ws lower s)) := by
     intro s
     unfold fileKey
-    rw [normKey_eq_flatMap ws lower hAscii, normKey_eq_flatMap ws lower hAscii,
+    rw [normKey_eq_flatMap ws lower hp.ascii, normKey_eq_flatMap ws lower hp.ascii,
       segBs_flatMap (f lower) gSep gNo, trim_flatMap ws (f lower) gP gN]
   rw [hfk a, hfk b, h]
+
+/-! ## 仮定が同時に満たせること（定理が空虚に真でないこと） -/
+
+/-- `asciiLower` が `t` を返すのは `t` 自身からだけ（`A`〜`Z` の像に `t` が無いとき）。 -/
+theorem asciiLower_eq_only_from (t : Char)
+    (ht : ∀ n, n < 91 → 65 ≤ n → asciiLower (Char.ofNat n) ≠ t)
+    (c : Char) (h : asciiLower c = t) : c = t := by
+  by_cases hr : 'A' ≤ c ∧ c ≤ 'Z'
+  · exfalso
+    have h91 : c.toNat < 91 := by
+      have := hr.2; rw [Char.le_def] at this
+      have : c.val.toNat ≤ ('Z').val.toNat := (UInt32.le_iff_toNat_le).mp this
+      simp [Char.toNat_val] at this ⊢; omega
+    have h65 : 65 ≤ c.toNat := by
+      have := hr.1; rw [Char.le_def] at this
+      have : ('A').val.toNat ≤ c.val.toNat := (UInt32.le_iff_toNat_le).mp this
+      simp [Char.toNat_val] at this ⊢; omega
+    apply ht c.toNat h91 h65
+    rw [Char.ofNat_toNat]; exact h
+  · simp [asciiLower, hr] at h; exact h
+
+/-- 空白を `' '` だけ、小文字化を ASCII の小文字化だけとする世界で、`Premises` はすべて成り立つ。 -/
+example : ∃ ws lower, Premises ws lower := by
+  refine ⟨fun c => c == ' ', fun c => [asciiLower c], ⟨fun _ _ _ => rfl, by decide, ?_, ?_, ?_, by decide⟩⟩
+  · intro c _ hc h
+    simp at h
+    exact hc (asciiLower_eq_only_from '\\' (by decide) c h.symm)
+  · intro c hc d hd
+    simp at hc hd; subst hd; subst hc; decide
+  · intro c hc
+    refine ⟨by simp, ?_⟩
+    intro d hd
+    simp at hd hc; subst hd
+    simp only [beq_eq_false_iff_ne, ne_eq]
+    intro h'
+    exact hc (asciiLower_eq_only_from ' ' (by decide) c h')
 
 end Snotra.PathKey
 

@@ -15,7 +15,13 @@ Rust の該当部（`match_score_single_cached`）:
 - `toU32`: nucleo の `Utf32String::from`（＝ `utf32_haystack`。一致は Rust のテストが固定）
 - `fuzzy`: nucleo の `fuzzy_match`
 - `eqIC`: nucleo が `ignore_case` で文字を比べる規則
+
+要る性質は `Premises` に書く（注記の書式は `formal/CLAUDE.md`）。
 -/
+-- 対応: snotra-core/src/search/scoring.rs match_score_single_cached 14e7b2aa4d9918ce
+-- 対応: snotra-core/src/search/scoring.rs fuzzy_match_score a662a620d27e4f89
+-- 対応: snotra-core/src/search/scoring.rs score_one_entry 300b62196ac808fd
+-- 対応: snotra-core/src/query.rs contains_path_sep 4900087808b64d66
 namespace Snotra.SkipName
 
 def isSep (c : Char) : Bool := c == '\\' || c == '/' || c == '¥'
@@ -38,20 +44,26 @@ theorem not_hasSep_of_sublist {l1 l2 : List Char} (h : ∀ c ∈ l1, c ∈ l2) (
   obtain ⟨c, hc, hsep⟩ := hs
   exact ⟨c, h c hc, hsep⟩
 
-/-- **T2 の定理**: needle が区切りを含み、名前が区切りを含まなければ、どのモードでも当たらない。 -/
+/-- T2 の仮定。外部ライブラリ（memchr・nucleo-matcher）についての性質である。 -/
+structure Premises (find : List Char → List Char → Option Nat) (toU32 : List Char → List Char)
+    (fuzzy : List Char → List Char → Option Nat) (eqIC : Char → Char → Bool) : Prop where
+  -- (S) 見つかったなら連続部分列である。契約: memchr の `memmem::Finder::find`（needle の最初の出現位置を返す）
+  find_infix : ∀ nq name, (find nq name).isSome → nq.IsInfix name
+  -- (Z1) 当たったなら、needle（照合器に渡した形）の各文字に等しい文字が haystack にある。契約: nucleo-matcher の `Matcher::fuzzy_match`（部分列の照合）
+  fuzzy_chars : ∀ hs nd, (fuzzy hs nd).isSome → ∀ c ∈ nd, ∃ d ∈ hs, eqIC c d = true
+  -- (Z2) 区切りに等しいとみなす文字は区切りだけ。検知器: `premise_skip_name_case_fold_creates_no_separator`
+  eq_sep : ∀ c d, isSep c = true → eqIC c d = true → isSep d = true
+  -- (U1) haystack の変換は元の文字列にある文字しか出さない。契約: nucleo-matcher の `chars::graphemes`（各書記素の先頭の文字を返す）
+  hay_sub : ∀ s, ∀ d ∈ toU32 s, d ∈ s
+  -- (U2) needle の変換は区切りを残す。検知器: `premise_skip_name_needle_keeps_separator`。既知の破れ: #1588
+  needle_sep : ∀ s, hasSep s → hasSep (toU32 s)
+
+/-- **T2 の定理**: needle が区切りを含み、名前が区切りを含まなければ、どのモードでも当たらない。
+仮定 (U2) は現行の nucleo-matcher で破れている（#1588）。 -/
 theorem skip_name_sound
     (find : List Char → List Char → Option Nat) (toU32 : List Char → List Char)
     (fuzzy : List Char → List Char → Option Nat) (eqIC : Char → Char → Bool)
-    -- (S) memchr: 見つかったなら連続部分列である
-    (hFind : ∀ nq name, (find nq name).isSome → nq.IsInfix name)
-    -- (Z1) nucleo: 当たったなら、needle（照合器に渡した形）の各文字に等しい文字が haystack にある
-    (hFuzzy : ∀ hs nd, (fuzzy hs nd).isSome → ∀ c ∈ nd, ∃ d ∈ hs, eqIC c d = true)
-    -- (Z2) nucleo: 区切りに「等しい」とみなす文字は区切りだけ（ignore_case の小文字化が区切りを作らない）
-    (hEq : ∀ c d, isSep c = true → eqIC c d = true → isSep d = true)
-    -- (U1) haystack の変換は元の文字列にある文字しか出さない
-    (hHay : ∀ s, ∀ d ∈ toU32 s, d ∈ s)
-    -- (U2) needle の変換は区切りを残す ← 散文に無い
-    (hNeedle : ∀ s, hasSep s → hasSep (toU32 s))
+    (hp : Premises find toU32 fuzzy eqIC)
     (m : Mode) (name nq : List Char) (hq : hasSep nq) (hn : ¬ hasSep name) :
     hits find toU32 fuzzy m name nq = false := by
   cases m with
@@ -60,23 +72,32 @@ theorem skip_name_sound
     cases h : nq.isPrefixOf name with
     | false => rfl
     | true =>
-      have hp : nq <+: name := List.isPrefixOf_iff_prefix.mp h
-      exact absurd (not_hasSep_of_sublist (fun c hc => hp.subset hc) hq) hn
+      have hpre : nq <+: name := List.isPrefixOf_iff_prefix.mp h
+      exact absurd (not_hasSep_of_sublist (fun c hc => hpre.subset hc) hq) hn
   | sub =>
     simp only [hits]
     cases h : (find nq name).isSome with
     | false => rfl
     | true =>
-      have hi := hFind nq name h
+      have hi := hp.find_infix nq name h
       exact absurd (not_hasSep_of_sublist (fun c hc => hi.subset hc) hq) hn
   | fuz =>
     simp only [hits]
     cases h : (fuzzy (toU32 name) (toU32 nq)).isSome with
     | false => rfl
     | true =>
-      obtain ⟨c, hc, hsep⟩ := hNeedle nq hq
-      obtain ⟨d, hd, heq⟩ := hFuzzy _ _ h c hc
-      exact absurd ⟨d, hHay name d hd, hEq c d hsep heq⟩ hn
+      obtain ⟨c, hc, hsep⟩ := hp.needle_sep nq hq
+      obtain ⟨d, hd, heq⟩ := hp.fuzzy_chars _ _ h c hc
+      exact absurd ⟨d, hp.hay_sub name d hd, hp.eq_sep c d hsep heq⟩ hn
+
+/-- 仮定が同時に満たせる（定理が空虚に真でない）。 -/
+example : ∃ find toU32 fuzzy eqIC, Premises find toU32 fuzzy eqIC := by
+  refine ⟨fun _ _ => none, id, fun _ _ => none, fun c d => c == d, ⟨?_, ?_, ?_, ?_, ?_⟩⟩
+  · intro _ _ h; simp at h
+  · intro _ _ h; simp at h
+  · intro c d hc h; simp at h; subst h; exact hc
+  · intro s d hd; exact hd
+  · intro s hs; exact hs
 
 /-- **(U2) は外せない**: 区切りを落とす変換では、定理の結論が偽になる反例がある。
 （nucleo の `graphemes` は書記素の先頭の 1 文字だけを残すので、区切りが書記素の先頭でないと落ちる。） -/

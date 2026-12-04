@@ -1033,3 +1033,64 @@ fn assert_sides_agree(inputs: impl Iterator<Item = String> + Send, min_compared:
         &failures[..failures.len().min(10)]
     );
 }
+
+/// パス区切り。`query::contains_path_sep` と同じ 3 文字。
+const PATH_SEPS: [char; 3] = ['\\', '/', '\u{00a5}'];
+
+/// **`formal/Snotra/Search/SkipName.lean` の仮定 (Z2) を、全コードポイントで測る。**
+/// nucleo は `ignore_case` で haystack の文字を `chars::to_lower_case` で畳んでから比べる。区切りでない文字が
+/// 区切りへ畳まれると、区切りを含む needle が区切りを含まない名前に当たりうる。
+#[test]
+fn premise_skip_name_case_fold_creates_no_separator() {
+    let broken: Vec<u32> = (0..=0x10FFFF_u32)
+        .filter_map(char::from_u32)
+        .filter(|&d| {
+            PATH_SEPS.contains(&nucleo_matcher::chars::to_lower_case(d)) && !PATH_SEPS.contains(&d)
+        })
+        .map(|d| d as u32)
+        .collect();
+    assert!(broken.is_empty(), "区切りへ畳まれる文字がある: {broken:X?}");
+}
+
+/// **`formal/Snotra/Search/SkipName.lean` の仮定 (U2) は破れている（#1588）。破れる入力の集合を固定する。**
+///
+/// 照合器へ渡す needle は `Utf32String::from(norm_query)` で、非 ASCII では書記素ごとに先頭の 1 文字しか
+/// 残らない。前置文字の直後の区切りは同じ書記素の 2 文字目になり、needle から消える。
+///
+/// 測るのは「1 字 + 区切り」の形だけである。区切りを書記素の 2 文字目へ押しやるのは直前の文字だけで決まる
+/// 規則（UAX #29 の GB9b）だと読んでいる。Unicode の版が変わったら、この読みも測り直す。
+///
+/// **集合が変わったら赤になる。** #1588 を直したら空になるはずで、そのときは `SkipName.lean` の注記と
+/// この検知器を、新しい仮定に合わせて書き直す。
+#[test]
+fn premise_skip_name_needle_keeps_separator() {
+    use crate::query::{contains_path_sep, normalize_for_match};
+    use nucleo_matcher::Utf32String;
+    let needle_has_sep = |s: &str| match Utf32String::from(s) {
+        Utf32String::Ascii(b) => b.chars().any(|c| PATH_SEPS.contains(&c)),
+        Utf32String::Unicode(v) => v.iter().any(|c| PATH_SEPS.contains(c)),
+    };
+    let mut broken: Vec<u32> = Vec::new();
+    let mut q = String::new();
+    for c in (0..=0x10FFFF_u32).filter_map(char::from_u32) {
+        for s in PATH_SEPS {
+            q.clear();
+            q.push(c);
+            q.push(s);
+            let nq = normalize_for_match(&q);
+            if contains_path_sep(&nq) && !needle_has_sep(&nq) {
+                broken.push(c as u32);
+            }
+        }
+    }
+    broken.dedup();
+    const KNOWN_1588: [u32; 27] = [
+        0x600, 0x601, 0x602, 0x603, 0x604, 0x605, 0x6DD, 0x70F, 0x890, 0x891, 0x8E2, 0xD4E,
+        0x110BD, 0x110CD, 0x111C2, 0x111C3, 0x113D1, 0x1193F, 0x11941, 0x11A84, 0x11A85, 0x11A86,
+        0x11A87, 0x11A88, 0x11A89, 0x11D46, 0x11F02,
+    ];
+    assert_eq!(
+        broken, KNOWN_1588,
+        "needle から区切りが消える入力の集合が変わった（#1588）"
+    );
+}

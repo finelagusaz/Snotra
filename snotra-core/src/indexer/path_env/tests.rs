@@ -364,3 +364,36 @@ fn scan_path_dirs_rejects_hits_found_in_any_parallel_chunk() {
     assert_eq!(names, vec!["kept"], "どの塊で当たった既存も候補を落とす");
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// **`formal/Snotra/Indexer/Keys.lean` の `Premises`（仮定 (A)〜(F)）を、全コードポイントで測る。**
+///
+/// プレフィルタ（`normalize_file_name_key_into`）が偽陰性を出さないことは、この仮定の下で
+/// `fileKey_eq_of_normKey_eq` が証明している。仮定はどれも標準ライブラリの `char::to_lowercase` と
+/// `char::is_whitespace`（`str::trim` が使う述語）の性質なので、toolchain を上げたときに破れうる。
+/// 破れた仮定はラベルで名指す。
+#[test]
+fn premise_path_key_char_properties() {
+    let mut broken: Vec<String> = Vec::new();
+    for c in (0..=0x10FFFF_u32).filter_map(char::from_u32) {
+        let low: Vec<char> = c.to_lowercase().collect();
+        if c.is_ascii() && c != '/' && low != [c.to_ascii_lowercase()] {
+            broken.push(format!("(A) U+{:04X}", c as u32));
+        }
+        if c != '/' && c != '\\' && low.contains(&'\\') {
+            broken.push(format!("(C) U+{:04X}", c as u32));
+        }
+        if c.is_whitespace() && !low.iter().all(|d| d.is_whitespace()) {
+            broken.push(format!("(D) U+{:04X}", c as u32));
+        }
+        if !c.is_whitespace() && (low.is_empty() || low.iter().any(|d| d.is_whitespace())) {
+            broken.push(format!("(E) U+{:04X}", c as u32));
+        }
+    }
+    if '\\'.to_lowercase().collect::<Vec<_>>() != ['\\'] {
+        broken.push("(B)".to_owned());
+    }
+    if '\\'.is_whitespace() || '/'.is_whitespace() {
+        broken.push("(F)".to_owned());
+    }
+    assert!(broken.is_empty(), "Lean の定理の仮定が破れた: {broken:?}");
+}

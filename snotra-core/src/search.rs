@@ -159,9 +159,9 @@ pub struct SearchEngine {
     /// 受け取れるので、「名前に区切りは入らない」を前提にしない）。
     ///
     /// **false のとき、区切りを含む needle は名前に当たりえない**——ゆえに
-    /// パスクエリでは name/file_name の照合を**証明として**飛ばせる（論証の正本は
-    /// `search/scoring.rs` の `skip_name` のコメント）。外れた入力（区切りを含む表示名）は
-    /// 従来どおり照合を通るだけで**結果は変わらない**。
+    /// パスクエリでは name/file_name の照合を飛ばす（論証の正本は `search/scoring.rs` の `skip_name`
+    /// のコメントが指す Lean の定理。**仮定の 1 つが破れており、Fuzzy では結果が変わる入力がある**・#1588）。
+    /// 外れた入力（区切りを含む表示名）は従来どおり照合を通る。
     ///
     /// 判定述語は [`crate::query::contains_path_sep`] 1 本で、クエリ側
     /// （`QueryPlan::norm_query_has_path_sep`）と**必ず同じ関数を通る**。

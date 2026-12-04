@@ -1,0 +1,101 @@
+
+/// 直後に打った英数字が needle から消える文字（needle が書記素ごとの先頭の 1 文字なので）。
+fn chars_hiding_next_alnum() -> Vec<char> {
+    (0..=0x10FFFF_u32)
+        .filter_map(char::from_u32)
+        .filter(|c| {
+            let nq = crate::query::normalize_for_match(&format!("{c}a")).into_owned();
+            char_bitmask(&nq) != 0
+                && !nucleo_matcher::Utf32String::from(nq.as_str())
+                    .slice(..)
+                    .chars()
+                    .any(|x| x == 'a')
+        })
+        .collect()
+}
+
+#[test]
+fn bitmask_filter_keeps_fuzzy_matches_when_needle_drops_alnum() {
+    let hiding = chars_hiding_next_alnum();
+    assert!(!hiding.is_empty(), "空振り");
+    let entries = || -> Vec<AppEntry> {
+        hiding
+            .iter()
+            .enumerate()
+            .flat_map(|(i, c)| {
+                [
+                    // name の経路
+                    AppEntry {
+                        name: format!("{c}xyz"),
+                        target_path: format!("D:\\x\\n{i}.exe"),
+                        is_folder: false,
+                    },
+                    // file name の経路（`.` を含むクエリ）。表示名は ASCII で当たらない
+                    AppEntry {
+                        name: format!("zzz{i}"),
+                        target_path: format!("D:\\x\\{c}q{i}.exe"),
+                        is_folder: false,
+                    },
+                ]
+            })
+            .collect()
+    };
+    let (tree, masks) = crate::indexer::derive_columns(entries()).into_cached_masks();
+    let cached =
+        SearchEngine::from_material(crate::indexer::IndexMaterial::derived(tree, masks), false);
+    for (label, mut engine) in [("new", SearchEngine::new(entries())), ("cached", cached)] {
+        for (i, c) in hiding.iter().enumerate() {
+            let hit = |engine: &mut SearchEngine, q: &str, name: &str| {
+                let _ = engine.search("zzzz", 8, &empty_history(), SearchMode::Fuzzy);
+                engine
+                    .search(q, 10_000, &empty_history(), SearchMode::Fuzzy)
+                    .iter()
+                    .any(|r| r.name == name)
+            };
+            assert!(hit(&mut engine, &format!("{c}a"), &format!("{c}xyz")), "{label} name {c:?}");
+            assert!(hit(&mut engine, &format!("{c}a."), &format!("zzz{i}")), "{label} file {c:?}");
+        }
+    }
+}
+
+#[test]
+fn premise_prefilter_needle_drops_alnum_only_behind_non_ascii() {
+    let mut dropped = 0;
+    let mut broken = Vec::new();
+    for c in (0..=0x10FFFF_u32).filter_map(char::from_u32) {
+        for x in ['a', '0'] {
+            let needle = nucleo_matcher::Utf32String::from(format!("{c}{x}").as_str());
+            let out: Vec<char> = needle.slice(..).chars().collect();
+            if !out.contains(&x) {
+                dropped += 1;
+                if out.iter().all(char::is_ascii) {
+                    broken.push(c as u32);
+                }
+            }
+        }
+    }
+    assert!(dropped > 0, "空振り");
+    assert!(broken.is_empty(), "{broken:X?}");
+}
+
+#[test]
+fn premise_prefilter_fold_keeps_normalized_ascii() {
+    use nucleo_matcher::chars::to_lower_case;
+    use std::collections::HashSet;
+    let chars: HashSet<char> = (0..=0x10FFFF_u32)
+        .filter_map(char::from_u32)
+        .flat_map(|c| {
+            crate::query::normalize_for_match(&format!("a{c}x"))
+                .chars()
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(chars.contains(&'a') && chars.contains(&'あ'), "空振り");
+    let broken: Vec<char> = chars
+        .into_iter()
+        .filter(|&c| to_lower_case(c).is_ascii() && to_lower_case(c) != c)
+        .collect();
+    assert!(broken.is_empty(), "{broken:?}");
+    // 対照: 正規化を通さなければ、畳むと ASCII になる字がある（U+212A → k）。
+    assert_eq!(to_lower_case('\u{212A}'), 'k');
+}

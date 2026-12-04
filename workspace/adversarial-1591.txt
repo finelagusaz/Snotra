@@ -1,0 +1,145 @@
+adversarial-1591: 調査書の主張への反証の試み
+
+結論: 争点 5 つはどれも壊せなかった。調査書の事実の誤りも見つからなかった。
+ただし、定理の仮定 (D) と (A) の位置づけについて、調査書にない所見が 1 つある（所見 S1）。
+実験は origin/main の ab348638 の使い捨て worktree で行い、worktree と adv-target は消した。作業ツリーと git の状態は変えていない。
+
+========================================
+A. 壊せた（調査書の記述が偽、または弱い）
+========================================
+S1. 仮定 (D) は ASCII の name に対して空振りで、定理の証明には効いていない。調査書の事実は偽ではない。
+    設計の根拠が、調査書の書きぶりとは別のところにある。
+  - nucleo-matcher 0.3.1 の lib.rs は、fuzzy_matcher_impl と exact_match_impl の両方で
+    (Utf32Str::Ascii の haystack, Unicode の needle) を無条件に None にする。
+    この組は「needle が一度でも Unicode 形になる」ときに起きる。needle が Unicode 形になるのは norm_query が非 ASCII のとき。
+  - 実測（snotra-core の lib テストで fuzzy_match_score を直に呼んだ）:
+      hay "xa"  × needle "a\u{200D}" -> needle の文字は ['a']、形は Unicode、結果 None
+      hay "a"   × needle "a\u{200D}" -> None
+      hay "xa"  × needle "a\u{0300}" -> None
+      hay "xab" × needle "a\u{200D}b" -> None
+      hay "ab"  × needle "a\u{200D}b" -> None
+    needle の文字がすべて ASCII でも、形が Unicode なら ASCII の name には当たらない。
+  - したがって「ASCII の name に当たる ⇒ norm_query は ASCII ⇒ needle の文字は norm_query の全文字」が成り立つ。
+    (D)「英数字が落ちるなら非 ASCII が残る」は、ASCII の name に対しては前提が成り立たない。
+    (D) は、nucleo がこの Ascii と Unicode の組の扱いを変えたとき（0.3.x の別版）に効く予備の防壁にとどまる。
+  - 含意: 調査書の「測ったこと 4」は「製品の needle は書記素の先頭だけ」という機序を軸にしている。
+    それは真だが、製品の挙動は「ASCII の name × 非 ASCII の query は Fuzzy で当たらない」で閉じており、この結果は別の問題を生む（下の S2）。
+  - この所見を偽にする手順: nucleo の (Ascii, Unicode) の分岐を落とした版で ASCII の hay と Unicode 形の needle の組を当て、None でなく Some が返ること。
+    今の 0.3.1 では偽にできない（上の 5 組）。
+
+S2. 副次的な観測。今回の issue の範囲外で、プレフィルタの正しさにも影響しない。
+  - 上の 5 組が示す通り、`a` + ZWJ のような query は ASCII の name `xa` に Fuzzy で当たらない。
+    needle の文字は ['a'] だが、形が Unicode なので haystack の ASCII 形と組めない（#1588 と同じ系統）。
+    マスクは通すが照合器が落とす向きなので、プレフィルタの soundness には無関係。
+  - この所見を偽にする手順: 同上。
+
+========================================
+B. 壊せなかった（試したことと、偽にする手順）
+========================================
+争点 1（仮定 (D) は任意の文字列で成り立つ）
+  試したこと:
+  - 書記素の振る舞いの署名（27 字の probe を前後に置いたときの出力の形）ごとに code point を 1 つにまとめ、代表 38 字を得た。
+    これに ASCII の 6 字（a b 0 9 - 空白）を足した 40 字の全列挙で、長さ 1 から 4 の 2,625,640 列を調べた。
+    英数字が needle から落ちた列は 55,632 件あり、そのすべてで出力に非 ASCII が残った。反例 0 件。
+    列には CR・LF・ZWJ・ZWNJ・Extend・Prepend・SpacingMark・Hangul の L/V/T/LV/LVT・RI・emoji・VS16 を含む。
+  - 同じ 40 字から、長さ 5 から 9 のランダムな列 150 万本。反例 0 件。
+  - normalize_for_match を通した列（代表 + A/Z、長さ 2 から 7、80 万本）で、(D) の反例 0 件、正規化後の ASCII 大文字 0 件。
+  偽にする手順: 英数字（a-z・0-9）を落とす grapheme の先頭が ASCII になる列を見つける。
+  UAX29 上は GB9b（Prepend ×）が、後ろの字を非 ASCII の先頭へ畳む形だけ。ASCII の字は Prepend にも Extend にもならないので、
+  unicode-segmentation が UAX29 から外れる版でだけ偽になる。
+  残る穴: 全 1.1M code point を使った 3 字以上の全列挙ではない（署名の代表で代えた）。署名に入れていない文脈にだけ現れる字があれば漏れる。⚠️ 下の E。
+
+争点 2（仮定 (A) は needle が 2 字以上でも、haystack が Unicode 形でも成り立つ）
+  試したこと: needle 17 字の表（a b k s 0 - 空白 K ſ U+212A İ é U+0600 ZWJ ß A B）から長さ 1 から 3 の全列。
+  haystack は ASCII 8 字から長さ 1 から 5 の全列。
+  さらに非 ASCII を 1 字（é ſ U+212A ZWJ U+0600）、先頭か末尾に混ぜた Unicode 形の haystack。
+  ASCII haystack で当たった 527,104 件すべてで、needle の各文字は（大文字なら小文字で）haystack にあり、needle に非 ASCII の文字は 1 つも無い。
+  Unicode 形の haystack でも、ASCII の小文字 e が当たるのは、haystack に e があるか非 ASCII の字（ſ・U+212A が畳まれて s・k になる）があるときだけだった。
+  どちらも反例 0 件。
+  読みの裏づけ: nucleo の経路は、needle と haystack の文字を normalize（ignore_case なら小文字化）して比べる。
+  ASCII の d に等しくなる c は、d の小文字化の逆像で、ASCII の小文字・数字・記号では c = d しか無い。
+  定理が (A) を使うのは d が name の ASCII の字のときだけで、Unicode 形の haystack は name が非 ASCII のときなのでマスクが全ビットになる。
+  偽にする手順: 非 ASCII の c を ASCII の小文字 d（Unicode 形の haystack 内）に当てる nucleo の版。0.3.1 では見つからなかった。
+  検知器の 1 字 needle だけでは足りないという懸念には、上の全列の結果で、足りている（反例が無い）と答える。
+
+争点 3（定理のモデルは製品と合っている）
+  試したこと:
+  - scoring.rs / query_plan.rs / query.rs / build.rs / columns.rs を読んだ。
+    マスクを作る場所は query.rs の name_char_mask・file_char_mask・char_bitmask の定義と、
+    build.rs の compute_wave2、columns.rs の derive_entry_lowers の 3 か所だけで、どれも lower_name と lower_file_name から作る。
+    非テストの呼び出しは grep で全数を見た（上の 3 か所と query_plan.rs の query_mask の 1 か所）。
+  - lower_file_name は normalize_for_match(file_name) そのもので、モデルの file.map norm と一致する。
+  - derive_entry_collapsed が「潰す前に」マスクを作る（潰した形は measure_derived_sharing のバイト一致を根拠にする）ので、
+    SameAsLowerName・None の形でも、照合する文字列とマスクの元は同じ。
+  - score_one_entry の残りの経路（kana・path_query）は、プレフィルタを通る kana を OR にするか has_path_sep で飛ばすだけで、
+    マスクで棄却した後に別の経路で当たる分岐は無い。
+  - Lean 側: prefilter_sound は lake build で通り（lake env lean で警告 0）、
+    G-formal-links は、指紋の注記を埋めれば他の検査（ラベル・検知器の在否・premise_ の逆向き・_satisfiable）で赤が出ない。
+    赤だったのは指紋のプレースホルダ 4 件だけ。
+  偽にする手順: lower_names[i] が照合に使われる文字列と食い違うエントリを作る。ただし今のコードでは、
+  列は同じ関数（derive_entry_*）から作られるので作れない。⚠️ ただし、実 index.bin から読んだマスクは検証されない（下の E）。
+
+争点 4（テストは u64::MAX の分岐を外す変異を、どの経路でも単独で捕まえる）
+  試したこと: 試作テストを snotra-core の search/tests/basic.rs に足し、6 通りの変異を 1 つずつ当てた。
+  - M1 name_char_mask の else を char_bitmask に: 赤（name の assert）
+  - M2 file_char_mask だけを char_bitmask に: 赤（file の assert）
+  - M3 build.rs の compute_wave2 の name だけ: 赤（name の assert）
+  - M4 build.rs の compute_wave2 の file だけ: 赤（file の assert）
+  - M5 columns.rs の derive_entry_lowers の name だけ: 赤（name の assert）
+  - M6 columns.rs の derive_entry_lowers の file だけ: 赤（file の assert）
+  最初の assert で止まる件への答え: file だけを壊す M2・M4・M6 は、name の assert を通って file の assert で落ちた。後ろの経路も見張れている。
+  M3 と M4 は new の経路、M5 と M6 は cached の経路だけに効く変異で、各経路が単独で赤になる。
+  既存テスト（試作テストを除く lib の 787 本）は M1 の下で全部緑だった（調査書の主張 2 は真）。
+  偽にする手順: 「name も file も 4 経路すべてで、他の経路が正しくても落ちる」を崩す変異を見つける。
+  未試験の変異: 非 ASCII の判定を狭める変異（例: U+0600 の範囲だけを MAX にする）。試作は 27 種の hiding 文字だけを見る。
+  hiding の集合に入らない非 ASCII の name は、このテストでは見張られない。⚠️ 下の E。
+
+争点 5（切り出しても性能は変わらない）
+  試したこと: 調査書は lto = false の lib のアセンブリを比べた。出荷する構成は Cargo.toml の lto = true である。
+  そこで、lto = true の release プロファイルのまま、製品に近い経路で計測した。
+  snotra-core/tests/match_cost.rs の measure_match_cost_over_synthetic_folders（合成の 10 万件と 30 万件、実プロファイルに触れない）を、
+  切り出し前（origin/main + 試作テスト）と切り出し後（latin_mask_passes を #[inline] で切り出して score_one_entry の先頭から呼ぶ）で、各 3 回走らせた。
+  3 モード × 6 クエリ × 2 サイズ = 36 点の p50 の中央値の比は 0.88 から 1.16（ばらつきは両向きで、系統差なし）。結果のダイジェストは 36 点すべて一致。
+  偽にする手順: lto = true の最終バイナリ（snotra、opt-level = "s"）で、切り出し前後の score_one_entry の機械語か実時間に差を出す。
+  この計測は snotra-core 自身の統合テストの実行ファイルで、snotra 本体の opt-level = "s" の LTO とは違う。⚠️ 下の E。
+  読みの裏づけ: score_one_entry は snotra-core の中で呼ばれ、codegen-units = 1 なので、切り出した関数の inline は LTO の前に決まる。
+  調査書の「アセンブリが 1 バイトも違わない」は、その段階の一致を示す。
+
+調査書のその他の主張
+- 「マスクは index.bin に載るので name_char_mask の値を変えない」: colfile.rs の masks_of は、読んだマスクを再導出せずそのまま使う。真。
+- 「(A) の検知器はまだ走らせていない」: 今回走らせた。3 本の premise 検知器は現行コードで通る。
+- 「matcher_config は normalize = false・ignore_case は既定の true」: scoring.rs を読んで一致。
+- 「cached と new の 2 経路」: build.rs と columns.rs の 2 つを実際に別々に変異させ、別々に赤になった。
+
+========================================
+C. 測定環境そのものを疑った結果（読むだけ）
+========================================
+- 実 config.toml: normal_mode は "substring"、migemo_enabled は true。調査書の定理は Fuzzy の議論なので、
+  利用者の通常の検索は Fuzzy ではない。ただし #1591 の前提（既定の Fuzzy を使う利用者）とは別の話で、定理の正しさには影響しない。
+  migemo が有効なので kana の経路は走る。マスクの判定は latin_match || kana_match の OR で、定理が kana を扱わないことは「モデルの外」に書いてある。
+- 実 index.bin: ヘッダのバージョンバイトは 10 だった（INDEX_CACHE_VERSION は 11）。つまり手元の実プロファイルは v10 を読む経路を通る。
+  調査書の「index.bin から読む経路」は v11 の列ファイルの経路を念頭に置いていると読める。
+  v10 の postcard 形は IndexCacheV10 で、マスクと lower_names を書かれたままそのまま使う（cache.rs の cache.char_masks.into_owned()）。
+  この経路は試作のテストでは通らない。ただし、書いた側が同じ derive_* を通っていれば一致する。⚠️ 下の E。
+- 実 index.bin・実 config を書くコマンドは打っていない。
+
+========================================
+D. 副次的な確認
+========================================
+- Lean: formal/Snotra/Search/Prefilter.lean は lake build で 0.5 秒で通り、lake env lean の出力は空（警告・誤りなし）。
+- CheckAxioms: 主定理を canaryTheorems に足せる。governance-check.mjs の formal 関連で赤になったのは、指紋のプレースホルダ 4 件（latin_mask_passes・name_char_mask・file_char_mask・char_bitmask）だけで、正しい指紋に直せば消える。
+  この 4 つを対応の行に書くと、`prepare_query_plan` の query_mask の作り方（`char_bitmask(&norm_query)`）は指紋の外になる。調査書が「モデルの外」と書いた通りで、検知器は無い。
+
+========================================
+E. 確信の持てない所見（⚠️）
+========================================
+⚠️1. 争点 1 の署名での代表化は、全 code point の 3 字以上の列挙の代わりである。署名の probe に入れていない文脈（たとえば Indic の結合子の連なり）に固有の字があれば、代表に漏れる。
+     偽にする手順: 代表に入らなかった字 c で「probe + c + probe」の署名が既存の代表と違うものを探す（署名は 27 probe × 27 probe で取ったが、今回は 21 probe で 38 代表になった）。
+⚠️2. 試作テストの hiding 集合（27 字前後）の外の非 ASCII の name は、変異（非 ASCII の判定を狭める）に対して見張られない。
+     M1 から M6 は「分岐ごと外す」変異だけ。分岐を狭める変異は試していない。
+⚠️3. 争点 5 の計測は、統合テストの実行ファイル（opt-level 3 + lto = true）であり、snotra 本体（opt-level = "s"・fat LTO で snotra-core を取り込む）ではない。
+     snotra 本体のビルドは重いので行っていない。機械語の比較も行っていない。
+⚠️4. 実プロファイルの index.bin は v10 だった。v10 から読んだマスクは再導出されない。古い版が別の規則でマスクを書いていた場合の一致は、今回確かめていない（現行の規則で書かれた v10 なら一致する）。
+⚠️5. G-formal-links の「指紋の外」: prepare_query_plan の query_mask の作り方と score_one_entry の呼び出しの形は、指紋にも検知器にも載らない。
+     query_mask を `char_bitmask(&norm_query)` から別の文字列（たとえば norm_query に文字を足した形）へ変える変異が、試作のテストで赤になるかは試していない。
+     query_mask を大きくする変異は、プレフィルタを厳しくするので Fuzzy の取りこぼしを生む。この変異には検知器が無い可能性がある。

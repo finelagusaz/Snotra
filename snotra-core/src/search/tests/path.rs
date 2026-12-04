@@ -1044,7 +1044,7 @@ fn path_seps() -> Vec<char> {
 }
 
 /// **`formal/Snotra/Search/SkipName.lean` の仮定 (Z2) を、全コードポイントで測る。**
-/// nucleo は `ignore_case` で haystack の文字を `chars::to_lower_case` で畳んでから比べる。区切りでない文字が
+/// nucleo は `ignore_case` で文字を `chars::to_lower_case` で畳んでから比べる。区切りでない文字が
 /// 区切りへ畳まれると、区切りを含む needle が区切りを含まない名前に当たりうる。
 #[test]
 fn premise_skip_name_case_fold_creates_no_separator() {

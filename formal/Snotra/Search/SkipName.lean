@@ -28,6 +28,7 @@ Rust の該当部（`match_score_single_cached`）:
 -/
 -- 対応: snotra-core/src/search/scoring.rs match_score_single_cached 14e7b2aa4d9918ce
 -- 対応: snotra-core/src/search/scoring.rs fuzzy_match_score a662a620d27e4f89
+-- 対応: snotra-core/src/search/scoring.rs matcher_config b8a9e099544468d9
 -- 対応: snotra-core/src/search/query_plan.rs matcher_inputs 00a39e855940eb8d
 -- 対応: snotra-core/src/search/scoring.rs utf32_haystack 9341a188d4c28788
 -- 対応: snotra-core/src/search/scoring.rs skips_name_match 69923b85acb0c111

@@ -302,7 +302,7 @@ worker は `engine.search` の間じゅう `Mutex<Engine>` を握る（実運用
 
 **ゆえにパスクエリは「全件 × 全段」を毎打鍵払う唯一の経路であり、しかも単価がフルパス長に乗る。** 額と改善の履歴は `PERFORMANCE.md`「パスクエリ全走査のコスト」。
 
-**ビットマスクは文字の存在だけを見る**（順序に依存しない）。どのモードでも、照合で当たる候補を棄却しない（論証の正本は `formal/Snotra/Search/Prefilter.lean`）。そこで全モードに通す。かつては「Prefix/Substring は素の `str` 操作が十分安い」として Fuzzy に限っていたが、測るとこの見立ては外れていた（`PERFORMANCE.md`「採用: ビットマスクの事前フィルタを Substring / Prefix にも通す（#1445）」）。**ただし写すのは `a-z` と `0-9` だけで `\` `:` `.` は落ちる**（`query.rs` の `char_bitmask`）——区切りや拡張子で弾く用途には構造的に使えない。
+**ビットマスクは文字の存在だけを見る**（順序に依存しない）。どのモードでも、name / file_name の照合で当たる候補を棄却しない（論証の正本は `formal/Snotra/Search/Prefilter.lean`）。そこで全モードに通す。かつては「Prefix/Substring は素の `str` 操作が十分安い」として Fuzzy に限っていたが、測るとこの見立ては外れていた（`PERFORMANCE.md`「採用: ビットマスクの事前フィルタを Substring / Prefix にも通す（#1445）」）。**ただし写すのは `a-z` と `0-9` だけで `\` `:` `.` は落ちる**（`query.rs` の `char_bitmask`）——区切りや拡張子で弾く用途には構造的に使えない。
 
 ## 状態遷移（概要）
 

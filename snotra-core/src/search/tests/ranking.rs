@@ -214,7 +214,7 @@ fn bitmask_filter_keeps_fuzzy_matches_when_needle_drops_alnum() {
             })
             .collect()
     };
-    // マスクは、組み立てで計算する経路と、索引キャッシュから受け取る経路がある。
+    // `new` と `from_material` では、マスクを作る関数が違う。
     let (tree, masks) = crate::indexer::derive_columns(entries()).into_cached_masks();
     let cached =
         SearchEngine::from_material(crate::indexer::IndexMaterial::derived(tree, masks), false);
@@ -236,18 +236,15 @@ fn bitmask_filter_keeps_fuzzy_matches_when_needle_drops_alnum() {
     }
 }
 
-/// **`formal/Snotra/Search/Prefilter.lean` の仮定 (A) を、正規化した文字列に現れる全文字で測る。**
+/// **`formal/Snotra/Search/Prefilter.lean` の仮定 (A) を、正規化した文字列に現れる文字で測る。**
 /// nucleo は `chars::to_lower_case` で畳んでから比べる。ASCII へ畳まれる別の文字が正規化の後に残ると、その文字が
 /// ASCII の文字に当たる。
 #[test]
 fn premise_prefilter_fold_keeps_normalized_ascii() {
     let chars: std::collections::HashSet<char> = (0..=0x10FFFF_u32)
         .filter_map(char::from_u32)
-        .flat_map(|c| {
-            normalize_for_match(&format!("a{c}x"))
-                .chars()
-                .collect::<Vec<_>>()
-        })
+        .flat_map(|c| [format!("{c}"), format!("a{c}x")])
+        .flat_map(|s| normalize_for_match(&s).chars().collect::<Vec<_>>())
         .collect();
     assert!(
         chars.contains(&'a') && chars.contains(&'あ'),

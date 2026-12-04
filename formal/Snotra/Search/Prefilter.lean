@@ -168,22 +168,61 @@ theorem prefilterPremises_satisfiable :
 def containsAll (hs nd : List Char) : Option Nat :=
   if nd.all (fun c => hs.contains c) then some 0 else none
 
-/-- **仮定 (D) は外せない**: needle が英数字を落として ASCII の字だけを残すと、当たる名前を棄却する。 -/
-theorem needle_drop_necessary : ∃ toU32 : List Char → List Char,
-    (∀ s, ∀ d ∈ toU32 s, d ∈ s) ∧
-    hits (fun _ _ => none) toU32 containsAll .fuz ['x'] ['x', 'a'] = true ∧
-    passes false (charBitmask ['x', 'a']) (nameMask ['x']) 0 = false := by
-  refine ⟨fun s => s.filter (fun c => c != 'a'), ?_, by decide, by decide⟩
-  intro s d hd; exact (List.mem_filter.mp hd).1
+/-- **仮定 (D) は外せない**: ほかの仮定をすべて満たしても、needle が英数字を落として ASCII の字だけを残すと、
+当たる名前を棄却する。 -/
+theorem needle_drop_necessary :
+    ∃ (toU32 : List Char → List Char) (norm : List Char → List Char),
+      Premises (U := List Char) (fun _ _ => none) toU32 id containsAll (fun c d => c == d) ∧
+      (∀ s t, ∀ c ∈ norm s, ∀ d ∈ norm t, isAscii d = true → (c == d) = true → c = d) ∧
+      hits (fun _ _ => none) toU32 containsAll .fuz (norm ['x']) (norm ['x', 'a']) = true ∧
+      passes false (charBitmask (norm ['x', 'a'])) (nameMask (norm ['x'])) 0 = false := by
+  refine ⟨fun s => s.filter (fun c => c != 'a'), id, ⟨?_, ?_, ?_, ?_⟩, ?_, by decide, by decide⟩
+  · intro _ _ h; simp at h
+  · intro hs nd h c hc
+    simp only [containsAll] at h
+    split at h
+    · rename_i hall
+      exact ⟨c, by simpa using (List.all_eq_true.mp hall) c hc, by simp⟩
+    · simp at h
+  · intro c d hc h; simp at h; subst h; exact hc
+  · intro s d hd; exact (List.mem_filter.mp hd).1
+  · intro _ _ c _ d _ _ h; simpa using h
+
+/-- **仮定 (A) は外せない**: ほかの仮定をすべて満たしても、別の ASCII の字を等しいとみなす照合器では、
+当たる名前を棄却する。 -/
+theorem eq_ascii_necessary :
+    ∃ (fuzzy : List Char → List Char → Option Nat) (eqIC : Char → Char → Bool),
+      Premises (U := List Char) (fun _ _ => none) id id fuzzy eqIC ∧
+      (∀ s : List Char, (∃ c ∈ s, (bitIdx c).isSome ∧ c ∉ s) → ∃ e ∈ s, isAscii e = false) ∧
+      hits (fun _ _ => none) id fuzzy .fuz ['b'] ['a'] = true ∧
+      passes false (charBitmask ['a']) (nameMask ['b']) 0 = false := by
+  refine ⟨fun hs nd => if hs = ['b'] ∧ nd = ['a'] then some 0 else none,
+    fun c d => c == d || (c == 'a' && d == 'b'), ⟨?_, ?_, ?_, ?_⟩, ?_, by decide, by decide⟩
+  · intro _ _ h; simp at h
+  · intro hs nd h c hc
+    split at h
+    · rename_i hh
+      obtain ⟨h1, h2⟩ := hh
+      subst h1 h2
+      simp at hc; subst hc
+      exact ⟨'b', by simp, by decide⟩
+    · simp at h
+  · intro c d hc h
+    simp at h
+    rcases h with h | ⟨h1, _⟩
+    · subst h; exact hc
+    · subst h1; exact absurd hc (by decide)
+  · intro s d hd; exact hd
+  · rintro s ⟨c, hc, _, hn⟩; exact absurd hc hn
 
 /-- **非 ASCII の名前のマスクを全ビットにすることは外せない**: 仮定 (D) を満たす変換でも、名前のマスクを
 `charBitmask` で作ると、当たる名前を棄却する（U+0600 の直後の字が needle から消える形・#1591）。 -/
 theorem all_bits_necessary : ∃ toU32 : List Char → List Char,
     (∀ s, ∀ d ∈ toU32 s, d ∈ s) ∧
     (∀ s, (∃ c ∈ s, (bitIdx c).isSome ∧ c ∉ toU32 s) → ∃ e ∈ toU32 s, isAscii e = false) ∧
-    hits (fun _ _ => none) toU32 containsAll .fuz ['؀', 'x'] ['؀', 'a'] = true ∧
-    passes false (charBitmask ['؀', 'a']) (charBitmask ['؀', 'x']) 0 = false := by
-  refine ⟨fun s => if s.contains '؀' then ['؀'] else s, ?_, ?_, by decide, by decide⟩
+    hits (fun _ _ => none) toU32 containsAll .fuz ['\u0600', 'x'] ['\u0600', 'a'] = true ∧
+    passes false (charBitmask ['\u0600', 'a']) (charBitmask ['\u0600', 'x']) 0 = false := by
+  refine ⟨fun s => if s.contains '\u0600' then ['\u0600'] else s, ?_, ?_, by decide, by decide⟩
   · intro s d hd
     dsimp only at hd
     split at hd
@@ -192,7 +231,7 @@ theorem all_bits_necessary : ∃ toU32 : List Char → List Char,
   · rintro s ⟨c, hc, _, hn⟩
     dsimp only at hn ⊢
     split
-    · exact ⟨'؀', by simp, by decide⟩
+    · exact ⟨'\u0600', by simp, by decide⟩
     · rename_i hc'; rw [ite_eq_right hc'] at hn; exact absurd hc hn
 
 end Snotra.Prefilter

@@ -298,6 +298,17 @@ fn skips_name_match(plan: &QueryPlan, any_name_has_path_sep: bool) -> bool {
     plan.needle_has_path_sep && !any_name_has_path_sep
 }
 
+/// ビットマスクのプレフィルタのうち、name / file_name の照合の分。偽なら、どのモードの照合でも当たらない。
+///
+/// **論証の正本は `formal/Snotra/Search/Prefilter.lean` の `prefilter_sound` である。** Fuzzy の needle からは
+/// クエリの文字が消えることがあるので、「クエリの文字がすべて名前にある」だけでは示せない。
+/// この関数を変えると G-formal-links の指紋が赤になる（`formal/CLAUDE.md`「指紋が赤になったら」）。
+#[inline]
+fn latin_mask_passes(plan: &QueryPlan, name_mask: u64, fn_mask: u64) -> bool {
+    (plan.query_mask & name_mask) == plan.query_mask
+        || (plan.has_dot && (plan.query_mask & fn_mask) == plan.query_mask)
+}
+
 /// 小文字化済みの名前 1 つをスコアリングする。照合の材料（`norm_query` とその UTF-32 形・
 /// 部分文字列の照合器）は `plan` が検索 1 回に 1 度だけ作ったものを使う。Fuzzy の照合は
 /// [`fuzzy_match_score`] が行う。
@@ -477,9 +488,8 @@ impl SearchEngine {
         history: &HistoryLookup,
         options: SearchOptions,
     ) -> Option<ScoredEntry<'a>> {
-        // Bitmask pre-filter: クエリ文字を含まないエントリを棄却する（全モード）。
-        // Prefix/Substring でも厳密である——接頭辞・部分文字列として一致するなら、クエリの
-        // 文字集合は名前の文字集合に含まれる（両辺が同じ正規化を通る）。
+        // Bitmask pre-filter: 照合で当たりえないエントリを棄却する（全モード）。
+        // 当たる候補を棄却しない論証は [`latin_mask_passes`] の doc。
         // name/file_name と kana のいずれのマッチ経路にも候補がない場合だけ棄却する。
         // kana は専用の損失あり mask を使う。衝突で余分な候補を通すことはあっても、
         // kana substring が成立する候補を棄却しない。
@@ -487,10 +497,8 @@ impl SearchEngine {
         // name/file_name mask で落ちる問題を回避する。
         // **必ず関数先頭**（entry_view / UTF-32 変換より前）。
         if !plan.has_path_sep {
-            let name_mask = self.char_masks[i];
-            let fn_mask = self.file_name_char_masks[i];
-            let latin_match = (plan.query_mask & name_mask) == plan.query_mask
-                || (plan.has_dot && (plan.query_mask & fn_mask) == plan.query_mask);
+            let latin_match =
+                latin_mask_passes(plan, self.char_masks[i], self.file_name_char_masks[i]);
             let kana_match = plan.kana_query_mask.is_some_and(|kana_query_mask| {
                 !self.kana_char_masks.is_empty()
                     && (kana_query_mask & self.kana_char_masks[i]) == kana_query_mask

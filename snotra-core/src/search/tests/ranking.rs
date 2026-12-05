@@ -3,9 +3,11 @@
 use super::common::{empty_history, make_entries, pool_of};
 use crate::config::SearchHistoryNormalizationConfig;
 use crate::indexer::AppEntry;
-use crate::query::char_bitmask;
+use crate::query::{char_bitmask, normalize_for_match};
 use crate::search::scoring::{ScoredEntry, TopK, adjusted_history_boost};
 use crate::search::*;
+use nucleo_matcher::Utf32String;
+use nucleo_matcher::chars::to_lower_case;
 
 #[test]
 fn search_top_k_replaces_worst_when_better_arrives_late() {
@@ -166,6 +168,129 @@ fn bitmask_filter_does_not_skip_accented_entries() {
         assert_eq!(results.len(), 1, "{mode:?}");
         assert_eq!(results[0].name, "Café");
     }
+}
+
+/// 直後に打った英数字が Fuzzy の needle から消える文字。照合器へ渡す needle は書記素ごとの先頭の 1 文字なので、
+/// Grapheme_Cluster_Break=Prepend の文字（U+0600 など）が当たる。
+fn chars_hiding_next_alnum() -> Vec<char> {
+    (0..=0x10FFFF_u32)
+        .filter_map(char::from_u32)
+        .filter(|c| {
+            let norm = normalize_for_match(&format!("{c}a")).into_owned();
+            char_bitmask(&norm) != 0
+                && !Utf32String::from(norm.as_str())
+                    .slice(..)
+                    .chars()
+                    .any(|x| x == 'a')
+        })
+        .collect()
+}
+
+/// 回帰テスト: クエリのマスクに立つ英数字が needle から消えても、照合で当たる名前をプレフィルタが棄却しない（#1591）。
+///
+/// 非 ASCII の名前のマスクが全ビットであること（`name_char_mask`）に頼る。
+#[test]
+fn bitmask_filter_keeps_fuzzy_matches_when_needle_drops_alnum() {
+    let hiding = chars_hiding_next_alnum();
+    assert!(
+        !hiding.is_empty(),
+        "該当する文字が無いと、下の検査が空振りする"
+    );
+    let entry = |name: String, file: String| AppEntry {
+        name,
+        target_path: format!("D:\\x\\{file}.exe"),
+        is_folder: false,
+    };
+    let entries = || -> Vec<AppEntry> {
+        hiding
+            .iter()
+            .enumerate()
+            .flat_map(|(i, c)| {
+                [
+                    entry(format!("{c}xyz"), format!("n{i}")),
+                    // 表示名は当たらず、file name だけが当たる。
+                    entry(format!("zzz{i}"), format!("{c}q{i}")),
+                ]
+            })
+            .collect()
+    };
+    // `new` と `from_material` では、マスクを作る関数が違う。
+    let (tree, masks) = crate::indexer::derive_columns(entries()).into_cached_masks();
+    let cached =
+        SearchEngine::from_material(crate::indexer::IndexMaterial::derived(tree, masks), false);
+    for (label, mut engine) in [("new", SearchEngine::new(entries())), ("cached", cached)] {
+        for (i, c) in hiding.iter().enumerate() {
+            for (query, name) in [
+                (format!("{c}a"), format!("{c}xyz")),
+                (format!("{c}a."), format!("zzz{i}")),
+            ] {
+                // 直前のクエリの候補を再利用させない。
+                let _ = engine.search("zzzz", 8, &empty_history(), SearchMode::Fuzzy);
+                let results = engine.search(&query, 10_000, &empty_history(), SearchMode::Fuzzy);
+                assert!(
+                    results.iter().any(|r| r.name == name),
+                    "{label}: {query:?} が {name:?} に当たらない"
+                );
+            }
+        }
+    }
+}
+
+/// `formal/Snotra/Search/Prefilter.lean` の定理は、クエリのマスクが正規化したクエリから作られることを前提にする。
+#[test]
+fn query_mask_is_taken_from_normalized_query() {
+    let plan = prepare_query_plan("CAFÉ", SearchMode::Fuzzy, &SearchOptions::default())
+        .expect("非空クエリは QueryPlan を生成する");
+    assert_eq!(plan.query_mask, char_bitmask("cafe"));
+}
+
+/// **`formal/Snotra/Search/Prefilter.lean` の仮定 (A) を、正規化した文字列に現れる文字で測る。**
+/// nucleo は `chars::to_lower_case` で畳んでから比べる。ASCII へ畳まれる別の文字が正規化の後に残ると、その文字が
+/// ASCII の文字に当たる。
+#[test]
+fn premise_prefilter_fold_keeps_normalized_ascii() {
+    let chars: std::collections::HashSet<char> = (0..=0x10FFFF_u32)
+        .filter_map(char::from_u32)
+        .flat_map(|c| [format!("{c}"), format!("a{c}x")])
+        .flat_map(|s| normalize_for_match(&s).chars().collect::<Vec<_>>())
+        .collect();
+    assert!(
+        chars.contains(&'a') && chars.contains(&'あ'),
+        "正規化が文字を落としていて、下の検査が空振りする"
+    );
+    let broken: Vec<char> = chars
+        .into_iter()
+        .filter(|&c| to_lower_case(c).is_ascii() && to_lower_case(c) != c)
+        .collect();
+    assert!(
+        broken.is_empty(),
+        "ASCII へ畳まれる別の文字がある: {broken:?}"
+    );
+}
+
+/// **`formal/Snotra/Search/Prefilter.lean` の仮定 (D) を、全コードポイント 1 文字と英数字の列で測る。**
+/// 英数字は `a` と `0` だけを試し、3 文字以上の列は見ない。
+#[test]
+fn premise_prefilter_needle_drops_alnum_only_behind_non_ascii() {
+    let mut dropped = 0;
+    let mut broken = Vec::new();
+    for c in (0..=0x10FFFF_u32).filter_map(char::from_u32) {
+        for x in ['a', '0'] {
+            let needle = Utf32String::from(format!("{c}{x}").as_str());
+            if needle.slice(..).chars().any(|n| n == x) {
+                continue;
+            }
+            dropped += 1;
+            if needle.slice(..).chars().all(|n| n.is_ascii()) {
+                broken.push(c as u32);
+            }
+        }
+    }
+    assert!(dropped > 0, "英数字が消える列が無く、検査が空振りしている");
+    assert!(
+        broken.is_empty(),
+        "英数字が消えて ASCII だけが残る: {broken:X?}"
+    );
 }
 
 // --- TopK 単体テスト（#602: top-k 更新規則の一元化） ---

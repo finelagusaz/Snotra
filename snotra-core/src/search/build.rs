@@ -163,6 +163,9 @@ fn compute_wave1(entries: &[AppEntry], migemo_enabled: bool) -> Wave1Strings {
 /// ここで非 ASCII として残る name は典型的には CJK・アラビア文字など。
 /// u64::MAX は任意の query_mask に対して (query_mask & u64::MAX) == query_mask を
 /// 満たすため、これらのエントリはクエリに依らず bitmask pre-filter を常に通過する。
+///
+/// **不変条件:** name / file_name の照合で当たる候補を、pre-filter は棄却しない。論証の正本は
+/// `formal/Snotra/Search/Prefilter.lean` の `prefilter_sound` である。
 fn compute_wave2(
     lower_names: &[Box<str>],
     lower_file_names: &[Option<Box<str>>],

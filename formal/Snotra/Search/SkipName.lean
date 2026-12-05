@@ -12,9 +12,13 @@ Rust の該当部（`match_score_single_cached`）:
 
 外部の関数は変数で置く:
 - `find`: memchr の `Finder::find`
+- `U`: nucleo の `Utf32Str`。**中身の見えない型として置く**——照合の結果は字の列だけでは決まらない（`x` と
+  `x` + U+0302 は字の列が同じだが、ASCII の名前に対する結果が違う）
 - `toU32`: nucleo の `Utf32String::from`（＝ `utf32_haystack`。一致は Rust のテストが固定）
+- `chars`: `Utf32Str::chars`
 - `fuzzy`: nucleo の `fuzzy_match`
-- `eqIC`: nucleo が `ignore_case` で文字を比べる規則
+- `eqIC`: nucleo が `ignore_case` で文字を比べる規則。両側を `chars::to_lower_case` で畳んで等しいことである
+  （照合の経路によっては haystack だけを畳む。広い方を取る）
 
 要る性質は `Premises` に書く（注記の書式は `formal/CLAUDE.md`）。
 
@@ -24,6 +28,7 @@ Rust の該当部（`match_score_single_cached`）:
 -/
 -- 対応: snotra-core/src/search/scoring.rs match_score_single_cached 14e7b2aa4d9918ce
 -- 対応: snotra-core/src/search/scoring.rs fuzzy_match_score a662a620d27e4f89
+-- 対応: snotra-core/src/search/scoring.rs matcher_config b8a9e099544468d9
 -- 対応: snotra-core/src/search/query_plan.rs matcher_inputs 00a39e855940eb8d
 -- 対応: snotra-core/src/search/scoring.rs utf32_haystack 9341a188d4c28788
 -- 対応: snotra-core/src/search/scoring.rs skips_name_match 69923b85acb0c111
@@ -39,9 +44,10 @@ def hasSep (s : List Char) : Prop := ∃ c ∈ s, isSep c = true
 
 inductive Mode | pre | sub | fuz
 
-/-- `match_score_single_cached` の「当たったか」だけを写したもの。 -/
-def hits (find : List Char → List Char → Option Nat) (toU32 : List Char → List Char)
-    (fuzzy : List Char → List Char → Option Nat) (m : Mode) (name nq : List Char) : Bool :=
+/-- `match_score_single_cached` の「当たったか」だけを写したもの。`Prefilter.lean` も使うので、このファイルの指紋が
+赤になったら両方を読み直す。 -/
+def hits {U : Type} (find : List Char → List Char → Option Nat) (toU32 : List Char → U)
+    (fuzzy : U → U → Option Nat) (m : Mode) (name nq : List Char) : Bool :=
   match m with
   | .pre => nq.isPrefixOf name
   | .sub => (find nq name).isSome
@@ -53,24 +59,24 @@ theorem hasSep_of_subset {l1 l2 : List Char} (h : ∀ c ∈ l1, c ∈ l2) (hs : 
   exact ⟨c, h c hc, hsep⟩
 
 /-- T2 の仮定。外部ライブラリ（memchr・nucleo-matcher）についての性質である。 -/
-structure Premises (find : List Char → List Char → Option Nat) (toU32 : List Char → List Char)
-    (fuzzy : List Char → List Char → Option Nat) (eqIC : Char → Char → Bool) : Prop where
+structure Premises {U : Type} (find : List Char → List Char → Option Nat) (toU32 : List Char → U)
+    (chars : U → List Char) (fuzzy : U → U → Option Nat) (eqIC : Char → Char → Bool) : Prop where
   -- (S) 見つかったなら連続部分列である。契約: memchr の `memmem::Finder::find`（needle の最初の出現位置を返す）
   find_infix : ∀ nq name, (find nq name).isSome → nq.IsInfix name
   -- (Z1) 当たったなら、needle（照合器に渡した形）の各文字に等しい文字が haystack にある。契約: nucleo-matcher の `Matcher::fuzzy_match`（部分列の照合）
-  fuzzy_chars : ∀ hs nd, (fuzzy hs nd).isSome → ∀ c ∈ nd, ∃ d ∈ hs, eqIC c d = true
+  fuzzy_chars : ∀ hs nd, (fuzzy hs nd).isSome → ∀ c ∈ chars nd, ∃ d ∈ chars hs, eqIC c d = true
   -- (Z2) 区切りに等しいとみなす文字は区切りだけ。検知器: `premise_skip_name_case_fold_creates_no_separator`
   eq_sep : ∀ c d, isSep c = true → eqIC c d = true → isSep d = true
   -- (U1) haystack と needle の変換は、元の文字列にある文字しか出さない。契約: nucleo-matcher の `chars::graphemes`（各書記素の先頭の文字を返す）
-  hay_sub : ∀ s, ∀ d ∈ toU32 s, d ∈ s
+  hay_sub : ∀ s, ∀ d ∈ chars (toU32 s), d ∈ s
 
-/-- **T2 の定理**: 照合器へ渡す needle（`toU32 nq`）が区切りを含み、名前が区切りを含まなければ、
+/-- **T2 の定理**: 照合器へ渡す needle（`toU32 nq`）の字が区切りを含み、名前が区切りを含まなければ、
 どのモードでも当たらない。 -/
-theorem skip_name_sound
-    (find : List Char → List Char → Option Nat) (toU32 : List Char → List Char)
-    (fuzzy : List Char → List Char → Option Nat) (eqIC : Char → Char → Bool)
-    (hp : Premises find toU32 fuzzy eqIC)
-    (m : Mode) (name nq : List Char) (hq : hasSep (toU32 nq)) (hn : ¬ hasSep name) :
+theorem skip_name_sound {U : Type}
+    (find : List Char → List Char → Option Nat) (toU32 : List Char → U)
+    (chars : U → List Char) (fuzzy : U → U → Option Nat) (eqIC : Char → Char → Bool)
+    (hp : Premises find toU32 chars fuzzy eqIC)
+    (m : Mode) (name nq : List Char) (hq : hasSep (chars (toU32 nq))) (hn : ¬ hasSep name) :
     hits find toU32 fuzzy m name nq = false := by
   have hnq : hasSep nq := hasSep_of_subset (hp.hay_sub nq) hq
   cases m with
@@ -98,8 +104,9 @@ theorem skip_name_sound
       exact absurd ⟨d, hp.hay_sub name d hd, hp.eq_sep c d hsep heq⟩ hn
 
 /-- 仮定が同時に満たせる（定理が空虚に真でない）。 -/
-theorem premises_satisfiable : ∃ find toU32 fuzzy eqIC, Premises find toU32 fuzzy eqIC := by
-  refine ⟨fun _ _ => none, id, fun _ _ => none, fun c d => c == d, ⟨?_, ?_, ?_, ?_⟩⟩
+theorem premises_satisfiable : ∃ find toU32 chars fuzzy eqIC,
+    Premises (U := List Char) find toU32 chars fuzzy eqIC := by
+  refine ⟨fun _ _ => none, id, id, fun _ _ => none, fun c d => c == d, ⟨?_, ?_, ?_, ?_⟩⟩
   · intro _ _ h; simp at h
   · intro _ _ h; simp at h
   · intro c d hc h; simp at h; subst h; exact hc

@@ -112,8 +112,12 @@ Step 3 ラウンド 3: アンカー `10d23a21` / verify:tree green（A・E・F �
 - [x] `search_state.rs` の `FolderFrame::unsettled_at_entry` と `is_unsettled` の doc の「interval」を「armed の窓」へ直し、`docs/architecture.md` 249 行の「打鍵 → debounce の interval」も同じく直す
 - [x] `docs/glossary.md` に「armed の窓」と「発行の間隔」を足す（`docs/comment-guidelines.md`「言語（日英）」の判定を当てる）
 - [x] `PERFORMANCE.md` の #1596 節の「続けて打つ間は debounce の 50 ms のほうが大きい」の 2 か所に、#1599 の節への 1 文の参照を添える
-- [ ] 測り直す: 使い捨ての器を作り直し、A（`950f1b77`）と B′（Phase 4 の版）で trace（300・30・20・10 ms）と CPU（アイコン表示あり・なし）を交互に取る。`PERFORMANCE.md` の #1599 節を B′ の値で書き直す（表は A と B′ の 2 列にする。B〔アイコンのゲートも 15 ms〕の値は表から外し、見える遅れが B′ と同じ形だったかを 1 文で残す）。足場を撤去し、実 `%APPDATA%\Snotra` の SHA-256 が前後で一致することを確かめる
-- [ ] Phase 4 の差分に `/symmetric-check`（armed の窓の立ち下げ経路が cancel・reset・poll の 3 つで揃うか）と `/dry-check` を当てる
+- [x] 測り直す: 使い捨ての器を作り直し、A（`950f1b77`）と B′（Phase 4 の版）で trace（300・30・20・10 ms）と CPU（アイコン表示あり・なし）を交互に取る。`PERFORMANCE.md` の #1599 節を B′ の値で書き直す（表は A と B′ の 2 列にする。B〔アイコンのゲートも 15 ms〕の値は表から外し、見える遅れが B′ と同じ形だったかを 1 文で残す）。足場を撤去し、実 `%APPDATA%\Snotra` の SHA-256 が前後で一致することを確かめる
+- [x] Phase 4 の差分に `/symmetric-check`（armed の窓の立ち下げ経路が cancel・reset・poll の 3 つで揃うか）と `/dry-check` を当てる
+
+Phase 4 の測定（2026-12-06・HAL9000・A と B′ を交互）: AC1 成立（30 ms 間隔の最後の打鍵 p50: `code` 58.3 → 7.4・`co` 58.0 → 4.0・`c:\` 70.0 → 21.8 ms）／AC2 成立（300 ms の p50 の差は 0.1〜1.8 ms で、B′ が悪い向きは `co` の +0.1 ms だけ）／AC5 記録（20 ms 間隔の `c:\` p50 23.5・max 25.1 ms、dropped seq 20 件。10 ms 間隔は trailing で 25〜34 ms）／CPU は中央値の差が表示あり・なしともに約 +0.1 秒で揺れに埋もれた（前のセッションの B の表示なし +1.3 秒は再現せず、記録に両方を書いた）。足場は撤去し、実 `%APPDATA%\Snotra` の SHA-256 は前後で一致。
+
+Phase 4 の check スキル（主が実行）: /symmetric-check — armed の立ち下げ経路は `cancel`（どの状態からも `Idle`）・`poll`（`Quiet` から armed の窓で `Idle`。同じ呼び出しで両方の期限を過ぎても `Idle` まで進む）・reset-on-show（`new_search_debounce` で建て直す）の 3 つで、`Quiet` を足しても揃っている。立ち上げは `on_input` だけ（`Quiet` からも leading）。テスト `cancel_disarms_remaining_armed_window`・`poll_past_both_deadlines_fires_once_and_disarms` が覆う / /dry-check — 残り時間の計算は 2 か所（`on_input_changed` と `poll_search_debounce`）にあった `interval().saturating_sub(..)` を `Debouncer::next_deadline` に寄せ、呼び手の無くなった `interval()` を消した。`git grep -n saturating_sub -- src-tauri/src/egui_shell` の残り 2 件は別の量（prefetch の範囲・通知の期限）
 
 ### Phase 3 — 検証
 

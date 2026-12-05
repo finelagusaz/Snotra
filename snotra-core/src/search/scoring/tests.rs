@@ -40,7 +40,7 @@ fn cps(s: &str) -> String {
 }
 
 fn render_cases() -> String {
-    let ascii = (0..128_u8).map(|b| char::from(b).to_string());
+    let ascii = ('\0'..='\x7f').map(String::from);
     let mut out = String::new();
 
     // 大文字・2 種の区切り・ASCII と非 ASCII の空白・小文字化で 2 文字になる字（İ）を混ぜる。
@@ -58,16 +58,11 @@ fn render_cases() -> String {
     }
     let mut buf = String::new();
     for s in &paths {
+        let input = cps(s);
         normalize_entry_key_into(&mut buf, s);
-        writeln!(out, "normalize_entry_key_into\t{}\t{}", cps(s), cps(&buf)).unwrap();
+        writeln!(out, "normalize_entry_key_into\t{input}\t{}", cps(&buf)).unwrap();
         normalize_file_name_key_into(&mut buf, s);
-        writeln!(
-            out,
-            "normalize_file_name_key_into\t{}\t{}",
-            cps(s),
-            cps(&buf)
-        )
-        .unwrap();
+        writeln!(out, "normalize_file_name_key_into\t{input}\t{}", cps(&buf)).unwrap();
     }
 
     // 非 ASCII は、UTF-8 の 2・3・4 バイトの端の字と、コードポイントの下位 8 bit が `a` になる字（U+0161）を混ぜる
@@ -86,23 +81,15 @@ fn render_cases() -> String {
         ]
         .map(String::from),
     );
-    writeln!(out, "file_char_mask\tnone\t-\t{}", file_char_mask(None)).unwrap();
+    writeln!(out, "file_char_mask\tnone\t{}", file_char_mask(None)).unwrap();
     for s in &names {
         let input = cps(s);
         writeln!(out, "char_bitmask\t{input}\t{}", char_bitmask(s)).unwrap();
         writeln!(out, "name_char_mask\t{input}\t{}", name_char_mask(s)).unwrap();
-        writeln!(
-            out,
-            "file_char_mask\tsome\t{input}\t{}",
-            file_char_mask(Some(s))
-        )
-        .unwrap();
+        writeln!(out, "file_char_mask\t{input}\t{}", file_char_mask(Some(s))).unwrap();
     }
 
-    let seps: String = (0..=0x10FFFF_u32)
-        .filter_map(char::from_u32)
-        .filter(|&c| is_path_sep(c))
-        .collect();
+    let seps: String = ('\0'..=char::MAX).filter(|&c| is_path_sep(c)).collect();
     writeln!(out, "is_path_sep\t{}", cps(&seps)).unwrap();
 
     let mut plan = prepare_query_plan("a", SearchMode::Prefix, &SearchOptions::default())
@@ -140,7 +127,7 @@ fn formal_model_cases_match_current_functions() {
         .zip(current.lines())
         .find(|(old, new)| old != new);
     assert!(
-        recorded == current,
+        recorded.lines().eq(current.lines()),
         "formal/model-cases.txt が今の関数の出力と違う（最初の違い: {diff:?}、記録 {} 行・今 {} 行）。\
          `cargo test -p snotra-core write_formal_model_cases -- --ignored` で書き直し、\
          `npm run formal:check` でモデルと照合する",

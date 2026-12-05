@@ -36,9 +36,8 @@ def ws (find : Char → Option CharRow) (c : Char) : Bool := (find c).any (·.ws
 def lower (find : Char → Option CharRow) (c : Char) : List Char := ((find c).map (·.lower)).getD [c]
 
 /-- パスの入力を読む。`char` の行が無い字を含めば `none`（Rust の値を渡さないまま計算しない）。 -/
-def parsePath (find : Char → Option CharRow) (s : String) : Option (List Char) := do
-  let cs ← parseChars s
-  if cs.all (fun c => (find c).isSome) then some cs else none
+def parsePath (find : Char → Option CharRow) (s : String) : Option (List Char) :=
+  (parseChars s).filter (·.all fun c => (find c).isSome)
 
 /-- 1 行をモデルで計算し、記録と一致するかを返す。読めない行は `none`。 -/
 def checkRow (find : Char → Option CharRow) : List String → Option Bool
@@ -50,9 +49,9 @@ def checkRow (find : Char → Option CharRow) : List String → Option Bool
     return Prefilter.charBitmask (← parseChars s) == (← out.toNat?)
   | ["name_char_mask", s, out] => do
     return Prefilter.nameMask (← parseChars s) == (← out.toNat?)
-  | ["file_char_mask", "none", "-", out] => do
+  | ["file_char_mask", "none", out] => do
     return Prefilter.fileMask none == (← out.toNat?)
-  | ["file_char_mask", "some", s, out] => do
+  | ["file_char_mask", s, out] => do
     return Prefilter.fileMask (some (← parseChars s)) == (← out.toNat?)
   | ["is_path_sep", seps] => do
     return ((List.range 0x110000).map Char.ofNat).filter SkipName.isSep == (← parseChars seps)

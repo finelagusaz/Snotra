@@ -1558,541 +1558,541 @@ normalize_entry_key_into	127	127
 normalize_file_name_key_into	127	127
 normalize_entry_key_into	97 931	97 963
 normalize_file_name_key_into	97 931	97 963
-file_char_mask	none	-	0
+file_char_mask	none	0
 char_bitmask	-	0
 name_char_mask	-	0
-file_char_mask	some	-	0
+file_char_mask	-	0
 char_bitmask	97	1
 name_char_mask	97	1
-file_char_mask	some	97	1
+file_char_mask	97	1
 char_bitmask	122	33554432
 name_char_mask	122	33554432
-file_char_mask	some	122	33554432
+file_char_mask	122	33554432
 char_bitmask	48	67108864
 name_char_mask	48	67108864
-file_char_mask	some	48	67108864
+file_char_mask	48	67108864
 char_bitmask	57	34359738368
 name_char_mask	57	34359738368
-file_char_mask	some	57	34359738368
+file_char_mask	57	34359738368
 char_bitmask	95	0
 name_char_mask	95	0
-file_char_mask	some	95	0
+file_char_mask	95	0
 char_bitmask	233	0
 name_char_mask	233	18446744073709551615
-file_char_mask	some	233	18446744073709551615
+file_char_mask	233	18446744073709551615
 char_bitmask	97 97	1
 name_char_mask	97 97	1
-file_char_mask	some	97 97	1
+file_char_mask	97 97	1
 char_bitmask	97 122	33554433
 name_char_mask	97 122	33554433
-file_char_mask	some	97 122	33554433
+file_char_mask	97 122	33554433
 char_bitmask	97 48	67108865
 name_char_mask	97 48	67108865
-file_char_mask	some	97 48	67108865
+file_char_mask	97 48	67108865
 char_bitmask	97 57	34359738369
 name_char_mask	97 57	34359738369
-file_char_mask	some	97 57	34359738369
+file_char_mask	97 57	34359738369
 char_bitmask	97 95	1
 name_char_mask	97 95	1
-file_char_mask	some	97 95	1
+file_char_mask	97 95	1
 char_bitmask	97 233	1
 name_char_mask	97 233	18446744073709551615
-file_char_mask	some	97 233	18446744073709551615
+file_char_mask	97 233	18446744073709551615
 char_bitmask	122 97	33554433
 name_char_mask	122 97	33554433
-file_char_mask	some	122 97	33554433
+file_char_mask	122 97	33554433
 char_bitmask	122 122	33554432
 name_char_mask	122 122	33554432
-file_char_mask	some	122 122	33554432
+file_char_mask	122 122	33554432
 char_bitmask	122 48	100663296
 name_char_mask	122 48	100663296
-file_char_mask	some	122 48	100663296
+file_char_mask	122 48	100663296
 char_bitmask	122 57	34393292800
 name_char_mask	122 57	34393292800
-file_char_mask	some	122 57	34393292800
+file_char_mask	122 57	34393292800
 char_bitmask	122 95	33554432
 name_char_mask	122 95	33554432
-file_char_mask	some	122 95	33554432
+file_char_mask	122 95	33554432
 char_bitmask	122 233	33554432
 name_char_mask	122 233	18446744073709551615
-file_char_mask	some	122 233	18446744073709551615
+file_char_mask	122 233	18446744073709551615
 char_bitmask	48 97	67108865
 name_char_mask	48 97	67108865
-file_char_mask	some	48 97	67108865
+file_char_mask	48 97	67108865
 char_bitmask	48 122	100663296
 name_char_mask	48 122	100663296
-file_char_mask	some	48 122	100663296
+file_char_mask	48 122	100663296
 char_bitmask	48 48	67108864
 name_char_mask	48 48	67108864
-file_char_mask	some	48 48	67108864
+file_char_mask	48 48	67108864
 char_bitmask	48 57	34426847232
 name_char_mask	48 57	34426847232
-file_char_mask	some	48 57	34426847232
+file_char_mask	48 57	34426847232
 char_bitmask	48 95	67108864
 name_char_mask	48 95	67108864
-file_char_mask	some	48 95	67108864
+file_char_mask	48 95	67108864
 char_bitmask	48 233	67108864
 name_char_mask	48 233	18446744073709551615
-file_char_mask	some	48 233	18446744073709551615
+file_char_mask	48 233	18446744073709551615
 char_bitmask	57 97	34359738369
 name_char_mask	57 97	34359738369
-file_char_mask	some	57 97	34359738369
+file_char_mask	57 97	34359738369
 char_bitmask	57 122	34393292800
 name_char_mask	57 122	34393292800
-file_char_mask	some	57 122	34393292800
+file_char_mask	57 122	34393292800
 char_bitmask	57 48	34426847232
 name_char_mask	57 48	34426847232
-file_char_mask	some	57 48	34426847232
+file_char_mask	57 48	34426847232
 char_bitmask	57 57	34359738368
 name_char_mask	57 57	34359738368
-file_char_mask	some	57 57	34359738368
+file_char_mask	57 57	34359738368
 char_bitmask	57 95	34359738368
 name_char_mask	57 95	34359738368
-file_char_mask	some	57 95	34359738368
+file_char_mask	57 95	34359738368
 char_bitmask	57 233	34359738368
 name_char_mask	57 233	18446744073709551615
-file_char_mask	some	57 233	18446744073709551615
+file_char_mask	57 233	18446744073709551615
 char_bitmask	95 97	1
 name_char_mask	95 97	1
-file_char_mask	some	95 97	1
+file_char_mask	95 97	1
 char_bitmask	95 122	33554432
 name_char_mask	95 122	33554432
-file_char_mask	some	95 122	33554432
+file_char_mask	95 122	33554432
 char_bitmask	95 48	67108864
 name_char_mask	95 48	67108864
-file_char_mask	some	95 48	67108864
+file_char_mask	95 48	67108864
 char_bitmask	95 57	34359738368
 name_char_mask	95 57	34359738368
-file_char_mask	some	95 57	34359738368
+file_char_mask	95 57	34359738368
 char_bitmask	95 95	0
 name_char_mask	95 95	0
-file_char_mask	some	95 95	0
+file_char_mask	95 95	0
 char_bitmask	95 233	0
 name_char_mask	95 233	18446744073709551615
-file_char_mask	some	95 233	18446744073709551615
+file_char_mask	95 233	18446744073709551615
 char_bitmask	233 97	1
 name_char_mask	233 97	18446744073709551615
-file_char_mask	some	233 97	18446744073709551615
+file_char_mask	233 97	18446744073709551615
 char_bitmask	233 122	33554432
 name_char_mask	233 122	18446744073709551615
-file_char_mask	some	233 122	18446744073709551615
+file_char_mask	233 122	18446744073709551615
 char_bitmask	233 48	67108864
 name_char_mask	233 48	18446744073709551615
-file_char_mask	some	233 48	18446744073709551615
+file_char_mask	233 48	18446744073709551615
 char_bitmask	233 57	34359738368
 name_char_mask	233 57	18446744073709551615
-file_char_mask	some	233 57	18446744073709551615
+file_char_mask	233 57	18446744073709551615
 char_bitmask	233 95	0
 name_char_mask	233 95	18446744073709551615
-file_char_mask	some	233 95	18446744073709551615
+file_char_mask	233 95	18446744073709551615
 char_bitmask	233 233	0
 name_char_mask	233 233	18446744073709551615
-file_char_mask	some	233 233	18446744073709551615
+file_char_mask	233 233	18446744073709551615
 char_bitmask	0	0
 name_char_mask	0	0
-file_char_mask	some	0	0
+file_char_mask	0	0
 char_bitmask	1	0
 name_char_mask	1	0
-file_char_mask	some	1	0
+file_char_mask	1	0
 char_bitmask	2	0
 name_char_mask	2	0
-file_char_mask	some	2	0
+file_char_mask	2	0
 char_bitmask	3	0
 name_char_mask	3	0
-file_char_mask	some	3	0
+file_char_mask	3	0
 char_bitmask	4	0
 name_char_mask	4	0
-file_char_mask	some	4	0
+file_char_mask	4	0
 char_bitmask	5	0
 name_char_mask	5	0
-file_char_mask	some	5	0
+file_char_mask	5	0
 char_bitmask	6	0
 name_char_mask	6	0
-file_char_mask	some	6	0
+file_char_mask	6	0
 char_bitmask	7	0
 name_char_mask	7	0
-file_char_mask	some	7	0
+file_char_mask	7	0
 char_bitmask	8	0
 name_char_mask	8	0
-file_char_mask	some	8	0
+file_char_mask	8	0
 char_bitmask	9	0
 name_char_mask	9	0
-file_char_mask	some	9	0
+file_char_mask	9	0
 char_bitmask	10	0
 name_char_mask	10	0
-file_char_mask	some	10	0
+file_char_mask	10	0
 char_bitmask	11	0
 name_char_mask	11	0
-file_char_mask	some	11	0
+file_char_mask	11	0
 char_bitmask	12	0
 name_char_mask	12	0
-file_char_mask	some	12	0
+file_char_mask	12	0
 char_bitmask	13	0
 name_char_mask	13	0
-file_char_mask	some	13	0
+file_char_mask	13	0
 char_bitmask	14	0
 name_char_mask	14	0
-file_char_mask	some	14	0
+file_char_mask	14	0
 char_bitmask	15	0
 name_char_mask	15	0
-file_char_mask	some	15	0
+file_char_mask	15	0
 char_bitmask	16	0
 name_char_mask	16	0
-file_char_mask	some	16	0
+file_char_mask	16	0
 char_bitmask	17	0
 name_char_mask	17	0
-file_char_mask	some	17	0
+file_char_mask	17	0
 char_bitmask	18	0
 name_char_mask	18	0
-file_char_mask	some	18	0
+file_char_mask	18	0
 char_bitmask	19	0
 name_char_mask	19	0
-file_char_mask	some	19	0
+file_char_mask	19	0
 char_bitmask	20	0
 name_char_mask	20	0
-file_char_mask	some	20	0
+file_char_mask	20	0
 char_bitmask	21	0
 name_char_mask	21	0
-file_char_mask	some	21	0
+file_char_mask	21	0
 char_bitmask	22	0
 name_char_mask	22	0
-file_char_mask	some	22	0
+file_char_mask	22	0
 char_bitmask	23	0
 name_char_mask	23	0
-file_char_mask	some	23	0
+file_char_mask	23	0
 char_bitmask	24	0
 name_char_mask	24	0
-file_char_mask	some	24	0
+file_char_mask	24	0
 char_bitmask	25	0
 name_char_mask	25	0
-file_char_mask	some	25	0
+file_char_mask	25	0
 char_bitmask	26	0
 name_char_mask	26	0
-file_char_mask	some	26	0
+file_char_mask	26	0
 char_bitmask	27	0
 name_char_mask	27	0
-file_char_mask	some	27	0
+file_char_mask	27	0
 char_bitmask	28	0
 name_char_mask	28	0
-file_char_mask	some	28	0
+file_char_mask	28	0
 char_bitmask	29	0
 name_char_mask	29	0
-file_char_mask	some	29	0
+file_char_mask	29	0
 char_bitmask	30	0
 name_char_mask	30	0
-file_char_mask	some	30	0
+file_char_mask	30	0
 char_bitmask	31	0
 name_char_mask	31	0
-file_char_mask	some	31	0
+file_char_mask	31	0
 char_bitmask	32	0
 name_char_mask	32	0
-file_char_mask	some	32	0
+file_char_mask	32	0
 char_bitmask	33	0
 name_char_mask	33	0
-file_char_mask	some	33	0
+file_char_mask	33	0
 char_bitmask	34	0
 name_char_mask	34	0
-file_char_mask	some	34	0
+file_char_mask	34	0
 char_bitmask	35	0
 name_char_mask	35	0
-file_char_mask	some	35	0
+file_char_mask	35	0
 char_bitmask	36	0
 name_char_mask	36	0
-file_char_mask	some	36	0
+file_char_mask	36	0
 char_bitmask	37	0
 name_char_mask	37	0
-file_char_mask	some	37	0
+file_char_mask	37	0
 char_bitmask	38	0
 name_char_mask	38	0
-file_char_mask	some	38	0
+file_char_mask	38	0
 char_bitmask	39	0
 name_char_mask	39	0
-file_char_mask	some	39	0
+file_char_mask	39	0
 char_bitmask	40	0
 name_char_mask	40	0
-file_char_mask	some	40	0
+file_char_mask	40	0
 char_bitmask	41	0
 name_char_mask	41	0
-file_char_mask	some	41	0
+file_char_mask	41	0
 char_bitmask	42	0
 name_char_mask	42	0
-file_char_mask	some	42	0
+file_char_mask	42	0
 char_bitmask	43	0
 name_char_mask	43	0
-file_char_mask	some	43	0
+file_char_mask	43	0
 char_bitmask	44	0
 name_char_mask	44	0
-file_char_mask	some	44	0
+file_char_mask	44	0
 char_bitmask	45	0
 name_char_mask	45	0
-file_char_mask	some	45	0
+file_char_mask	45	0
 char_bitmask	46	0
 name_char_mask	46	0
-file_char_mask	some	46	0
+file_char_mask	46	0
 char_bitmask	47	0
 name_char_mask	47	0
-file_char_mask	some	47	0
+file_char_mask	47	0
 char_bitmask	48	67108864
 name_char_mask	48	67108864
-file_char_mask	some	48	67108864
+file_char_mask	48	67108864
 char_bitmask	49	134217728
 name_char_mask	49	134217728
-file_char_mask	some	49	134217728
+file_char_mask	49	134217728
 char_bitmask	50	268435456
 name_char_mask	50	268435456
-file_char_mask	some	50	268435456
+file_char_mask	50	268435456
 char_bitmask	51	536870912
 name_char_mask	51	536870912
-file_char_mask	some	51	536870912
+file_char_mask	51	536870912
 char_bitmask	52	1073741824
 name_char_mask	52	1073741824
-file_char_mask	some	52	1073741824
+file_char_mask	52	1073741824
 char_bitmask	53	2147483648
 name_char_mask	53	2147483648
-file_char_mask	some	53	2147483648
+file_char_mask	53	2147483648
 char_bitmask	54	4294967296
 name_char_mask	54	4294967296
-file_char_mask	some	54	4294967296
+file_char_mask	54	4294967296
 char_bitmask	55	8589934592
 name_char_mask	55	8589934592
-file_char_mask	some	55	8589934592
+file_char_mask	55	8589934592
 char_bitmask	56	17179869184
 name_char_mask	56	17179869184
-file_char_mask	some	56	17179869184
+file_char_mask	56	17179869184
 char_bitmask	57	34359738368
 name_char_mask	57	34359738368
-file_char_mask	some	57	34359738368
+file_char_mask	57	34359738368
 char_bitmask	58	0
 name_char_mask	58	0
-file_char_mask	some	58	0
+file_char_mask	58	0
 char_bitmask	59	0
 name_char_mask	59	0
-file_char_mask	some	59	0
+file_char_mask	59	0
 char_bitmask	60	0
 name_char_mask	60	0
-file_char_mask	some	60	0
+file_char_mask	60	0
 char_bitmask	61	0
 name_char_mask	61	0
-file_char_mask	some	61	0
+file_char_mask	61	0
 char_bitmask	62	0
 name_char_mask	62	0
-file_char_mask	some	62	0
+file_char_mask	62	0
 char_bitmask	63	0
 name_char_mask	63	0
-file_char_mask	some	63	0
+file_char_mask	63	0
 char_bitmask	64	0
 name_char_mask	64	0
-file_char_mask	some	64	0
+file_char_mask	64	0
 char_bitmask	65	0
 name_char_mask	65	0
-file_char_mask	some	65	0
+file_char_mask	65	0
 char_bitmask	66	0
 name_char_mask	66	0
-file_char_mask	some	66	0
+file_char_mask	66	0
 char_bitmask	67	0
 name_char_mask	67	0
-file_char_mask	some	67	0
+file_char_mask	67	0
 char_bitmask	68	0
 name_char_mask	68	0
-file_char_mask	some	68	0
+file_char_mask	68	0
 char_bitmask	69	0
 name_char_mask	69	0
-file_char_mask	some	69	0
+file_char_mask	69	0
 char_bitmask	70	0
 name_char_mask	70	0
-file_char_mask	some	70	0
+file_char_mask	70	0
 char_bitmask	71	0
 name_char_mask	71	0
-file_char_mask	some	71	0
+file_char_mask	71	0
 char_bitmask	72	0
 name_char_mask	72	0
-file_char_mask	some	72	0
+file_char_mask	72	0
 char_bitmask	73	0
 name_char_mask	73	0
-file_char_mask	some	73	0
+file_char_mask	73	0
 char_bitmask	74	0
 name_char_mask	74	0
-file_char_mask	some	74	0
+file_char_mask	74	0
 char_bitmask	75	0
 name_char_mask	75	0
-file_char_mask	some	75	0
+file_char_mask	75	0
 char_bitmask	76	0
 name_char_mask	76	0
-file_char_mask	some	76	0
+file_char_mask	76	0
 char_bitmask	77	0
 name_char_mask	77	0
-file_char_mask	some	77	0
+file_char_mask	77	0
 char_bitmask	78	0
 name_char_mask	78	0
-file_char_mask	some	78	0
+file_char_mask	78	0
 char_bitmask	79	0
 name_char_mask	79	0
-file_char_mask	some	79	0
+file_char_mask	79	0
 char_bitmask	80	0
 name_char_mask	80	0
-file_char_mask	some	80	0
+file_char_mask	80	0
 char_bitmask	81	0
 name_char_mask	81	0
-file_char_mask	some	81	0
+file_char_mask	81	0
 char_bitmask	82	0
 name_char_mask	82	0
-file_char_mask	some	82	0
+file_char_mask	82	0
 char_bitmask	83	0
 name_char_mask	83	0
-file_char_mask	some	83	0
+file_char_mask	83	0
 char_bitmask	84	0
 name_char_mask	84	0
-file_char_mask	some	84	0
+file_char_mask	84	0
 char_bitmask	85	0
 name_char_mask	85	0
-file_char_mask	some	85	0
+file_char_mask	85	0
 char_bitmask	86	0
 name_char_mask	86	0
-file_char_mask	some	86	0
+file_char_mask	86	0
 char_bitmask	87	0
 name_char_mask	87	0
-file_char_mask	some	87	0
+file_char_mask	87	0
 char_bitmask	88	0
 name_char_mask	88	0
-file_char_mask	some	88	0
+file_char_mask	88	0
 char_bitmask	89	0
 name_char_mask	89	0
-file_char_mask	some	89	0
+file_char_mask	89	0
 char_bitmask	90	0
 name_char_mask	90	0
-file_char_mask	some	90	0
+file_char_mask	90	0
 char_bitmask	91	0
 name_char_mask	91	0
-file_char_mask	some	91	0
+file_char_mask	91	0
 char_bitmask	92	0
 name_char_mask	92	0
-file_char_mask	some	92	0
+file_char_mask	92	0
 char_bitmask	93	0
 name_char_mask	93	0
-file_char_mask	some	93	0
+file_char_mask	93	0
 char_bitmask	94	0
 name_char_mask	94	0
-file_char_mask	some	94	0
+file_char_mask	94	0
 char_bitmask	95	0
 name_char_mask	95	0
-file_char_mask	some	95	0
+file_char_mask	95	0
 char_bitmask	96	0
 name_char_mask	96	0
-file_char_mask	some	96	0
+file_char_mask	96	0
 char_bitmask	97	1
 name_char_mask	97	1
-file_char_mask	some	97	1
+file_char_mask	97	1
 char_bitmask	98	2
 name_char_mask	98	2
-file_char_mask	some	98	2
+file_char_mask	98	2
 char_bitmask	99	4
 name_char_mask	99	4
-file_char_mask	some	99	4
+file_char_mask	99	4
 char_bitmask	100	8
 name_char_mask	100	8
-file_char_mask	some	100	8
+file_char_mask	100	8
 char_bitmask	101	16
 name_char_mask	101	16
-file_char_mask	some	101	16
+file_char_mask	101	16
 char_bitmask	102	32
 name_char_mask	102	32
-file_char_mask	some	102	32
+file_char_mask	102	32
 char_bitmask	103	64
 name_char_mask	103	64
-file_char_mask	some	103	64
+file_char_mask	103	64
 char_bitmask	104	128
 name_char_mask	104	128
-file_char_mask	some	104	128
+file_char_mask	104	128
 char_bitmask	105	256
 name_char_mask	105	256
-file_char_mask	some	105	256
+file_char_mask	105	256
 char_bitmask	106	512
 name_char_mask	106	512
-file_char_mask	some	106	512
+file_char_mask	106	512
 char_bitmask	107	1024
 name_char_mask	107	1024
-file_char_mask	some	107	1024
+file_char_mask	107	1024
 char_bitmask	108	2048
 name_char_mask	108	2048
-file_char_mask	some	108	2048
+file_char_mask	108	2048
 char_bitmask	109	4096
 name_char_mask	109	4096
-file_char_mask	some	109	4096
+file_char_mask	109	4096
 char_bitmask	110	8192
 name_char_mask	110	8192
-file_char_mask	some	110	8192
+file_char_mask	110	8192
 char_bitmask	111	16384
 name_char_mask	111	16384
-file_char_mask	some	111	16384
+file_char_mask	111	16384
 char_bitmask	112	32768
 name_char_mask	112	32768
-file_char_mask	some	112	32768
+file_char_mask	112	32768
 char_bitmask	113	65536
 name_char_mask	113	65536
-file_char_mask	some	113	65536
+file_char_mask	113	65536
 char_bitmask	114	131072
 name_char_mask	114	131072
-file_char_mask	some	114	131072
+file_char_mask	114	131072
 char_bitmask	115	262144
 name_char_mask	115	262144
-file_char_mask	some	115	262144
+file_char_mask	115	262144
 char_bitmask	116	524288
 name_char_mask	116	524288
-file_char_mask	some	116	524288
+file_char_mask	116	524288
 char_bitmask	117	1048576
 name_char_mask	117	1048576
-file_char_mask	some	117	1048576
+file_char_mask	117	1048576
 char_bitmask	118	2097152
 name_char_mask	118	2097152
-file_char_mask	some	118	2097152
+file_char_mask	118	2097152
 char_bitmask	119	4194304
 name_char_mask	119	4194304
-file_char_mask	some	119	4194304
+file_char_mask	119	4194304
 char_bitmask	120	8388608
 name_char_mask	120	8388608
-file_char_mask	some	120	8388608
+file_char_mask	120	8388608
 char_bitmask	121	16777216
 name_char_mask	121	16777216
-file_char_mask	some	121	16777216
+file_char_mask	121	16777216
 char_bitmask	122	33554432
 name_char_mask	122	33554432
-file_char_mask	some	122	33554432
+file_char_mask	122	33554432
 char_bitmask	123	0
 name_char_mask	123	0
-file_char_mask	some	123	0
+file_char_mask	123	0
 char_bitmask	124	0
 name_char_mask	124	0
-file_char_mask	some	124	0
+file_char_mask	124	0
 char_bitmask	125	0
 name_char_mask	125	0
-file_char_mask	some	125	0
+file_char_mask	125	0
 char_bitmask	126	0
 name_char_mask	126	0
-file_char_mask	some	126	0
+file_char_mask	126	0
 char_bitmask	127	0
 name_char_mask	127	0
-file_char_mask	some	127	0
+file_char_mask	127	0
 char_bitmask	128	0
 name_char_mask	128	18446744073709551615
-file_char_mask	some	128	18446744073709551615
+file_char_mask	128	18446744073709551615
 char_bitmask	353	0
 name_char_mask	353	18446744073709551615
-file_char_mask	some	353	18446744073709551615
+file_char_mask	353	18446744073709551615
 char_bitmask	2047	0
 name_char_mask	2047	18446744073709551615
-file_char_mask	some	2047	18446744073709551615
+file_char_mask	2047	18446744073709551615
 char_bitmask	2048	0
 name_char_mask	2048	18446744073709551615
-file_char_mask	some	2048	18446744073709551615
+file_char_mask	2048	18446744073709551615
 char_bitmask	65535	0
 name_char_mask	65535	18446744073709551615
-file_char_mask	some	65535	18446744073709551615
+file_char_mask	65535	18446744073709551615
 char_bitmask	65536	0
 name_char_mask	65536	18446744073709551615
-file_char_mask	some	65536	18446744073709551615
+file_char_mask	65536	18446744073709551615
 char_bitmask	1114111	0
 name_char_mask	1114111	18446744073709551615
-file_char_mask	some	1114111	18446744073709551615
+file_char_mask	1114111	18446744073709551615
 is_path_sep	47 92 165
 latin_mask_passes	0	0	0	0	1
 latin_mask_passes	0	0	0	1	1

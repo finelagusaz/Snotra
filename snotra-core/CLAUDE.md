@@ -89,7 +89,7 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 8. **直前の版を受け取る側を数え直す**（版を上げた瞬間、直前の版が全ユーザーの手元の版になる）: (a) `cache_byte_breakdown_in` のチェーン、(b) `load_cache_in_reports_the_version_it_actually_read` の分岐、(c) 直前の版の凍結バイト列を `load_cache_in` 経由で読むテスト（`try_deserialize_with_header` の直呼びでは分岐選択を通らない）。分岐の数を散文に書かない
 9. golden bytes（`indexer/cache/tests/v11.rs` の `v11_on_disk_format_is_stable`。kana の節の有無の 2 つ）を更新する
 
-データの意味だけを変えて版を上げるときも、8 と 9 は要る。
+データの意味だけを変えて版を上げるときも、8 と 9 は要る。派生の列の意味を変えたときは 3 と 4 を当てず、直前の版を cache-miss にする（書き戻すと旧い意味のまま現行版になる・`load_cache_in_with` の旧版の分岐のコメント）。
 
 **postcard の旧版（v2〜v10）を読む型は残す。** `names`（`NameArena`）と派生文字列 2 列（`str_arena`）の serde の実装は、v10 の線上表現と 1 バイトも違わないことを `*_wire_format_is_identical_to_*` の検知器が守る（適用範囲は `index_tree.rs` / `str_arena.rs` の doc）。製品は v7〜v11 を読まない（派生の列の意味が違う）が、内訳の計測コード（`cache_byte_breakdown_in`）が v10 を読む。
 

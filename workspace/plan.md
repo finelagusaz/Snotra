@@ -123,3 +123,7 @@
 - 未検証: 実装後の全コードポイントの再測定、`to_kana` の出力、3 字以上の列
 - check スキル: /persistence-check の観点を実装・永続化レンズに渡した
 - 散文の全件列挙: 実装の前に prose:sweep を回す（P7 と同時）
+
+## 実装の検証
+
+- 3a（f9746b9f の次）: /persistence-check — index.bin は v12・v7〜v11 cache-miss・凍結 v10/v11 のテスト・内訳と版の報告の分岐あり。履歴は移行で合わさる（テストあり）。永続する消費者は index の列（kana を含む）と履歴のクエリキーだけ。指摘 1（CLAUDE.md のチェックリストに意味の変更の版上げで 3・4 を当てない例外が無い）→ 直した / /symmetric-check — 名前とクエリは同じ normalize_for_match、照合器の構築は matcher_config の 1 か所、パスはどちらの側も畳まない。指摘 0 / /dry-check — fold_case の写しは無い（to_lower_case の製品の呼び手は fold_case だけ・テストの参照実装は意図して独立）。指摘 0

@@ -236,19 +236,19 @@ npm run governance:check    # 必須: ガバナンス文書の決定的検査（
 ### G. 定理（`formal/**`）を変更した場合
 
 ```bash
-npm run formal:check    # 必須: formal/ の Lean の定理を組み、標準の公理しか使っていないことを確かめる
+npm run formal:check    # 必須: formal/ の Lean の定理を組み、標準の公理しか使っていないことと、モデルが Rust の値と合うことを確かめる
 npm run governance:check    # 必須: 定理と Rust のつながり（指紋・検知器の対・import）を照合する（G-formal-links）
 ```
 
 - `formal:check` は Lean の toolchain を要る。版は `formal/lean-toolchain` が決め、elan を入れてあれば `lake` が自動で取る。CI（`ci.yml` の formal-check）は elan を使わず、配布元の linux 版を取って展開する
-- 仮定の検知器（`premise_*`）は Rust のテストなので、カテゴリ A の `cargo test` が走らせる
+- 仮定の検知器（`premise_*`）と、`formal/model-cases.txt` が今の Rust の出力と合うかの検査は Rust のテストなので、カテゴリ A の `cargo test` が走らせる。`formal/model-cases.txt` だけを変えたときも、カテゴリ A を回す
 - 規則（モデル化・注記の書式・使う場所の基準）は `formal/CLAUDE.md` にある
 
 ## Windows/macOS/Linux で実行可能
 
 ```bash
 npm test                          # ユニットテスト（Vitest: .claude/hooks + .githooks + scripts）
-npm run formal:check             # formal/ の Lean の定理を組み、公理を確かめる（Lean の toolchain が要る）
+npm run formal:check             # formal/ の Lean の定理を組み、公理とモデルを確かめる（Lean の toolchain が要る）
 npm run clean:worktrees          # Agent 委譲で残った worktree/ブランチを掃除（dirty はスキップ、-- --force で強制）
 npm run race:boundaries -- --base <分岐元ブランチ>   # /race-check の母集団を列挙（廃止・移行の検査には --include-removed を足す）
 npm run prose:sweep -- --plan workspace/plan.md <語>...  # /plan-review の「変更で偽になる散文」を切り詰めずに全件列挙
@@ -375,7 +375,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | `cargo check -p snotra --features heap-trace`（ヒープ計装・既定ビルド外の feature） | `ci.yml`（rust-check） | PR 自動 |
 | `cargo doc --workspace --no-deps --document-private-items`（#562・intra-doc link 検査） | `ci.yml`（rust-check） | PR 自動 |
 | `npm run governance:check`（#587・ガバナンス文書検査） | `ci.yml`（governance-check） | PR 自動（**`skip-ci` 非対象** — if ガードを持たず常時実行） |
-| `npm run formal:check`（Lean の定理と公理） | `ci.yml`（formal-check） | PR 自動（**`skip-ci` 非対象** — if ガードを持たず常時実行） |
+| `npm run formal:check`（Lean の定理・公理・モデルの照合） | `ci.yml`（formal-check） | PR 自動（**`skip-ci` 非対象** — if ガードを持たず常時実行） |
 | `npm run smoke:startup`（注） | `smoke.yml`（smoke-egui job） | 対象 paths を含む PR（自動）/ main への push（**全マージ**・rust-cache の warm が目的）/ 手動 dispatch |
 | `npm run smoke:egui`（#532 SU7・egui 経路の自動回帰・注） | `smoke.yml`（smoke-egui job） | 対象 paths を含む PR（自動）/ main への push（**全マージ**・rust-cache の warm が目的）/ 手動 dispatch |
 | `npm run bench:startup`（起動内訳の観測・`continue-on-error: true`・`scripts/bench-startup.ps1` を直接実行） | `smoke.yml`（smoke-egui job） | 対象 paths を含む PR（自動）/ main への push（**全マージ**）/ 手動 dispatch |

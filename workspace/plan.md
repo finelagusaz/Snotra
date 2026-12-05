@@ -121,6 +121,8 @@ Phase 4 の check スキル（主が実行）: /symmetric-check — armed の立
 
 Step 3 ラウンド 4: アンカー `732e6ba0` / verify:tree green（A・E・F 全 exit 0） / 委譲レビュー Critical 0・High 0・Medium 1・Low 3・⚠️ 4 → 直した 5 件: M1（`is_unsettled` の doc の「trailing 発火の直後は必ず armed == false」が `Quiet` で偽になった）、L1（テストの文言の「予約」を「armed」へ）、L2（`armed: false` で作る）、L3（`PERFORMANCE.md` の「表示なしではゲートの差も効かない」は偽で、B では `input_idle` の反転と results の wake が走る）、W4（B′ の表示なしの中央値は 7.80 で、7.81 は丸めの誤り）。W3（20 ms の 3 値が B と同じ）は、このセッションの B′ の集計出力（`t-B20` の dispatches=98・dropped_seq=20・`co` の lead=10 trail=10）で確かめた。B と偶然一致していた。残す: W1（製品値の armed の窓 50 ms を守るテストが無い。変異 M10 が生き残った。計画の「定数のテストは置かない」に沿う）、W2（`search_flow.rs` の `next_deadline` による再要求にテストの席が無い）。この 2 件は PR の「残したもの」へ書く。armed を 2 通りに読める件は言い回しだけなので直さない / 変異注入: 10 件中 8 件を assert で検出。生き残った 2 件は M6（`.max` を外す。振る舞いの変わらない等価な変異）と M10（W1） / 実地の確かめ: 該当なし（ラウンド 1 と同じ理由）
 
+Step 3 ラウンド 5: アンカー `08b07604` / verify:tree green（A・E・F 全 exit 0） / 委譲レビュー: 前ラウンドの 5 件はすべて解消。新規 Low 2・⚠️ 1 → R5-L1（`unsettled_covers_in_flight_after_trailing_fired` の assert のメッセージにも M1 と同じ偽の前提が現在形で残っていた）を直した。R5-L2（L3 の書き直しの言い回し）・R5-W1（M1 の新しい文の条件が近似）は言い回しの精度だけなので直さない / 変異注入: 該当なし（差分は doc・テストの文言・記録だけで、判定式は変わっていない） / 実地の確かめ: 該当なし。上限の 5 サイクルに達したので、R5-L1 の修正（テストのメッセージ 1 行）は委譲へ回さず、verify:tree と軸の違うレビューで確かめる
+
 ### Phase 3 — 検証
 
 - [ ] 変更後の検証（上の「テスト方針と検証コマンド」）を実行する

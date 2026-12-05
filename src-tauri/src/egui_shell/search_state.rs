@@ -1127,7 +1127,7 @@ mod tests {
         let _ = s.issue_search(base, base);
         assert!(
             s.is_unsettled(false),
-            "trailing 発火の直後（armed == false かつ in-flight あり）が #1038 の欠陥そのものである"
+            "armed が下りた後も in-flight が残る状態（#1038 の当時は trailing 発火の直後がこれだった）が #1038 の欠陥そのものである"
         );
         assert!(s.is_unsettled(true), "両方立っていても未反映");
         // #1038 の受け入れ 1 を逐語で写す（`should_flush_on_enter` との合成まで固定する）。

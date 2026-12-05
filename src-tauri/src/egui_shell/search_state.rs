@@ -593,8 +593,9 @@ impl SearchState {
     /// **最終クエリの結果がまだ行へ反映されていないか**（#1038・#1039）。
     /// [`should_flush_on_enter`] の第 3 引数がこれである。
     ///
-    /// **`armed` だけでは足りない。** trailing 発火の直後は必ず「`armed == false` かつ in-flight
-    /// あり」になるので、`armed == false` は「反映済み」を含意しない（#1004）。
+    /// **`armed` だけでは足りない。** armed が下りた時点で、最後に出した要求の走査が終わっているとは
+    /// 限らない（armed の窓より走査が長いとき・`cancel` の直後）ので、`armed == false` は「反映済み」を
+    /// 含意しない（#1004）。
     ///
     /// **`armed` を残すのは、最新クエリの要求がまだ出ていない間を覆うためである。**
     /// `pending_seq == 0` だが未反映、という状態はバースト継続中に直前の seq が `accept` 済みの
@@ -617,7 +618,7 @@ impl SearchState {
     /// **armed が下りる経路はメソッドだけではない。**
     /// [`crate::egui_shell::launcher_controller::LauncherController::consume_reset_pending`] は show の
     /// たびに [`crate::egui_shell::layout::Debouncer`] を丸ごと作り直すため、`poll` も `cancel` も
-    /// 通らずに armed が落ちる（[`crate::egui_shell::layout::Debouncer::new`] は `armed: false` で
+    /// 通らずに armed が落ちる（[`crate::egui_shell::layout::Debouncer::new`] は armed でない状態で
     /// 作る）。**`armed` 側の状態をこの型へ移すなら、reset 経路で落とす責務も一緒に移ること**——
     /// いま取り残しが起きないのは `Debouncer` ごと捨てているからであり、フィールドだけを移した瞬間に
     /// その救いは消える。対で動く `last_input_at`（同じ `impl` のフィールド）は
@@ -1112,11 +1113,11 @@ mod tests {
     #[test]
     fn unsettled_covers_in_flight_after_trailing_fired() {
         let base = Instant::now();
-        // 予約も in-flight も無い
+        // armed も in-flight も無い
         let mut s = SearchState::new();
         assert!(
             !s.is_unsettled(false),
-            "予約も in-flight も無ければ反映済み"
+            "armed も in-flight も無ければ反映済み"
         );
         assert!(
             s.is_unsettled(true),

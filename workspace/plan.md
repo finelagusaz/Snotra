@@ -119,6 +119,8 @@ Phase 4 の測定（2026-12-06・HAL9000・A と B′ を交互）: AC1 成立�
 
 Phase 4 の check スキル（主が実行）: /symmetric-check — armed の立ち下げ経路は `cancel`（どの状態からも `Idle`）・`poll`（`Quiet` から armed の窓で `Idle`。同じ呼び出しで両方の期限を過ぎても `Idle` まで進む）・reset-on-show（`new_search_debounce` で建て直す）の 3 つで、`Quiet` を足しても揃っている。立ち上げは `on_input` だけ（`Quiet` からも leading）。テスト `cancel_disarms_remaining_armed_window`・`poll_past_both_deadlines_fires_once_and_disarms` が覆う / /dry-check — 残り時間の計算は 2 か所（`on_input_changed` と `poll_search_debounce`）にあった `interval().saturating_sub(..)` を `Debouncer::next_deadline` に寄せ、呼び手の無くなった `interval()` を消した。`git grep -n saturating_sub -- src-tauri/src/egui_shell` の残り 2 件は別の量（prefetch の範囲・通知の期限）
 
+Step 3 ラウンド 4: アンカー `732e6ba0` / verify:tree green（A・E・F 全 exit 0） / 委譲レビュー Critical 0・High 0・Medium 1・Low 3・⚠️ 4 → 直した 5 件: M1（`is_unsettled` の doc の「trailing 発火の直後は必ず armed == false」が `Quiet` で偽になった）、L1（テストの文言の「予約」を「armed」へ）、L2（`armed: false` で作る）、L3（`PERFORMANCE.md` の「表示なしではゲートの差も効かない」は偽で、B では `input_idle` の反転と results の wake が走る）、W4（B′ の表示なしの中央値は 7.80 で、7.81 は丸めの誤り）。W3（20 ms の 3 値が B と同じ）は、このセッションの B′ の集計出力（`t-B20` の dispatches=98・dropped_seq=20・`co` の lead=10 trail=10）で確かめた。B と偶然一致していた。残す: W1（製品値の armed の窓 50 ms を守るテストが無い。変異 M10 が生き残った。計画の「定数のテストは置かない」に沿う）、W2（`search_flow.rs` の `next_deadline` による再要求にテストの席が無い）。この 2 件は PR の「残したもの」へ書く。armed を 2 通りに読める件は言い回しだけなので直さない / 変異注入: 10 件中 8 件を assert で検出。生き残った 2 件は M6（`.max` を外す。振る舞いの変わらない等価な変異）と M10（W1） / 実地の確かめ: 該当なし（ラウンド 1 と同じ理由）
+
 ### Phase 3 — 検証
 
 - [ ] 変更後の検証（上の「テスト方針と検証コマンド」）を実行する

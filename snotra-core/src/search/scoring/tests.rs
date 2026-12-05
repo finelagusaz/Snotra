@@ -103,7 +103,7 @@ fn render_cases() -> String {
         .filter_map(char::from_u32)
         .filter(|&c| is_path_sep(c))
         .collect();
-    writeln!(out, "is_path_sep	{}", cps(&seps)).unwrap();
+    writeln!(out, "is_path_sep\t{}", cps(&seps)).unwrap();
 
     let mut plan = prepare_query_plan("a", SearchMode::Prefix, &SearchOptions::default())
         .expect("非空クエリは QueryPlan を生成する");

@@ -84,12 +84,14 @@
 
 ### Phase 2 — 測定と記録
 
-- [ ] 使い捨てのプロファイル・注入スクリプトを scratchpad に作り、実 `%APPDATA%\Snotra` の SHA-256 を控える
-- [ ] A（`950f1b77`）と B（このブランチ）の release を建て、`since_key_us` を孤立・続けた打鍵（30 ms）・最悪の場合（20 ms・10 ms）で交互に測る
-- [ ] trace を切った走りで、打鍵中の CPU 時間を A/B 交互に測る（`show_icons` 有効・無効の両方）
-- [ ] AC1・AC2・AC5 を判定する
-- [ ] `PERFORMANCE.md` に節を足す
-- [ ] 足場（プロファイル・スクリプト・建てた A の release）を削除し、実 `%APPDATA%\Snotra` の SHA-256 が一致することを確かめる
+- [x] 使い捨てのプロファイル・注入スクリプトを scratchpad に作り、実 `%APPDATA%\Snotra` の SHA-256 を控える
+- [x] A（`950f1b77`）と B（このブランチ）の release を建て、`since_key_us` を孤立・続けた打鍵（30 ms）・最悪の場合（20 ms・10 ms）で交互に測る
+- [x] trace を切った走りで、打鍵中の CPU 時間を A/B 交互に測る（`show_icons` 有効・無効の両方）
+- [x] AC1・AC2・AC5 を判定する
+- [x] `PERFORMANCE.md` に節を足す
+- [x] 足場（プロファイル・スクリプト・建てた A の release）を削除し、実 `%APPDATA%\Snotra` の SHA-256 が一致することを確かめる
+
+測定の結果（2026-12-06・HAL9000）: AC1 成立（30 ms 間隔の最後の打鍵 p50: `code` 58.4 → 7.0 ms・BackSpace → `co` 58.3 → 4.0 ms）／AC2 成立（300 ms の p50 の差は 0.2〜1.6 ms で、B が悪い向きは `code` の +0.2 ms だけ）／AC5 記録（20 ms 間隔の `c:\` p50 23.7・max 25.7 ms、10 ms 間隔は trailing で 25〜35 ms）／CPU は揺れに埋もれ、アイコンの増分は分けられなかった（記録に書いた）。実 `%APPDATA%\Snotra` の SHA-256 は前後で一致。
 
 ### Phase 3 — 検証
 

@@ -375,7 +375,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | `cargo check -p snotra --features heap-trace`（ヒープ計装・既定ビルド外の feature） | `ci.yml`（rust-check） | PR 自動 |
 | `cargo doc --workspace --no-deps --document-private-items`（#562・intra-doc link 検査） | `ci.yml`（rust-check） | PR 自動 |
 | `npm run governance:check`（#587・ガバナンス文書検査） | `ci.yml`（governance-check） | PR 自動（**`skip-ci` 非対象** — if ガードを持たず常時実行） |
-| `npm run formal:check`（Lean の定理と公理） | `ci.yml`（formal-check） | PR 自動（**`skip-ci` 非対象** — if ガードを持たず常時実行） |
+| `npm run formal:check`（Lean の定理・公理・モデルの照合） | `ci.yml`（formal-check） | PR 自動（**`skip-ci` 非対象** — if ガードを持たず常時実行） |
 | `npm run smoke:startup`（注） | `smoke.yml`（smoke-egui job） | 対象 paths を含む PR（自動）/ main への push（**全マージ**・rust-cache の warm が目的）/ 手動 dispatch |
 | `npm run smoke:egui`（#532 SU7・egui 経路の自動回帰・注） | `smoke.yml`（smoke-egui job） | 対象 paths を含む PR（自動）/ main への push（**全マージ**・rust-cache の warm が目的）/ 手動 dispatch |
 | `npm run bench:startup`（起動内訳の観測・`continue-on-error: true`・`scripts/bench-startup.ps1` を直接実行） | `smoke.yml`（smoke-egui job） | 対象 paths を含む PR（自動）/ main への push（**全マージ**）/ 手動 dispatch |

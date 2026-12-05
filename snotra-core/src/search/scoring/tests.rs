@@ -44,6 +44,8 @@ fn render_cases() -> String {
     // 全体は非 ASCII で末尾セグメントだけ ASCII の形も、この中に入る。
     let mut paths = all_strings(&['a', 'B', '/', '\\', ' ', '\u{3000}', 'É', 'İ'], 3);
     paths.extend(ascii.clone());
+    // 語末の Σ は、文字列単位の小文字化（ς）と 1 文字ずつの小文字化（σ）で値が分かれる。
+    paths.push("aΣ".to_owned());
     // モデルが変数に置いた `is_whitespace` と `to_lowercase` の値を、入力に現れる字について渡す。
     let chars: BTreeSet<char> = paths.iter().flat_map(|s| s.chars()).collect();
     for c in &chars {
@@ -65,12 +67,14 @@ fn render_cases() -> String {
         .unwrap();
     }
 
-    // 非 ASCII は、UTF-8 の 2・3・4 バイトの端の字を混ぜる（Rust はバイトを、モデルは字を見る）。
+    // 非 ASCII は、UTF-8 の 2・3・4 バイトの端の字と、コードポイントの下位 8 bit が `a` になる字（U+0161）を混ぜる
+    // （Rust はバイトを、モデルは字を見る）。
     let mut names = all_strings(&['a', 'z', '0', '9', '_', 'é'], 2);
     names.extend(ascii);
     names.extend(
         [
             '\u{80}',
+            '\u{161}',
             '\u{7ff}',
             '\u{800}',
             '\u{ffff}',
@@ -94,7 +98,8 @@ fn render_cases() -> String {
 
     let mut plan = prepare_query_plan("a", SearchMode::Prefix, &SearchOptions::default())
         .expect("非空クエリは QueryPlan を生成する");
-    let masks = [0, 1, 2, 3, u64::MAX];
+    // 数字の 6〜9 は下位 32 bit の外に載る。
+    let masks = [0, 1, 2, 3, 1 << 35, u64::MAX];
     for has_dot in [false, true] {
         for query_mask in masks {
             plan.has_dot = has_dot;

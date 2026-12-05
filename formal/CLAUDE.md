@@ -8,6 +8,7 @@
 
 - `Snotra.lean` — import だけを持つ。`Snotra/` の下の `.lean` はすべてここで import する（載せ忘れたファイルは組まれず、公理検査からも漏れる。G-formal-links が赤にする）
 - `CheckAxioms.lean` — `Snotra.*` のすべての定理が標準の公理（`propext`・`Classical.choice`・`Quot.sound`）だけに依存することを確かめる。母集団は環境から導き、主定理はカナリアとして名指す
+- `CheckModels.lean` — モデルを実行し、写した Rust 関数の出力の記録（`model-cases.txt`）と比べる。対象の関数の正本は `modeledFns`。記録は `snotra-core/src/search/scoring/tests.rs` が作り、今の関数と違えばそこのテストが赤になる
 - `Snotra/` — 定理。Rust のモジュールに対応させて置く。**定理のファイルの一覧の正本は `Snotra.lean` の import である**（ここへ写さない）。各ファイルが写した Rust 関数は、そのファイルの `-- 対応:` 行にある
 - `experiment/` — 導入を決めた実験の記録（`experiment/PREREGISTRATION.md`）。組まない
 
@@ -19,6 +20,7 @@
 - 各 `<名前>Premises` に、すべての仮定を同時に満たす具体例を、定理 `<名前の先頭を小文字にしたもの>_satisfiable : ∃ …, <名前>Premises …` で置く（G-formal-links が在否を見る）。仮定が満たせない定理は、空虚に真である
 - 自明でない仮定や定理の前提には、外す・弱めると結論が偽になる反例を定理で置く（`Snotra/Search/SkipName.lean` の `needle_sep_necessary` の形）
 - 新しいファイルの主定理は、`CheckAxioms.lean` の `canaryTheorems` へ足す
+- 写した関数が実行できる形（外部の関数を表で渡せば値が決まる形）なら、`CheckModels.lean` の照合と `model-cases.txt` の記録へ足す
 
 ## 注記の書式（G-formal-links が照合する）
 
@@ -42,6 +44,6 @@
 
 ## 受容する残余
 
-- 指紋が見るのはコードの**変化**だけである。モデルが最初からコードと食い違っていることは、どの機構も見ない（読むのは人である）
+- 指紋が見るのはコードの**変化**だけである。モデルが最初からコードと食い違っていることは、`CheckModels.lean` が記録した入力の範囲で見る。照合しない関数（`SkipName.lean` が写したものなど）では、どの機構も見ない（読むのは人である）
 - `契約:` の仮定は測っていない。ライブラリの版を上げたら、契約の仮定を読み直す
 - 定理の文が意図を言っているかは、人が読むしかない

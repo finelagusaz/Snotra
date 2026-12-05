@@ -66,7 +66,7 @@ jobs:
       - name: governance check
         run: node scripts/governance-check.mjs
 
-  # `formal/` の Lean の定理を組み、標準の公理しか使っていないことを確かめる（規則は `formal/CLAUDE.md`）。
+  # `formal/` の Lean の定理を組み、標準の公理しか使っていないことと、モデルが Rust の値と合うことを確かめる（規則は `formal/CLAUDE.md`）。
   # Rust の対応する関数が変わったことは、ここではなく governance-check の G-formal-links が見る。
   # governance-check と同じく skip-ci ガードも paths フィルタも付けない（組むのは数秒）。
   # toolchain は `formal/lean-toolchain` の版の linux 版を配布元から毎回取って展開する（elan のインストーラは使わない）。

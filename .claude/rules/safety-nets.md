@@ -10,6 +10,7 @@ paths:
   - ".claude/agents/**"
   - "scripts/**"
   - "formal/CheckAxioms.lean"
+  - "formal/CheckModels.lean"
 ---
 
 # セーフティネット（hook / CI / githooks / 規範）を新設・変更するときのルール

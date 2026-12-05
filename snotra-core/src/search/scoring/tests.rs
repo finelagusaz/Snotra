@@ -1,0 +1,138 @@
+//! `formal/` の Lean のモデルと照合するデータ（`formal/model-cases.txt`）を、Rust の実物から作る。
+//!
+//! Lean 側は `formal/CheckModels.lean` が同じ入力をモデルで計算して比べる。このファイルの書式も、そこが読む。
+//! 対象の関数は複数のモジュールにまたがる。ここに置くのは、[`latin_mask_passes`] が private だからである。
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use super::latin_mask_passes;
+use crate::indexer::{normalize_entry_key_into, normalize_file_name_key_into};
+use crate::query::{char_bitmask, file_char_mask, name_char_mask};
+use crate::search::{SearchMode, SearchOptions, prepare_query_plan};
+
+fn cases_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../formal/model-cases.txt")
+}
+
+/// `alphabet` の文字を並べた、長さ `max_len` 以下のすべての文字列。
+fn all_strings(alphabet: &[char], max_len: usize) -> Vec<String> {
+    let mut all = vec![String::new()];
+    let mut last = all.clone();
+    for _ in 0..max_len {
+        last = last
+            .iter()
+            .flat_map(|s| alphabet.iter().map(move |c| format!("{s}{c}")))
+            .collect();
+        all.extend(last.iter().cloned());
+    }
+    all
+}
+
+/// 文字列を、コードポイントの 10 進の列にする。
+fn cps(s: &str) -> String {
+    let words: Vec<String> = s.chars().map(|c| (c as u32).to_string()).collect();
+    words.join(" ")
+}
+
+fn render_cases() -> String {
+    let ascii = (0..128_u8).map(|b| char::from(b).to_string());
+    let mut out = String::new();
+
+    // 大文字・2 種の区切り・ASCII と非 ASCII の空白・小文字化で 2 文字になる字（İ）を混ぜる。
+    // 全体は非 ASCII で末尾セグメントだけ ASCII の形も、この中に入る。
+    let mut paths = all_strings(&['a', 'B', '/', '\\', ' ', '\u{3000}', 'É', 'İ'], 3);
+    paths.extend(ascii.clone());
+    // モデルが変数に置いた `is_whitespace` と `to_lowercase` の値を、入力に現れる字について渡す。
+    let chars: BTreeSet<char> = paths.iter().flat_map(|s| s.chars()).collect();
+    for c in &chars {
+        let lower: String = c.to_lowercase().collect();
+        let ws = u8::from(c.is_whitespace());
+        writeln!(out, "char\t{}\t{ws}\t{}", *c as u32, cps(&lower)).unwrap();
+    }
+    let mut buf = String::new();
+    for s in &paths {
+        normalize_entry_key_into(&mut buf, s);
+        writeln!(out, "normalize_entry_key_into\t{}\t{}", cps(s), cps(&buf)).unwrap();
+        normalize_file_name_key_into(&mut buf, s);
+        writeln!(
+            out,
+            "normalize_file_name_key_into\t{}\t{}",
+            cps(s),
+            cps(&buf)
+        )
+        .unwrap();
+    }
+
+    // 非 ASCII は、UTF-8 の 2・3・4 バイトの端の字を混ぜる（Rust はバイトを、モデルは字を見る）。
+    let mut names = all_strings(&['a', 'z', '0', '9', '_', 'é'], 2);
+    names.extend(ascii);
+    names.extend(
+        [
+            '\u{80}',
+            '\u{7ff}',
+            '\u{800}',
+            '\u{ffff}',
+            '\u{10000}',
+            '\u{10ffff}',
+        ]
+        .map(String::from),
+    );
+    writeln!(out, "file_char_mask\tnone\t\t{}", file_char_mask(None)).unwrap();
+    for s in &names {
+        let input = cps(s);
+        writeln!(out, "char_bitmask\t{input}\t{}", char_bitmask(s)).unwrap();
+        writeln!(out, "name_char_mask\t{input}\t{}", name_char_mask(s)).unwrap();
+        writeln!(
+            out,
+            "file_char_mask\tsome\t{input}\t{}",
+            file_char_mask(Some(s))
+        )
+        .unwrap();
+    }
+
+    let mut plan = prepare_query_plan("a", SearchMode::Prefix, &SearchOptions::default())
+        .expect("非空クエリは QueryPlan を生成する");
+    let masks = [0, 1, 2, 3, u64::MAX];
+    for has_dot in [false, true] {
+        for query_mask in masks {
+            plan.has_dot = has_dot;
+            plan.query_mask = query_mask;
+            for name_mask in masks {
+                for file_mask in masks {
+                    let passes = u8::from(latin_mask_passes(&plan, name_mask, file_mask));
+                    let dot = u8::from(has_dot);
+                    writeln!(
+                        out,
+                        "latin_mask_passes\t{dot}\t{query_mask}\t{name_mask}\t{file_mask}\t{passes}"
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn formal_model_cases_match_current_functions() {
+    let recorded = std::fs::read_to_string(cases_path()).unwrap_or_default();
+    let current = render_cases();
+    let diff = recorded
+        .lines()
+        .zip(current.lines())
+        .find(|(old, new)| old != new);
+    assert!(
+        recorded == current,
+        "formal/model-cases.txt が今の関数の出力と違う（最初の違い: {diff:?}）。\
+         `cargo test -p snotra-core write_formal_model_cases -- --ignored` で書き直し、\
+         `npm run formal:check` でモデルと照合する"
+    );
+}
+
+#[test]
+#[ignore = "formal/model-cases.txt を書き直すときだけ走らせる"]
+fn write_formal_model_cases() {
+    std::fs::write(cases_path(), render_cases()).unwrap();
+}

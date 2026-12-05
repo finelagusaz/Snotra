@@ -236,7 +236,7 @@ npm run governance:check    # 必須: ガバナンス文書の決定的検査（
 ### G. 定理（`formal/**`）を変更した場合
 
 ```bash
-npm run formal:check    # 必須: formal/ の Lean の定理を組み、標準の公理しか使っていないことを確かめる
+npm run formal:check    # 必須: formal/ の Lean の定理を組み、標準の公理しか使っていないことと、モデルが Rust の値と合うことを確かめる
 npm run governance:check    # 必須: 定理と Rust のつながり（指紋・検知器の対・import）を照合する（G-formal-links）
 ```
 
@@ -248,7 +248,7 @@ npm run governance:check    # 必須: 定理と Rust のつながり（指紋・
 
 ```bash
 npm test                          # ユニットテスト（Vitest: .claude/hooks + .githooks + scripts）
-npm run formal:check             # formal/ の Lean の定理を組み、公理を確かめる（Lean の toolchain が要る）
+npm run formal:check             # formal/ の Lean の定理を組み、公理とモデルを確かめる（Lean の toolchain が要る）
 npm run clean:worktrees          # Agent 委譲で残った worktree/ブランチを掃除（dirty はスキップ、-- --force で強制）
 npm run race:boundaries -- --base <分岐元ブランチ>   # /race-check の母集団を列挙（廃止・移行の検査には --include-removed を足す）
 npm run prose:sweep -- --plan workspace/plan.md <語>...  # /plan-review の「変更で偽になる散文」を切り詰めずに全件列挙

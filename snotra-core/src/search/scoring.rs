@@ -643,3 +643,6 @@ impl SearchEngine {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

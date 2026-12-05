@@ -1698,6 +1698,18 @@ fn load_cache_in_reports_the_version_it_actually_read() {
     );
     let _ = fs::remove_dir_all(&dir);
 
+    // v11・v10: 読まない（cache-miss・#1593）。v11 は線上表現が現行版と同じで、**実運用点が
+    // 今まさに置かれている版**である。版で落とさなければ、旧い意味の派生の列を使い続ける。
+    for (what, bytes) in [("v11", v11::GOLDEN_V11), ("v10", GOLDEN_V10)] {
+        let dir = temp_dir("version_reported_v10_v11");
+        fs::write(dir.join("index.bin"), bytes).expect("write index.bin");
+        assert!(
+            load_cache_in(&dir, 12345, LegacyUpgrade::Skip).is_none(),
+            "{what} は cache-miss でなければならない"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     // v9: 線上表現は現行版と同じだが、読まない（cache-miss）。**実運用点が今まさに
     // 置かれている版**であり、現行版の分岐で読めてしまうと旧い意味の派生の列を使い続ける。
     let dir = temp_dir("version_reported_v9");

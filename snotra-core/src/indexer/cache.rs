@@ -35,7 +35,7 @@ use crate::str_arena::{LowerFileColumn, LowerNameColumn};
 
 use super::columns::{CachedLower, CachedMasks};
 use super::scan::scan_all;
-use super::{AppEntry, IndexMaterial, Material, colfile, derive_columns, sort_entries_canonical};
+use super::{AppEntry, IndexMaterial, colfile, derive_columns, sort_entries_canonical};
 
 // 計測専用: `index.bin` のオンディスク内訳（親の private なオンディスク構造体を直接読む）。
 mod breakdown;
@@ -52,19 +52,22 @@ pub(crate) const INDEX_MAGIC: [u8; 4] = *b"INDX";
 /// が `5` のまま取り残され、「現行は v5。実運用点は v6 のまま」という**それ自体が矛盾した**
 /// 文を出し続けた（現行が v5 なら v6 は存在しえない）。
 ///
-/// **v11 は列ファイルである**（`super::colfile`・#1563）。v10 までの postcard の線上表現は
-/// [`IndexCacheV10`] で読む旧版になった。
+/// **列ファイルである**（`super::colfile`・v11 から・#1563）。v10 までの postcard の線上表現は
+/// [`IndexCacheV10`] で読む旧版になった。v12 は派生の列の意味だけを変えた（#1593）。
 #[doc(hidden)]
-pub const INDEX_CACHE_VERSION: u32 = 11;
+pub const INDEX_CACHE_VERSION: u32 = 12;
 
-/// postcard の線上表現（[`IndexCacheV10`]）で書かれた最後の版。v10 は製品が読んで v11 へ昇格させる
-/// 旧版である（[`load_cache_in`] の v10 の分岐）。
+/// 列ファイルで書かれた最初の版。線上表現は現行版と同じだが、派生の列は大文字小文字の畳み込み
+/// （#1593）を通さずに書かれている。製品は読まない（[`load_cache_in`] の注記）。内訳の計測コードは読む。
+const INDEX_V11: u32 = 11;
+
+/// postcard の線上表現（[`IndexCacheV10`]）で書かれた最後の版。製品は読まない（[`load_cache_in`] の注記）。
 const INDEX_V10: u32 = 10;
 
 /// postcard の線上表現（[`IndexCacheV10`]）で書かれた最初の版。
 ///
 /// これより後の postcard の版上げは派生の列の意味だけを変えた（v8・#1309、v9・#1285、v10・#1395）。
-/// **製品は v7〜v9 を読まない**が、内訳の計測コード（`cache_byte_breakdown_in`）は同じ構造体で
+/// **製品は v7〜v10 を読まない**が、内訳の計測コード（`cache_byte_breakdown_in`）は同じ構造体で
 /// `INDEX_WIRE_SINCE..=INDEX_V10` を読む——数えるのはバイトであって意味ではないからである。
 /// v11 からは線上表現が列ファイルに替わったので、計測コードは目次から数える。
 const INDEX_WIRE_SINCE: u32 = 7;
@@ -199,7 +202,7 @@ struct IndexCacheV10<'a> {
     /// 拡張子と、親を持たないエントリのフルパスの intern 表。
     table: Cow<'a, [String]>,
     /// 保存時に測った整列済みフラグ。**5 列と違い、読む側は検証せずそのまま信じる**——
-    /// 理由と被害範囲は [`crate::index_tree::IndexTree::from_parts`] の doc に書いてある
+    /// 理由と被害範囲は `crate::index_tree::IndexTree::from_parts` の doc に書いてある
     /// （壊れた値の帰結は同スコアの tie-break の順序に閉じる）。
     sorted_by_path: bool,
     config_hash: u64,
@@ -943,13 +946,13 @@ pub struct RebuildStats {
 
 /// キャッシュ読み込み結果。
 struct LoadCacheResult {
-    /// 索引の材料。**現行版（v11）は列ファイルを解析した索引、v10 はツリーと派生列をディスクから
-    /// 直接読み、それより前の版は `target_path` から建て直す。**
+    /// 索引の材料。**現行版は列ファイルを解析した索引、製品が読む旧版（v2〜v6）は `target_path` から
+    /// 建て直す。**
     ///
-    /// v11 は版によらず [`IndexMaterial::prepared`] を返す。**旧版の構築子は `upgrade`
+    /// 現行版は [`IndexMaterial::prepared`] を返す。**旧版の構築子は `upgrade`
     /// （[`LegacyUpgrade`]）で分かれる。** `Write` は現行版を書き戻し（`upgrade_legacy_cache_in`、
-    /// v10 は `write_back_engine_in`）、書いた索引（`IndexMaterial::prepared`）を返す。`Skip` は
-    /// ディスクの生データをそのまま使うため、マスクを持つ旧版（v3〜v6・v10）は
+    /// kana の補完は `write_back_engine_in`）、書いた索引（`IndexMaterial::prepared`）を返す。`Skip` は
+    /// ディスクの生データをそのまま使うため、マスクを持つ旧版（v3〜v6）は
     /// [`IndexMaterial::from_untrusted`]（列長を検証する）、マスクを持たない v2 だけ `from_tree` を通る。
     material: IndexMaterial,
     /// `index.bin` をバイト列として読み終えるまでの時間（`LoadOrScanStats::cache_read` へ運ぶ）。
@@ -1069,7 +1072,7 @@ fn upgrade_legacy_cache_in(
     }
 }
 
-/// 読んだ索引を列ファイルとして書き戻す（ツリーを直に読む版 v10 の昇格と、kana を持たない列ファイルへの
+/// 読んだ索引を列ファイルとして書き戻す（kana を持たない列ファイルへの
 /// kana の補完・#1563）。**`LegacyUpgrade::Write` の分岐からだけ呼ぶ。**
 ///
 /// ロックの取り方・`built_at` の持ち越し・`upgrade_save` の意味は [`upgrade_legacy_cache_in`] と同じ。
@@ -1213,74 +1216,14 @@ fn load_cache_in_with(
     }
     let bytes = backing.bytes();
 
-    // v10: postcard の線上表現の最後の版。ツリーの列 + ビットマスク + **共有を潰した** lower names。
-    // deserialize は Cow::Owned を返すため .into_owned() は clone なしの move。
-    if let Ok(cache) =
-        try_deserialize_with_header::<IndexCacheV10<'static>>(bytes, INDEX_MAGIC, INDEX_V10)
-    {
-        if cache.config_hash != config_hash {
-            return None;
-        }
-        // **検証を通してからツリーにする。** 5 本の列は独立に読まれるので、壊れたファイルは
-        // 長さの揃わない列や範囲外の添字を与えうる（帰結は `IndexTree::from_parts` の doc）。
-        // 通らなければ `None`＝全走査へ落とす——**版が読めたことは中身が健全であることを
-        // 意味しない。**
-        let tree = IndexTree::from_parts(
-            cache.names.into_owned(),
-            cache.is_folder.into_owned(),
-            cache.parent.into_owned(),
-            cache.aux.into_owned(),
-            cache.table.into_owned(),
-            cache.sorted_by_path,
-        )?;
-        let masks = CachedMasks {
-            char_masks: cache.char_masks.into_owned(),
-            file_name_char_masks: cache.file_name_char_masks.into_owned(),
-            // **`Collapsed` で渡す**——記録側が潰した列である。`Raw`（未測定の全件）とは型が違い、
-            // 取り違えはコンパイルを通らない（分ける理由は `CachedLower` の doc）。
-            lower: Some(CachedLower::Collapsed {
-                lower_names: cache.lower_names.into_owned(),
-                lower_file_names: cache.lower_file_names.into_owned(),
-            }),
-        };
-        let material = IndexMaterial::from_untrusted(tree, masks)?;
-        return Some(match upgrade {
-            // **ツリーを直に読む版の昇格は、読んだツリーと派生列から列ファイルを組む**——
-            // `target_path` から作り直さない（#1326）。
-            LegacyUpgrade::Write => {
-                let Material::Tree {
-                    tree,
-                    masks: Some(masks),
-                } = material.into_inner()
-                else {
-                    unreachable!("from_untrusted はマスク付きのツリーを返す")
-                };
-                let engine = SearchEngine::new_with_cached_masks(tree, masks, migemo_enabled);
-                write_back_engine_in(
-                    dir,
-                    &engine,
-                    config_hash,
-                    read_took,
-                    INDEX_V10,
-                    cache.built_at,
-                )
-            }
-            LegacyUpgrade::Skip => LoadCacheResult {
-                material,
-                read: read_took,
-                upgrade_save: None,
-                version: INDEX_V10,
-            },
-        });
-    }
-
-    // **v7〜v9 は読まない（cache-miss ＝ 1 回だけの全走査）。** 線上表現は現行版と同じだが、
-    // `lower_names` / `lower_file_names` とマスクは、照合用の正規化が今と違う意味で書かれている
+    // **v7〜v11 は読まない（cache-miss ＝ 1 回だけの全走査）。** `lower_names` /
+    // `lower_file_names` とマスクは、照合用の正規化が今と違う意味で書かれている
     // （v7 は名前の空白を正規化していない・#1309、v8 は Unicode の合成をしていない・#1285、
-    // v9 はラテン文字を nucleo-matcher 0.3.1 の壊れた表で畳んでいる・#1395）。
-    // どれも `entries` を持たないので、旧版の分岐のように手に持った走査結果から導き直して
-    // 書き戻すことができない——ツリーから作り直すと「indexer.rs の索引更新の契機」が戒める
-    // 複製が戻る（#1326）。
+    // v9 はラテン文字を nucleo-matcher 0.3.1 の壊れた表で畳んでいる・#1395、v10 と v11 は
+    // 大文字小文字を畳んでいない・#1593）。v11 は上の現行版の分岐で版が合わずに落ち、v7〜v10 は
+    // どの分岐にも当たらない。どれも `entries` を持たないので、旧版の分岐のように手に持った走査結果
+    // から導き直して書き戻すことができない——ツリーから作り直すと「indexer.rs の索引更新の契機」が
+    // 戒める複製が戻る（#1326）。v10 の派生の列をそのまま書き戻すと、旧い意味のまま現行版になる。
     //
     // v6 フォールバック: `target_path` を全件そのまま持つ形式。**読めるが確保が 312,691 回
     // 余分にかかる**——フルパスの `String` を作り、ツリーへ組み替えた段で即座に捨てる。

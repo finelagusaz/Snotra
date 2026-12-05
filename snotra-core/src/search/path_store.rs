@@ -619,7 +619,8 @@ impl PathStore {
     /// 写さない。かつては 1 件ずつ `String` → `Box<str>` へ移していた（31 万件ぶんの
     /// 付け替え）。
     ///
-    /// **長さの一致は [`IndexTree::from_parts`] が確かめている。** ここで `zip` が短い側で
+    /// **長さの一致は、ツリーを組む口が保つ**（`IndexTree::build` は 1 件ずつ建て、テストの
+    /// `IndexTree::from_parts` は検証する）。ここで `zip` が短い側で
     /// 黙って止まらないのはそのためであり、`zip` 自身が保証するのではない。
     pub(super) fn adopt(tree: IndexTree) -> Self {
         let OwnedTreeColumns {

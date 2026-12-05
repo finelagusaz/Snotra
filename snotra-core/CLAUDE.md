@@ -18,7 +18,7 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
   - 件数パラメータの名前の索引: `appearance.visible_rows` = 可視行数 / `search.result_limit` = 検索・フォルダの結果リスト最大長（`Engine::search` と `capture_folder_list_context` の fetch_limit）/ `search.recent_limit` = 空クエリの recent 件数
 - `search.rs` と子 `search/build.rs`・`search/query_plan.rs`・`search/scoring.rs`（private の関数を読むテストは `search/scoring/tests.rs`）・`search/path_store.rs`・`search/footprint.rs`。テストは `search/tests/` に機能別（`mod.rs`・`common.rs`・`basic.rs`・`ranking.rs`・`incremental.rs`・`migemo.rs`・`path.rs`・`build.rs`・`performance.rs`）
   - **並列の列は添字で対応づけて持つ**: `entries` / `lower_names` / `lower_file_names` / `char_masks` / `file_name_char_masks` / `kana_lower_names` / `kana_char_masks`。すべてが `Vec` ではない（`lower_names` / `lower_file_names` は `str_arena`、表示名と `kana_lower_names` は `index_tree` の `NameArena`、マスクは `columns` の `SegVec`）。記憶域は列ファイルを指す本体と所有の末尾に分かれる（`columns.rs`）。列を足すときは下の「実装前チェック（必須）」
-- `indexer.rs` と子 `indexer/scan.rs`・`indexer/keys.rs`・`indexer/columns.rs`・`indexer/cache.rs`・`indexer/cache/breakdown.rs`（v11 のテストは `indexer/cache/tests/v11.rs`）・`indexer/colfile.rs`（テスト `indexer/colfile/tests.rs`）・`indexer/path_env.rs`。共有治具は `indexer/test_support.rs` の 1 つだけ（ガードを写すと相互排除が消える）
+- `indexer.rs` と子 `indexer/scan.rs`・`indexer/keys.rs`・`indexer/columns.rs`・`indexer/cache.rs`・`indexer/cache/breakdown.rs`（列ファイルのテストは `indexer/cache/tests/v11.rs`）・`indexer/colfile.rs`（テスト `indexer/colfile/tests.rs`）・`indexer/path_env.rs`。共有治具は `indexer/test_support.rs` の 1 つだけ（ガードを写すと相互排除が消える）
 - crate ルートの統合テスト（手元専用の計測コードか CI で走る検知器かは各 `//!`・計測値は `PERFORMANCE.md`）: `tests/search_frame_cost.rs`・`tests/memory_footprint.rs`・`tests/path_query_cost.rs`・`tests/match_cost.rs`・`tests/search_allocations.rs`
 
 ## 開発ルール
@@ -77,7 +77,7 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 
 ## IndexCache バージョン変更チェックリスト
 
-現行版（v11）は列ファイル（`indexer/colfile.rs`）である。列を足す・形を変えるときは全部を揃える（1 つ欠けるとキャッシュヒット時とミス時で結果が違う）:
+現行版は列ファイル（`indexer/colfile.rs`・v11 から）である。列を足す・形を変えるときは全部を揃える（1 つ欠けるとキャッシュヒット時とミス時で結果が違う）:
 
 1. `colfile.rs` の列の並び（`col`）・書き出し（`write`）・解析と全件検証（`parse`）・内訳（`LABELS`）へ足す。書く値は `SearchEngine::columns_ref` から取り、読んだ値は `SearchEngine::from_columns` へ渡す
 2. `INDEX_CACHE_VERSION` をバンプ
@@ -91,7 +91,7 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 
 データの意味だけを変えて版を上げるときも、8 と 9 は要る。
 
-**postcard の旧版（v2〜v10）を読む型は残す。** `names`（`NameArena`）と派生文字列 2 列（`str_arena`）の serde の実装は、v10 の線上表現と 1 バイトも違わないことを `*_wire_format_is_identical_to_*` の検知器が守る（適用範囲は `index_tree.rs` / `str_arena.rs` の doc）。崩すと v10 のユーザーが昇格できず、全走査になる。
+**postcard の旧版（v2〜v10）を読む型は残す。** `names`（`NameArena`）と派生文字列 2 列（`str_arena`）の serde の実装は、v10 の線上表現と 1 バイトも違わないことを `*_wire_format_is_identical_to_*` の検知器が守る（適用範囲は `index_tree.rs` / `str_arena.rs` の doc）。製品は v7〜v11 を読まない（派生の列の意味が違う）が、内訳の計測コード（`cache_byte_breakdown_in`）が v10 を読む。
 
 ## engine.rs のロック最小化パターン
 
@@ -109,7 +109,7 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 
 ## indexer.rs の索引更新の契機
 
-- 更新の契機と `index.bin` を書く契機は別である（`indexer/cache.rs` の `//!`）。旧版の書き戻しは `load_cache_in_with` の旧版の分岐（`upgrade_legacy_cache_in`・ツリーを直に読む v10 は `write_back_engine_in`）に置く
+- 更新の契機と `index.bin` を書く契機は別である（`indexer/cache.rs` の `//!`）。旧版の書き戻しは `load_cache_in_with` の旧版の分岐（`upgrade_legacy_cache_in`）に置く
 - **migemo 有効なのに kana の節を持たない列ファイルを読んだときの kana の書き戻しは、旧版の昇格と同じ扱いである**（`LegacyUpgrade::Write` の起動の経路だけ・#1563）。起動後の走査しない再構築（`Skip`）では書き戻さない。組み立てが所有の kana を建て、次の起動で書き戻す
 - **ツリーを直に読む版（`entries` を持たない版）の分岐で、ツリーから作り直して昇格させない**——ロード直後に全エントリの複製が戻る（#1326）
 

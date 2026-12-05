@@ -892,6 +892,29 @@ mod tests {
         }
     }
 
+    /// **`µ` と `μ` で記録したクエリキーは、読み込み時の移行で 1 つに合わさる**（#1593）。正規化が
+    /// 大文字小文字を畳まなかった頃は別のキーだった。`history.bin` の版は上げない（理由は上と同じ）。
+    #[test]
+    fn migrate_normalize_keys_merges_case_fold_partner_query_keys() {
+        let mut data = HistoryData::default();
+        for (key, count) in [("µt", 2), ("μt", 3), ("ος", 1), ("οσ", 4)] {
+            data.query
+                .entry(key.to_string())
+                .or_default()
+                .insert("c:\\fake\\app.lnk".to_string(), count);
+        }
+        let migrated = migrate_normalize_keys(data);
+        assert_eq!(migrated.query.len(), 2);
+        for (query, want) in [("µt", 5), ("ος", 5)] {
+            let key = normalize_history_query_key(query);
+            assert_eq!(
+                migrated.query[key.as_ref()]["c:\\fake\\app.lnk"],
+                want,
+                "{query:?}"
+            );
+        }
+    }
+
     /// **NFD で記録したクエリキーは、NFC のキーと 1 つに合わさる**（#1285）。正規化が合成を
     /// しなかった頃のキーも、読み込み時の移行が新しい規則で正規化し直す。
     #[test]

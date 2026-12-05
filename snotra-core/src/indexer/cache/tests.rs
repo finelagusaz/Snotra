@@ -565,7 +565,7 @@ fn v4_index_bin_loads_through_load_cache_in_with_wave1_skipped() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// 現行版（v11 の列ファイル）を `dir` へ書く。`save_cache_sorted_in` と違い `built_at` を指定でき、
+/// 現行版の列ファイルを `dir` へ書く。`save_cache_sorted_in` と違い `built_at` を指定でき、
 /// 書き込みロックも取らない（テストの治具）。
 fn write_v11_in(
     dir: &Path,

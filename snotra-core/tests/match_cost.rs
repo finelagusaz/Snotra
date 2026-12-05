@@ -21,9 +21,10 @@
 //!   1 件も立たないので、`.` を含むクエリの file name 照合を測れない
 //!
 //! - 実 `index.bin` のクエリは、名前・`.` を含む名前・パスに加えて、かな・カタカナ・漢字・ヒット 0 件
-//!   （事前フィルタと走査の床）を持つ（#1596）。**kana の照合は実 config の `migemo_enabled` が有効なときだけ
-//!   走る**。有効でも kana クエリが生じるのは、ローマ字が残らずかなに変わるクエリ（`co`・`kana`・`dokyu`・
-//!   `code`）だけで、`sett` のように ASCII が残るものは生じない（`search/query_plan.rs` の `kana_query`）
+//!   （事前フィルタと走査の下限）を持つ（#1596）。**kana の照合は実 config の `migemo_enabled` が有効なときだけ
+//!   走る**。有効でも kana クエリが生じるのは、英字が残らずかなに変わるクエリだけで、`sett` のように英字が
+//!   残るものは生じない（`search/query_plan.rs` の `kana_query`）。英字以外は残ってよいので、`.exe`・`\bin\`
+//!   にも生じる。どのクエリに生じるかは、この表の中で数えない（判定の正本は `kana_query`）
 //! - p95 と max も出す。最悪の打鍵を読むのは p50 ではなくこちらである
 //!
 //! # 測らないもの
@@ -53,7 +54,7 @@ use snotra_core::indexer::{self, AppEntry};
 const RESET_QUERY: &str = "zzzz";
 /// ウォームアップの回数。
 const WARMUP: usize = 2;
-/// 標本数（p50 を読む）。
+/// 標本数（p50・p95・max を読む）。
 const SAMPLES: usize = 30;
 
 /// 実 `index.bin` で回すクエリ。`.` を含まない名前・`.` を含む名前・パス・migemo のローマ字・かな・
@@ -88,7 +89,7 @@ struct Sampled {
     results: usize,
     min: u64,
     p50: u64,
-    /// 最近傍順位の p95（[`SAMPLES`] 個の小さい順で `ceil(0.95 n)` 番目）。
+    /// p95（[`SAMPLES`] 個の小さい順で `ceil(0.95 n)` 番目）。
     p95: u64,
     max: u64,
     digest: u64,

@@ -430,7 +430,7 @@ mod tests {
         let results_view = include_str!("results_view.rs");
         assert!(
             results_view.contains("if snapshot.input_idle {"),
-            "アイコン抽出要求が input_idle ゲートの内側に無い——連打中に icon worker を積む\
+            "アイコン抽出要求が input_idle ゲートの内側に無い——debounce が armed の間に icon worker を積む\
              perf 退行が戻る（#532 SU4 の系譜）"
         );
     }

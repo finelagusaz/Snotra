@@ -34,7 +34,7 @@ pub(crate) struct RowsSnapshot {
     /// 偶然 0 のまま」を検出できないため、この世代番号で ResultsView の scroll gate を
     /// 独立にリセットする。Default=0（PartialEq 比較にも自然に入る）。
     pub generation: u64,
-    /// main の `search_debounce` が**予約を持っていない**かどうか（= 非 armed。[`crate::egui_shell::layout::Debouncer::is_armed`] の**否定**）。連打中は icon worker を積まない perf 最適化のゲートで、`ResultsView` は `search_debounce` を持てないため、main が代わりに live 値を snapshot に載せて運ぶ（#532・#646）。Default=false（PartialEq 比較にも自然に入る。armed → 非 armed の遷移だけで snapshot 差分が生まれ wake が 1 回走るのは「打鍵停止後にアイコン要求を起こす」という意図どおりの信号）。
+    /// main の `search_debounce` が**予約を持っていない**かどうか（= 非 armed。[`crate::egui_shell::layout::Debouncer::is_armed`] の**否定**）。debounce が armed の間（最後の打鍵から interval）は icon worker を積まない perf 最適化のゲートで、`ResultsView` は `search_debounce` を持てないため、main が代わりに live 値を snapshot に載せて運ぶ（#532・#646）。Default=false（PartialEq 比較にも自然に入る。armed → 非 armed の遷移だけで snapshot 差分が生まれ wake が 1 回走るのは「打鍵停止後にアイコン要求を起こす」という意図どおりの信号）。
     ///
     /// **「打鍵が止まった」より広い**（#1074）——`armed` は [`crate::egui_shell::layout::Debouncer::cancel`] でも下りるため、Enter の flush 経路を通った直後もここは真になる。名前が言うのは**debounce が予約を持っていないこと**であって、ユーザーが打鍵を止めたことではない。
     ///
@@ -777,7 +777,7 @@ impl snotra_egui_runtime::EguiView for ResultsView {
             // 扱いのまま `needs_extraction` を検出されずに通れず、その行のアイコンは戻らない。
             self.icon_pending.retain(|p| visible.contains(p));
         }
-        // snapshot.input_idle は連打中は icon worker を積まない perf 最適化のゲートである（#532）。
+        // snapshot.input_idle はdebounce が armed の間（最後の打鍵から interval）は icon worker を積まない perf 最適化のゲートである（#532）。
         // main の search_debounce は ResultsView から参照できないため、live 値を snapshot 経由で
         // 運ぶ（#646）。
         if snapshot.input_idle {

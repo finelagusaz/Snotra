@@ -9,7 +9,7 @@
 検索/表示の体感遅延を改善するときは、次の順で着手すると最短で効果が出やすい。
 
 1. 待ち時間を潰す（体感改善の即効枠）
-   - 入力デバウンスは leading edge（初回は即時に発火）+ trailing 50ms である。旧値は 150ms の trailing だけだった
+   - 入力デバウンスは leading edge（初回は即時に発火）+ trailing である（間隔の正本は `LauncherController::new_search_debounce`）。旧値は 150ms の trailing だけだった
    - 古い非同期リクエストの結果は捨てる（request id / generation）
    - `show` / `setSize` / `setPosition` などのウィンドウ操作で、不要な呼び出しを減らす
    - OS 呼び出し待機を伴う処理（例: `launch_item`）は `timeout` を明示し、UI 側で `launching` と失敗通知を表示して「無反応」に見せない

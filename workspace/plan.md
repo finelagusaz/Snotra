@@ -73,13 +73,14 @@
 
 ### Phase 1 — 実装
 
-- [ ] `new_search_debounce` の interval を 15 ms にし、doc に理由を足す
-- [ ] `docs/architecture.md` の 177 行から値を外す
-- [ ] `scripts/smoke-egui.ps1` の 483 行のコメントから値を外す
-- [ ] `PERFORMANCE.md` 冒頭の「入力デバウンスは … trailing 50ms である」から値を外す
-- [ ] `SnotraTraceInvariants.psm1` の H7 の注釈を過去の形へ直す
-- [ ] 「連打中は icon worker を積まない」の 4 か所と assert の文言を直す
-- [ ] `git grep -n -E "50 ?ms|from_millis\(50\)"` で、debounce の値の写しが残っていないことを確かめる（記録の文書と `layout.rs` のテストを除く）
+- [x] `new_search_debounce` の interval を 15 ms にし、doc に理由を足す
+- [x] `docs/architecture.md` の 177 行から値を外す
+- [x] `scripts/smoke-egui.ps1` の 483 行のコメントから値を外す
+- [x] `PERFORMANCE.md` 冒頭の「入力デバウンスは … trailing 50ms である」から値を外す
+- [x] `SnotraTraceInvariants.psm1` の H7 の注釈を過去の形へ直す
+- [x] 「連打中は icon worker を積まない」の 4 か所と assert の文言を直す
+- [x] `git grep -n -E "50 ?ms|from_millis\(50\)"` で、debounce の値の写しが残っていないことを確かめる（記録の文書と `layout.rs` のテストを除く）
+- [x] （計画外・上の grep で見つけた）`docs/architecture.md` 249 行の Enter flush のウィンドウ「打鍵 → 50 ms」から値を外す
 
 ### Phase 2 — 測定と記録
 

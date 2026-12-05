@@ -480,7 +480,7 @@ try {
     Start-Sleep -Milliseconds 50
 
     Send-KeyTap -VirtualKey 0x43               # c
-    Start-Sleep -Milliseconds 120              # debounce(50ms) の trailing を跨がせる
+    Start-Sleep -Milliseconds 120              # debounce の trailing を跨がせる
     Send-SnotraKeyChord -VirtualKeys @(0x10, 0xBA)   # Shift + ; = :
     Start-Sleep -Milliseconds 120
     Send-KeyTap -VirtualKey 0xDC               # \

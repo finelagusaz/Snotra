@@ -131,8 +131,14 @@ impl LauncherController {
     /// いる先がこの関数である。2 か所は別のファイルにあるので、値を綴る点をここ 1 つに保つ（#1200）。
     /// 第 2 引数は `leading`（バースト先頭で即発火するか）であって `armed` ではない——
     /// [`crate::egui_shell::Debouncer::new`] は常に `armed: false` で建てる。
+    ///
+    /// **interval を検索の正味と同じ桁まで縮めてある**（#1599）。打鍵の間に `poll` が disarm する
+    /// フレームが 1 枚走れば次の打鍵は leading になり、続けて打つ間も見える遅れは検索の正味だけになる
+    /// （worker は溜まった要求を最新の 1 つに畳むので、毎打鍵の発行でもフレームは止まらない）。
+    /// 間に合わなかった打鍵は trailing で interval の後に出る。測った値と、増えた CPU は
+    /// `PERFORMANCE.md`「採用: 検索 debounce の窓を縮める（#1599）」にある。
     fn new_search_debounce() -> Debouncer {
-        Debouncer::new(Duration::from_millis(50), true)
+        Debouncer::new(Duration::from_millis(15), true)
     }
 
     // ---- view へ公開する読み口（すべて `&self`）------------------------------------------
@@ -163,7 +169,7 @@ impl LauncherController {
         self.launching.is_some()
     }
 
-    /// 検索 debounce が armed か（snapshot の [`crate::egui_shell::results_view::RowsSnapshot::input_idle`] の材料・段 30）。連打中は results 側が icon worker を積まないためのゲートで、live 値を snapshot 経由で運ぶ。
+    /// 検索 debounce が armed か（snapshot の [`crate::egui_shell::results_view::RowsSnapshot::input_idle`] の材料・段 30）。debounce が armed の間（最後の打鍵から interval）は results 側が icon worker を積まないためのゲートで、live 値を snapshot 経由で運ぶ。
     pub(super) fn is_search_armed(&self) -> bool {
         self.search_debounce.is_armed()
     }

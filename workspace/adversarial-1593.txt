@@ -1,0 +1,123 @@
+反証レポート — issue #1593 の調査 workspace/research.md
+作成: 反証役（リポジトリのファイルは書き換えていない。計測は C:/Users/Eoh/AppData/Local/Temp/claude/s/659005398927/scratchpad/ の adv・adv2・adv3・adv4・cc に置いた）
+
+========================================================================
+0. 結論の先出し
+========================================================================
+- 争点 1・2・3・5 は、製品の経路（SearchEngine::search・folder::filter_sorted）で測り直しても崩れなかった。192 種の集合は、製品の経路でも調査の集合と一致した。
+- 争点 4 は不完全（壊せた）。版を 12 へ上げて v11 を cache-miss にするだけでは、v10 の分岐が古い意味の lower_names を新しい版へ昇格させる。実機の index.bin は v10 である。
+- 争点 1 は「192 種の原因」としては真だが、issue の「あるべき姿」（Substring で当たるなら Fuzzy でも当たる）は、この修正では満たされない。別の原因（書記素の先頭 1 文字だけを照合器へ渡す）が残る。調査はこの残りに触れていない。
+- 争点 2 の「ẛ だけ」は、候補の形によって真偽が分かれる。調査の計測の形（後から畳む）では、2 字の列で 637 件が冪等でない。実装の形（fold_char の中で畳む）なら、ẛ の処理を足すだけで既存の検知器が通る。
+
+========================================================================
+1. 測定環境の検証（「計測が測る分岐と、変更が触る分岐が違う」形）
+========================================================================
+M1. 計測コード（fold-measure/src/main.rs）は Matcher::fuzzy_match を直に呼ぶ。製品は fuzzy_match_score → utf32_haystack → 同じ Matcher::fuzzy_match である。
+  - 読んで確かめた事実: utf32_haystack（scoring.rs）は「ASCII なら Utf32Str::Ascii、そうでなければ graphemes を buf へ展開して Utf32Str::Unicode」で、計測コードの utf32() と同じ。needle は query_plan.rs の matcher_inputs が Utf32String::from(norm_query)（ASCII なら Ascii、そうでなければ graphemes の Unicode）で、計測コードの Utf32String::from(q) と同じ。matcher_config は Config::DEFAULT に normalize=false だけを足す形で、計測コードの cfg と同じ（ignore_case は DEFAULT で true）。
+  - 実測: SearchEngine::new + search（製品の経路そのもの。bitmask のプレフィルタ・Utf32 変換・thread_local の Matcher を通る）で、名前「c+zz」をクエリ「c」で探した。候補 4454 字（fold で変わる 192 字 + U+0080〜U+2FFF の 3 字おき + U+AB00〜U+ABFF + U+1E900〜U+1E960）を 1 つの索引に入れた。
+    結果: Substring だけ当たる字 192 種・Fuzzy だけ当たる字 0 種。192 種の集合は、「正規化の出力を畳み込みが変える字」の集合と完全に一致した（過不足 0）。
+  - プレフィルタが落としていないこと: クエリのマスクは非 ASCII の字を数えないので µ・ος のクエリのマスクは 0 か ASCII の字だけである。非 ASCII の名前のマスクは u64::MAX（name_char_mask）。落ちない。製品の経路でも 192 種が出たので、プレフィルタは原因ではない。
+  - 限界 ⚠️: 製品の経路での全コードポイント走査は、1 度試したが遅すぎて打ち切った（約 220 万回の SearchEngine::new）。製品の経路は 4454 字の標本で、全コードポイントは調査の計測（照合器を直に呼ぶ形）に頼っている。「候補 4454 字の外に 192 種以外が無い」ことは、製品の経路では未確認。
+  - この所見を偽にする手順: 製品の経路で全コードポイントを測り、192 種の外に Substring だけ当たる字が 1 つでも出れば偽（adv/src/main.rs の cand を '\0'..=char::MAX に広げる。1 つの索引にまとめて入れれば速い）。
+
+M2. 実機の前提が調査と一致するか（%APPDATA%/Snotra を読んだ。書き換えていない）。
+  - config.toml: [search] normal_mode = "substring"・folder_mode = "fuzzy"・migemo_enabled = true・migemo_min_chars = 2。つまり、この機械で #1593 が見えるのはフォルダ展開（folder_mode = fuzzy）だけで、通常の検索（substring）には出ない。調査は触れていない（欠落）。
+  - index.bin: 先頭のヘッダーの版は 0x0a = 10（xxd で確認）。現行の INDEX_CACHE_VERSION は 11 だが、この機械の実ファイルは v10 である。
+  - scan-log.jsonl: 全走査は scan_ms 79115〜93980（約 80〜94 秒）・scanned 約 155 万件。cache-miss にするとこの時間が 1 回かかる。
+
+========================================================================
+2. 争点ごとの所見
+========================================================================
+
+【所見 1】争点 1「ignore_case=true の照合器が名前の側だけを畳み、needle を畳まない。これが 192 種の唯一の原因である」
+判定: 192 種の原因としては壊せなかった。issue の目的（Substring で当たれば Fuzzy でも当たる）に対しては壊せた（所見 2）。
+  - 根拠（nucleo-matcher 0.3.1 のソースを読んだ）: prefilter_non_ascii は haystack の字だけ c.normalize(config)（= to_lower_case）して needle_char と比べる。fuzzy_optimal の setup も haystack の字だけ char_class_and_normalize で畳み、needle の字（needle_char）は畳まない。fuzzy_greedy も同じ。needle を畳むのは exact_match_impl（needle と haystack の長さが同じとき）だけである。
+  - 実測の裏付け: ignore_case=false にすると Substring だけの字は 0 種になる（fold-measure の表の 2 行目を再実行して再現）。192 種の集合は fold で変わる字の集合と一致する（M1）。
+  - 調査の要約が書いていないこと: 長さが同じときは両側を畳む（exact_match_impl）。issue 本文には書いてあるが research.md の要約には無い。µ と µTorrent のように、名前と同じ長さのクエリでは当たる。
+  - この所見を偽にする手順: 192 種のうち 1 字でも、ignore_case=false で Fuzzy が外れる字を見つければ偽。または、192 種の外に、ignore_case=false にしても直らない Substring だけの字を見つければ、「唯一」は偽になる。→ 下の所見 2 がまさにそれである（ただし 192 種の外）。
+
+【所見 2】⚠️ 192 種を直しても、「Substring で当たれば Fuzzy でも当たる」は成り立たない（調査に無い）
+判定: 壊せた。
+  - 再現（製品の経路。SearchEngine::search）: 名前 `x` + U+0301 + `y`、クエリ U+0301 + `y`。Substring は当たり、Fuzzy は外れる。原因は、Utf32String::from と utf32_haystack が書記素ごとの先頭の 1 文字だけを残すこと（graphemes）。名前の側では U+0301 が `x` の書記素へ吸収され、needle の側では U+0301 が単独の書記素になる。結合文字 U+0300〜U+036F・U+1AB0〜U+1AFF・U+20D0〜U+20FF・U+3099 などと `x`/`q`/`z` の組 738 通りのうち、現行は 578 件、fold を足した後も 575 件が Substring だけ当たる。
+  - 既知性: リポジトリは同じ根（Prepend の U+0600）を #1588・#1591 で扱っている（search/tests/ranking.rs の chars_hiding_next_alnum、path.rs の fuzzy_name_match_does_not_depend_on_unrelated_names）。しかしそれは「プレフィルタ・skip_name が落とさない」ための論証で、「Fuzzy が Substring を包含する」ことは保証していない。
+  - 帰結: issue の「あるべき姿」を字義どおりに受けると、この修正だけでは達成されない。目的を「ignore_case による 192 種の解消」に限る旨を、受け入れ条件に書く必要がある。
+  - この所見を偽にする手順: adv3（fold 入りの複製）の GRAPHEME の行が 0/738 になれば偽。製品の経路で `x\u0301y` を `\u0301y` で Fuzzy 検索して当たれば偽。
+  - 現実の頻度 ⚠️: クエリの先頭が結合文字という入力は稀である。実害は小さい可能性が高い。ただし「あるべき姿」の文言は偽になる。
+
+【所見 3】争点 2「normalize_for_match の出力に単純ケースフォールディングを足すと、ignore_case の真偽によらず 192 種は 0 種になり、μ でも µTorrent が全方式で当たる」
+判定: 壊せなかった（製品の経路で再現した）。
+  - 手順: 複製（scratchpad/cc/snotra-core）の query.rs の fold_char の末尾へ、nucleo の to_lower_case を足した。変更した形は 2 つ。
+    A: 最後に to_lower_case を当てるだけ。
+    B: to_lower_case で字が変わったときだけ、その結果へ fold_latin をもう一度当てる（ẛ → ṡ → s を閉じる）。
+  - 実測（B。SearchEngine::search）: Substring だけ当たる字 0・Fuzzy だけ当たる字 0。表の 7 件はすべて、Prefix・Substring・Fuzzy の 3 方式で当たる（μ→µTorrent・µ→µTorrent・µt・μt・μtorrent・ος→νομος・ος→νομοσ）。ignore_case=true（現行）でも、matcher_config に ignore_case=false を足した複製でも同じ結果だった。
+  - 争点の前提「畳み込みが非 ASCII を ASCII に変えない」: 全コードポイントで 0 件（正規化の出力に to_lower_case を当てて非 ASCII → ASCII になる字は無い）。調査の未解決の疑問 2 は「無い」で閉じられる。プレフィルタのマスクの意味は変わらない。
+  - この所見を偽にする手順: 複製で cargo run --release（adv3）を回し、表の 7 件のどれかで P/S/F のどれかが false になれば偽。
+
+【所見 4】争点 2 の「冪等性を壊すのは ẛ だけである」
+判定: 条件つきで、壊せた。
+  - 調査の計測の形（正規化の出力へ後から 1 回畳む）では、1 字の入力は ẛ だけが冪等でない（再現）。しかし 2 字の列では、192 種 + 結合文字 + いくつかの字から作った 97,969 通りのうち 637 通りが冪等でない。例: U+03F1 + U+0313・U+03F5 + U+0300・U+03F5 + U+0301（ϱ・ϵ を ρ・ε へ畳んだ後、結合文字と新しく合成できる）。ẛ を含まない列も含まれる。畳んだ後に NFC の合成が起きるためで、調査の計測の形は実装の候補ではない（調査自身がそう書いている）。
+  - 実装の形（fold_char の中で畳む。normalize_for_match の合成→畳みの反復の中に入る）で測り直した。A（to_lower_case だけ）: 既存の検知器 normalize_for_match_is_idempotent_on_composing_pairs が 1084 件で落ち、normalize_for_match_is_idempotent_on_every_codepoint が 10 件で落ちる。いずれも ẛ 系（ẛ・ſ + U+0307 は NFC で ẛ になる）。B（変わったときだけ fold_latin を当て直す）: 両方の検知器が通る。ẛ の冪等性は閉じられる。
+  - チェロキー文字の向き: 畳み込みは小文字（U+AB70〜）を大文字（U+13A0〜）へ写す。fold_char の最後に畳み込みを置けば、出力は大文字側で固定され、再適用しても変わらない。ここを fold_char の途中へ置くと（畳んだ後にまた小文字化すると）元へ戻って冪等でなくなる。調査の未解決の疑問 1 の「向き」は、最後に置くことで閉じられる。
+  - 3 字以上の列は測っていない ⚠️（MAX_COMPOSE_ROUNDS の余裕・結合文字を 2 つ続けた列）。
+  - この所見を偽にする手順: 複製（cc）で cargo test --release -p snotra-core --lib normalize_for_match を回す。B の形で composing_pairs・every_codepoint の idempotent が落ちれば、「B で閉じる」は偽。
+
+【所見 5】争点 3「ignore_case=false にしても、ASCII だけの名前とクエリでは Fuzzy のスコア（camelCase の加点など）が変わらない」
+判定: 壊せなかった。ただし理由が違う。
+  - 実測: 乱数で作った ASCII の名前（1〜14 字）とクエリ（1〜4 字）、文字種は大小英字・数字・空白・`.`・`_`・`-`・`\`、各 normalize_for_match を通して、ignore_case=true と false のスコア（Option<u16>）を比べた。約 199 万件（当たり 約 10 万件）で差は 0 件。
+  - 調査の言い方は不正確: 製品では名前が normalize_for_match で小文字化済みなので、照合器が見る名前に大文字は無い。camelCase の加点（小文字 → 大文字の遷移）は、ignore_case の真偽に関わらず、製品ではそもそも起きない。スコアが変わらないのは「加点が同じ」ではなく「加点が無い」からである。
+  - 非 ASCII を混ぜると差が出る（約 98 万件中 10133 件）。これは想定どおり（σ と ς など、畳まない前提で ignore_case を切るため）。争点 3 は ASCII に限ってあるので偽にならないが、「ignore_case を切るだけ」の案は非 ASCII の結果を変える。調査は既にその案を採らないと決めている。
+  - この所見を偽にする手順: ASCII だけの名前のうち、normalize_for_match の出力に ASCII の大文字が残るものを 1 つ見つければ偽（見つからなかった。ASCII の大文字は fold_char が必ず小文字にする）。
+
+【所見 6】争点 4「正規化の意味が変わるので index.bin の版上げ（11→12）が要り、#1395 の前例どおり旧版を cache-miss にするのが妥当である。履歴のクエリキーは migrate_normalize_keys で自動統合される」
+判定: 不完全（壊せた）。履歴の部分は壊せなかった。
+  (a) ⚠️ v10 の分岐が古い意味のまま昇格する。load_cache_in_with の v10 の分岐は、ファイルから読んだ lower_names・lower_file_names・マスクを CachedLower::Collapsed として SearchEngine::new_with_cached_masks へ渡し、write_back_engine_in で現行版へ書き戻す（ツリーから派生列を作り直さない・#1326）。版を 12 に上げて v11 を落とすだけだと、v10 のファイルは古い正規化の列のまま v12 として保存される。#1395 のときは v7〜v9 を「読まない」と決めた。同じ扱いが v10 にも要る（v10 の分岐の削除、または v10 の分岐も cache-miss へ）。v3〜v6 は entries を読み、upgrade_legacy_cache_in が save_cache_sorted_in で作り直すので古い意味は残らない（Skip の corpus テストの入口だけは、読んだ列をそのまま使うが、これは製品の経路でない）。
+  (b) 実機の index.bin は v10（上記 M2）。つまり (a) の経路は、この開発機で今まさに通る。
+  (c) cache-miss の費用: 全走査が 1 回、約 80〜94 秒（scan-log.jsonl）。#1395 の時点（9→10）と今では、旧版を読む分岐が増えている（v10 を直に読む分岐と、列ファイルの v11）。snotra-core/CLAUDE.md「IndexCache バージョン変更チェックリスト」の 3・4（直前の版を読む分岐を残す）と、末尾の「データの意味だけを変えて版を上げるときも、8 と 9 は要る」との関係を、計画で決める必要がある。調査は 8（cache_byte_breakdown_in のチェーン・load_cache_in_reports_the_version_it_actually_read・直前の版の凍結バイト列）と 9（golden bytes の更新）に触れていない。
+  (d) 複製で全テストを回した結果、この変更で落ちるテスト（製品の環境でも落ちる見込み）: fold_char_below_1d00_is_pinned（ASCII でない写像の固定が 111 件へ変わる）・normalize_for_match_agrees_with_the_owned_reference_on_every_codepoint（参照実装 reference_fold_once に畳み込みを足す必要がある）。調査の「関連シンボル」に検知器の名前はあるが、これらが設計上落ちることは書いていない。他の 3 件（mismatched_*_length の 2 件・formal_model_cases）は、複製を --release で回したことと ../formal が無いことによる環境の副作用で、この変更とは無関係。
+  (e) 履歴: from_loaded が migrate_normalize_keys を毎回の読み込みで当てる（history.rs の from_loaded）。クエリキーは normalize_history_query_key = normalize_for_match + パス区切りの統一で、衝突は加算される。履歴のパスキー（global・folder_expansion・内側のキー）は normalize_entry_key で、normalize_for_match を使わない（keys.rs は normalize_for_match を呼ばない）ので影響しない。→ 争点の履歴の部分は壊せなかった。ただし、統合は読み込んだメモリの上で起き、次の保存まで履歴ファイルには反映されない（dirty_count が 0 のまま）。冪等性が閉じていないと、毎回の読み込みでキーが動く（所見 4）。
+  - この所見を偽にする手順: v10 のファイル（凍結バイト列）を load_cache_in（Write）で読み、v12 へ書き戻された lower_names に µ（U+00B5）がそのまま残ることを示せば (a) は真。残らなければ (a) は偽。この手順は未実行 ⚠️（コードを読んだ論証で、実行はしていない）。
+
+【所見 7】争点 5「フォルダ展開の絞り込みも同じ経路で直る」
+判定: 壊せなかった。
+  - folder.rs の matches_filter は normalize_for_match を名前とフィルタの両側に当て、Fuzzy は fuzzy_match_score を通る（読んで確認）。索引を使わないので、キャッシュの版上げも要らない。
+  - 実測: 公開の filter_sorted で測った。現行は Fuzzy で µ・µt・ος・Ꭰ が当たらない（Substring・Prefix は当たる）。複製（B）では 3 方式とも当たる。
+  - 副作用の確認: 修正後は Substring の µ が νομος にも当たる（µ と μ が同じ字になるため）。裁定どおりの変化だが、Prefix・Substring の結果が変わることは受け入れ条件に書いておくとよい。build_sort_keys（folder.rs）も normalize_for_match の出力を並べ替えのキーに使うので、µ と μ の並び順は変わる。
+  - この所見を偽にする手順: adv4 を cc の複製で回し、Fuzzy の µ・µt・ος のどれかが空になれば偽。
+
+【所見 8】⚠️ nucleo の to_lower_case の表は壊れているか（調査の制約の「未確認」）
+  - 測った: 全コードポイントで、to_lower_case(c) と char::to_lowercase（1 字に写るもの）を比べた。差は 269 字。内訳は、チェロキー文字の向きの逆（U+13A0〜・U+AB70〜・U+13F0〜U+13FD）、ギリシャ文字の異体（µ・ς・ϐ・ϑ・ϕ・ϖ・ϰ・ϱ・ϵ・U+0345・U+1FBE）、U+017F ſ、U+1C80〜U+1C88、U+1E9B ẛ、そして Rust 標準の Unicode のほうが新しい大文字（U+A7CB・U+10D50〜・U+16EA0〜・U+1DF40〜など。nucleo の表は恒等）。to_lower_case が冪等でない字は 0 件。
+  - 結論: #1395 の normalize の表のような、誤った字への写像は見つからなかった。新しい大文字の差は、Rust の to_lowercase が先に畳むので害が無い。
+  - リスク ⚠️: 修正は nucleo の to_lower_case に正規化の出力を結びつける。nucleo-matcher を上げると、表が変わった時点で「正規化の出力 = to_lower_case の不動点」が静かに崩れ、192 種が別の形で戻る。ADR-latin-fold-own-mapping は逆の方針（上流の表に頼らない）を取った。全コードポイントの検知器（正規化の出力 c について to_lower_case(c)==c）を、照合器の版の見張りとして置く必要がある（新しい検知器は未設計）。
+  - この所見を偽にする手順: 差分 269 字の中に、nucleo の表の誤りで、かつ正規化の出力に現れうる字が 1 つでもあれば偽（出力に現れる字だけなら 192 種で、すべて意図どおりの写像）。
+
+【所見 9】⚠️ SPEC §4.1（パスマッチ）との食い違い（調査の疑問 5）
+  - 製品の経路で測っていない。SPEC §4.1 は「小文字化・前後空白・NFC だけを共有する」ので、`µ\` と `μ\` は Substring のパスで食い違い続ける。調査は疑問 5 として挙げており、それ以上の主張をしていないので、壊せなかった。受け入れ条件では、「パスマッチは畳まない」と明記するか、足すかを決める必要がある。
+  - SPEC §4.2 は「小文字化」とだけ書いてあり、畳み込みの記述が無い。SPEC の変更が要る（調査は書いている）。
+
+========================================================================
+3. research.md の全主張の宣言
+========================================================================
+壊せた:
+  - 要約の「原因は ignore_case=true で…これが原因」自体は偽にできない（所見 1）が、要約のあとのユーザーの裁定の「Fuzzy でもヒットするのが正しい状態」は、書記素の先頭 1 文字の問題が残るので、この修正では全面には成り立たない（所見 2）。
+  - 「未解決の疑問 3: v11 の索引を cache-miss にするか」に対する前提「#1395 の前例どおり」: v10 の分岐が古い意味のまま昇格する（所見 6 (a)(b)）。前例の時点と、旧版の分岐の構成が違う。
+  - 「関連するファイル・シンボル」の検知器の一覧: fold_char_below_1d00_is_pinned と reference_fold_once を使う検知器は、この変更で設計上落ちる（所見 6 (d)）。一覧に無い。
+  - 「実測」の「その形で 2 回当てると変わる字: 1 種」: 1 字の入力に限れば真。2 字の列では 637/97,969 件（所見 4）。ただし調査は計測の形が候補と違うと自分で書いている。
+  - 「未解決の疑問 4」の「camelCase の加点など」の想定: 製品は名前を小文字化済みなので加点は元から無い（所見 5）。
+  - 調査が実機の config.toml に触れていない点: 通常の検索は substring で、Fuzzy はフォルダ展開（folder_mode）にだけ効く（M2）。欠落。
+壊せなかった:
+  - 要約の原因（名前の側だけ to_lower_case で畳む・needle は畳まない・normalize_for_match はそれらを畳まない）。ソースと製品の経路の両方で確認（所見 1）。
+  - 実測の表の 4 行（現行/ignore_case 偽/畳み込みあり 2 行）: fold-measure を再実行して数字を再現。製品の経路の再測定でも、現行の 192 種・畳み込みありの 0 種・7 件の当たりが一致（M1・所見 3）。
+  - 「192 種」: 製品の経路の標本（4454 字）でも一致（M1）。全コードポイントの製品の経路は未確認 ⚠️。
+  - 「正規化の出力をフォールディングが変える字: 192 種」と「2 回当てて変わる字: 1 種（ẛ）」: 再現（所見 4。後者は 1 字の入力のみ）。
+  - 関連するファイル・シンボルの所在（scoring.rs・query.rs・folder.rs・history.rs・cache.rs の INDEX_CACHE_VERSION = 11・columns.rs の lower_name・tests/path.rs と tests/ranking.rs の検知器・SkipName.lean の eqIC・lean_premises.rs の T2・SPEC §4.2/§4.1）: 読んで存在と内容を確認した。#1395 のコミット（48d0f981）が「9→10 に上げて旧版を cache-miss」であること・migrate_normalize_keys の動作も確認。
+  - 再利用できるパターン（matcher の側の変換を切る・版上げ・全コードポイントの検知器）: 妥当。
+  - 技術的な制約: 「冪等であること」「nucleo_normalize は U+1D00 以降で壊れている」「小文字化とフォールディングは向きが違う字がある（チェロキー）」は確認。「to_lower_case が壊れているかは未確認」は、所見 8 で「誤りは見つからない」と閉じた（調査の記述自体は偽でない）。
+  - 未解決の疑問 2（畳み込みが非 ASCII を ASCII に変えるか）: 変えない（0 件）。調査の疑問への答えは「無い」で、疑問が正しいことを妨げない。
+  - 未解決の疑問 5（パスマッチ）: 調査が疑問として置いただけで、偽にできる主張が無い（所見 9）。
+  - 争点 3・5・履歴の自動統合（争点 4 の後半）は壊せなかった。
+
+壊せなかったが確信が持てない ⚠️:
+  - 製品の経路での全コードポイントの 192 種の一致（標本のみ）。
+  - 3 字以上の列の冪等性（B の形）。
+  - v10 の昇格が古い意味を残すこと（コードの論証のみ。実行していない）。
+  - nucleo を上げたときの to_lower_case の表の変化への耐性（検知器が未設計）。

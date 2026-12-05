@@ -1,0 +1,144 @@
+# 計画: issue #1599 — 検索 debounce の窓を 50 ms から 15 ms に縮める
+
+調査と案の比較は `workspace/research.md`（「採る案」節）にある。
+
+**この PR はセーフティネット（`scripts/smoke-egui.ps1`・`scripts/lib/SnotraTraceInvariants.psm1`。どちらもコメントだけ。`.claude/rules/safety-nets.md` の `paths` の `scripts/**`）のコメントに触れる。PR 本文の冒頭に「マージは合意してから」と書く（ルート `CLAUDE.md` 最重要ルール）。**
+
+## 目的と受け入れ条件
+
+続けた打鍵の、打鍵から結果の採り込みまでの遅れを縮める。案 B（interval を縮める）を採る。
+
+- AC1: 続けた打鍵（名目 30 ms 間隔）のバーストの最後の打鍵の `since_key_us` の p50 が、名前のクエリで 40 ms 以下（前は約 58 ms）
+- AC2: 孤立した打鍵（300 ms 間隔）の `since_key_us` が、同じセッションで取り直した A 側より悪くならない（p50 の差が A 側の標本の揺れに収まる）
+- AC3: 打鍵中の CPU 時間の前後の差を `PERFORMANCE.md` に記録する。検索の発行の増分と、アイコン抽出の増分を分けて書く
+- AC4: `SPEC.md` 840 行「検索の debounce をキャンセルして」が B でも真であることを確かめた（trailing も `cancel()` も残るので真。`SPEC.md` は変えない）
+- AC5: 「走っている検索の残り＋新しい検索」の最悪の場合を測り、記録する（issue「やること 2」）
+
+## 変更するファイル
+
+- `src-tauri/src/egui_shell/launcher_controller.rs`
+  - `new_search_debounce`: `Duration::from_millis(50)` → `Duration::from_millis(15)`。doc に理由（打鍵の間に disarm のフレームが走れば次の打鍵が leading になり、見える遅れが正味だけになる。HAL9000・144 Hz で測った・#1599）を 1〜2 文で足す。値そのものは doc に写さない
+- `docs/architecture.md`: 177 行のシーケンス図「leading 発火 + 50ms arm」から値を外し、interval の正本（`LauncherController::new_search_debounce`）を指す形にする
+- `scripts/smoke-egui.ps1`: 483 行のコメント `# debounce(50ms) の trailing を跨がせる` から値を外す（`Start-Sleep` の 120 ms はそのまま。15 ms でも跨ぐ）
+- `scripts/lib/SnotraTraceInvariants.psm1`: H7 の注釈（「`Debouncer`（leading）がバースト中の再発火を抑えるのに対し実運用点の検索時間が debounce 幅と拮抗するため」）を、#1004 当時（interval 50 ms）の観察だと読める過去の形へ直す。interval を検索の正味より短くすると、現在形のままでは偽になりうる（独立導出で見つけた）。コメントだけで、判定は変えない
+- 「連打中は icon worker を積まない」と書く 4 か所（`results_view.rs` の `RowsSnapshot::input_idle` の doc と 780 行のコメント、`view.rs` 1331 行のコメント、`launcher_controller.rs` の `is_search_armed` の doc）と、`icon_textures.rs` の `icon_gate_keeps_input_idle_semantics` の assert の文言: 「連打中」を「debounce が armed の間（最後の打鍵から interval）」の意味に直す。15 ms では 30 ms 間隔の打鍵の間に armed が下りるので、「連打中は積まない」は偽になる。assert の判定（`contains` の綴り）は変えない
+- `PERFORMANCE.md`: 冒頭の「1. 待ち時間を潰す」の行「入力デバウンスは leading edge（初回は即時に発火）+ trailing 50ms である」から値を外し、interval の正本（`LauncherController::new_search_debounce`）を指す形にする（現在形の主張なので B で偽になる。`prose:sweep` で見つけた）。節「採用: 検索 debounce の窓を縮める（#1599）」を、節「文字検索の打鍵ごとの最悪の場合（#1596…）」の後に足す。測定条件・A/B の表・最悪の場合・CPU・測っていないものを書く。`docs/superpowers/specs/2026-08-10-search-worker-design.md` §4.6「debounce は維持する」の判断を見直したことも書く
+
+## 実装の順序
+
+1. 最小の再現: 下の「測定の手順」の A 側（`origin/main` の `950f1b77` の release）で、続けた打鍵の `since_key_us` が 50 ms を超えることを確かめる（Red に相当。値の変更なので単体テストでは表せない。理由は「テスト方針」）
+2. interval を 15 ms にし、doc を足す
+3. 写しの 2 か所（`docs/architecture.md`・`scripts/smoke-egui.ps1`）を直す
+4. 測定。A と B を同じセッション・同じプロファイルで交互に測る
+5. `PERFORMANCE.md` に記録する
+6. 変更後の検証
+
+## 不変条件と異常系
+
+- trailing・leading・`cancel()`・armed の消費者（アイコンのゲート・Enter の flush・folder 突入・show の reset・`poll_search_debounce` の再要求）は、窓が短くなるだけで意味は変わらない
+- `is_unsettled(armed)`: 発行済みの要求は `pending_seq` が覆い、trailing を待つ間は armed が覆う（15 ms）。Enter の flush の判定は今と同じ式で成り立つ
+- 打鍵が leading になるのは、前の打鍵との間に `poll` が disarm するフレームが走ったときだけである（`view.rs` は入力処理が `poll_search_debounce` より先）。間のフレームは `request_repaint_after` の起床か worker の `wake_main` で、どちらも `snotra-egui-runtime/src/repaint.rs` の配送の下限間隔（前回の scheduler の配送＋リフレッシュレートの 1 周期）で遅れうる。打鍵のフレーム（OS の入力が起こす）はこの基準を進めない。leading に落ちなかった打鍵は trailing（15 ms＋正味）で出る
+- アイコンのゲート: 15 ms より間の空いた打鍵の間にアイコン抽出が積まれうる（今はバースト中に 0 回）。正しさには関わらない（perf のヒューリスティック・`RowsSnapshot::input_idle` の doc）。抽出は engine lock を経ない（`commands/icon.rs` の錠だけ）
+- worker: 打鍵ごとに発行が増える。`coalesce` が溜まった要求を最後の 1 つに畳むので、同時に走る検索は 1 つまで。H7（失効した seq の採り込み）の検査はそのまま効く
+
+## 測定の手順（#1596 の層 2 と同じ器）
+
+使い捨ての足場は、作るときに撤去まで決めておく（Phase 2 の最後の項目で削除する）。
+
+- 器: HAL9000（`hostname` で確かめる）・release・`SNOTRA_CONFIG_DIR` に実 `config.toml` と `history.bin` を写したプロファイル（ホットキーは Alt+F12、`auto_update` は無効）・v12 の `index.bin` を建てる。置き場所は scratchpad
+- 実 `%APPDATA%\Snotra` の `index.bin`・`config.toml`・`history.bin` の SHA-256 を、作業の前後で比べる
+- 注入: 使い捨ての PowerShell を scratchpad に書く（`scripts/lib/SnotraSmoke.psm1` の `Send-SnotraUnicodeText`、BackSpace は `Send-KeyTap` 相当）。コミットしない
+- 打ち方と打鍵の列（#1596 と同じ: 表示 → `c` `o` `d` `e` → BackSpace ×2 → `c:\` → Escape）。10 巡
+  - 孤立: 300 ms 間隔
+  - 続けた打鍵: 名目 30 ms 間隔
+  - 最悪の場合: 名目 20 ms 間隔（打鍵間隔が 15 ms を超え、`c:\` の正味 16〜23 ms より短い帯。走っている検索の残り＋新しい検索が出る）。名目 10 ms 間隔（15 ms 未満で trailing に落ちる帯）も 1 系列打つ
+- 値: `SNOTRA_TRACE=1` で `egui_search:settled` の `since_key_us`。続けた打鍵は、バーストの最後の打鍵の `settled` の p50 / max を主に、全打鍵の p50 を併記する。実の打鍵間隔は `egui_input:changed` の `ts_ms` の差から出し、名目と併記する。発行数は `dispatch_seq` の差で数え、`egui_search:dropped` の `reason="seq"` の件数も数える。各打鍵の leading / trailing は `since_key_us − since_dispatch_us` で分ける
+- CPU: trace を切った別の走り（`SNOTRA_TRACE` 無し）で、打鍵の列の前後の `TotalProcessorTime` の差。A/B を交互に 3 回以上。アイコン抽出の増分を分けるため、使い捨てプロファイルの `show_icons = false` の走りも A/B で取る（アイコンの要求を数える trace は無い。`git grep -n '"egui_icon'` で確かめた）
+- 記録に書く「測っていないもの」: 60 Hz の機体（配送の下限間隔が 16.7 ms になり、leading に落ちる率が変わりうる）・Fuzzy の利用者の CPU（Substring だけで測る）・結果のフレームが配送の下限間隔で次の打鍵のフレームを押す分（`since_key_us` に入らない）・`egui_input:changed` の trace が始点より前にあるので孤立した打鍵の絶対値は小さく出ること・Enter の flush が走っている検索と重なる最悪（見積もり: 名前のクエリで約 30 ms・`c:\` で約 46 ms。今も孤立した打鍵の直後の Enter で起きる。Enter は起動を伴うので測らない）
+
+## テスト方針と検証コマンド
+
+- 単体テストは足さない。interval は定数で、定数の値を比べるテストは理由が偽でも緑のままになる。B の効果は実アプリの測定（AC1・AC2・AC5）で確かめる
+- `Debouncer` の既存テスト（`layout.rs`）は Debouncer 自身の値で書かれており、変えない
+- 変異注入: 該当なし（検知器を足さない）。`/implement`「3b. 委譲へ渡すもの」の委譲先には、その旨を渡す
+- 検証: `docs/build-commands.md`「変更後の検証チェックリスト」のうち Rust（`src-tauri`）・ガバナンス文書（`npm run governance:check`）・smoke（`scripts/smoke-egui.ps1` のコメントを触るので、`npm run smoke:egui` で前提が壊れないことを確かめる）
+
+## SPEC.md・関連文書の更新の要否
+
+- `SPEC.md`: 変更なし（AC4）
+- `docs/architecture.md`: 値の写しを外す（上記）
+- 記録の文書（`docs/superpowers/specs/` の設計メモ）は書いた後は更新しない記録なので触らない
+
+## 作業項目
+
+### Phase 1 — 実装
+
+- [ ] `new_search_debounce` の interval を 15 ms にし、doc に理由を足す
+- [ ] `docs/architecture.md` の 177 行から値を外す
+- [ ] `scripts/smoke-egui.ps1` の 483 行のコメントから値を外す
+- [ ] `PERFORMANCE.md` 冒頭の「入力デバウンスは … trailing 50ms である」から値を外す
+- [ ] `SnotraTraceInvariants.psm1` の H7 の注釈を過去の形へ直す
+- [ ] 「連打中は icon worker を積まない」の 4 か所と assert の文言を直す
+- [ ] `git grep -n -E "50 ?ms|from_millis\(50\)"` で、debounce の値の写しが残っていないことを確かめる（記録の文書と `layout.rs` のテストを除く）
+
+### Phase 2 — 測定と記録
+
+- [ ] 使い捨てのプロファイル・注入スクリプトを scratchpad に作り、実 `%APPDATA%\Snotra` の SHA-256 を控える
+- [ ] A（`950f1b77`）と B（このブランチ）の release を建て、`since_key_us` を孤立・続けた打鍵（30 ms）・最悪の場合（20 ms・10 ms）で交互に測る
+- [ ] trace を切った走りで、打鍵中の CPU 時間を A/B 交互に測る（`show_icons` 有効・無効の両方）
+- [ ] AC1・AC2・AC5 を判定する
+- [ ] `PERFORMANCE.md` に節を足す
+- [ ] 足場（プロファイル・スクリプト・建てた A の release）を削除し、実 `%APPDATA%\Snotra` の SHA-256 が一致することを確かめる
+
+### Phase 3 — 検証
+
+- [ ] 変更後の検証（上の「テスト方針と検証コマンド」）を実行する
+
+## 未確定（実装前に潰す）
+
+- [x] 案の選択（なくす／縮める／今のまま） — research の「案の比較」から B に決めた。C は受け入れを満たす点で B と同じで、trailing の機構と doc・SPEC 840 行の書き直しの費用が見合わない。A は受け入れを満たさない
+- [x] interval の値 — 15 ms。issue の例（10〜20 ms）の中ほど。`repaint.rs` を読み直すと、配送の下限間隔の基準は scheduler の配送だけが進め、打鍵のフレームは進めない。disarm のフレームが次の打鍵より前に走るかは、結果の `wake_main` の時刻と下限間隔で決まり、15 ms と 20 ms を机上で分ける導出は成り立たなかった（敵対的調査の「60 Hz では 20 ms が 33.4 ms へ押される」は採らない）。小さいほど間に合う余地が広いので 15 ms を採り、HAL9000（144 Hz）で測った範囲を根拠にする。leading に落ちなくても trailing（15 ms＋正味）で AC1 の内に収まる見込み
+- [x] SPEC.md 840 行 — B では trailing も `cancel()` も残るので真のまま。変えない
+- [x] 目標 40 ms を見直すか — 見直さない
+- [x] Enter の flush が走っている検索と重なる最悪 — 測らず、見積もりを「測っていないもの」に書く（測定の手順の節）
+- [x] リスク判定 — 高（ガバナンス文書 `docs/architecture.md`・`PERFORMANCE.md` と、セーフティネットの `scripts/smoke-egui.ps1` に触れる）。`/plan-review` を 1 回実行する
+
+## plan-review 結果
+
+- リスク: 高
+- レビュー方式: 独立導出1体（出力 `workspace/plan-review-indep-1599.md`。委譲先は計画の文書を目にしていないと報告）
+- エージェント数: 1
+
+### 要対処
+
+- `SnotraTraceInvariants.psm1` の H7 の注釈が B で偽になりうる — 計画の修正（変更するファイルへ追加） — 397〜398 行を読んで、「検索時間が debounce 幅と拮抗するため」が現在形であることを確かめた
+- 「連打中は icon worker を積まない」の 4 か所と assert の文言 — 計画の修正 — `grep -n "連打中" src-tauri/src/egui_shell/*.rs` で 5 行を確かめた（`layout.rs:888` は Debouncer 自身のテストの文言で、窓の長さに依らないので外す）
+- `dispatch` の追い越し（`dropped` の `reason="seq"`）と leading / trailing の分け方を測定に足す — 計画の修正
+
+### 軽微
+
+- `scripts/smoke-egui.ps1:154` の「debounce を跨がせる」は値を書いておらず真のまま。直さない
+- 委譲先は D = 10 ms 前後を推した。計画は 15 ms のまま（どちらも 144 Hz で 30 ms 間隔が leading になる見込みで、受け入れに差が無い。60 Hz の最悪の位相ではどちらも満たせない点は委譲先の導出と一致）
+- 委譲先の「測ったら『なくす』へ倒す判断があり得る」— 範囲の外。`PERFORMANCE.md` の記録にアイコンの増分を分けて書くので、次に判断する材料は残る
+
+### 未検証
+
+- `formal/`・`.claude/skills/`・`.claude/agents/`・`snotra-settings/` は委譲先の走査範囲の外。主が `git grep -n "search_debounce\|Debouncer" -- formal .claude/skills .claude/agents snotra-settings` で確かめる → 実装前の作業ではなく、下の承認の前に確かめた（0 件）
+
+### 判断
+
+- 実装着手: 可
+
+## セルフレビュー
+
+- リスク: 高（ガバナンス文書とセーフティネットのコメントに触れる）
+- plan-review: 独立レビュー1体（独立導出）
+- エージェント数: 1（3b の敵対的調査 1 体は別）
+- 要対処: 3 件（上の plan-review 結果）と、助言で見つけた 3 件（60 Hz の導出を採らず AC5 のテストを外した・最悪の場合の測定を足した・アイコンの増分を分けて測る）を計画へ反映した
+- 未検証: 60 Hz の機体での挙動（`PERFORMANCE.md` の「測っていないもの」へ）
+- check スキル: なし（対称ペア・UI モード・永続形式・関数の新設に当たらない）
+- 散文の全件列挙: 語 4 / 総件数 85 行 / ★未掲載 8（計画へ足した 0。8 ファイルはどれも名前で `search_debounce` を指すだけで、値にも trailing の有無にも依らない。`layout.rs` の 2 行は Debouncer 自身のテストの値） / ☆行未掲載 0（計画へ足した 0）。生きた文書の `PERFORMANCE.md:12` は計画へ足した
+
+## 承認
+
+- [x] 自己承認 — 2026-12-06 / 仕様変更: なし — `SPEC.md` を変更ファイルに含まない（840 行は B で真のまま） / 戻せない変更: なし — 永続形式・識別子/キー形式に触れない（interval は実行時の定数） / 人の裁定: なし

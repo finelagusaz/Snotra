@@ -1,0 +1,163 @@
+adversarial-1599: workspace/research.md への反証（読むだけ。コード・コミット・push なし）
+記号: X = 壊せた / O = 壊せなかった / ⚠️ = 確信が持てない
+
+===================================================================
+A. 争点 1〜6
+===================================================================
+
+[1] B「入力処理が poll より前 -> 次の打鍵のフレーム内では disarm が間に合わない -> 30 ms 間隔の一部が trailing に落ちうる」
+  - 順序の主張そのもの: O。view.rs:1035 の on_input_changed が 1282 の poll_search_debounce より前で、
+    on_input_changed が last_input_at=now を置くので、入力フレームの poll は elapsed=0 で disarm しない。
+    ただし順序は原因ではない。poll を先にしても、そこで disarm すると同時に TrailingPending なら trailing を撃つだけで、
+    次の打鍵が leading になるわけではない。本質は「入力フレームの外で disarm するフレームが要る」こと。
+  - 「起床の精度に依存・測っていない」: X（半分）。PERFORMANCE.md の既存値から上限が出る。
+    trailing の since_key - since_dispatch = 58.0 - 7.1 = 50.9 ms、c:\ は 68.9 - 18.1 = 50.8 ms。
+    50 ms の deadline に対する起床の超過は約 0.9 ms（HAL9000・144 Hz）。recv_timeout の粗さはこの機体では支配項でない。
+  - research が見落とした支配項は repaint.rs の min_interval ゲート（pace()）。
+    * HAL9000 は 144 Hz（PERFORMANCE.md の記載と Win32_VideoController の CurrentRefreshRate=144 で確認）。ゲートは約 6.9 ms。
+    * 60 Hz の機体ではゲートが 16.7 ms。打鍵フレーム t=0 の dispatch で next_allowed=16.7。worker 結果の wake_main(t≈10)は
+      16.7 のフレームへ押され、そのフレームの dispatch で next_allowed=33.4。interval=20 の deadline(t=20)も 33.4 へ押される。
+      t=30 の次の打鍵の Request(ZERO)も 33.4 へ押され、そのフレームでは on_input が先に走って armed のまま -> trailing。
+      interval=15 なら t=16.7 のフレームで elapsed>=15 となり disarm できる。
+    * つまり「15〜20 ms」は一様でない: 144 Hz は 20 でも余裕約 9 ms で通り、60 Hz は 20 が落ちて 15 が通る（机上の導出。実測していない）。
+    * 測定機(144 Hz)の B の結果は 60 Hz の機体へ外挿できない。PERFORMANCE.md も「60 Hz の機体での残りは測っていない」と書く。
+  - research が書いていない B の側の事実: B が trailing に落ちても since_key = interval + 正味(7〜18) = 27〜38 ms で、
+    名前のクエリの p50 <= 40 は満たす。「落ちうる」は受け入れの脅威ではなく、「孤立した打鍵が悪くならない」「leading 率」の話。
+  - 偽にする手順: モニターを 60 Hz にして interval=20 / 15 を試作（捨てブランチ）、SNOTRA_TRACE=1 で egui_input:changed
+    の ts_ms と settled の dispatch_seq を突き合わせ、30 ms 間隔で leading になる割合を数える。20 で落ちなければ偽。
+
+[2] C「Plain の入力は必ず同じフレームで worker へ発行されるか同期で行を差し替える -> is_unsettled の armed の disjunct は冗長」
+  - 探した反例と結果（すべて O）:
+    * Folder ビュー: on_input_changed が in_folder 枝で set_folder_filter + run_search（同期）。armed を立てない。
+    * Tool ビュー: 入力は無効（§18.5）。run_search_with の Tool 枝は no-op だが Plain 入力が来ない。
+    * 空クエリ・indexing・送信失敗: run_search_with の Plain 枝が set_results（put_rows = invalidate）で同期クリア。
+    * Instant / Command: cancel() が armed を落とし、set_results が in-flight も落とす。
+    * reset-on-show: consume_reset_pending が state.reset()（put_rows 経由）と Debouncer の作り直しを両方行う。
+    * enter_folder: armed は unsettled_at_entry に写る過剰近似。C では pending_seq が覆うので落としても安全側。
+  - 「必ず」は全称なので、読んだ範囲では偽にできなかったが、mutation（armed を落としたビルド）は当てていない。⚠️。
+    research の未解決の疑問 2 は正しく「外すかは未決」としている。「冗長」を断定文にしないほうがよい。
+  - もう 1 点（X ではないが重い）: C では armed が「worker の結果が採り込み済みなのに armed」の窓（打鍵から 50 ms）を作り続け、
+    その窓の Enter は不要な同期 engine.search（UI スレッドで engine lock 待ち）を払う。今も leading で採り込み済み・
+    trailing 前の armed の Enter は同じく flush する。C が増やすのは「検索が走っている間の Enter」の lock 待ち（research 記載の約 2 倍）。
+  - 偽にする手順: is_unsettled から armed を外したビルドで、(1) 打鍵 -> 結果採り込み済み -> Enter、(2) 全消し直後の Enter、
+    (3) indexing 中の Enter、(4) → で folder 突入 -> Escape -> Enter を単体テスト（search_state.rs・activation の既存テスト）と
+    smoke で当てる。落ちるテストが出れば冗長でない。
+
+[3] 「armed の消費者は、アイコンのゲート・Enter の flush・folder 突入・show の reset・各 cancel だけ」
+  - git grep -n 'search_debounce|is_search_armed|is_armed|new_search_debounce'（.claude/worktrees と workspace を除外）の結果:
+    view.rs:1333(アイコン)、activation.rs:517(enter_tool の cancel)/600/602(on_enter)、folder_nav.rs:194/228、
+    frame_stages.rs:53、search_flow.rs:33(clear_search)/268-283(on_input/cancel)/294-306(poll と再要求)、
+    launcher_controller.rs:73/111/134/167。列挙は漏れなし。O。
+  - 抜けている「消費者」: search_flow.rs:301-306 の armed の間の毎フレーム request_repaint_after（契約③の実体。
+    src-tauri/CLAUDE.md の「期限を待つ状態は毎フレーム残余を再要求する」・snotra-egui-runtime/CLAUDE.md が規範）。
+    C が armed の窓を残すなら再要求も残る。research は触れていない。X（軽微・漏れというより設計項目）。
+  - 偽にする手順: 上の git grep を再実行して、上記以外の呼び出し点が出れば偽。
+
+[4] 「UI スレッドで engine lock を待つ経路は Enter の flush(activation.rs:610)と /r(search_flow.rs:160)だけ」「アイコン抽出は engine lock を経ない」
+  - git grep 'engine.lock()' / '\.engine\b'（src-tauri/src 全体）: UI スレッドは 610 と 160 だけ。他は
+    search_worker.rs:58(worker)、folder_nav.rs:86/99(spawn_folder_load の std::thread)、commands/launch.rs:55(record_and_save。
+    呼び出しは activation.rs:191 の start_launch の worker スレッド内)、config_watcher.rs:152、indexing.rs、tray.rs:34、main.rs:719。O。
+  - アイコン抽出: results_view.rs の spawn_icon_load -> commands::load_icon_pngs -> commands/icon.rs。state.read_config と
+    IconCacheState の別の錠だけで、engine lock を取らない（icon.rs のコメントに「#1123 で engine ロックから移した」）。O。
+  - ただし出典の誤り: research は「activation.rs:341 の doc」を根拠に挙げるが、341 行は execute_instant_selected（instant の
+    action 抽出）の doc で、アイコン抽出の話ではない。主張は真、引用先が違う。X（出典）。
+  - 歴史との食い違いが未説明: worker 設計 §5.1 は「アイコン取得・config 適用・index build の swap は依然として最大 ~20 ms 待つ」と
+    書く（2026-08-10）。#1123 で移したので今は偽だが、research の表はこの食い違いに触れない。⚠️（真偽は O だが説明不足）。
+  - 偽にする手順: egui_shell 配下で engine を触る新しい UI 上の経路、または load_icon_pngs から engine に届く経路を git grep で出す。
+
+[5] 「SPEC.md 840 行は案 C では指す先を失い文言の修正が要る・案 B では真のまま」
+  - B で真のまま: O。
+  - C: ⚠️（断定できない）。C でも Debouncer と cancel() は残り、Instant/Command 枝の cancel() は armed を落とす
+    （アイコンのゲートと is_unsettled に効く）。「検索の debounce をキャンセルして」は文字どおりには真のまま残る。
+    偽になるのは「遅延発火する検索の取り消し」という意味の側。SPEC は挙動の文書で、コマンド一致 -> 即実行・クエリ消去・
+    結果空・コマンド中は検索しない、という挙動は C でも真。Plain の in-flight は set_results の invalidate で落ちる。
+    先例: SU3 設計 M3（2026-07-23）は instant の 30 ms trailing debounce を撤廃したが、§15.3 の「debounce キャンセル」の
+    文言は egui 再現として残した（su3-search-experience-design.md 69・73 行付近）。
+    したがって「修正が要る」は設計判断（Debouncer の名前を残すか。research の未解決 1）に従属する。
+  - 写しの列挙が不足: X。research は architecture.md:177・smoke-egui.ps1:483・SPEC.md:840 を挙げるが、
+    git grep -n -i 'debounce|trailing' -- . ':!docs/superpowers' ':!docs/adr' ':!PERFORMANCE.md' ':!workspace' ':!.claude/worktrees'
+    で、少なくとも次も出る: architecture.md の 184/187/190(debounce.cancel())・220(poll_search_debounce(trailing))・
+    249(「打鍵 -> 50 ms」から始まる Enter flush の窓の長い記述)、mod.rs:104(「leading + trailing」)、
+    view.rs の 831/1278/1281 のコメント、lifecycle.rs:112、
+    scripts/lib/SnotraTraceInvariants.psm1 の H7 の注釈（Debouncer（leading）がバースト中の再発火を抑える・追い越しが起きにくい前提）。
+    とくに H7: C では「追い越し」が日常になるので、「人工遅延を入れて初めて確実に追い越す」という検出器の発火手順の記述が偽になる。
+  - 偽にする手順: 上の git grep を実行し、research の写し 3 か所がその全てなら偽（出るので偽にならない）。
+
+[6] 「今のコードでは続けた打鍵の途中の打鍵は egui_search:settled を出さない」
+  - 厳密には X。バースト先頭の leading は発行し、次の打鍵より前に結果が返れば settled が出る（PERFORMANCE.md の表の
+    「表示後の c / 続けた打鍵 14.1」が現にそれ）。次の打鍵の後に返っても、armed の打鍵は発行しないので pending は先頭の seq のまま
+    accept は成功する。出ないのは「先頭でも最後でもない打鍵」。「途中」を後者の意味に読めば O。research は「途中」を定義していない。⚠️。
+  - C では打鍵ごとに issue が前の pending を上書き（SearchDispatch::issue）するため、次の打鍵までに結果が返った打鍵だけ settled、
+    残りは egui_search:dropped(reason=seq)。打鍵順の表示は同じでも、trace の標本の母集団が別物になる。
+  - 偽にする手順: 現行ビルドで c, o, d, e を 30 ms 間隔で打ち、先頭の c の settled が出なければ偽。
+
+===================================================================
+B. 測定環境への疑い（計測コードが測る分岐と、変更が触る分岐が同じか）
+===================================================================
+
+[M1] 実 config（%APPDATA%/Snotra/config.toml を読むだけで確認。mtime 12/01 20:55 = 測定の 12/05 より前）:
+  normal_mode="substring"・folder_mode="fuzzy"・migemo_enabled=true・show_icons=true・result_limit=200（max_results というキーは無い）・
+  include_path_env=true・instant_command_prefix="@"。research の「substring・migemo true・show_icons true」は O。
+  層 2 の Substring は実 config と一致する。ただし:
+  - 変更（debounce）が触る分岐は検索モードに依存しないが、CPU の増え方は 1 回の検索の費用に比例し、費用はモード依存
+    （層 1: code は Substring 1.8〜2.1 ms に対し Fuzzy 8.7〜9.3 ms）。Substring だけで測った CPU の増加は Fuzzy の利用者に外挿できない。⚠️。
+    さらに research の C の最悪見積り（Fuzzy 15 ms）は層 1（Engine::search の正味・incremental を外した値）、測定は Substring・
+    incremental 有効の層 2 で、2 つの母集団を混ぜている。
+  - 実 index.bin は v10（先頭 INDX + 0x0a）で、測定プロファイルは v12 を新規に建てた。実機の索引は測定時の形ではない
+    （起動時に作り直される前提）。差は無害のはずだが確かめていない。⚠️。
+[M2] since_key の始点: O（壊せなかった）。issue_search(self.last_input_at, now) の last_input_at は Plain 枝で
+  on_input_changed の中、Instant::now() で置かれる。leading・trailing・C のいずれも同じ「打鍵を処理した egui フレーム」を指す。
+  ただし (a) activation.rs:238/267/284・frame_stages.rs:91（索引世代変化の再検索）の run_search は last_input_at が古いまま
+  key_at に使う（測定中に索引の再構築が走れば since_key が膨らむ）、(b) C では since_key ≒ since_dispatch（µs 差）になり、
+  worker 待ち（engine lock の待ち）は since_key にだけ見える。
+[M3] 同じ始点でも、始点の「前」が見えない: since_key は打鍵を処理したフレームから。C は結果ごとの wake_main で
+  フレームが増え、その dispatch ごとに min_interval のゲート（144 Hz で 6.9 ms・60 Hz で 16.7 ms）が次の打鍵のフレームを押しうる。
+  この押し戻しは since_key に入らない（PERFORMANCE.md も「OS の入力からフレームまで」を含まないと書く）。
+  C は A よりフレームが増えるので、A/B 比較が C に有利に偏りうる。⚠️（机上。測っていない）。
+[M4] trace の位置: egui_input:changed の trace は last_input_at を置くより前（on_input_changed の冒頭）にある。
+  直前の stderr の書き込みから間が空いた後の最初の行は WriteFile で待つことがある（PERFORMANCE.md「計測と受け入れ基準」）。
+  300 ms 間隔の孤立した打鍵はその待ちを受けやすいが、待ちは始点の前に入るので since_key に出ない。バースト（30 ms）は受けにくい。
+  ゆえに「孤立した打鍵が悪くならない」を同じ計器で A/B しても差は消えるが、絶対値は孤立側が実際より小さく出る。⚠️。
+[M5] 「続けた打鍵（30 ms）」の 30 ms は Start-Sleep の名目値。SendInput 自体は 1 呼び出し 1 文字列で、間隔は呼び出し側の sleep が作る
+  （Send-SnotraUnicodeText は間隔を作らない）。PowerShell の sleep は 30〜46 ms にぶれうる。B の leading 率は間隔に直接効くので、
+  実間隔は egui_input:changed の ts_ms（ms 分解能）から出さないと B の評価が測れない。注入スクリプトは残っていない（research 自身が書く）ので、
+  前後で同じ組み方を保証する手段が無い。⚠️。
+[M6] 「続けた打鍵の名前のクエリで p50」の母集団: 現行の表で続けた打鍵の名前のクエリは「最後の BackSpace(co)」の 10 標本だけ。
+  先頭の c(14.1)は leading で A でも B でも C でも同じ。10 標本の p50 は粗い。C は打鍵ごとに settled を出すので、
+  「最後の打鍵」へ絞らないと p50 が自明に下がる（research は「最後の打鍵から」に揃えると書く = O）。どう絞るか（次の changed までの間隔・
+  最後の settled など）は未定義。
+[M7] CPU の測り方: SNOTRA_TRACE=1 では trace 1 行が p50 約 0.11 ms で、C は打鍵ごとに settled/dropped の行が増える。
+  CPU の増え方は trace を切った別の走りで測るべき（env は OnceLock で起動時に固定）。また rayon は 16 スレッドで、
+  CPU 時間は壁時計の倍数。incremental search は単調な拡張（c -> co -> cod）で効くので、C が増やす検索は伸ばす打鍵では安く、
+  BackSpace（縮む）や c:\ のような全件では効かない。N 倍にはならない。research の「最大 N 回」は上限として O だが、費用は同じ N 倍ではない。
+[M8] 環境が違っても結論が変わらない点（O）: HAL9000 の hostname 確認、基準 86e05e8f、release、Alt+F12 のホットキー、auto_update 無効。
+
+===================================================================
+C. research の他の主張（母集団の残り）
+===================================================================
+ O  変更対象が interval の正本 Debouncer::new(Duration::from_millis(50), true)（launcher_controller.rs:135）。
+ O  Debouncer の 4 つの単体テストは Debouncer::new を使う（layout.rs 886/903/910/931）。
+ O  icon_gate_keeps_input_idle_semantics が view.rs の綴りと results_view.rs の `if snapshot.input_idle {` を固定（icon_textures.rs 426/432）。
+ O  RowsSnapshot::input_idle の doc は results_view.rs:37-41、icon の入口は :783。
+ O  coalesce は最後だけ（search_worker.rs:27）、worker は engine.search の間 lock を握る。
+ O  C の最悪見積りの算術（15+15=30、23+23=46）。ただし 30 ms 間隔なら走っている検索の「残り」は名前のクエリでは 0
+    （最悪 15 ms < 30 ms）。この上限は間隔 -> 0 のときの値で、受け入れの 30 ms 間隔の評価とは別。
+ O  Enter flush: 最後の打鍵の検索が走っている間の Enter は UI スレッドで lock を待つ（activation.rs:610）。
+ X  「worker 設計 §1: 人の打鍵間隔は 50 ms を超えることが多い」: 原文は「超える」（断定）で、research の「多い」は弱めた言い換え。実害なし。
+ ⚠️ 「#[must_use] の理由（#934）は trailing 前提」「is_unsettled の doc は trailing 前提」: 読んだ範囲では O。C で doc を直す範囲は
+    search_state.rs の is_unsettled と FolderFrame::unsettled_at_entry の doc だけでなく、results_view.rs:41 の input_idle の doc が
+    「#1079 で pending != 0 に…」と is_unsettled を指す形でも波及する。波及の母集団を research は数えていない。
+
+===================================================================
+D. 一覧
+===================================================================
+壊せた(X): [1]起床の精度は既存値で上限が出る（約 0.9 ms）・支配項は min_interval ゲート(60 Hz で 20 は落ちる)
+           [3]poll 内の再要求(契約③)が消費者の列挙から抜けている（軽微）
+           [4]activation.rs:341 の出典の誤り（主張は真）
+           [5]写しの列挙が不足（architecture.md 184-249・mod.rs:104・view.rs コメント・SnotraTraceInvariants.psm1 H7 の注釈ほか）
+           [6]バースト先頭の leading は settled を出す（「途中」の定義次第）
+壊せなかった(O): [1]順序の主張・[2]armed の冗長（反例なし。mutation は未実施）・[3]列挙の全数・[4]UI の lock 待ちの全数と
+           アイコンが engine lock を経ないこと・[5]B で真のまま・M2 since_key の始点の同一性・実 config の値
+⚠️: [2]冗長の mutation 未実施／[4]worker 設計 §5.1 との食い違いが未説明／[5]C で SPEC 840 を直すかは設計判断／[6]「途中」の定義／
+    M1 Substring のみの CPU・実 index.bin は v10／M3 ゲートの押し戻しが since_key に入らない／M4 trace の位置による孤立側の偏り／
+    M5 実間隔が名目 30 ms でない可能性／M7 CPU の測り方（trace・incremental）

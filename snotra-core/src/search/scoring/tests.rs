@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use super::latin_mask_passes;
 use crate::indexer::{normalize_entry_key_into, normalize_file_name_key_into};
-use crate::query::{char_bitmask, file_char_mask, name_char_mask};
+use crate::query::{char_bitmask, file_char_mask, is_path_sep, name_char_mask};
 use crate::search::{SearchMode, SearchOptions, prepare_query_plan};
 
 fn cases_path() -> PathBuf {
@@ -30,8 +30,11 @@ fn all_strings(alphabet: &[char], max_len: usize) -> Vec<String> {
     all
 }
 
-/// 文字列を、コードポイントの 10 進の列にする。
+/// 文字列を、コードポイントの 10 進の列にする。空は `-` と書く（行末のタブはエディタが削りうる）。
 fn cps(s: &str) -> String {
+    if s.is_empty() {
+        return "-".to_owned();
+    }
     let words: Vec<String> = s.chars().map(|c| (c as u32).to_string()).collect();
     words.join(" ")
 }
@@ -83,7 +86,7 @@ fn render_cases() -> String {
         ]
         .map(String::from),
     );
-    writeln!(out, "file_char_mask\tnone\t\t{}", file_char_mask(None)).unwrap();
+    writeln!(out, "file_char_mask\tnone\t-\t{}", file_char_mask(None)).unwrap();
     for s in &names {
         let input = cps(s);
         writeln!(out, "char_bitmask\t{input}\t{}", char_bitmask(s)).unwrap();
@@ -95,6 +98,12 @@ fn render_cases() -> String {
         )
         .unwrap();
     }
+
+    let seps: String = (0..=0x10FFFF_u32)
+        .filter_map(char::from_u32)
+        .filter(|&c| is_path_sep(c))
+        .collect();
+    writeln!(out, "is_path_sep	{}", cps(&seps)).unwrap();
 
     let mut plan = prepare_query_plan("a", SearchMode::Prefix, &SearchOptions::default())
         .expect("非空クエリは QueryPlan を生成する");
@@ -122,7 +131,9 @@ fn render_cases() -> String {
 
 #[test]
 fn formal_model_cases_match_current_functions() {
-    let recorded = std::fs::read_to_string(cases_path()).unwrap_or_default();
+    let path = cases_path();
+    let recorded = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{} を読めない: {e}", path.display()));
     let current = render_cases();
     let diff = recorded
         .lines()
@@ -130,9 +141,11 @@ fn formal_model_cases_match_current_functions() {
         .find(|(old, new)| old != new);
     assert!(
         recorded == current,
-        "formal/model-cases.txt が今の関数の出力と違う（最初の違い: {diff:?}）。\
+        "formal/model-cases.txt が今の関数の出力と違う（最初の違い: {diff:?}、記録 {} 行・今 {} 行）。\
          `cargo test -p snotra-core write_formal_model_cases -- --ignored` で書き直し、\
-         `npm run formal:check` でモデルと照合する"
+         `npm run formal:check` でモデルと照合する",
+        recorded.lines().count(),
+        current.lines().count()
     );
 }
 

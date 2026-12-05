@@ -241,7 +241,7 @@ npm run governance:check    # 必須: 定理と Rust のつながり（指紋・
 ```
 
 - `formal:check` は Lean の toolchain を要る。版は `formal/lean-toolchain` が決め、elan を入れてあれば `lake` が自動で取る。CI（`ci.yml` の formal-check）は elan を使わず、配布元の linux 版を取って展開する
-- 仮定の検知器（`premise_*`）は Rust のテストなので、カテゴリ A の `cargo test` が走らせる
+- 仮定の検知器（`premise_*`）と、`formal/model-cases.txt` が今の Rust の出力と合うかの検査は Rust のテストなので、カテゴリ A の `cargo test` が走らせる。`formal/model-cases.txt` だけを変えたときも、カテゴリ A を回す
 - 規則（モデル化・注記の書式・使う場所の基準）は `formal/CLAUDE.md` にある
 
 ## Windows/macOS/Linux で実行可能

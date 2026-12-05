@@ -11,7 +11,7 @@ open Snotra
 /-- 照合する関数。どれか 1 つでも記録に現れなければ赤にする（記録が欠けて空振りするのを防ぐ）。 -/
 def modeledFns : List String :=
   ["normalize_entry_key_into", "normalize_file_name_key_into", "char_bitmask", "name_char_mask",
-    "file_char_mask", "latin_mask_passes"]
+    "file_char_mask", "latin_mask_passes", "is_path_sep"]
 
 /-- 1 文字についての Rust の `char::is_whitespace` と `char::to_lowercase` の値。 -/
 structure CharRow where
@@ -20,7 +20,7 @@ structure CharRow where
   lower : List Char
 
 def parseChars (s : String) : Option (List Char) :=
-  if s.isEmpty then some [] else (s.splitOn " ").mapM fun w => w.toNat?.map Char.ofNat
+  if s == "-" then some [] else (s.splitOn " ").mapM fun w => w.toNat?.map Char.ofNat
 
 def parseBool : String → Option Bool
   | "0" => some false
@@ -32,20 +32,30 @@ def parseCharRow : List String → Option CharRow
     return { c := Char.ofNat (← c.toNat?), ws := ← parseBool ws, lower := ← parseChars lower }
   | _ => none
 
+def ws (find : Char → Option CharRow) (c : Char) : Bool := (find c).any (·.ws)
+def lower (find : Char → Option CharRow) (c : Char) : List Char := ((find c).map (·.lower)).getD [c]
+
+/-- パスの入力を読む。`char` の行が無い字を含めば `none`（Rust の値を渡さないまま計算しない）。 -/
+def parsePath (find : Char → Option CharRow) (s : String) : Option (List Char) := do
+  let cs ← parseChars s
+  if cs.all (fun c => (find c).isSome) then some cs else none
+
 /-- 1 行をモデルで計算し、記録と一致するかを返す。読めない行は `none`。 -/
-def checkRow (ws : Char → Bool) (lower : Char → List Char) : List String → Option Bool
+def checkRow (find : Char → Option CharRow) : List String → Option Bool
   | ["normalize_entry_key_into", s, out] => do
-    return PathKey.normKey ws lower (← parseChars s) == (← parseChars out)
+    return PathKey.normKey (ws find) (lower find) (← parsePath find s) == (← parseChars out)
   | ["normalize_file_name_key_into", s, out] => do
-    return PathKey.fileKey ws lower (← parseChars s) == (← parseChars out)
+    return PathKey.fileKey (ws find) (lower find) (← parsePath find s) == (← parseChars out)
   | ["char_bitmask", s, out] => do
     return Prefilter.charBitmask (← parseChars s) == (← out.toNat?)
   | ["name_char_mask", s, out] => do
     return Prefilter.nameMask (← parseChars s) == (← out.toNat?)
-  | ["file_char_mask", "none", "", out] => do
+  | ["file_char_mask", "none", "-", out] => do
     return Prefilter.fileMask none == (← out.toNat?)
   | ["file_char_mask", "some", s, out] => do
     return Prefilter.fileMask (some (← parseChars s)) == (← out.toNat?)
+  | ["is_path_sep", seps] => do
+    return ((List.range 0x110000).map Char.ofNat).filter SkipName.isSep == (← parseChars seps)
   | ["latin_mask_passes", dot, qm, nm, fm, out] => do
     return Prefilter.passes (← parseBool dot) (← qm.toNat?) (← nm.toNat?) (← fm.toNat?) == (← parseBool out)
   | _ => none
@@ -54,13 +64,11 @@ def checkModels : IO Unit := do
   let rows := (← IO.FS.lines "model-cases.txt").toList.map (·.splitOn "\t")
   let table := rows.filterMap parseCharRow
   let find (c : Char) := table.find? (·.c == c)
-  let ws (c : Char) := (find c).any (·.ws)
-  let lower (c : Char) := ((find c).map (·.lower)).getD [c]
   let mut seen : List String := []
   let mut bad : Array String := #[]
   for row in rows do
     if (parseCharRow row).isSome then continue
-    match checkRow ws lower row with
+    match checkRow find row with
     | some true => seen := row.headD "" :: seen
     | some false => bad := bad.push s!"モデルと Rust の値が違う: {row}"
     | none => bad := bad.push s!"読めない行: {row}"

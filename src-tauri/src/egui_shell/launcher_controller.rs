@@ -134,8 +134,8 @@ impl LauncherController {
     ///
     /// **interval を検索の正味と同じ桁まで縮めてある**（#1599）。打鍵の間に `poll` が disarm する
     /// フレームが 1 枚走れば次の打鍵は leading になり、続けて打つ間も見える遅れは検索の正味だけになる
-    /// （worker は溜まった要求を最新の 1 つに畳むので、毎打鍵の発行でもフレームは止まらない）。
-    /// 間に合わなかった打鍵は trailing で interval の後に出る。測った値と、増えた CPU は
+    /// （検索は worker で走るので、毎打鍵の発行でもフレームは止まらない。溜まった要求は worker が
+    /// 最新の 1 つに畳む）。間に合わなかった打鍵は trailing で interval の後に出る。測った値と CPU の測定は
     /// `PERFORMANCE.md`「採用: 検索 debounce の窓を縮める（#1599）」にある。
     fn new_search_debounce() -> Debouncer {
         Debouncer::new(Duration::from_millis(15), true)

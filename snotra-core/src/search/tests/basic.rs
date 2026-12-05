@@ -778,3 +778,109 @@ fn latin_extended_additional_names_fold_to_their_base_letter() {
         assert_eq!((data, nest), (vec!["ḋata".to_string()], vec![]), "{mode:?}");
     }
 }
+
+/// **大文字にすると同じ字になる字は、名前とクエリのどちら側にあっても 3 方式で当たる**
+/// （`SPEC.md`「4.2 クエリ正規化」・#1593）。
+///
+/// 母集団は全コードポイントから導く: 照合器の単純ケースフォールディング
+/// （`chars::to_lower_case`）が字を変える組 `(c, to_lower_case(c))` のすべてである。製品の
+/// `fold_char` を使わずに組を作るので、正規化がこの組を揃えなければ赤になる。照合器が名前の
+/// 側だけを畳んでいた頃は、`µ` で `µzz` を Fuzzy で探すと外れた（192 字）。
+#[test]
+fn case_fold_pairs_match_in_every_mode_from_either_side() {
+    use nucleo_matcher::chars::to_lower_case;
+    let pairs: Vec<(char, char)> = ('\0'..=char::MAX)
+        .map(|c| (c, to_lower_case(c)))
+        .filter(|&(c, f)| c != f)
+        .collect();
+    assert!(
+        pairs.len() > 1000,
+        "前提: 組が数えられている（{}）",
+        pairs.len()
+    );
+    let mut failures = Vec::new();
+    for &(c, f) in &pairs {
+        for (name_char, query_char) in [(c, f), (f, c)] {
+            let name = format!("{name_char}zz");
+            let mut engine = SearchEngine::new(make_entries(&[name.as_str()]));
+            for mode in [SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy] {
+                let hits = engine.search(&query_char.to_string(), 8, &empty_history(), mode);
+                if hits.is_empty() {
+                    failures.push(format!("{mode:?}: {query_char:?} → {name:?}"));
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "当たらない {} 件: {:?}",
+        failures.len(),
+        &failures[..failures.len().min(12)]
+    );
+}
+
+/// **`µTorrent` は `µ`（U+00B5）でも `μ`（U+03BC）でも 3 方式で当たる**（#1593 の表）。語末の
+/// `ς` は `σ` と同じ字として扱う。
+#[test]
+fn micro_sign_and_final_sigma_match_their_case_fold_partner() {
+    let cases: &[(&str, &[&str], &[SearchMode])] = &[
+        (
+            "µTorrent",
+            &["µ", "µt", "µtorrent", "μ", "μt", "μtorrent"],
+            &[SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy],
+        ),
+        (
+            "μTorrent",
+            &["µ", "µt"],
+            &[SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy],
+        ),
+        (
+            "λογος",
+            &["ος", "οσ"],
+            &[SearchMode::Substring, SearchMode::Fuzzy],
+        ),
+    ];
+    for &(name, queries, modes) in cases {
+        let mut engine = SearchEngine::new(make_entries(&[name, "Chrome"]));
+        for &query in queries {
+            for &mode in modes {
+                let results = engine.search(query, 8, &empty_history(), mode);
+                let names: Vec<&str> = results.iter().map(|r| r.name.as_str()).collect();
+                assert_eq!(names, [name], "{mode:?}: {query:?}");
+            }
+        }
+    }
+}
+
+/// **`formal/Snotra/Search/SkipName.lean` の仮定 (E)。照合器は大文字小文字を畳まない**（#1593）。名前もクエリも照合の入口
+/// （`normalize_for_match`）で畳み済みで、照合器が名前の側だけを畳むと needle と食い違う。
+/// 単純ケースフォールディングが字を変える全コードポイント `d` について、`d` を
+/// `to_lower_case(d)` で探しても当たらないことを、製品の `fuzzy_match_score` で確かめる
+/// （ASCII の `A` と非 ASCII の両方の経路を通る）。
+#[test]
+fn premise_fuzzy_matcher_compares_without_case_folding() {
+    use nucleo_matcher::chars::to_lower_case;
+    let mut checked = (0usize, 0usize);
+    let mut failures = Vec::new();
+    for d in ('\0'..=char::MAX).filter(|&d| to_lower_case(d) != d) {
+        let needle = nucleo_matcher::Utf32String::from(to_lower_case(d).to_string().as_str());
+        if crate::search::scoring::fuzzy_match_score(&d.to_string(), needle.slice(..)).is_some() {
+            failures.push(format!("{d:?}"));
+        }
+        if d.is_ascii() {
+            checked.0 += 1;
+        } else {
+            checked.1 += 1;
+        }
+    }
+    assert!(
+        checked.0 > 0 && checked.1 > 0,
+        "前提: 両方の経路を通る（{checked:?}）"
+    );
+    assert!(
+        failures.is_empty(),
+        "照合器が畳んで当てた {} 字: {:?}",
+        failures.len(),
+        &failures[..failures.len().min(12)]
+    );
+}

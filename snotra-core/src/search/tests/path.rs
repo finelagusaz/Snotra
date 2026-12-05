@@ -1043,30 +1043,6 @@ fn path_seps() -> Vec<char> {
         .collect()
 }
 
-/// **`formal/Snotra/Search/SkipName.lean` の仮定 (Z2) を、全コードポイントで測る。**
-/// nucleo は `ignore_case` で文字を `chars::to_lower_case` で畳んでから比べる。区切りでない文字が
-/// 区切りへ畳まれると、区切りを含む needle が区切りを含まない名前に当たりうる。
-#[test]
-fn premise_skip_name_case_fold_creates_no_separator() {
-    // 区切りの判定が常に偽になる退行では、下の検査が空振りして緑になる。
-    assert!(is_path_sep('\\'), "`\\` が区切りと判定されない");
-    let broken: Vec<u32> = (0..=0x10FFFF_u32)
-        .filter_map(char::from_u32)
-        .filter(|&d| is_path_sep(nucleo_matcher::chars::to_lower_case(d)) && !is_path_sep(d))
-        .map(|d| d as u32)
-        .collect();
-    assert!(broken.is_empty(), "区切りへ畳まれる文字がある: {broken:X?}");
-    // nucleo は needle の側も畳むことがある。区切りが別の文字へ畳まれると、その文字に当たる。
-    let moved: Vec<char> = path_seps()
-        .into_iter()
-        .filter(|&s| nucleo_matcher::chars::to_lower_case(s) != s)
-        .collect();
-    assert!(
-        moved.is_empty(),
-        "別の文字へ畳まれる区切りがある: {moved:?}"
-    );
-}
-
 /// **Fuzzy の名前の一致が、無関係なエントリの名前に区切りがあるかどうかで変わらない**（#1588）。
 ///
 /// 照合器へ渡す needle は書記素ごとの先頭の 1 文字なので、Grapheme_Cluster_Break=Prepend の文字（U+0600）の

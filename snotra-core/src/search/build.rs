@@ -438,7 +438,7 @@ impl SearchEngine {
     ///
     /// **派生データの有無で分岐するのはここだけである。** かつては同じ `match` が `PrebuiltIndex` / `Engine` / `SearchEngine` の 3 層・5 か所の呼び出し点へ写っていた（そのうち 1 か所だけを直す案を却下した経緯は [`IndexMaterial`] の doc）。
     ///
-    /// **列ファイルを解析した材料（`index.bin` v11）は組み直さない**——kana を migemo に合わせ
+    /// **列ファイルを解析した材料は組み直さない**——kana を migemo に合わせ
     /// （[`Self::set_kana`]）、PATH エントリを末尾へ足すだけである（#1563）。
     pub fn from_material(material: IndexMaterial, migemo_enabled: bool) -> Self {
         match material.into_inner() {

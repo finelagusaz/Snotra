@@ -17,8 +17,8 @@ Rust の該当部（`match_score_single_cached`）:
 - `toU32`: nucleo の `Utf32String::from`（＝ `utf32_haystack`。一致は Rust のテストが固定）
 - `chars`: `Utf32Str::chars`
 - `fuzzy`: nucleo の `fuzzy_match`
-- `eqIC`: nucleo が `ignore_case` で文字を比べる規則。両側を `chars::to_lower_case` で畳んで等しいことである
-  （照合の経路によっては haystack だけを畳む。広い方を取る）
+- `eqIC`: nucleo が文字を比べる規則。`matcher_config` が `ignore_case` と `normalize` を切るので、等号である
+  （仮定 (E)。大文字小文字は照合の入口の `normalize_for_match` が畳む・#1593）
 
 要る性質は `Premises` に書く（注記の書式は `formal/CLAUDE.md`）。
 
@@ -28,7 +28,7 @@ Rust の該当部（`match_score_single_cached`）:
 -/
 -- 対応: snotra-core/src/search/scoring.rs match_score_single_cached 14e7b2aa4d9918ce
 -- 対応: snotra-core/src/search/scoring.rs fuzzy_match_score a662a620d27e4f89
--- 対応: snotra-core/src/search/scoring.rs matcher_config b8a9e099544468d9
+-- 対応: snotra-core/src/search/scoring.rs matcher_config fd77c4c99346cbcc
 -- 対応: snotra-core/src/search/query_plan.rs matcher_inputs 00a39e855940eb8d
 -- 対応: snotra-core/src/search/scoring.rs utf32_haystack 9341a188d4c28788
 -- 対応: snotra-core/src/search/scoring.rs skips_name_match 69923b85acb0c111
@@ -65,8 +65,8 @@ structure Premises {U : Type} (find : List Char → List Char → Option Nat) (t
   find_infix : ∀ nq name, (find nq name).isSome → nq.IsInfix name
   -- (Z1) 当たったなら、needle（照合器に渡した形）の各文字に等しい文字が haystack にある。契約: nucleo-matcher の `Matcher::fuzzy_match`（部分列の照合）
   fuzzy_chars : ∀ hs nd, (fuzzy hs nd).isSome → ∀ c ∈ chars nd, ∃ d ∈ chars hs, eqIC c d = true
-  -- (Z2) 区切りに等しいとみなす文字は区切りだけ。検知器: `premise_skip_name_case_fold_creates_no_separator`
-  eq_sep : ∀ c d, isSep c = true → eqIC c d = true → isSep d = true
+  -- (E) 照合器は文字を等号で比べる（大文字小文字を畳まない）。検知器: `premise_fuzzy_matcher_compares_without_case_folding`（単純ケースフォールディングが字を変える全コードポイントで、畳んだ字どうしが当たらないことを測る）
+  eq_exact : ∀ c d, eqIC c d = true → c = d
   -- (U1) haystack と needle の変換は、元の文字列にある文字しか出さない。契約: nucleo-matcher の `chars::graphemes`（各書記素の先頭の文字を返す）
   hay_sub : ∀ s, ∀ d ∈ chars (toU32 s), d ∈ s
 
@@ -101,7 +101,9 @@ theorem skip_name_sound {U : Type}
     | true =>
       obtain ⟨c, hc, hsep⟩ := hq
       obtain ⟨d, hd, heq⟩ := hp.fuzzy_chars _ _ h c hc
-      exact absurd ⟨d, hp.hay_sub name d hd, hp.eq_sep c d hsep heq⟩ hn
+      have hcd := hp.eq_exact c d heq
+      subst hcd
+      exact absurd ⟨c, hp.hay_sub name c hd, hsep⟩ hn
 
 /-- 仮定が同時に満たせる（定理が空虚に真でない）。 -/
 theorem premises_satisfiable : ∃ find toU32 chars fuzzy eqIC,
@@ -109,8 +111,30 @@ theorem premises_satisfiable : ∃ find toU32 chars fuzzy eqIC,
   refine ⟨fun _ _ => none, id, id, fun _ _ => none, fun c d => c == d, ⟨?_, ?_, ?_, ?_⟩⟩
   · intro _ _ h; simp at h
   · intro _ _ h; simp at h
-  · intro c d hc h; simp at h; subst h; exact hc
+  · intro c d h; simpa using h
   · intro s d hd; exact hd
+
+/-- **仮定 (E) は外せない**: ほかの仮定を満たしても、区切りを別の字に等しいとみなす照合器では、区切りを含む
+needle が区切りを含まない名前に当たる。 -/
+theorem eq_exact_necessary :
+    ∃ (fuzzy : List Char → List Char → Option Nat) (eqIC : Char → Char → Bool),
+      (∀ hs nd, (fuzzy hs nd).isSome → ∀ c ∈ nd, ∃ d ∈ hs, eqIC c d = true) ∧
+      hasSep ['/'] ∧ ¬ hasSep ['x'] ∧
+      hits (fun _ _ => none) id fuzzy .fuz ['x'] ['/'] = true := by
+  refine ⟨fun hs nd => if hs = ['x'] ∧ nd = ['/'] then some 0 else none,
+    fun c d => c == d || (c == '/' && d == 'x'), ?_, ⟨'/', by simp, by decide⟩, ?_, by decide⟩
+  · intro hs nd h c hc
+    dsimp only at h
+    split at h
+    · rename_i hh
+      obtain ⟨h1, h2⟩ := hh
+      subst h1 h2
+      simp at hc; subst hc
+      exact ⟨'x', by simp, by decide⟩
+    · simp at h
+  · rintro ⟨c, hc, hs⟩
+    simp at hc; subst hc
+    exact absurd hs (by decide)
 
 /-- **区切りは `nq` ではなく `toU32 nq` で見る**: `nq` で見ると、区切りを落とす変換で結論が偽になる反例がある。
 （nucleo の `graphemes` は書記素の先頭の 1 文字だけを残すので、区切りが書記素の先頭でないと落ちる・#1588。） -/

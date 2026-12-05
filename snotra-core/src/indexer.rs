@@ -58,13 +58,13 @@ pub struct AppEntry {
 /// **ディスクから来た組は `from_untrusted` を通す**（列長を検証する）。構成上正しいのは `derive_columns` の出力だけである。
 ///
 /// **形は 2 つある**（#1563）。ツリーとマスクの組（走査した直後・旧版を読んだとき）と、列ファイルを
-/// 解析して全件を検証した索引（`index.bin` v11 をメモリマップしたもの）である。後者では PATH エントリを
+/// 解析して全件を検証した索引（`index.bin` の列ファイルをメモリマップしたもの）である。後者では PATH エントリを
 /// 組み立てまで持ち越し、`SearchEngine::from_material` が末尾へ足す。
 pub struct IndexMaterial {
     inner: Material,
 }
 
-/// [`IndexMaterial`] の中身。**ほどくのは索引を組む側だけである**（`SearchEngine::from_material` と、v10 を昇格させる `indexer/cache.rs` の `load_cache_in_with`）。
+/// [`IndexMaterial`] の中身。**ほどくのは索引を組む側だけである**（`SearchEngine::from_material`）。
 // 1 回のロードに 1 つしか作らない値ゆえ、variant の大きさの差は問題にならない。
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum Material {
@@ -109,7 +109,7 @@ impl IndexMaterial {
 
     /// **ディスクから読んだ組を検証してから受け取る。** 列長がツリーと揃わなければ `None` を返し、呼び出し側は全走査へ落ちる。
     ///
-    /// **見るのは列の長さだけである。** マスクの中身が正しいかは検証できない（正しさの定義が「そのツリーから導出した値と一致する」であり、それを確かめるには導出し直すことになる——検証のために削減を捨てる形になる）。検証をここに置くのは、`load_cache_in` が [`IndexTree::from_parts`] で**ツリーの整合しか**見ていなかったためである——切り詰められた `index.bin` は「ツリーより短いマスク」として起動経路へ入り、`SearchEngine` の長さ検証は `debug_assert` ゆえ release で消えて初回検索の添字外 panic になっていた。**版が読めたことは中身が健全であることを意味しない**（`from_parts` の doc と同じ理屈）。
+    /// **見るのは列の長さだけである。** マスクの中身が正しいかは検証できない（正しさの定義が「そのツリーから導出した値と一致する」であり、それを確かめるには導出し直すことになる——検証のために削減を捨てる形になる）。検証をここに置くのは、`load_cache_in` が `IndexTree::from_parts` で**ツリーの整合しか**見ていなかったためである——切り詰められた `index.bin` は「ツリーより短いマスク」として起動経路へ入り、`SearchEngine` の長さ検証は `debug_assert` ゆえ release で消えて初回検索の添字外 panic になっていた。**版が読めたことは中身が健全であることを意味しない**（`from_parts` の doc と同じ理屈）。
     pub(crate) fn from_untrusted(tree: IndexTree, masks: CachedMasks) -> Option<Self> {
         let n = tree.len();
         if masks.char_masks.len() != n || masks.file_name_char_masks.len() != n {

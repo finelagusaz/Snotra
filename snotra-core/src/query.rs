@@ -11,7 +11,7 @@ use std::borrow::Cow;
 
 use icu_normalizer::properties::{CanonicalDecompositionBorrowed, Decomposed};
 use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
-use nucleo_matcher::chars::normalize as nucleo_normalize;
+use nucleo_matcher::chars::{normalize as nucleo_normalize, to_lower_case};
 
 /// ASCII ローマ字をひらがなに変換する（カタカナもひらがなに正規化）。
 /// 非 ASCII 文字（漢字など）はそのまま通過する。
@@ -180,15 +180,29 @@ pub fn lower_file_name(target_path: &str) -> Option<String> {
         .map(|f| normalize_for_match(f).into_owned())
 }
 
-/// 1 文字ぶんの照合用の写像。小文字化 → 折りたたみ → 小文字化の順である。
+/// 1 文字ぶんの照合用の写像。ケースフォールディング → 小文字化 → 折りたたみ → 小文字化の順である。
+///
+/// **最初に、非 ASCII の字へ nucleo-matcher の単純ケースフォールディング（`chars::to_lower_case`）を
+/// 当てる**（#1593）。小文字化だけでは揃わない、大文字にすると同じ字になる字（`µ` と `μ`・`ς` と `σ`）
+/// を 1 つにする。照合器は畳まずに比べるので（`matcher_config`）、揃えるのはここだけである。
+/// 小文字化より後に置くと、`ẛ` の冪等性が割れ、チェロキー文字が大文字の側へ寄る。表は
+/// `case_fold_table_is_pinned` が固定している。
 ///
 /// **最後の小文字化が冪等性を閉じる。** [`fold_latin`] は小文字を大文字へ写すことがあり
 /// （`ʀ` → `R`・U+0262 `ɢ` → `G`）、そこで止めると 2 回目の適用で結果が変わる。
 #[inline]
 fn fold_char(c: char) -> impl Iterator<Item = char> {
+    let c = if c.is_ascii() { c } else { fold_case(c) };
     c.to_lowercase()
         .map(fold_latin)
         .flat_map(char::to_lowercase)
+}
+
+/// 非 ASCII の字のケースフォールディング（[`fold_char`] の最初の段）。表の二分探索を
+/// [`fold_char`] の外へ出し、ASCII の経路のインライン展開を保つ。
+#[inline(never)]
+fn fold_case(c: char) -> char {
+    to_lower_case(c)
 }
 
 /// ラテン文字の折りたたみ（SPEC §4.2）。[`fold_char`] が小文字化した字に当てる。
@@ -367,7 +381,7 @@ mod tests {
         DerivedSharing, char_bitmask, compose_for_path_match, measure_derived_sharing,
         name_char_mask, normalize_for_match, normalize_history_query_key, to_kana,
     };
-    use nucleo_matcher::chars::normalize as nucleo_normalize;
+    use nucleo_matcher::chars::{normalize as nucleo_normalize, to_lower_case};
     use std::borrow::Cow;
 
     /// **合成しなくてよい入力は、そのまま返してバッファに触れない**（#1394）。パスクエリの全件走査は
@@ -648,6 +662,11 @@ mod tests {
                 if c.is_whitespace() {
                     vec![' ']
                 } else {
+                    let c = if c.is_ascii() {
+                        c
+                    } else {
+                        nucleo_matcher::chars::to_lower_case(c)
+                    };
                     c.to_lowercase()
                         .map(super::fold_latin)
                         .flat_map(char::to_lowercase)
@@ -888,17 +907,18 @@ mod tests {
 
     /// **U+1D00 未満の写像を固定する**（#1395）。0.3.1 の表を写さずに、依存の更新や規則の変更で写像が
     /// 動いたことに気づくための検知器である。動いたのが意図した変更なら、`index.bin` の版を上げてから
-    /// この値を更新する（照合用の名前は `index.bin` に保存されている）。字を変える出力がすべて ASCII で
-    /// あることも確かめる。
+    /// この値を更新する（照合用の名前は `index.bin` に保存されている）。ラテン文字の折りたたみが字を
+    /// 変えた出力（ケースフォールディングと小文字化だけでは出ない出力）がすべて ASCII であることも
+    /// 確かめる。
     #[test]
     fn fold_char_below_1d00_is_pinned() {
-        const PINNED: u64 = 0xdc5f_e5cd_198b_1006;
+        const PINNED: u64 = 0x3658_017e_9c99_b7bb;
         // FNV-1a（64 bit）。字ごとに出力と区切りを畳む。
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         let mut non_ascii = Vec::new();
         for c in (0..u32::from(super::NUCLEO_FOLD_END)).filter_map(char::from_u32) {
             let out: String = super::fold_char(c).collect();
-            let lower: String = c.to_lowercase().collect();
+            let lower: String = to_lower_case(c).to_lowercase().collect();
             if out != lower && !out.is_ascii() {
                 non_ascii.push(format!("{c:?} -> {out:?}"));
             }
@@ -912,5 +932,48 @@ mod tests {
             report(&non_ascii)
         );
         assert_eq!(hash, PINNED, "U+1D00 未満の写像が変わった（{hash:#018x}）");
+    }
+
+    /// **大文字にすると同じ字になる字は、同じ照合用の文字列になる**（`SPEC.md`「4.2 クエリ
+    /// 正規化」・#1593）。照合器の単純ケースフォールディング（`chars::to_lower_case`）が写す先と
+    /// 元は、正規化の後で区別できない。照合器は畳まずに等号で比べるので（`matcher_config`）、
+    /// この性質が欠けた字は、片方の字で打つともう片方の名前に当たらない。
+    #[test]
+    fn case_fold_partners_normalize_to_the_same_string() {
+        let failures: Vec<String> = ('\0'..=char::MAX)
+            .filter(|&c| to_lower_case(c) != c)
+            .filter_map(|c| {
+                let (a, b) = (c.to_string(), to_lower_case(c).to_string());
+                let (na, nb) = (normalize_for_match(&a), normalize_for_match(&b));
+                (na != nb).then(|| format!("{c:?} -> {na:?} / {:?} -> {nb:?}", to_lower_case(c)))
+            })
+            .collect();
+        assert!(failures.is_empty(), "揃わない {}", report(&failures));
+    }
+
+    /// **照合器の単純ケースフォールディングの表を固定する**（#1593）。正規化はこの表で畳むので
+    /// （[`super::fold_char`]）、nucleo-matcher の版上げで表が動くと、`index.bin` に保存した照合用の
+    /// 名前と食い違う。動いたのが意図した更新なら、`index.bin` の版を上げてからこの値を更新する。
+    #[test]
+    fn case_fold_table_is_pinned() {
+        const PINNED: u64 = 0x7eea_48eb_a006_ec1a;
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for c in '\0'..=char::MAX {
+            let f = nucleo_matcher::chars::to_lower_case(c);
+            if f == c {
+                continue;
+            }
+            for b in u32::from(c)
+                .to_le_bytes()
+                .into_iter()
+                .chain(u32::from(f).to_le_bytes())
+            {
+                hash = (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        assert_eq!(
+            hash, PINNED,
+            "単純ケースフォールディングの表が変わった（{hash:#018x}）"
+        );
     }
 }

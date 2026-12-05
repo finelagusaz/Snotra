@@ -8,7 +8,7 @@
 //! # なぜ `search` でも `indexer` でもなくここか
 //!
 //! この表現は**両者が共有する**。`indexer` は `index.bin` へ書き、読み、PATH スキャンのプレフィルタに
-//! 使う。`search` は走査して建てるとき（`index.bin` の列ファイルを書く前・#1563）と v10 を読んだときに
+//! 使う。`search` は走査して建てるとき（`index.bin` の列ファイルを書く前・#1563）に
 //! これを受け取り、索引の並べ方（`PathStore`）へ組み替える。どちらか一方へ置くと
 //! 依存が逆流するので、両者が依存する側へ出してある。
 //!
@@ -51,9 +51,9 @@ pub(crate) const CHAIN_CAP: usize = 64;
 /// ディスクから来たツリーの形を確かめる。`node(i)` は `i` 番の `(parent, aux)`。
 ///
 /// 確かめる条件は、`table` が空でない・`aux` が `table` の範囲内・親が自分より前・深さ < [`CHAIN_CAP`]
-/// である。これらが、祖先をたどる処理が止まり、添字が範囲内に収まる根拠になる。**v10 の
-/// [`IndexTree::from_parts`] と v11 の `crate::indexer::colfile` がここを通る**——片方だけ緩めると、
-/// その版の読み込みだけが停止しないか panic する。
+/// である。これらが、祖先をたどる処理が止まり、添字が範囲内に収まる根拠になる。**v11 からの
+/// `crate::indexer::colfile` がここを通る**（テストでは `IndexTree::from_parts` も）——緩めると、
+/// 列ファイルの読み込みが停止しないか panic する。
 pub(crate) fn tree_shape_valid(
     n: usize,
     table_len: usize,
@@ -121,7 +121,7 @@ pub(crate) fn tree_shape_valid(
 /// `offsets[0] == 0` / 単調非減少 / `offsets.last() == blob.len()` / 各オフセットが UTF-8 の
 /// 文字境界であること——どれも「`&str` を丸ごと押し込む」形からしか作れないので、
 /// **壊れた `index.bin` でも表現できない**（postcard が str の UTF-8 を検証する）。
-/// [`IndexTree::from_parts`] が確かめるのは列の**長さ**の一致だけで足りる。
+/// `IndexTree::from_parts`（凍結した v10 を検算するテストが使う）が確かめるのは列の**長さ**の一致だけで足りる。
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct NameArena {
     /// 全要素を連結したバイト列。**記憶域は本体（列ファイル）と末尾（後から足した要素）に
@@ -501,7 +501,7 @@ pub(crate) fn raw_path_into<N: TreeNodes + ?Sized>(nodes: &N, buf: &mut String, 
 ///
 /// **フィールドは private である。** 列を外から見る口は `Self::columns`（借用・v10 の golden を書くテストが
 /// `Cow::Borrowed` で全件 clone を避けるため）と [`Self::into_columns`]（所有・`PathStore` が
-/// 組み替えるため）の 2 つだけで、**組む口は [`Self::from_parts`] / [`Self::build`] /
+/// 組み替えるため）の 2 つだけで、**組む口は `Self::from_parts`（テストだけ）/ [`Self::build`] /
 /// [`Self::empty`] しかない**。
 ///
 /// **これは額ではなく構造の変更である。** 以前は `pub(crate)` ゆえ、crate 内から構造体
@@ -582,8 +582,9 @@ impl IndexTree {
     /// 上の 4 つ（索引が短くなる・添字 panic・停止しない）とは桁が違うので、全件の組み直しを
     /// 毎起動払う側は選ばない。
     ///
-    /// **`pub(crate)` である**——受け取る [`NameArena`] が crate の内側の表現であり、
-    /// `index.bin` を読む経路（`indexer::load_cache_in`）以外にツリーを列から組む入口は無い。
+    /// **製品は呼ばない**——列からツリーを組んでいた v10 の読み込みは、#1593 で cache-miss になった。
+    /// 凍結した v10 のバイト列を検算するテストと、検証そのもののテストが使う。
+    #[cfg(test)]
     pub(crate) fn from_parts(
         names: NameArena,
         is_folder: Vec<bool>,
@@ -615,7 +616,7 @@ impl IndexTree {
     /// エントリを 1 件も持たないツリー（初回起動）。
     ///
     /// `table` は空にしない——0 番の空文字は `aux` の既定値が指す先であり、
-    /// [`Self::from_parts`] もそれを不変条件として検査する。
+    /// `Self::from_parts` もそれを不変条件として検査する。
     pub fn empty() -> Self {
         Self {
             names: NameArena::new(),
@@ -661,7 +662,7 @@ impl IndexTree {
 
     /// 列へほどく（索引側が並べ方を組み替えるための口）。
     ///
-    /// **返した列からツリーへ戻る道は無い**——[`Self::from_parts`] は検証を通すので、ほどいた列を
+    /// **返した列からツリーへ戻る道は無い**——`Self::from_parts`（テストだけ）は検証を通すので、ほどいた列を
     /// そのまま構造体リテラルへ流し込む形は書けない。
     pub(crate) fn into_columns(self) -> OwnedTreeColumns {
         let Self {

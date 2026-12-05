@@ -14,8 +14,8 @@ use crate::str_arena::{LowerFileColumn, LowerNameColumn};
 use super::super::AppEntry;
 
 use super::{
-    INDEX_CACHE_VERSION, INDEX_MAGIC, INDEX_V10, INDEX_WIRE_SINCE, IndexCacheV4, IndexCacheV5,
-    IndexCacheV6, IndexCacheV10, cache_bin_file_in,
+    INDEX_CACHE_VERSION, INDEX_MAGIC, INDEX_V10, INDEX_V11, INDEX_WIRE_SINCE, IndexCacheV4,
+    IndexCacheV5, IndexCacheV6, IndexCacheV10, cache_bin_file_in,
 };
 
 /// `index.bin` の 1 項目が占めるオンディスクのバイト数。
@@ -261,8 +261,11 @@ pub fn cache_byte_breakdown_in(dir: &Path) -> Option<CacheByteBreakdown> {
     let bytes = bf.load_bytes()?;
     let file_len = bytes.len();
 
-    // **現行版（v11）は列ファイルである**（`super::super::colfile`）。目次から列ごとに数える。
-    if peek_version(&bytes) == Some(INDEX_CACHE_VERSION) {
+    // **列ファイル（v11 から）は目次から列ごとに数える**（`super::super::colfile`）。v11 は線上表現が
+    // 現行版と同じで、製品は読まない（派生の列の意味が違う・#1593）が、バイトは同じく数えられる。
+    if let Some(version) =
+        peek_version(&bytes).filter(|&v| v == INDEX_CACHE_VERSION || v == INDEX_V11)
+    {
         let rows = super::super::colfile::byte_rows(&bytes)?;
         let payload_len = file_len.checked_sub(8)?;
         let rows: Vec<CacheByteRow> = rows
@@ -275,7 +278,7 @@ pub fn cache_byte_breakdown_in(dir: &Path) -> Option<CacheByteBreakdown> {
             .collect();
         let sum: usize = rows.iter().map(|r| r.bytes).sum();
         return Some(CacheByteBreakdown {
-            version: INDEX_CACHE_VERSION,
+            version,
             file_len,
             payload_len,
             residual: payload_len as i64 - sum as i64,
@@ -286,8 +289,8 @@ pub fn cache_byte_breakdown_in(dir: &Path) -> Option<CacheByteBreakdown> {
     }
 
     // **postcard の線上表現で書かれた版は同じ構造体で読む**（範囲の理由は `INDEX_WIRE_SINCE` の
-    // doc）。v11 が現行になったいま、v10 は「実運用点に今まさに置かれている版」であり、ここで黙ると
-    // 版を上げた直後にだけ測れなくなる。
+    // doc）。製品は v10 を読まないが、版の比較のために内訳では測れるようにしておく（#1563 で v11 へ
+    // 昇格させるまでは、実運用点に置かれていた版である）。
     let current = (INDEX_WIRE_SINCE..=INDEX_V10).rev().find_map(|v| {
         try_deserialize_with_header::<IndexCacheV10<'static>>(&bytes, INDEX_MAGIC, v)
             .ok()

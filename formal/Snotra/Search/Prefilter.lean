@@ -57,8 +57,6 @@ structure PrefilterPremises {U : Type} (find : List Char → List Char → Optio
     (toU32 : List Char → U) (chars : U → List Char) (fuzzy : U → U → Option Nat)
     (eqIC : Char → Char → Bool) (norm : List Char → List Char) : Prop
     extends SkipName.Premises find toU32 chars fuzzy eqIC where
-  -- (A) 正規化した文字列の字どうしでは、ASCII の字に等しいとみなす字はその字自身だけ。検知器: `premise_prefilter_fold_keeps_normalized_ascii`
-  eq_ascii : ∀ s t, ∀ c ∈ norm s, ∀ d ∈ norm t, isAscii d = true → eqIC c d = true → c = d
   -- (D) 英数字が needle から消えるなら、needle に非 ASCII の字が残る。検知器: `premise_prefilter_needle_drops_alnum_only_behind_non_ascii`
   needle_drop : ∀ s, (∃ c ∈ s, (bitIdx c).isSome ∧ c ∉ chars (toU32 s)) →
     ∃ e ∈ chars (toU32 s), isAscii e = false
@@ -132,7 +130,7 @@ theorem hit_mask {U : Type} {find} {toU32 : List Char → U} {chars fuzzy eqIC n
       obtain ⟨d, hd, heq⟩ := hp.fuzzy_chars _ _ hf e he
       have hdn := hp.hay_sub _ d hd
       have hda := List.all_eq_true.mp hA d hdn
-      have := hp.eq_ascii _ _ e (hp.hay_sub _ e he) d hdn hda heq
+      have := hp.eq_exact e d heq
       subst this; exact ⟨hdn, hda⟩
     by_cases hin : c ∈ chars (toU32 (norm q))
     · exact (key c hin).1
@@ -156,12 +154,11 @@ theorem prefilterPremises_satisfiable :
     ∃ find toU32 chars fuzzy eqIC norm,
       PrefilterPremises (U := List Char) find toU32 chars fuzzy eqIC norm := by
   refine ⟨fun _ _ => none, id, id, fun _ _ => none, fun c d => c == d,
-    id, ⟨⟨?_, ?_, ?_, ?_⟩, ?_, ?_⟩⟩
+    id, ⟨⟨?_, ?_, ?_, ?_⟩, ?_⟩⟩
   · intro _ _ h; simp at h
   · intro _ _ h; simp at h
-  · intro c d hc h; simp at h; subst h; exact hc
+  · intro c d h; simpa using h
   · intro s d hd; exact hd
-  · intro _ _ c _ d _ _ h; simpa using h
   · rintro s ⟨c, hc, _, hn⟩; exact absurd hc hn
 
 /-- 部分列より粗い照合器（needle の字がすべて haystack にあれば当たる）。反例の道具。 -/
@@ -173,10 +170,9 @@ def containsAll (hs nd : List Char) : Option Nat :=
 theorem needle_drop_necessary :
     ∃ (toU32 : List Char → List Char) (norm : List Char → List Char),
       Premises (U := List Char) (fun _ _ => none) toU32 id containsAll (fun c d => c == d) ∧
-      (∀ s t, ∀ c ∈ norm s, ∀ d ∈ norm t, isAscii d = true → (c == d) = true → c = d) ∧
       hits (fun _ _ => none) toU32 containsAll .fuz (norm ['x']) (norm ['x', 'a']) = true ∧
       passes false (charBitmask (norm ['x', 'a'])) (nameMask (norm ['x'])) 0 = false := by
-  refine ⟨fun s => s.filter (fun c => c != 'a'), id, ⟨?_, ?_, ?_, ?_⟩, ?_, by decide, by decide⟩
+  refine ⟨fun s => s.filter (fun c => c != 'a'), id, ⟨?_, ?_, ?_, ?_⟩, by decide, by decide⟩
   · intro _ _ h; simp at h
   · intro hs nd h c hc
     simp only [containsAll] at h
@@ -184,36 +180,8 @@ theorem needle_drop_necessary :
     · rename_i hall
       exact ⟨c, by simpa using (List.all_eq_true.mp hall) c hc, by simp⟩
     · simp at h
-  · intro c d hc h; simp at h; subst h; exact hc
+  · intro c d h; simpa using h
   · intro s d hd; exact (List.mem_filter.mp hd).1
-  · intro _ _ c _ d _ _ h; simpa using h
-
-/-- **仮定 (A) は外せない**: ほかの仮定をすべて満たしても、別の ASCII の字を等しいとみなす照合器では、
-当たる名前を棄却する。 -/
-theorem eq_ascii_necessary :
-    ∃ (fuzzy : List Char → List Char → Option Nat) (eqIC : Char → Char → Bool),
-      Premises (U := List Char) (fun _ _ => none) id id fuzzy eqIC ∧
-      (∀ s : List Char, (∃ c ∈ s, (bitIdx c).isSome ∧ c ∉ s) → ∃ e ∈ s, isAscii e = false) ∧
-      hits (fun _ _ => none) id fuzzy .fuz ['b'] ['a'] = true ∧
-      passes false (charBitmask ['a']) (nameMask ['b']) 0 = false := by
-  refine ⟨fun hs nd => if hs = ['b'] ∧ nd = ['a'] then some 0 else none,
-    fun c d => c == d || (c == 'a' && d == 'b'), ⟨?_, ?_, ?_, ?_⟩, ?_, by decide, by decide⟩
-  · intro _ _ h; simp at h
-  · intro hs nd h c hc
-    split at h
-    · rename_i hh
-      obtain ⟨h1, h2⟩ := hh
-      subst h1 h2
-      simp at hc; subst hc
-      exact ⟨'b', by simp, by decide⟩
-    · simp at h
-  · intro c d hc h
-    simp at h
-    rcases h with h | ⟨h1, _⟩
-    · subst h; exact hc
-    · subst h1; exact absurd hc (by decide)
-  · intro s d hd; exact hd
-  · rintro s ⟨c, hc, _, hn⟩; exact absurd hc hn
 
 /-- **非 ASCII の名前のマスクを `charBitmask` で作ってはならない**: 定理の仮定をすべて満たしても、当たる名前を
 棄却する（U+0600 の直後の字が needle から消える形・#1591）。 -/
@@ -222,7 +190,7 @@ theorem all_bits_necessary : ∃ toU32 : List Char → List Char,
     hits (fun _ _ => none) toU32 containsAll .fuz ['\u0600', 'x'] ['\u0600', 'a'] = true ∧
     passes false (charBitmask ['\u0600', 'a']) (charBitmask ['\u0600', 'x']) 0 = false := by
   refine ⟨fun s => if s.contains '\u0600' then ['\u0600'] else s,
-    ⟨⟨?_, ?_, ?_, ?_⟩, ?_, ?_⟩, by decide, by decide⟩
+    ⟨⟨?_, ?_, ?_, ?_⟩, ?_⟩, by decide, by decide⟩
   · intro _ _ h; simp at h
   · intro hs nd h c hc
     simp only [containsAll] at h
@@ -230,13 +198,12 @@ theorem all_bits_necessary : ∃ toU32 : List Char → List Char,
     · rename_i hall
       exact ⟨c, by simpa using (List.all_eq_true.mp hall) c hc, by simp⟩
     · simp at h
-  · intro c d hc h; simp at h; subst h; exact hc
+  · intro c d h; simpa using h
   · intro s d hd
     dsimp only [id] at hd
     split at hd
     · rename_i hc; simp at hd; subst hd; simpa using hc
     · exact hd
-  · intro _ _ c _ d _ _ h; simpa using h
   · rintro s ⟨c, hc, _, hn⟩
     dsimp only [id] at hn ⊢
     split

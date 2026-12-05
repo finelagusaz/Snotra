@@ -12,9 +12,9 @@
 //!
 //! # 線上表現は変わっていない（v10 の postcard）
 //!
-//! v11 の `index.bin` は列ファイル（`crate::indexer::colfile`）である。この 2 列は連結バイト列・
+//! v11 からの `index.bin` は列ファイル（`crate::indexer::colfile`）である。この 2 列は連結バイト列・
 //! オフセット・ビット列のまま書かれ、読むときは本体がファイルを指す（`crate::columns`）。下の
-//! serde の実装は、旧版になった v10 を読むために残す。
+//! serde の実装は、内訳の計測コードが旧版の v10 を読むために残す（製品は v10 を読まない・#1593）。
 //!
 //! どちらの列も、`Vec<Option<String>>` / `Vec<LowerFileName>` として書かれたバイト列と 1 バイトも
 //! 違わない。ゆえに `INDEX_CACHE_VERSION` のバンプも旧版フォールバックも要らない。

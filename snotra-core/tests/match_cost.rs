@@ -20,15 +20,23 @@
 //!   立つ。`search/tests/performance.rs` の `make_bench_entries` はファイルだけで構成され、フラグが
 //!   1 件も立たないので、`.` を含むクエリの file name 照合を測れない
 //!
+//! - 実 `index.bin` のクエリは、名前・`.` を含む名前・パスに加えて、かな・カタカナ・漢字・ヒット 0 件
+//!   （事前フィルタと走査の下限）を持つ（#1596）。**kana の照合は実 config の `migemo_enabled` が有効なときだけ
+//!   走る**。有効でも kana クエリが生じるのは、ASCII のクエリのうち英字が残らずかなに変わるものだけで、`sett` の
+//!   ように英字が残るものと、かな・漢字のクエリには生じない（`search/query_plan.rs` の `kana_query`）。英字以外は
+//!   残ってよいので、`.exe`・`\bin\` にも生じる。どのクエリに生じるかは、このファイルの中で数えない（判定の正本は
+//!   `kana_query`）
+//! - p95 と max も出す。最悪の打鍵を読むのは p50 ではなくこちらである
+//!
 //! # 測らないもの
 //!
-//! - **kana の照合**。実運用点の config で migemo が無効なら一度も走らない（この計測コードは実 config の
-//!   `migemo_enabled` をそのまま使う）
 //! - フォルダ展開の中の絞り込み（`folder.rs`）。検索の照合とは別の経路である
 //!
 //! **実 `index.bin` を書き換えうる**——`load_or_scan_with_stats` が cache-miss すると、全走査が
 //! 走って `index.bin` を上書きする。この計測コードはそれを assert で検知して止めるが、**止まった時点で
-//! 上書きは済んでいる**（防ぐのではなく、走査後の索引を測った表を出さないだけである）。
+//! 上書きは済んでいる**（防ぐのではなく、走査後の索引を測った表を出さないだけである）。実 config を写した
+//! 使い捨てのプロファイルを `SNOTRA_CONFIG_DIR` で指せば、実 `%APPDATA%\Snotra` には触れない。その場合、
+//! 最初の 1 回は cache-miss の assert で止まる（そこで建った `index.bin` を 2 回目から測る）。
 //!
 //! **撤去条件**: 名前の照合（Substring の `find`・`.` を含むクエリの file name 照合）を製品から消す
 //! 変更と同じ PR で消す。#1281 の判断には使い終えたが、照合の経路に触れる変更の A/B と結果の同一性の
@@ -47,11 +55,12 @@ use snotra_core::indexer::{self, AppEntry};
 const RESET_QUERY: &str = "zzzz";
 /// ウォームアップの回数。
 const WARMUP: usize = 2;
-/// 標本数（p50 を読む）。
+/// 標本数（p50・p95・max を読む）。
 const SAMPLES: usize = 30;
 
-/// 実 `index.bin` で回すクエリ。`.` を含まない名前・`.` を含む名前・パスの 3 種。
-const REAL_QUERIES: [&str; 12] = [
+/// 実 `index.bin` で回すクエリ。`.` を含まない名前・`.` を含む名前・パス・migemo のローマ字・かな・
+/// カタカナ・漢字・ヒット 0 件。過去の表と行を並べられるよう、足すときは末尾に足す。
+const REAL_QUERIES: [&str; 19] = [
     "c",
     "code",
     "sett",
@@ -64,15 +73,33 @@ const REAL_QUERIES: [&str; 12] = [
     "c:\\",
     "c:\\users\\",
     "\\bin\\",
+    "co",
+    "kana",
+    "dokyu",
+    "せってい",
+    "ドキュメント",
+    "設定",
+    "qqqq",
 ];
 
 /// 合成の索引で回すクエリ。
 const SYNTHETIC_QUERIES: [&str; 6] = ["vis", "code", "app.lnk", "code.", "s.c", "c:\\data\\"];
 
-/// `query` を全件走査で [`SAMPLES`] 回測り、`(件数, min, p50, ダイジェスト)` を返す（µs）。
+/// 1 クエリの計測結果（時間は µs）。
+struct Sampled {
+    results: usize,
+    min: u64,
+    p50: u64,
+    /// p95（[`SAMPLES`] 個の小さい順で `ceil(0.95 n)` 番目）。
+    p95: u64,
+    max: u64,
+    digest: u64,
+}
+
+/// `query` を全件走査で [`SAMPLES`] 回測る。
 ///
 /// ダイジェストは最後の標本の結果から取る。照合は決定的なので、どの標本でも同じ値になる。
-fn sample(engine: &mut Engine, query: &str) -> (usize, u64, u64, u64) {
+fn sample(engine: &mut Engine, query: &str) -> Sampled {
     for _ in 0..WARMUP {
         let _ = engine.search(RESET_QUERY);
         let _ = engine.search(query);
@@ -91,12 +118,15 @@ fn sample(engine: &mut Engine, query: &str) -> (usize, u64, u64, u64) {
         r.name.hash(&mut hasher);
         r.path.hash(&mut hasher);
     }
-    (
-        results.len(),
-        samples_us[0],
-        samples_us[samples_us.len() / 2],
-        hasher.finish(),
-    )
+    let n = samples_us.len();
+    Sampled {
+        results: results.len(),
+        min: samples_us[0],
+        p50: samples_us[n / 2],
+        p95: samples_us[(n * 95).div_ceil(100) - 1],
+        max: samples_us[n - 1],
+        digest: hasher.finish(),
+    }
 }
 
 /// `engine` の `normal_mode` を Substring・Prefix・Fuzzy の順に切り替えて `queries` を測り、1 行ずつ刷る。
@@ -110,10 +140,17 @@ fn report(engine: &mut Engine, base: &Config, label: &str, queries: &[&str]) {
         config.search.normal_mode = mode;
         engine.update_config(config);
         println!("\n  --- {label} / normal_mode = {mode:?} ---");
-        println!("  query           results     min      p50  digest");
+        println!("  query           results     min      p50      p95      max  digest");
         for query in queries {
-            let (results, min, p50, digest) = sample(engine, query);
-            println!("  {query:<14}{results:>8}{min:>8}{p50:>9}  {digest:016x}");
+            let Sampled {
+                results,
+                min,
+                p50,
+                p95,
+                max,
+                digest,
+            } = sample(engine, query);
+            println!("  {query:<14}{results:>8}{min:>8}{p50:>9}{p95:>9}{max:>9}  {digest:016x}");
         }
     }
 }

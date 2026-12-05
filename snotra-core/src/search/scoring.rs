@@ -67,7 +67,7 @@ struct FuzzyScratch {
     haystack: Vec<char>,
 }
 
-/// 照合器の設定。**照合器自身の折りたたみ（`normalize`）と大文字小文字の畳み込み（`ignore_case`）は
+/// 照合器の設定。**照合器自身の折りたたみ（`normalize`）とケースフォールディング（`ignore_case`）は
 /// 切る**——名前も needle も照合の入口（[`crate::query::normalize_for_match`]）で畳み済みであり、
 /// 照合器は名前の側の字だけを畳み直して needle と食い違う（`normalize` は #1395、`ignore_case` は
 /// #1593。`µ` が `µTorrent` に当たらなかった）。照合器は等号で比べる。

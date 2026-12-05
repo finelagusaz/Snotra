@@ -241,7 +241,7 @@ fn query_mask_is_taken_from_normalized_query() {
     let plan = prepare_query_plan("CAFÉ", SearchMode::Fuzzy, &SearchOptions::default())
         .expect("非空クエリは QueryPlan を生成する");
     assert_eq!(plan.query_mask, char_bitmask("cafe"));
-    // 大文字小文字の畳み込みで ASCII へ落ちる字（`ẛ` → `ṡ` → `s`）も、クエリのマスクに入る（#1593）。
+    // ケースフォールディングで ASCII へ落ちる字（`ẛ` → `ṡ` → `s`）も、クエリのマスクに入る（#1593）。
     let plan = prepare_query_plan("ẛx", SearchMode::Fuzzy, &SearchOptions::default())
         .expect("非空クエリは QueryPlan を生成する");
     assert_eq!(plan.query_mask, char_bitmask("sx"));

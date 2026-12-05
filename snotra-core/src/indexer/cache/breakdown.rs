@@ -289,8 +289,8 @@ pub fn cache_byte_breakdown_in(dir: &Path) -> Option<CacheByteBreakdown> {
     }
 
     // **postcard の線上表現で書かれた版は同じ構造体で読む**（範囲の理由は `INDEX_WIRE_SINCE` の
-    // doc）。v11 が現行になったいま、v10 は「実運用点に今まさに置かれている版」であり、ここで黙ると
-    // 版を上げた直後にだけ測れなくなる。
+    // doc）。製品は v10 を読まないが、版の比較のために内訳では測れるようにしておく（#1593 の前は
+    // 実運用点に置かれていた版である）。
     let current = (INDEX_WIRE_SINCE..=INDEX_V10).rev().find_map(|v| {
         try_deserialize_with_header::<IndexCacheV10<'static>>(&bytes, INDEX_MAGIC, v)
             .ok()

@@ -2196,5 +2196,5 @@ fn cached_entries_miss_reports_a_rejected_current_version() {
     );
 }
 
-/// v11（列ファイル）の読み書き・v10 からの昇格・kana の書き戻し（#1563）。
+/// 列ファイル（v11 から）の読み書き・旧版（v10・v11）の cache-miss・kana の書き戻し（#1563・#1593）。
 mod v11;

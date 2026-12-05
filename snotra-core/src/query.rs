@@ -180,7 +180,7 @@ pub fn lower_file_name(target_path: &str) -> Option<String> {
         .map(|f| normalize_for_match(f).into_owned())
 }
 
-/// 1 文字ぶんの照合用の写像。大文字小文字の畳み込み → 小文字化 → 折りたたみ → 小文字化の順である。
+/// 1 文字ぶんの照合用の写像。ケースフォールディング → 小文字化 → 折りたたみ → 小文字化の順である。
 ///
 /// **最初に、非 ASCII の字へ nucleo-matcher の単純ケースフォールディング（`chars::to_lower_case`）を
 /// 当てる**（#1593）。小文字化だけでは揃わない、大文字にすると同じ字になる字（`µ` と `μ`・`ς` と `σ`）
@@ -198,7 +198,7 @@ fn fold_char(c: char) -> impl Iterator<Item = char> {
         .flat_map(char::to_lowercase)
 }
 
-/// 非 ASCII の字の大文字小文字の畳み込み（[`fold_char`] の最初の段）。表の二分探索を
+/// 非 ASCII の字のケースフォールディング（[`fold_char`] の最初の段）。表の二分探索を
 /// [`fold_char`] の外へ出し、ASCII の経路のインライン展開を保つ。
 #[inline(never)]
 fn fold_case(c: char) -> char {
@@ -908,7 +908,7 @@ mod tests {
     /// **U+1D00 未満の写像を固定する**（#1395）。0.3.1 の表を写さずに、依存の更新や規則の変更で写像が
     /// 動いたことに気づくための検知器である。動いたのが意図した変更なら、`index.bin` の版を上げてから
     /// この値を更新する（照合用の名前は `index.bin` に保存されている）。ラテン文字の折りたたみが字を
-    /// 変えた出力（大文字小文字の畳み込みと小文字化だけでは出ない出力）がすべて ASCII であることも
+    /// 変えた出力（ケースフォールディングと小文字化だけでは出ない出力）がすべて ASCII であることも
     /// 確かめる。
     #[test]
     fn fold_char_below_1d00_is_pinned() {

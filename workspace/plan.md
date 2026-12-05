@@ -91,7 +91,7 @@
 - [x] P5: 履歴のテスト
 - [x] P6: formal の定理・指紋。`model-cases.txt` の不変を確認
 - [x] P7: SPEC §4.1・§4.2
-- [ ] P8: A8 の測定と `PERFORMANCE.md`
+- [x] P8: A8 の測定と `PERFORMANCE.md`
 
 ## 未確定（実装前に潰す）
 

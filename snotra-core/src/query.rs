@@ -192,10 +192,17 @@ pub fn lower_file_name(target_path: &str) -> Option<String> {
 /// （`ʀ` → `R`・U+0262 `ɢ` → `G`）、そこで止めると 2 回目の適用で結果が変わる。
 #[inline]
 fn fold_char(c: char) -> impl Iterator<Item = char> {
-    let c = if c.is_ascii() { c } else { to_lower_case(c) };
+    let c = if c.is_ascii() { c } else { fold_case(c) };
     c.to_lowercase()
         .map(fold_latin)
         .flat_map(char::to_lowercase)
+}
+
+/// 非 ASCII の字の大文字小文字の畳み込み（[`fold_char`] の最初の段）。表の二分探索を
+/// [`fold_char`] の外へ出し、ASCII の経路のインライン展開を保つ。
+#[inline(never)]
+fn fold_case(c: char) -> char {
+    to_lower_case(c)
 }
 
 /// ラテン文字の折りたたみ（SPEC §4.2）。[`fold_char`] が小文字化した字に当てる。

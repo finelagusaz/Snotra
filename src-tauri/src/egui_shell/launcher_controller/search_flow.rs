@@ -14,7 +14,7 @@
 //! - **folder の列挙とその drain** は `folder_nav.rs`。ここの `run_search_with` は届いた
 //!   cache / error を同期でフィルタするだけである
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use snotra_core::config::SearchConfig;
 use tauri::Manager;
@@ -268,7 +268,9 @@ impl LauncherController {
                     if self.search_debounce.on_input() {
                         self.run_search_with(&prefix); // leading
                     }
-                    ctx.request_repaint_after(self.search_debounce.interval());
+                    if let Some(d) = self.search_debounce.next_deadline(Duration::ZERO) {
+                        ctx.request_repaint_after(d);
+                    }
                 }
                 QueryIntent::Instant { .. } => {
                     // 同期直フィルタ（debounce しない・#532）。
@@ -292,17 +294,16 @@ impl LauncherController {
 
     /// 段 27: trailing debounce の poll と再 arm。
     pub(in crate::egui_shell) fn poll_search_debounce(&mut self, ctx: &egui::Context) {
-        // trailing debounce: 連打が収まって interval 経過したら最終クエリで検索し直す（撃つ条件は `poll` の doc）。
+        // trailing debounce: 連打が収まって発行の間隔が過ぎたら最終クエリで検索し直す（撃つ条件は `poll` の doc）。
         if self.search_debounce.poll(self.last_input_at.elapsed()) {
             self.run_search();
         }
-        // armed の間は、scheduler の coalescing で +interval の wake が
-        // 消されても deadline で確実に起きるよう毎フレーム残り時間を再要求する。
-        if self.search_debounce.is_armed() {
-            let remaining = self
-                .search_debounce
-                .interval()
-                .saturating_sub(self.last_input_at.elapsed());
+        // armed の間は、scheduler の coalescing で予約した wake が消されても次の期限
+        //（発行の間隔か armed の窓の終わり）で確実に起きるよう、毎フレーム残り時間を再要求する。
+        if let Some(remaining) = self
+            .search_debounce
+            .next_deadline(self.last_input_at.elapsed())
+        {
             ctx.request_repaint_after(remaining);
         }
     }

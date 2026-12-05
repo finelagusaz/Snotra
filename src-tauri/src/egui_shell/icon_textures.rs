@@ -392,7 +392,7 @@ mod tests {
     /// **述語のテストでは呼び出し点の脱落を検出できない**（この規範の正本は
     /// `launcher_controller/activation/tests.rs` の
     /// `activation_entry_points_consult_the_display_gate` の doc）。
-    /// `input_idle` が運ぶのは「main の `search_debounce` が予約を持っていないか」だけで、
+    /// `input_idle` が運ぶのは「main の `search_debounce` が armed でないか」だけで、
     /// `ResultsView` にはテスト席が無い（構築が `AppHandle` を要求する）——ソーステキスト検査は
     /// そのどちらも要らない。
     ///
@@ -430,7 +430,7 @@ mod tests {
         let results_view = include_str!("results_view.rs");
         assert!(
             results_view.contains("if snapshot.input_idle {"),
-            "アイコン抽出要求が input_idle ゲートの内側に無い——debounce が armed の間に icon worker を積む\
+            "アイコン抽出要求が input_idle ゲートの内側に無い——連打中に icon worker を積む\
              perf 退行が戻る（#532 SU4 の系譜）"
         );
     }

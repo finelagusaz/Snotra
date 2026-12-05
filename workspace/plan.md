@@ -91,11 +91,29 @@
 - [x] `PERFORMANCE.md` に節を足す
 - [x] 足場（プロファイル・スクリプト・建てた A の release）を削除し、実 `%APPDATA%\Snotra` の SHA-256 が一致することを確かめる
 
-測定の結果（2026-12-06・HAL9000）: AC1 成立（30 ms 間隔の最後の打鍵 p50: `code` 58.4 → 7.0 ms・BackSpace → `co` 58.3 → 4.0 ms）／AC2 成立（300 ms の p50 の差は 0.2〜1.6 ms で、B が悪い向きは `code` と `c:\` の +0.2 ms だけ）／AC5 記録（20 ms 間隔の `c:\` p50 23.7・max 25.7 ms、10 ms 間隔は trailing で 25〜35 ms）／CPU はアイコン表示なしで中央値 +1.3 秒（約 +18%）、表示ありの差は揺れに埋もれ、アイコンの増分は分けられなかった（記録に書いた）。
+測定の結果（2026-12-06・HAL9000）: AC1 成立（30 ms 間隔の最後の打鍵 p50: `code` 58.4 → 7.0 ms・BackSpace → `co` 58.3 → 4.0 ms）／AC2 成立（300 ms の p50 の差は 0.2〜1.6 ms で、B が悪い向きは `code` と `c:\` の +0.2 ms だけ）／AC5 記録（20 ms 間隔の `c:\` p50 23.7・max 25.7 ms、10 ms 間隔は trailing で 25〜35 ms）／CPU はアイコン表示なしで中央値 +1.3 秒（約 +18%）、表示ありの差は揺れに埋もれ、アイコンの増分は分けられなかった（記録に書いた）。実 `%APPDATA%\Snotra` の SHA-256 は前後で一致。
 
 Step 3 ラウンド 1: アンカー `284ab2b1` / verify:tree green（A・C・E・F 全 exit 0） / 委譲レビュー Critical 0・High 0・Medium 1・Low 4・⚠️ 4 → 挙動（読み手の判断）を変える 7 件を直した（M1 CPU の文言・L2 因果・L3・L4 アイコン要求の doc・W1 H7 の注釈・W2 `/r` の錠・W3 この行）。L1（助詞の重なり）は言い回しだけなので直さない / 変異注入: 該当なし（検知器の判定を足しても変えてもいない。assert はメッセージだけ、psm1・smoke はコメントだけ） / 実地の確かめ: 該当なし（差分が述べる手順は HAL9000 の release A/B 測定で、使い捨ての器が要り複製で打てない。名指す対象の実在は確かめた）
 
-Step 3 ラウンド 2: アンカー `ad1e9cfa` / verify:tree green（A・E・F と also の test:powershell、全 exit 0） / 委譲レビュー: 前ラウンドの 7 件はすべて解消。新規 Low 1・⚠️ 2 → N1（armed が下りるには間にフレームが要る。20 ms 間隔の測定と食い違っていた）を `results_view.rs` と `PERFORMANCE.md` の 2 か所で直した。W5（+1.3 秒を検索の増分の目安と呼ぶのは寄せすぎかもしれない）・W6（「揺れによる」の断定）は言い回しの精度だけなので直さない / 変異注入: 該当なし（全体の差分に当て直した） / 実地の確かめ: 該当なし（ラウンド 1 と同じ理由）実 `%APPDATA%\Snotra` の SHA-256 は前後で一致。
+Step 3 ラウンド 2: アンカー `ad1e9cfa` / verify:tree green（A・E・F と also の test:powershell、全 exit 0） / 委譲レビュー: 前ラウンドの 7 件はすべて解消。新規 Low 1・⚠️ 2 → N1（armed が下りるには間にフレームが要る。20 ms 間隔の測定と食い違っていた）を `results_view.rs` と `PERFORMANCE.md` の 2 か所で直した。W5（+1.3 秒を検索の増分の目安と呼ぶのは寄せすぎかもしれない）・W6（「揺れによる」の断定）は言い回しの精度だけなので直さない / 変異注入: 該当なし（全体の差分に当て直した） / 実地の確かめ: 該当なし（ラウンド 1 と同じ理由）
+
+Step 3 ラウンド 3: アンカー `10d23a21` / verify:tree green（A・E・F 全 exit 0） / 委譲レビュー: N1 解消、新規 ⚠️ 1（W7・言い回し）で clean / 変異注入: 該当なし / 実地の確かめ: 該当なし。軸の違うレビュー（`/code-review high feat/search-debounce-1599`。立った条件: (1) W5・W6 を主の裁定で退けた）: important 1・nit 3。important（15 ms ではアイコンのゲートが打鍵の間ごとに開き、アイコン抽出が検索と同じ rayon のグローバルなプールを取り合う。`commands/icon.rs` の `into_par_iter` で確かめた）は、利用者の裁定でゲートを 50 ms のまま切り離す（Phase 4）。nit のうち `is_unsettled` の doc と `PERFORMANCE.md` の #1596 節の現在形は Phase 4 で扱う。`results_view.rs:780` の助詞（L1 と同じ）は言い回しだけなので直さない
+
+### Phase 4 — アイコンのゲートを 50 ms のまま切り離す（`/code-review` の指摘・利用者の裁定）
+
+設計: `Debouncer` に 2 つの時間を持たせる。**発行の間隔**（`LauncherController::new_search_debounce` で 15 ms）が過ぎたら、trailing を撃つか、次の打鍵がまた leading になれる。**armed の窓**（同 50 ms）が過ぎるまでは `is_armed()` が真のまま。armed の消費者（アイコンのゲート・Enter の flush・folder 突入）と cancel・show の reset の呼び出し点は変えない。ゆえに消費者から見た armed は変更前（A）と同じになり、アイコンの挙動も A と同じになる。状態は `Idle` / `LeadingOnly` / `TrailingPending` に、発行の間隔は過ぎたが armed の窓が残っている状態（`Quiet`）を足す。`on_input` は `Idle` か `Quiet` なら leading を撃つ。`poll(elapsed)` は発行の間隔を過ぎたら `Quiet` へ（`TrailingPending` からなら trailing を撃つ）、armed の窓を過ぎたら `Idle` へ移す。同じ `poll` で両方を過ぎていれば `Idle` まで進む。repaint の再要求は、次に状態が変わる期限（発行の間隔か armed の窓の終わり）までの残りにする。
+
+- [x] Red: `layout.rs` に、発行の間隔と armed の窓が別であることのテストを足す（発行の間隔の後・窓の内の打鍵は leading になる／窓の内は `is_armed()` が真／窓を過ぎたら偽／`Quiet` からの `poll` は trailing を撃たない／`cancel` は `Idle` へ戻す／2 つの時間が等しいときは今の挙動と同じ）。シグネチャだけ置き、中身は今の挙動のままで落ちることを確かめる
+- [x] Green: `Debouncer` を実装し、既存の 4 本のテストを新しいシグネチャへ移す（命題は変えない）
+- [x] `new_search_debounce` を（発行の間隔 15 ms・armed の窓 50 ms）にし、doc を直す
+- [x] `search_flow.rs` の `on_input_changed` の `request_repaint_after` と `poll_search_debounce` の再要求を、次の期限までの残りにする
+- [x] アイコンのゲートの doc（`results_view.rs` の `RowsSnapshot::input_idle` の doc と 780 行のコメント、`view.rs` 1331 行、`launcher_controller.rs` の `is_search_armed`）と `icon_textures.rs` の assert の文言を、「armed の窓の間（連打中）は積まない」の意味へ直す（ラウンド 1・2 で足した「打鍵の間にフレームが走れば下りる」は偽になる）。結果: armed の窓が 50 ms に戻り元の「連打中」が真に戻ったので、`results_view.rs`・`view.rs`・`icon_textures.rs` は main の版へ戻した。そのうえで「予約を持っていない（= 非 armed）」の 3 か所は `Quiet`（予約なし・armed）で偽になるので「armed でない」へ直した
+- [x] （計画外）`search_flow.rs` 297 行の「interval 経過したら」も「発行の間隔が過ぎたら」へ直した
+- [x] `search_state.rs` の `FolderFrame::unsettled_at_entry` と `is_unsettled` の doc の「interval」を「armed の窓」へ直し、`docs/architecture.md` 249 行の「打鍵 → debounce の interval」も同じく直す
+- [x] `docs/glossary.md` に「armed の窓」と「発行の間隔」を足す（`docs/comment-guidelines.md`「言語（日英）」の判定を当てる）
+- [x] `PERFORMANCE.md` の #1596 節の「続けて打つ間は debounce の 50 ms のほうが大きい」の 2 か所に、#1599 の節への 1 文の参照を添える
+- [ ] 測り直す: 使い捨ての器を作り直し、A（`950f1b77`）と B′（Phase 4 の版）で trace（300・30・20・10 ms）と CPU（アイコン表示あり・なし）を交互に取る。`PERFORMANCE.md` の #1599 節を B′ の値で書き直す（表は A と B′ の 2 列にする。B〔アイコンのゲートも 15 ms〕の値は表から外し、見える遅れが B′ と同じ形だったかを 1 文で残す）。足場を撤去し、実 `%APPDATA%\Snotra` の SHA-256 が前後で一致することを確かめる
+- [ ] Phase 4 の差分に `/symmetric-check`（armed の窓の立ち下げ経路が cancel・reset・poll の 3 つで揃うか）と `/dry-check` を当てる
 
 ### Phase 3 — 検証
 
@@ -108,6 +126,7 @@ Step 3 ラウンド 2: アンカー `ad1e9cfa` / verify:tree green（A・E・F �
 - [x] SPEC.md 840 行 — B では trailing も `cancel()` も残るので真のまま。変えない
 - [x] 目標 40 ms を見直すか — 見直さない
 - [x] Enter の flush が走っている検索と重なる最悪 — 測らず、見積もりを「測っていないもの」に書く（測定の手順の節）
+- [x] （裁定）アイコンのゲートを 15 ms に縮めたままにするか — `/code-review high` の important（アイコン抽出が検索と同じ rayon のプールを取り合う）を受けて AskUserQuestion で問うた。問い: 「#1599: 検索 debounce を 15 ms に縮めたことで、アイコンのゲート（打鍵中はアイコン抽出を積まない）も 15 ms ごとに開くようになりました。…どうしますか？」 回答: 「ゲートを 50 ms のまま切り離す (Recommended)」。Phase 4 で実装する
 - [x] リスク判定 — 高（ガバナンス文書 `docs/architecture.md`・`PERFORMANCE.md` と、セーフティネットの `scripts/smoke-egui.ps1` に触れる）。`/plan-review` を 1 回実行する
 
 ## plan-review 結果
@@ -148,4 +167,6 @@ Step 3 ラウンド 2: アンカー `ad1e9cfa` / verify:tree green（A・E・F �
 
 ## 承認
 
-- [x] 自己承認 — 2026-12-06 / 仕様変更: なし — `SPEC.md` を変更ファイルに含まない（840 行は B で真のまま） / 戻せない変更: なし — 永続形式・識別子/キー形式に触れない（interval は実行時の定数） / 人の裁定: なし
+- [x] 承認済み — 2026-12-06 / 問い: "#1599: 検索 debounce を 15 ms に縮めたことで、アイコンのゲート（打鍵中はアイコン抽出を積まない）も 15 ms ごとに開くようになりました。アイコン抽出は検索と同じ rayon のプールを使うため、アイコンのキャッシュが冷えていると、続けて打つ間の検索が遅れうると /code-review が指摘しています（温まった状態の測定では遅れは出ていません）。どうしますか？" / 回答: "ゲートを 50 ms のまま切り離す (Recommended)"
+
+Phase 4 の前までは自己承認だった（仕様変更・戻せない変更はなし）。裁定が加わったので、人間承認へ移した。

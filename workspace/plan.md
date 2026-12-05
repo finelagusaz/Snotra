@@ -39,47 +39,47 @@
 
 ### Phase 1 — 計測コード
 
-- [ ] `match_cost.rs` にクエリと p95・max を足し、`//!` を直す
-- [ ] `cargo build -p snotra-core --all-targets --release` と `cargo clippy -p snotra-core --all-targets` が通る
+- [x] `match_cost.rs` にクエリと p95・max を足し、`//!` を直す
+- [x] `cargo build -p snotra-core --all-targets --release` と `cargo clippy -p snotra-core --all-targets` が通る
 
 ### Phase 2 — プロファイルの準備（実プロファイルに触らない）
 
-- [ ] 実 `%APPDATA%\Snotra\index.bin`・`config.toml`・`history.bin` の SHA-256 を記録する
-- [ ] scratchpad に `prof-on`（実 `config.toml` と `history.bin` の写し）と `prof-off`（同じ写しで
+- [x] 実 `%APPDATA%\Snotra\index.bin`・`config.toml`・`history.bin` の SHA-256 を記録する
+- [x] scratchpad に `prof-on`（実 `config.toml` と `history.bin` の写し）と `prof-off`（同じ写しで
       `migemo_enabled = false` だけ変えたもの）を作る。ホットキーは実アプリと衝突しないもの（Alt+F12）へ替え、
       `auto_update` を切る
-- [ ] 各プロファイルで、空でない絶対パスの `SNOTRA_CONFIG_DIR` を渡して `match_cost` を 1 回回し、v12 を建てる
+- [x] 各プロファイルで、空でない絶対パスの `SNOTRA_CONFIG_DIR` を渡して `match_cost` を 1 回回し、v12 を建てる
       （cache-miss の assert で止まるのは想定どおり）。2 回目が cache-hit になること、建った `index.bin` の先頭が
       `INDX` + 版 12 であることを確かめる。読み込んだ件数（PATH マージなし・あり）を記録する
-- [ ] 実 `%APPDATA%\Snotra` の 3 ファイルのハッシュが変わっていないことを確かめる
+- [x] 実 `%APPDATA%\Snotra` の 3 ファイルのハッシュが変わっていないことを確かめる
 
 ### Phase 3 — 層 1（`Engine::search` の正味）
 
-- [ ] `prof-on` で `match_cost` の `measure_match_cost_over_real_index` を 2 回、`prof-off` で 2 回、交互に回す
+- [x] `prof-on` で `match_cost` の `measure_match_cost_over_real_index` を 2 回、`prof-off` で 2 回、交互に回す
       （release・`--nocapture`。`verify:tree` と委譲を走らせていない間に回す）
-- [ ] `prof-on` で `path_query_cost` の `measure_path_query_frame_cost_at_operating_point` を 1 回回す
+- [x] `prof-on` で `path_query_cost` の `measure_path_query_frame_cost_at_operating_point` を 1 回回す
       （パスクエリの p99・max を `match_cost` の値と突き合わせる。区切りを含まない行は incremental になるので、
       最悪の場合には使わない）
 
 ### Phase 4 — 層 2（実アプリの打鍵 → 採り込み）
 
-- [ ] release の Snotra を `prof-on` と `SNOTRA_TRACE=1` で起動し、ホットキーで表示して、打鍵を注入する。間隔は
+- [x] release の Snotra を `prof-on` と `SNOTRA_TRACE=1` で起動し、ホットキーで表示して、打鍵を注入する。間隔は
       孤立した打鍵（200 ms 以上）と、続けた打鍵（30 ms）の 2 通り。並びは `c`→`o`→`d`→`e`・BackSpace 2 回・
       `c`→`:`→`\`・Escape。各 10 巡
       - 注入と trace の読み取りは scratchpad の使い捨てのスクリプトで行い、`scripts/lib/SnotraSmoke.psm1` の
         `Start-SnotraProcess`・`Read-SnotraTraceEvents` を使う。**スクリプトはコミットしない**（撤去条件:
         計測を終えた時点で scratchpad ごと捨てる。手順は `PERFORMANCE.md` の節に書く）
-- [ ] `since_key_us`・`since_dispatch_us` の p50・p95・max を打鍵ごとに出し、層 1 の正味との差（worker の往復と
+- [x] `since_key_us`・`since_dispatch_us` の p50・p95・max を打鍵ごとに出し、層 1 の正味との差（worker の往復と
       フレームの待ち）を出す
 
 ### Phase 5 — 記録
 
-- [ ] `PERFORMANCE.md` に節を書く: 測定条件・層 1 の表・migemo の対照・層 2 の表・最悪の場合・目標の候補
+- [x] `PERFORMANCE.md` に節を書く: 測定条件・層 1 の表・migemo の対照・層 2 の表・最悪の場合・目標の候補
       （60 Hz と 144 Hz の両方で「最悪の打鍵の `since_key_us` が N フレーム以内」の形）・測っていないもの
       （冷えた状態と hide 後は #1565 の記録を引く・フォルダの絞り込み・4〜8 コアの機体・描画と vsync の分）
-- [ ] 「100 倍」の要望への見立てを節に書く: 層 2 がフレームで量子化されるので、正味を縮めて減る見える遅れの上限
-- [ ] 必要なら `docs/build-commands.md` を直す
-- [ ] `npm run governance:check` が通る
+- [x] 「100 倍」の要望への見立てを節に書く: 層 2 がフレームで量子化されるので、正味を縮めて減る見える遅れの上限
+- [x] 必要なら `docs/build-commands.md` を直す — 直さない（`match_cost` の行と「別プロファイルで起動するための env ハッチ（`SNOTRA_CONFIG_DIR`）」が既にある）
+- [x] `npm run governance:check` が通る
 
 ## 不変条件と異常系
 

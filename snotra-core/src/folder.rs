@@ -641,6 +641,36 @@ mod tests {
         assert!(out.is_empty());
     }
 
+    /// **絞り込みも、大文字にすると同じ字になる字を同じ字として扱う**（#1593）。照合器が名前の
+    /// 側だけを畳んでいた頃は、Fuzzy で `µ` が `µTorrent` に当たらなかった。
+    #[test]
+    fn filter_sorted_matches_case_fold_partners_in_every_mode() {
+        use crate::search::SearchMode;
+        let cached = vec![sr("µTorrent"), sr("λογος"), sr("Chrome")];
+        let cases: &[(&str, &str, &[SearchMode])] = &[
+            (
+                "µ",
+                "µTorrent",
+                &[SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy],
+            ),
+            (
+                "μt",
+                "µTorrent",
+                &[SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy],
+            ),
+            ("ος", "λογος", &[SearchMode::Substring, SearchMode::Fuzzy]),
+        ];
+        for &(filter, want, modes) in cases {
+            for &mode in modes {
+                let names: Vec<String> = filter_sorted(&cached, filter, mode, 8)
+                    .into_iter()
+                    .map(|r| r.name)
+                    .collect();
+                assert_eq!(names, [want], "{mode:?}: {filter:?}");
+            }
+        }
+    }
+
     // テスト用ヘルパー（既存 tests mod にあれば再利用）
     #[cfg(test)]
     fn sr(name: &str) -> SearchResult {

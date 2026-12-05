@@ -8,7 +8,7 @@
 - A2: issue の表の 4 件に加え、`μ`・`μt`・`μtorrent` で `µTorrent` が 3 方式すべてで当たる。名前 `μ…` をクエリ `µ` で探す向きも当たる。`ος` で `νομος` が Substring・Fuzzy で当たる
 - A3: フォルダ展開の絞り込み（`folder.rs` の `filter_sorted`）でも、3 方式で A2 と同じく当たる
 - A4: 正規化の冪等性と借用/所有の一致が、全コードポイントと 2 字の列で保たれる（既存の検知器が通る。参照実装 `reference_fold_once` は独立に畳む）
-- A5: 照合器は大文字小文字を畳まない。`to_lower_case(d) != d` の全コードポイント d で、`fuzzy_match_score(d, to_lower_case(d))` が `None` になる（ASCII と Unicode の両経路）。正規化の出力の全文字は `to_lower_case` の不動点で、`is_upper_case` が偽である（全コードポイント）。この 2 つで「`ignore_case=false` にしても、正規化済みの入力ではスコアが変わらない」が成り立つ
+- A5: 照合器は大文字小文字を畳まない。`to_lower_case(d) != d` の全コードポイント d で、`fuzzy_match_score(d, to_lower_case(d))` が `None` になる（ASCII と Unicode の両経路）。`to_lower_case` が写す先と元は、正規化の後に同じ文字列になる（`case_fold_partners_normalize_to_the_same_string`・全コードポイント）。実装時の変更: 「出力が `to_lower_case` の不動点」はチェロキー文字の小文字（表では大文字へ写る）で偽になり、要る性質でもない（照合器は畳まない）。要るのは畳み込みの組が正規化で揃うことなので、それを測る。スコアは文字クラスだけに依り、`ignore_case` に依らない（nucleo の `char_class_non_ascii` は `is_lowercase` を先に見る）
 - A6: v10・v11 の `index.bin` は読まない（cache-miss）。全走査を 1 回やり直し、その後は新しい正規化で当たる
 - A7: 履歴の `µ` と `μ` のクエリキーは、読み込みで 1 つに統合される（`migrate_normalize_keys`。版上げは要らない）
 - A8: 速さ。ASCII の正規化（借用路・所有路）は今と同等である（同日 A/B、揺れは約 10%）。`tests/match_cost.rs` と `search_allocations` の確保回数が変わらない。`folder.rs` の絞り込みの増分を記録する
@@ -84,12 +84,12 @@
 
 ## フェーズごとの作業項目
 
-- [ ] P1: A1・A2・A3・A5 の失敗するテスト
-- [ ] P2: `fold_char`・`reference_fold_once`・`matcher_config`・pinned の検知器と表のダイジェスト
-- [ ] P3: 空虚になる `premise_*` の置き換え・削除と import
+- [x] P1: A1・A2・A3・A5 の失敗するテスト
+- [x] P2: `fold_char`・`reference_fold_once`・`matcher_config`・pinned の検知器と表のダイジェスト
+- [x] P3: 空虚になる `premise_*` の置き換え・削除と import
 - [ ] P4: 版上げ・v10 の cache-miss・cache のテスト・breakdown・`snotra-core/CLAUDE.md`
 - [ ] P5: 履歴のテスト
-- [ ] P6: formal の定理・指紋。`model-cases.txt` の不変を確認
+- [x] P6: formal の定理・指紋。`model-cases.txt` の不変を確認
 - [ ] P7: SPEC §4.1・§4.2
 - [ ] P8: A8 の測定と `PERFORMANCE.md`
 

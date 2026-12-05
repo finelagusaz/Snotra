@@ -67,12 +67,14 @@ struct FuzzyScratch {
     haystack: Vec<char>,
 }
 
-/// 照合器の設定。**照合器自身の折りたたみ（`normalize`）は切る**——名前も needle も照合の入口
-/// （[`crate::query::normalize_for_match`]）で畳み済みであり、照合器は名前の側にだけ
-/// nucleo-matcher 0.3.1 の壊れた表を当て直して needle と食い違う（#1395）。
+/// 照合器の設定。**照合器自身の折りたたみ（`normalize`）と大文字小文字の畳み込み（`ignore_case`）は
+/// 切る**——名前も needle も照合の入口（[`crate::query::normalize_for_match`]）で畳み済みであり、
+/// 照合器は名前の側の字だけを畳み直して needle と食い違う（`normalize` は #1395、`ignore_case` は
+/// #1593。`µ` が `µTorrent` に当たらなかった）。照合器は等号で比べる。
 fn matcher_config() -> MatcherConfig {
     let mut config = MatcherConfig::DEFAULT;
     config.normalize = false;
+    config.ignore_case = false;
     config
 }
 

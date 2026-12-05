@@ -7,7 +7,6 @@ use crate::query::{char_bitmask, normalize_for_match};
 use crate::search::scoring::{ScoredEntry, TopK, adjusted_history_boost};
 use crate::search::*;
 use nucleo_matcher::Utf32String;
-use nucleo_matcher::chars::to_lower_case;
 
 #[test]
 fn search_top_k_replaces_worst_when_better_arrives_late() {
@@ -242,30 +241,10 @@ fn query_mask_is_taken_from_normalized_query() {
     let plan = prepare_query_plan("CAFÉ", SearchMode::Fuzzy, &SearchOptions::default())
         .expect("非空クエリは QueryPlan を生成する");
     assert_eq!(plan.query_mask, char_bitmask("cafe"));
-}
-
-/// **`formal/Snotra/Search/Prefilter.lean` の仮定 (A) を、正規化した文字列に現れる文字で測る。**
-/// nucleo は `chars::to_lower_case` で畳んでから比べる。ASCII へ畳まれる別の文字が正規化の後に残ると、その文字が
-/// ASCII の文字に当たる。
-#[test]
-fn premise_prefilter_fold_keeps_normalized_ascii() {
-    let chars: std::collections::HashSet<char> = (0..=0x10FFFF_u32)
-        .filter_map(char::from_u32)
-        .flat_map(|c| [format!("{c}"), format!("a{c}x")])
-        .flat_map(|s| normalize_for_match(&s).chars().collect::<Vec<_>>())
-        .collect();
-    assert!(
-        chars.contains(&'a') && chars.contains(&'あ'),
-        "正規化が文字を落としていて、下の検査が空振りする"
-    );
-    let broken: Vec<char> = chars
-        .into_iter()
-        .filter(|&c| to_lower_case(c).is_ascii() && to_lower_case(c) != c)
-        .collect();
-    assert!(
-        broken.is_empty(),
-        "ASCII へ畳まれる別の文字がある: {broken:?}"
-    );
+    // 大文字小文字の畳み込みで ASCII へ落ちる字（`ẛ` → `ṡ` → `s`）も、クエリのマスクに入る（#1593）。
+    let plan = prepare_query_plan("ẛx", SearchMode::Fuzzy, &SearchOptions::default())
+        .expect("非空クエリは QueryPlan を生成する");
+    assert_eq!(plan.query_mask, char_bitmask("sx"));
 }
 
 /// **`formal/Snotra/Search/Prefilter.lean` の仮定 (D) を、全コードポイント 1 文字と英数字の列で測る。**

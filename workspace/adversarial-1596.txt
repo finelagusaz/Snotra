@@ -1,0 +1,122 @@
+adversarial review of workspace/research.md (issue #1596)
+reviewer: adversarial agent / 2026-12-05 / read-only (repo 無変更・実 index.bin は読み込んでいない・ヘッダ 32 B と config.toml と scan-log.jsonl 末尾だけ読んだ)
+
+実測した事実（一次）
+- `od -N 32 %APPDATA%\Snotra\index.bin` -> `49 4e 44 58 | 0a 00 00 00 | c2 dd c5 d8 06 cb fd 5f ...`（INDX・版 u32 LE = 10）。47,234,443 B・2026-12-03 22:29。
+- config.toml の [search]: normal_mode=substring, folder_mode=fuzzy, migemo_enabled=true, migemo_min_chars=2, result_limit=200, include_path_env=true, history_normalization=fuzzy_relative_cap。
+- history.bin は 1,617 B（履歴はごく小さい）。scan-log.jsonl 末尾（2026-12-03）: scanned=1,572,555 / dirs=1,648,638 / scan_ms=93,980。
+- tests/match_cost.rs は `--test-threads=1` で回す前提（docs/build-commands.md:276-279）。
+
+================================================================
+F1 (主張1) 実 index.bin は v10 で、現行コード (v12) では cache-miss -> 全走査 -> 上書き
+verdict: NOT BROKEN（ただし 2 点の補足つき）
+evidence:
+ - 版の読み位置は 1 か所: snotra-core/src/binfmt.rs:162 `peek_version` = bytes[4..8] を u32 LE。colfile も同じ位置に書く（indexer/colfile.rs:194-195 `put INDEX_MAGIC; put INDEX_CACHE_VERSION.to_le_bytes()`、parse は colfile.rs:371-372 で同じ 4..8 を比べる）。v11 colfile は「版が違うので落ちる」だけで、版の符号化は違わない。
+ - 実ファイルの 4..8 は 0a 00 00 00 = 10。indexer/cache.rs:58 INDEX_CACHE_VERSION=12。cache.rs:1187-1188 の現行版分岐に入らず、「v7〜v11 は読まない」のコメント（cache.rs の `// **v7〜v11 は読まない`）で cache-miss。
+ - miss 後は load_or_scan_with_stats_in (cache.rs:515-549) が走査して save_cache_sorted_in で上書き。
+補足 A（⚠️）: 製品の起動 (src-tauri/src/main.rs) は `load_cache_with_stats`（#1448・起動中に走査しない）を使う。research の「製品のコードで読むと全走査が走って上書き」は、テスト経路 (load_or_scan_with_stats) には正確、製品アプリには「空の索引で起動 -> 背景構築 -> 上書き」。結論（上書きされる）は同じだが、機序の書き方が違う。
+補足 B（⚠️ 副作用・research に無い）: この v10 ファイルは mtime が 12/03 で、現在 main の版 (v11/v12 を書く) が書いたものではない。タグ v0.20.0 が最新リリースで、PERFORMANCE.md の「v0.20.0」行が v10 の書き手。つまり利用者の常用アプリ(v0.20.0)がこのファイルを維持している。現行コードのテストを実 %APPDATA% に向けて走らせると v12 に書き換わり、常用アプリは次回起動で「Newer」(cache.rs の CachedEntriesMiss::Newer) として全走査し直す（ピンポン）。research は「上書きされる」としか書いておらず、常用アプリへの被害に触れていない。
+falsify steps: (a) `od -A d -t u4 -j 4 -N 4 index.bin` が 10 以外なら偽。(b) 隔離プロファイルに v10 を置いて match_cost を走らせ cache_hit=false を見る（ただし実 index.bin では絶対に回さない）。
+
+================================================================
+F2 (主張2) since_key_us は「打鍵から結果の採り込みまで」で debounce を含み、利用者に見える指標として使える。孤立した打鍵は即 dispatch
+verdict: 前半 NOT BROKEN / 「利用者に見える指標として使える」は BROKEN（下限でしかない）/ 「孤立した打鍵は即」は条件付き
+evidence:
+ - Debouncer (egui_shell/layout.rs:669-735): leading は state==Idle のときだけ。Idle に戻るのは poll で「最後の入力から 50 ms 以上」経過したとき。ゆえに 50 ms 未満の間隔の打鍵（キーリピート・速打ち・IME 確定の連続）は trailing に畳まれ、since_key_us に debounce 最大 50 ms が入る。research の「孤立した打鍵は待たずに出す」は真だが、速打ちの最悪値には当たらない。
+ - 起点は OS のキーイベントではなく `last_input_at = Instant::now()`（launcher_controller/search_flow.rs:267）。egui が打鍵を処理するフレームの中で打たれる。OS 入力 -> フレーム開始までの待ちは入らない。
+ - 終点は drain_search の `Instant::now()`（search_flow.rs:~191）で、結果が描画・present されるより前。採り込みフレームの描画と垂直同期の待ちは入らない。
+ - leading の場合 key_at=last_input_at, dispatched_at=now で、since_key と since_dispatch はほぼ同じ。trailing は last_input_at が最後の打鍵なので「連打の最初の打鍵からの時間」は測れない。
+ - since_key_us を得るには SNOTRA_TRACE=1 が要る。PERFORMANCE.md「計測と受け入れ基準」: trace 1 行 p50 約 0.11 ms・最大約 1 ms で、write-through の標準エラー。区間の外側（settled 行は値の算出後）に出るが、フレーム全体は摂動を受ける。
+ - worker は engine の Mutex を取る (search_worker.rs:~63)。他の保持者（index drain の差し替え・history 保存）がいると since_key にロック待ちが乗る。research はこの成分を挙げていない。
+falsify steps: SNOTRA_TRACE 付き release を分離プロファイルで起動し、(1) 80 ms 間隔と 20 ms 間隔で同じ文字列を注入して since_key_us - since_dispatch_us が 0 / ~50 ms になるか、(2) 外部のカメラ・高速度計測やフォトダイオードで実際の表示遅延と since_key_us を突き合わせる。
+
+================================================================
+F3 (主張3) zzzz リセットは最悪の打鍵（増分再利用なし）を再現し、最悪は「1 文字目・単調でない編集・パスクエリ」
+verdict: 前半 NOT BROKEN（match_cost）/ 後半「最悪はこの 3 種」は BROKEN（不完全）。さらに path_query_cost と search_frame_cost に別枝の測り違えがある
+evidence:
+ (a) match_cost の sample (match_cost.rs:75-98) は各標本の前に "zzzz" を検索する。zzzz は 0 件なので prev_candidates が空 -> search.rs:260 前後の can_reuse の `!self.prev_candidates.is_empty()` が落ちて必ず全件走査。これは正しい。
+ (b) 増分が効かない打鍵は 3 種だけではない（IncrementalCache::can_reuse, search.rs:~252-262）。migemo 有効時、kana_query の単調性 `(Some,None)->false` と `curr.starts_with(prev)` が追加で効く。実測（wana_kana 5.0.0 を隔離クレートで実行）: "c"->"c"（None）, "co"->"こ"（Some）: つまり 1 文字目から 2 文字目への打鍵は None->Some で毎回全件走査になる。"kan"->"かん", "kana"->"かな" は非接頭辞で全件走査。2 文字目・3 文字目の打鍵が全件走査になる族があり、research の「1 文字目」だけでは足りない。かつ kana 経路は primary が外れた全件で kana_substring_score を呼ぶので、1 文字目の ASCII 走査より重い可能性がある（未測定）。
+ (c) path_query_cost.rs の sample_frame_cost (:520-545) は同じクエリを 22 回連続で撃ち、リセットしない。PATH_QUERY_ROWS (:493-500) の先頭行 "users" はパス区切りを持たないので、2 回目以降は前回の一致集合だけを走査する増分になり、全件走査を測っていない（"c:\" 系 5 行は caches_candidates=false で毎回全件なので正しい）。したがって research の「path_query_cost は全件走査の打鍵を測る」は "users" 行には当たらない。
+ (d) search_frame_cost.rs の measure (:96-117) も同じクエリを 22 回連続で撃つので、"a" / "app" / "99" は 2 回目以降が増分。0 件のクエリだけが全件走査。かつ合成のみ・最大 10 万件・Config::normalized_default()（migemo 無効・Fuzzy）で、実運用点と別の枝。issue の手順 1 がこの 3 本をそのまま使うと、研究の「最悪」を測れない。
+ (e) 全件走査より重くなりうる経路で research が挙げていないもの:
+   - フォルダ表示中の打鍵は UI スレッドで同期に filter_sorted を回す（search_flow.rs:~68-76, folder.rs:155-172）。worker を通らず、単スレッド。ディレクトリが大きい場合（上限なしでキャッシュ）はフレームを止める。3 本のテストはどれもこれを測らない（match_cost の //! も「測らない」と明記）。PERFORMANCE.md の 2 万件・1.3〜5.9 ms の記録があるだけ。
+   - hide 後・冷えた直後の最初の検索（#1565 の記録、c が +1.5 ms〜、pagefile 戻しは未測定）。
+   - 履歴ブースト: 実 history は 1.6 KB なので no-op に近い。ただし隔離プロファイルで history.bin を写さないと空のマップで短絡し、履歴照合の費用が消える（path_query_cost.rs:294-302 が同じ警告を書いている）。実運用点の代理としては履歴も写す必要がある。
+   - 大きい result_limit の組み立て: 実 config は 200 なので該当しない（未測定の上限は研究対象外でよい）。
+ (f) worker の coalesce (search_worker.rs:~44) により、速打ちでは「c」を飛ばして「co」だけが走ることがある。その場合 prev_query が古く、増分が効かない全件走査になる。リセット付きの match_cost はこの形も包含する（上限として）。
+falsify steps: (b) 実 index.bin を隔離プロファイルに作ってから、"c"->"co"->"cod"->"code" の連続打鍵（リセットなし）と各クエリ単独（リセットあり）の p50 を比べる。2 文字目が単独と同じなら全件走査になっている。(c) path_query_cost の "users" 行を、前に "zzzz" を挟む版と比べて p50 が有意に違えば増分を測っている。
+
+================================================================
+F4 (主張4) 実 config は migemo=true, min_chars=2, substring, limit=200, include_path_env=true。ゆえに match_cost の //! の「kana の照合を測らない」は古い。「2 文字以上のローマ字クエリは既に kana の照合を通っている」
+verdict: config の値は NOT BROKEN（上の実 config と一致）/ 「2 文字以上のローマ字クエリは既に通っている」は BROKEN（過大）/ //! が「古い」は半分だけ正しい
+evidence:
+ - kana_query が Some になる条件は query_plan.rs:91-101: migemo 有効 && ASCII && 文字数 >= min_chars && to_kana が元と違う && 結果に ASCII 英字が残らない。
+ - 実測（wana_kana 5.0.0）: code->こで(Some), co->こ(Some), ka->か(Some), kan->かん(Some), exe->えぇ(Some); 一方 sett->せtt, vis->ゔぃs, chrome->chろめ, setup.exe->せつp。えぇ, vs->vs, wt->wt, pow->ぽw はすべて ASCII が残って None。
+ - match_cost の REAL_QUERIES 12 本のうち kana 経路に入るのは "code"（と、".exe" が `.えぇ` で英字が残らなければそれ）だけ。"sett" "vis" "chrome" "setup.exe" "a.d" ".txt" と 3 本のパスクエリは None。「2 文字以上のローマ字は既に通る」は真でない。
+ - よって //! の「kana の照合。実運用点の config で migemo が無効なら一度も走らない」は、実運用点が migemo 有効という前提に対しては古いが、「kana を測っていない」という実態は 12 本中 1〜2 本を除いて今も正しい。直すなら「測るのは code (+ .exe)」ではなく、kana を狙ったクエリ（ka / ko / sa / kan / kana / dokyu 等）を足すのが筋で、//! の一行を消すだけだと偽になる。
+ - さらに kana 列は migemo 有効で建てたときだけある (search.rs の kana_available / コメント)。match_cost は Engine::from_material(material, ..., config) に実 config の migemo=true を渡すので列は在る（正しい）。
+falsify steps: 12 本それぞれの plan.kana_query を出力する（prepare_query_plan は pub(super) なので、隔離クレートで wana_kana の to_hiragana を当てるのが最も安い。上の結果は同じ方法）。
+
+================================================================
+F5 (主張5) SNOTRA_CONFIG_DIR は config.toml / history.bin / index.bin をすべて差し替える。update_config で migemo_enabled を切り替えると kana 列を建て直すか
+verdict: 前半 NOT BROKEN / 後半: update_config は建て直さない（研究の「建て直しになりうる」は製品の再構築経路 #1456 の話で、計測コードの update_config とは別）
+evidence:
+ - config/location.rs:46-48, 98-100: config_dir は env をそのまま使い（空文字は未設定）、config_path・binfmt.rs:31（index.bin）・history.rs:95/178/207・window_data.rs:108・scan-log もすべて Config::config_dir 経由。実 %APPDATA%\Snotra には触れない。
+ - Engine::update_config (engine.rs:291-293) は `*self.config.write() = config` だけ。索引は触らない。検索は毎回 SearchOptions::from(&cfg.search) を読む (engine.rs:209-222, search.rs:85-94)。
+   - 構築時 migemo=true の Engine で false に切り替える: kana_query が None になるだけ（列は残る・常駐も残る）。「migemo 無効の費用」ではなく「kana クエリを撃たない費用」を測る。
+   - 構築時 migemo=false の Engine で true に切り替える: kana_query は Some になるが kana_available=false（kana_lower_names が空・scoring.rs の `!self.kana_char_masks.is_empty()`）なので黙って kana を使わない。エラーも出ない。engine.rs の prebuilt_index_migemo_disabled_no_kana_match_no_panic が同じ挙動を固定している。掃引の落とし穴。
+ - 製品のアプリは設定変更で IndexInputs を作って build_index_from_material で建て直す (indexing.rs:182-189)。これは update_config とは別経路。
+注意（research に無い・⚠️）:
+ - 隔離プロファイルで config.toml が無いと Config::load が既定を書いて作る (config/io.rs:36 付近)。既定は migemo=false・include_path_env=false・Fuzzy。scripts/lib/SnotraSmoke.psm1:219 の New-SnotraVerificationProfile も、実 config を写さず最小の config を書く（[hotkey][general][appearance][paths] だけ。[search] を渡さなければ migemo=false・Fuzzy）。research が「再利用できる」と挙げるこの関数をそのまま使うと、実運用点と別の枝を測る。しかもこの関数は *.bin を消す。実 config を Copy する（または -AdditionalSections に [search] を渡す）必要がある。
+ - match_cost は隔離プロファイルの最初の実行で必ず assert(cache_hit) に落ちる（miss -> 走査 80〜94 s -> 上書き -> assert）。2 回目の実行から測れる。path_query_cost の at_operating_point は assert を持たず、miss した走査直後の索引をそのまま測る（保存したファイルをマップした索引で、キャッシュ hit と同じ表現だが、1 本目が cold で 80 秒余りかかる）。どちらも「先に別のプロセスで v12 を作る」手順が要る。research は「そこで v12 を作る」とだけ書いている。
+ - 隔離プロファイルの走査は走査時点の C:\ を読む。件数は 12/01 の 784,020 と一致しない（temp ディレクトリ自体も C:\ の下で走査される）。PERFORMANCE.md の過去の数字・digest とは比べられない。
+falsify steps: SNOTRA_CONFIG_DIR=<tmp> で ...match_cost を走らせ、%APPDATA%\Snotra の mtime/サイズが変わらないことを確認（ただし v10 を壊さないよう、必ず先に env を確認してから）。update_config の掃引は、migemo=false で建てた Engine に migemo=true を渡して "code" の件数が 0 になる（kana 経由の一致が消える）ことで確かめられる。
+
+================================================================
+F6 (主張6) 見える遅延はフレームで量子化される（144 Hz で約 6.9 ms）。正味を 1 フレームより十分短くしても、見える遅延は高々約 1 フレームしか減らない
+verdict: 条件付きで NOT BROKEN。ただし適用範囲が研究の前提と違う
+evidence:
+ - PERFORMANCE.md「冷えたキャッシュと hide 後の最初の検索（#1565）」: since_key_us は約 7 ms 刻み。最初の c の正味は 6.2〜8.1 ms ＝ほぼ 1 フレームで、「正味が 1 フレームより十分短い」状態ではない。この機体の最悪（c の 1 打鍵目）には前提が当たらない。
+ - 構造上の下限: dispatch は打鍵のフレーム N、drain は worker 完了後の別のフレーム（search_flow.rs の drain_search は view.rs:1279 のフレーム処理から呼ばれる）。正味 0 でも採り込みは N+1 以降。ゆえに since_key_us の下限は約 1 フレーム。いまの c は 13〜15 ms（約 2 フレーム）なので、削れるのは約 1 フレーム。主張のとおり。
+ - 60 Hz の機体では 1 フレーム 16.7 ms で、正味 7 ms は 1 フレームに収まる。この場合の削減余地は 0〜1 フレーム。
+ - 逆向きの落とし穴: since_key_us は採り込みまでで、描画・present を含まない（F2）。「利用者に見える遅れ」の下限を since_key_us から 1 フレーム引いた値として読むのは危険で、表示側 1 フレームが別に乗る。
+ - 目標を「100 倍」から決め直す議論では、ここから「正味が 1 フレームを超える領域（パスクエリ・Fuzzy・フォルダ同期・大きいディレクトリ）」だけが改善の対象になる、という含意が出る。research はそれを書いていない（⚠️ 補うべき）。
+falsify steps: 144 Hz と 60 Hz の両方で、検索を意図的に 0 件の軽いクエリにして since_key_us の最小値が 1 フレーム前後に張り付くか、また正味を人為的に伸ばして since_key_us が階段状に増えるかを見る。
+
+================================================================
+測定環境そのものへの疑義（「別の枝を測っていないか」）
+G1 製品の起動経路との差（main.rs:231-340 と tests）
+  - 索引の読み: 製品=load_cache_with_stats（走査しない）/ テスト=load_or_scan_with_stats（miss で走査）。hit のときは同じ表現（cache.rs:1187-1220 の分岐）なので検索の費用は同じ。
+  - PATH のマージ: 製品=enumerate_path_env + material.reject_path_candidates + extend_with_path_entries / テスト=material.scan_path_env + extend_with_path_entries。scan_path_env は enumerate+reject の合成（path_env.rs:322-338 の doc が「scan_path_env の後半」と述べる）なので結果は同じはず（件数 +251/+252 は日による）。コメントも「別実装・規則を変えるなら両方」と明記している（main.rs:300）。ただし「同じ」を直接確かめるテストは見ていない（⚠️ 未確認: 同一性は doc の主張に依る）。
+  - 履歴: 製品=HistoryStore::load() / テスト=同じ。ただし隔離プロファイルでは history.bin が無い (F5)。
+  - Engine::from_material(material, history, config): 同一。result_limit・normal_mode・boost は Engine::search が config から読む（engine.rs:209-222）ので同一。
+  - 欠けているもの（製品にあってテストに無い）: worker スレッド越し、engine Mutex の競合、wake_main、フレーム、アイコン worker・index 構築など同時に動くスレッドとの rayon プール共有、表示。match_cost / path_query_cost は「worker の中の engine.search 1 回」のみ。
+G2 熱い状態の測定: sample は zzzz の直後に同じ列を走査するので L2/L3 が温かく rayon のワーカーも起きている。実際の孤立した打鍵は、数百 ms の無入力の後（ワーカー睡眠・クロック低下・キャッシュの一部退避）。PERFORMANCE.md#1565 の 6.2〜8.1 ms（アプリ内計装）と match_cost の "c" の p50 を同じ日に突き合わせていない。「最悪」を言うなら冷えた状態の標本が要る。
+G3 統計量: match_cost は min と p50 だけを出す (match_cost.rs:96-97, :126)。issue の目的は「最悪の場合」なので、p99/max が無い。path_query_cost は p90/p99/max まで出す。標本 30 で p99 は max とほぼ同じ。
+G4 並列度: 数字は 16 論理コア (Ryzen 7 9700X) の rayon 並列の壁時計（PERFORMANCE.md:1865 ほか）。「1 件あたり約 2 ns」「100 倍だと 0.02 ns」の見積もりは並列込みの壁時計で、コア数が違う機体（利用者の多くは 4〜8 コア）では 2 倍以上遅い。目標を決める基準機の選び方に直結するが、research は 60 Hz のことしか書いていない。
+G5 規模の根拠: research の 784k は PERFORMANCE.md の 12/01 の値で、今の index.bin から数えた値ではない（v10 は現行コードで読めず、数えられない）。scan-log.jsonl の 12/03 の scanned=1,572,555 は 784,020 の約 2.0 倍。entries.len() が重複を含む（C:\ と C:\workspace などの重なり）可能性があるが、未確認 (⚠️)。件数は隔離プロファイルで作り直した後に実測して書くべきで、784k のまま受け入れ条件の「規模」に書いてはならない。
+G6 cargo の実行形: docs/build-commands.md の指定は --release --test-threads=1。--ignored を付けずに回すと path_query_cost の非 ignore テスト（derives_same_bytes... 等）は load_cached_entries (Skip) を使い書き込まない（cache.rs:430-445）ので安全。#[ignore] の計測は書き込みうる。
+G7 research の行番号の引用 (engine.rs:209, search.rs:315, launcher_controller.rs:135) は一致を確認した。PERFORMANCE.md の節名（#1565, #1456, #1443, 全件走査の A/B）も実在する。match_cost 12 本・path_query_cost 6 本・108 行/20 行の数字も一致。
+
+================================================================
+壊せなかったもの（NOT BROKEN）
+- 版 10 と cache-miss・上書き (F1 本体)。ヘッダ位置は両形式で 4..8 の LE u32 で共通。
+- 実 config の値 (F4 の前半)。
+- SNOTRA_CONFIG_DIR の網羅性 (F5 前半)。
+- debounce の leading 設計と 50 ms の値 (launcher_controller.rs:135)。
+- 打鍵 -> 結果の経路の記述（debounce -> worker -> coalesce -> drain_search -> settled）。
+- 144 Hz・6.9 ms・約 7 ms 刻みの記録の引用 (PERFORMANCE.md:1204, :4200)。
+- 「worker 化で UI のフレームは検索を待たない」。ただしフォルダ表示中は同期（上の F3(e)）なので全称は偽。
+
+壊した・疑わしいもの（要約）
+- BROKEN: 「最悪は 1 文字目・非単調編集・パスクエリの 3 種」（kana の None->Some と非接頭辞の遷移が抜けている。F3b）
+- BROKEN: path_query_cost / search_frame_cost が全件走査を測るという前提（"users" 行と search_frame_cost は増分を測る。F3c, F3d）
+- BROKEN: 「2 文字以上のローマ字クエリは既に kana を通る」（12 本中 1〜2 本だけ。F4）
+- BROKEN: since_key_us を利用者に見える遅れとして使える（下限でしかない。F2）
+- ⚠️: New-SnotraVerificationProfile は実 config を写さず migemo=false・Fuzzy の既定になる（F5）
+- ⚠️: 隔離プロファイルの 1 回目は match_cost が assert で落ち、2 回目から測れる（F5）
+- ⚠️: 実 %APPDATA% に触ると常用アプリ v0.20.0 が次回起動で全走査する（F1 補足 B）
+- ⚠️: 件数 784k は今の index.bin から数えていない。scan-log の scanned=1.57M との関係が未確認（G5）
+- ⚠️: min/p50 だけで「最悪」を語れない・熱い状態の標本・16 コア前提（G2〜G4）
+- ⚠️: フォルダ表示中の同期フィルタが UI スレッドで走り、3 本のテストのどれも測らない（F3e）
+- ⚠️: エンジン Mutex の待ちが since_key_us に入る（F2）

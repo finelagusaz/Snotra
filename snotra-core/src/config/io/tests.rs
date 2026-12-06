@@ -494,10 +494,12 @@ fn load_from_dir_loaded_keeps_the_written_hotkey() {
 
 // -- config.toml の書き出しの凍結 --
 
-/// golden の fixture。移行を通した既定値に、環境を読む `paths.scan` を固定値で差し替え、
-/// 既定では空の `openers` を 1 件埋める（どちらも機械に依らない形を書かせるため）。
+/// golden の fixture。移行を通した既定値に、環境を読む `paths.scan` と OS のロケールで決まる
+/// `general.language` を固定値で差し替え、既定では空の `openers` を 1 件埋める（どれも機械に依らない形を
+/// 書かせるため。language は英語ロケールの CI で `en` になり、golden と食い違った）。
 fn golden_config() -> Config {
     let mut config = Config::normalized_default();
+    config.general.language = crate::config::Language::Ja;
     config.paths.scan = vec![crate::config::ScanPath {
         path: r"C:\Fixture\Start Menu".to_string(),
         extensions: vec![".exe".to_string(), ".lnk".to_string()],

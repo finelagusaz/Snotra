@@ -73,7 +73,7 @@ git switch --no-track -c <feat|fix|chore>/<short-name> origin/main
 
 委譲はコンテキストを継承しない。メインエージェントの system prompt にしか無い事実（絶対パス等）は、明示して渡す。issue に添付された画像はサブエージェントには読めない。そのため、一次証拠に画像を含む論点は、この枠で決着させない。
 
-所見は `research.md` へ反映し、採否と理由を残す。採るのは所見であって、添えられた機序の説明ではない。機序は一次証拠を使って自分で裁定する。
+所見は `research.md` へ反映し、採否と理由を残す。
 
 ## Step 4 — 実装計画（workspace/plan.md）
 
@@ -183,10 +183,6 @@ git switch --no-track -c <feat|fix|chore>/<short-name> origin/main
 ```
 
 記録したら、`npm run plan:check` を打つ。この記録が計画の他の記録と矛盾しないことを判定する。判定の述語の正本は `scripts/plan-check.mjs` で、`/implement`「1a. workspace/plan.md の由来を確かめる」も入口で同じものを打つ。exit 0 でなければ、出力の理由に従って記録や計画を直し、打ち直す（exit 3 は不成立、それ以外は判定できなかった）。確かめるのは矛盾までで、3 基準の判定そのものは確かめない。記録したあとに計画が変わったら、3 基準を当て直して書き直す。
-
-#### 承認のあと
-
-承認が記録されていなければ、Step 6 へ進まない。
 
 ## Step 6 — workspace をコミット & プッシュ
 

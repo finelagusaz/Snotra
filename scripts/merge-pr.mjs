@@ -25,6 +25,8 @@
 //   exit 3 では人が調べる材料として残す。片づけの失敗は終了コードを変えない
 // - exit 0 の後に、本体のローカル main を origin/main へ fast-forward する（#1528。スラッシュコマンド・Skill ツール・hook は
 //   本体の版を読むため）。本体に触ってよいかの判定は `fastForwardMain` が持つ。exit 3 では進めず、マージ済みの判定のときだけ手で打つコマンドを案内する
+// - その前に、本体がマージした PR の head ブランチに居れば main へ戻し、ローカルの head ブランチを中身が失われないときだけ消す
+//   （#1601。判定は `returnToMain` が持つ）。別のブランチ・detached では本体に触らない。exit 3 では戻さない
 import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -50,7 +52,8 @@ export const FETCH_TIMEOUT_MS = 60_000;
  *
  * 判定を `--ff-only` に任せない。`--ff-only` は detached HEAD や `origin/main` の祖先である別ブランチでも成功してそれを
  * 動かし、先行していても `Already up to date.` で成功し、無視されたファイルを黙って上書きする（どれも #1528 で実測）。
- * 止めたときは、理由を解消する操作を先に書く——`merge --ff-only` だけを案内すると、人が上の害を再現する
+ * 止めたときは、理由を解消する操作を先に書く——`merge --ff-only` だけを案内すると、人が上の害を再現する。
+ * マージした head ブランチから main へ戻すのは、これより先に呼ぶ `returnToMain` である（#1601）
  */
 export function fastForwardMain(root, mergeCommit, exec = gitExec) {
   // fetch を含める——判定 1・2 は fetch の手前で止まるので、本体の origin/main はマージ前のままで、
@@ -97,6 +100,66 @@ export function fastForwardMain(root, mergeCommit, exec = gitExec) {
   const after = exec(root, ["rev-parse", "HEAD"]).stdout.trim();
   if (after === before) return { ok: true, notes: ["本体の main は既に最新"] };
   return { ok: true, notes: [`本体の main を進めた: ${before.slice(0, 8)}..${after.slice(0, 8)}`] };
+}
+
+/**
+ * 本体がマージした PR の head ブランチに居れば、`main` へ戻し、ローカルの head ブランチを中身が失われないときだけ消す（#1601）。
+ * `{ ok, notes, switched }` を返し、投げない。head ブランチに居なければ、git の書き込みを打たずに `{ ok: true, notes: [] }` を返す
+ * （本体の別のブランチは別のセッションの作業でありうる。後の `fastForwardMain` が今までどおり止めて案内する）。
+ *
+ * 切り替えの前に `fetch origin main:main` でローカル main を origin/main へ進める。古いローカル main へ切り替えると、
+ * 古い main だけが追跡するパスにある無視されたファイルを `git switch` が黙って上書きする（#1601 の敵対的調査で実測）。
+ * 進めてから塞がれ判定を HEAD → main に当てれば、切り替えの行き先とマージ後の版が一致する。
+ *
+ * ブランチは `deleteMergedBranch` では消さない。squash マージの head は origin/main の祖先にならず、`-d` が通るかは
+ * 手元に `origin/<head>` が残っているかで日によって変わる。中身が失われないことは、先端が PR の head（GitHub がマージした sha）と
+ * 一致することで判定し、`-D` で消す
+ */
+export function returnToMain(root, headRefName, headRefOid, mergeCommit, exec = gitExec) {
+  const idle = { ok: true, notes: [], switched: false };
+  if (headRefName === "main") return idle;
+  const branch = exec(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+  if (branch.status !== 0 || branch.stdout.trim() !== headRefName) return idle;
+
+  const back = "git switch main";
+  const stop = (reason, todo) => ({ ok: false, switched: false, notes: [`本体を main へ戻さなかった: ${reason}`, todo] });
+  const retry = `時間を置いて、本体の状態を確かめてから ${back}`;
+
+  const dirty = exec(root, ["status", "--porcelain", "--untracked-files=no"]);
+  if (dirty.status !== 0) return stop(`本体の状態を読めない（${dirty.stderr}）`, retry);
+  if (dirty.stdout.trim() !== "") return stop("本体の追跡ファイルに変更がある", `本体の変更をコミットか退避してから、${back}`);
+
+  // ローカル main が先行・分岐していれば non-fast-forward で、別の worktree で checkout 中なら git が拒む
+  const fetched = exec(root, ["fetch", "origin", "main:main"], { timeout: FETCH_TIMEOUT_MS });
+  if (fetched.status !== 0) {
+    return stop(`git fetch origin main:main が失敗した（${fetched.stderr || "timeout"}）`, `git の出力に従ってローカルの main を直してから、${back}`);
+  }
+
+  if (!mergeCommit) return stop("マージ commit が取れなかった", retry);
+  const contains = exec(root, ["merge-base", "--is-ancestor", mergeCommit, "refs/heads/main"]);
+  if (contains.status === 1) return stop("main にまだマージが現れていない", retry);
+  if (contains.status !== 0) return stop(`マージ commit を確かめられない（${contains.stderr}）`, retry);
+
+  const added = exec(root, ["diff", "--no-renames", "--name-only", "-z", "--diff-filter=A", "HEAD", "refs/heads/main"]);
+  if (added.status !== 0) return stop(`切り替えで追跡されるパスを列挙できない（${added.stderr}）`, retry);
+  const occupied = occupiedPaths(root, added.stdout.split("\0").filter((p) => p !== ""), exec);
+  if (occupied === null) return stop("本体の追跡ファイルの一覧を読めない", retry);
+  if (occupied.length > 0) {
+    return stop(`切り替えで追跡されるパスに、追跡していないファイルがある（無視されたものを含む）: ${occupied.join(", ")}`, `名指したファイルを退避してから、${back}`);
+  }
+
+  const switched = exec(root, ["switch", "--no-guess", "main"]);
+  if (switched.status !== 0) return stop(`git switch main が失敗した（${switched.stderr}）`, `git の出力に従って直してから、${back}`);
+
+  const notes = [`本体を main へ戻した（${headRefName} から）`];
+  const tip = exec(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${headRefName}`]).stdout.trim();
+  if (tip !== headRefOid) {
+    notes.push(`ローカルブランチを残した: ${headRefName}（ローカルにだけあるコミットがある: 先端 ${tip.slice(0, 8)}、PR の head ${String(headRefOid).slice(0, 8)}）`);
+  } else {
+    const deleted = exec(root, ["branch", "-D", headRefName]);
+    notes.push(deleted.status === 0 ? `ローカルブランチを消した: ${headRefName}` : `ローカルブランチを残した: ${headRefName}（git branch -D が失敗した: ${deleted.stderr}）`);
+  }
+  return { ok: true, switched: true, notes };
 }
 
 /**
@@ -231,6 +294,7 @@ export const realDeps = {
   mainRoot,
   verify: (root, branch, target) => verifiedSummaryState({ root, branch, target, summaryPathFor }),
   cleanup: discardBranchArtifacts,
+  returnToMain,
   syncMain: fastForwardMain,
   sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
   out: (s) => console.log(s),
@@ -476,6 +540,14 @@ export function run(argv, cwd, deps = realDeps) {
     else deps.err(`ツールの worktree と要約を片づけられなかった（マージは済んでいる）:\n${cleaned.notes.map((n) => `- ${n}`).join("\n")}`);
   } catch (e) {
     deps.err(`ツールの worktree と要約を片づけられなかった（マージは済んでいる）: ${describe(e)}`);
+  }
+
+  // 本体がマージした head ブランチに居れば main へ戻す（#1601）。戻せなくても終了コードを変えない
+  try {
+    const back = deps.returnToMain(root, pr.headRefName, pr.headRefOid, mergeCommit);
+    if (back.notes.length > 0) (back.ok ? deps.out : deps.err)(back.notes.join("\n"));
+  } catch (e) {
+    deps.err(`本体を main へ戻さなかった（マージは済んでいる）: ${describe(e)}`);
   }
 
   // スラッシュコマンド・Skill ツール・hook は本体の版を読むので、本体のローカル main を進める（#1528）。

@@ -80,15 +80,15 @@
 
 ### Phase 1 — returnToMain
 
-- [ ] `returnToMain` を no-op で置き、実 git テスト (a)〜(g) を書いて落ちることを確かめる
-- [ ] `returnToMain` を実装し、テストを通す
+- [x] `returnToMain` を no-op で置き、実 git テスト (a)〜(g) を書いて落ちることを確かめる
+- [x] `returnToMain` を実装し、テストを通す
 
 ### Phase 2 — 配線と文書
 
-- [ ] `run` の配線・`realDeps`・`fake()`・配線のテスト
-- [ ] `merge-pr.mjs` の冒頭コメントと `fastForwardMain` の doc
-- [ ] `SKILL.md` の exit 0 の行と exit 3 の箇条
-- [ ] `docs/build-commands.md` の書き込みの箇条
+- [x] `run` の配線・`realDeps`・`fake()`・配線のテスト
+- [x] `merge-pr.mjs` の冒頭コメントと `fastForwardMain` の doc
+- [x] `SKILL.md` の exit 0 の行と exit 3 の箇条
+- [x] `docs/build-commands.md` の書き込みの箇条
 - [ ] 変更後の検証（E・F）を実行する
 
 ## セルフレビュー

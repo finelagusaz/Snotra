@@ -15,7 +15,7 @@ PROTECTED_REF="refs/heads/$PROTECTED_BRANCH"
 # 拒否して終了する。exit 1 が git に操作を中止させる。
 die() {
   printf 'BLOCKED: %s\n' "$1" >&2
-  printf '  feature ブランチ（feat/ fix/ chore/）を作成してから操作してください。\n' >&2
+  printf '  main 以外のブランチを作成してから操作してください。\n' >&2
   printf '  判定: .githooks/（ローカル） / 最終防衛線: GitHub ruleset\n' >&2
   printf '  意図的な操作なら --no-verify で迂回できます（人間専用。エージェントは使用禁止）。\n' >&2
   exit 1

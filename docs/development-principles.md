@@ -122,7 +122,7 @@ config から導く状態は、キャッシュとして扱う（#347・#348）�
 | コマンドリファレンス | 索引 + 行動形 |
 | 様式規約 | 様式を規定する |
 
-役割の出所は `AGENTS.md`「ドキュメント参照」である。条項を足す・書き換えるときの作法は `.claude/rules/governance-docs.md`「条項を足す・消す・移すとき」にある。行動形と事実形のずれを見るゲートは作れない。語形では割れないためで、経緯は `docs/superpowers/specs/2026-08-22-norm-format-by-role-design.md` にある。
+役割の出所は `AGENTS.md`「ドキュメント参照」である。条項を足す・書き換えるときの作法は `.claude/rules/governance-docs.md`「条項を足す・消す・移すとき」にある。行動形と事実形のずれを見るゲートは作れない。語形では割れないためで、経緯は docs/superpowers/specs/2026-08-22-norm-format-by-role-design.md（docs/superpowers/ は削除済み。aa370a74 の版で読める） にある。
 
 ## 検証の手段と、見ていないもの
 

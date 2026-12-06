@@ -4384,7 +4384,7 @@ release の本体を migemo 有効のプロファイルと `SNOTRA_TRACE=1` で�
 
 検索 debounce の**発行の間隔**を 50 ms から 15 ms にし、**armed の窓**は 50 ms のまま残した（`Debouncer` が 2 つの時間を
 別に持つ。長さの正本は `LauncherController::new_search_debounce`）。
-`docs/superpowers/specs/2026-08-10-search-worker-design.md` の §4.6「debounce は維持する」の判断を見直したものである。
+docs/superpowers/specs/2026-08-10-search-worker-design.md（docs/superpowers/ は削除済み。aa370a74 の版で読める） の §4.6「debounce は維持する」の判断を見直したものである。
 debounce は残し、発行の間隔だけを縮めた。前の打鍵から発行の間隔が過ぎていれば、次の打鍵は leading で打鍵のフレームのうちに
 発行される。この判定は前の打鍵からの経過で行い、間にフレームが走ったかには依らない（経過は打鍵を処理したフレームの時刻の差で、OS が打鍵を受けた時刻ではない）。発行の間隔より詰めて打った打鍵は、
 今までどおり trailing で発行の間隔の後に発行される。
@@ -4543,7 +4543,7 @@ trace を切った別の走りで、30 ms 間隔の 10 巡を通したプロセ�
     trace を何本吐いたか」**を強く反映していた。**60fps の予算 16,700 µs を trace 2 本で超えていた**。
     **絶対値では合否を判定できない**——汚染は A/B の両側へ等しく乗るので、差分としてなら読める
     （#1004 が smoke へフレーム予算の不変条件を置く案を取り下げた理由でもある・
-    `docs/superpowers/specs/2026-08-10-search-worker-design.md`）
+    docs/superpowers/specs/2026-08-10-search-worker-design.md（docs/superpowers/ は削除済み。aa370a74 の版で読める））
   - **未調停の反例が 1 つある。** 起動段の ON/OFF A/B（`PERFORMANCE.md`「起動の端から端まで（2026-08-09 計測・release・7 標本）」の「計測コードは系を乱していない」）
     は「差は雑音」と記録しており、前の版の規模なら見えるはずの差が出ていない。代理指標の分散か、
     観測時間に入る行数の数え方によるとみられるが、**確かめていない**。**フレームループの外へこの数を

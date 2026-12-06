@@ -431,7 +431,7 @@ impl EguiWindow {
             // （2026-07-26 実測・#697: worker は RequestRedraw を送信するが、hidden な
             // ウィンドウには RedrawRequested が配送されない）、将来 runtime 側での抑止が必要
             // になったときの受け口として置いているため。参照:
-            // docs/superpowers/specs/2026-07-25-egui-window-ownership-and-event-delivery-design.md §7 残余 2・3（#697 の errata で解消）
+            // docs/superpowers/specs/2026-07-25-egui-window-ownership-and-event-delivery-design.md（docs/superpowers/ は削除済み。aa370a74 の版で読める） §7 残余 2・3（#697 の errata で解消）
             return Ok(()); // 不変条件⑥: 非表示中は描かない。
         }
         self.drain_native_ime();

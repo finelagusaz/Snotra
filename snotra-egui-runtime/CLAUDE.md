@@ -22,7 +22,7 @@ Tauri管理のネイティブWindowへeguiをsoftbuffer（CPUラスタ）で描�
 
 ### 配送の規律（フレームスケジューリング契約）
 
-この crate が消費側（`src-tauri/src/egui_shell/`）へ与える保証は**配送の下限間隔**と**予約の単一スロット化**で、**消費側の規範（armed の間は毎フレーム再要求する）はこの 2 つから導かれる**——`src-tauri/CLAUDE.md`「イベント駆動 wake の不変条件」。「要求しても永久に描かれないウィンドウがある」は保証ではなく**その適用範囲の否定**である。導出の経緯・却下案・errata は `docs/superpowers/specs/2026-07-26-frame-scheduling-contract-design.md`（**日付付き設計書ゆえ歴史記録であり、規範の正本はここ**）。
+この crate が消費側（`src-tauri/src/egui_shell/`）へ与える保証は**配送の下限間隔**と**予約の単一スロット化**で、**消費側の規範（armed の間は毎フレーム再要求する）はこの 2 つから導かれる**——`src-tauri/CLAUDE.md`「イベント駆動 wake の不変条件」。「要求しても永久に描かれないウィンドウがある」は保証ではなく**その適用範囲の否定**である。導出の経緯・却下案・errata は docs/superpowers/specs/2026-07-26-frame-scheduling-contract-design.md（docs/superpowers/ は削除済み。aa370a74 の版で読める）（**日付付き設計書ゆえ歴史記録であり、規範の正本はここ**）。
 
 - **`min_interval` の変更は次の dispatch から完全反映される**——リフレッシュレートが下がった直後の 1 回だけ旧値の下限で配送されうる（自己回復するため是正しない）。下限間隔はフレーム上限で、ウィンドウが載っているモニターのリフレッシュレートである（取得失敗時 60Hz・#737）
 - **予約は「フレームが来ること」を約束しない**（#711）。worker は最も早い deadline だけを**単一スロット**で保持し、dispatch 時に `pending.take()` で**予約全体を空にする**——より早い要求（入力・外部 wake・アニメーション）が 1 つ割り込むと、両者は 1 回の dispatch へ畳まれ、**後の deadline は黙って消える**。`request_repaint_after(d)` を「d 後に 1 枚は来る」と要約してはならない

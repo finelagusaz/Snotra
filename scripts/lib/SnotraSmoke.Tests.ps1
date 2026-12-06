@@ -897,7 +897,7 @@ auto_hide_on_focus_lost = false
         # **この It が守るのは L3（実プロセス層）だけである。** キャレットの断言は
         # `src-tauri/src/egui_shell/view.rs` の kittest が**実コードの並びごと**縛る
         # （#872 の機序再設計・設計書は
-        # `docs/superpowers/specs/2026-08-05-caret-test-mechanism-design.md`）。
+        # docs/superpowers/specs/2026-08-05-caret-test-mechanism-design.md（docs/superpowers/ は削除済み。aa370a74 の版で読める））。
         #
         # **打鍵を注入しないのは、注入と 3 段の待ちが 7 か月の間欠失敗の構造的前提
         # そのものだったからである**（#872 本文の要素 1 = 前面ウィンドウ依存・要素 2 = 実時間

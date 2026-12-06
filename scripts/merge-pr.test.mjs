@@ -441,6 +441,8 @@ describe("safetyNetPatterns / globToRegExp / agreementTargets — 合意が要�
     const text = "diff --git a/a b/b\r\nrename from scripts/a.mjs\r\nrename to tools/a.mjs\r\n@@ -1 +1 @@\n+rename from scripts/fake.mjs\n rename from x\n";
     expect(renamedFrom(text)).toEqual(["scripts/a.mjs"]);
     expect(renamedFrom("")).toEqual([]);
+    // 空白を含むパスは引用符で囲まれない（実測）。囲まれたパスは、引用符を外すが中身は復号しない
+    expect(renamedFrom('rename from "scripts/\\343\\201\\202.mjs"\nrename from scripts/a b.mjs\n')).toEqual(["scripts/\\343\\201\\202.mjs", "scripts/a b.mjs"]);
   });
   it("規範文書はルートの CLAUDE.md・AGENTS.md だけ", () => {
     expect(agreementTargets(["CLAUDE.md", "AGENTS.md", "snotra-core/CLAUDE.md", "scripts/a.mjs", "src/a.rs"], ["scripts/**"])).toEqual([

@@ -295,10 +295,11 @@ export function safetyNetPatterns(text) {
 
 /**
  * 全文の差分から、改名の元のパスを返す。見出しの `rename from` の行だけを読む——本文の行は `+`・`-`・空白で始まるので当たらない。
- * git が引用符で囲んだパス（制御文字や非 ASCII を含むもの）は、引用符を外すだけで復号しない
+ * CRLF の CR は取り込まない（`.` は CR に当たらず、`m` の `$` は CR の前でも当たる）。
+ * git が引用符で囲んだパス（制御文字を含むもの。非 ASCII は `core.quotepath` による）は、引用符を外すだけで復号しない
  */
 export function renamedFrom(diffText) {
-  return [...diffText.matchAll(/^rename from (.+?)\r?$/gm)].map((m) => m[1].replace(/^"(.*)"$/, "$1"));
+  return [...diffText.matchAll(/^rename from (.+)$/gm)].map((m) => m[1].replace(/^"(.*)"$/, "$1"));
 }
 
 /**

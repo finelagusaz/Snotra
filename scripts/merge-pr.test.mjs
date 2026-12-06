@@ -1,11 +1,12 @@
 import { afterAll, describe, it, expect } from "vitest";
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   fastForwardMain,
   returnToMain,
+  gitExec,
   parseArgs,
   UsageError,
   findClosingKeywords,
@@ -17,6 +18,7 @@ import {
   realDeps,
   SEARCH_LIMIT,
 } from "./merge-pr.mjs";
+import { judgeCommandShape } from "../.claude/hooks/pre-bash.mjs";
 
 const HEAD = "a".repeat(40);
 const MERGE = "m".repeat(40);
@@ -1178,11 +1180,72 @@ describe("returnToMain — マージしたブランチから本体を main へ�
     expect(r.branch()).toBe(HEAD_BRANCH);
   });
 
-  it("止めたときの案内どおりに打てば main へ戻れる（hook が止めない形）", { timeout: T }, () => {
-    const r = brRepos();
+  it("main を進める前に止めたときの案内は fetch から打たせ、前提を整えて逐語で打てば、古い main だけが追跡する無視されたファイルも残る", { timeout: T }, () => {
+    const r = brRepos({
+      files: { "a.txt": "a\n", "ign.txt": "old\n" },
+      feat: (root) => rmSync(path.join(root, "ign.txt")),
+    });
+    appendFileSync(path.join(r.root, ".git", "info", "exclude"), "ign.txt\n");
+    writeFileSync(path.join(r.root, "ign.txt"), "mine\n");
     writeFileSync(path.join(r.root, "a.txt"), "作業中\n");
     const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
-    expect(res.notes.join("\n")).toContain("git switch main");
+    expect(res.ok).toBe(false);
+    const guide = `git -C "${r.root}" fetch origin main:main && git -C "${r.root}" switch main`;
+    expect(res.notes.join("\n")).toContain(guide);
     expect(res.notes.join("\n")).not.toMatch(/\bpull\b/);
+    expect(judgeCommandShape(guide)).toBeNull();
+    g(r.root, ["stash", "-q"]); // 案内の前提（変更を退避する）
+    execSync(guide, { stdio: "pipe" });
+    expect(r.branch()).toBe("main");
+    expect(r.head()).toBe(r.merge);
+    expect(readFileSync(path.join(r.root, "ign.txt"), "utf8")).toBe("mine\n");
+  });
+
+  it("ローカルの先端が PR の head より遅れているだけなら（Update branch の後など）、ブランチを消す", { timeout: T }, () => {
+    const r = brRepos();
+    const ahead = g(r.root, ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "update branch"]);
+    const res = returnToMain(r.root, HEAD_BRANCH, ahead, r.merge);
+    expect(res.ok, res.notes.join("\n")).toBe(true);
+    expect(hasBranch(r.root, HEAD_BRANCH)).toBe(false);
+    expect(res.notes.join("\n")).toContain(`ローカルブランチを消した: ${HEAD_BRANCH}`);
+  });
+
+  it("手元の origin/<head> が prune されていても消す（-d なら not fully merged で落ちる）", { timeout: T }, () => {
+    const r = brRepos();
+    g(r.root, ["update-ref", "-d", `refs/remotes/origin/${HEAD_BRANCH}`]);
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
+    expect(res.ok, res.notes.join("\n")).toBe(true);
+    expect(hasBranch(r.root, HEAD_BRANCH)).toBe(false);
+  });
+
+  it("関係のない未追跡ファイル（無視されていない）があっても、持ち越して main へ戻る", { timeout: T }, () => {
+    const r = brRepos();
+    writeFileSync(path.join(r.root, "scratch.txt"), "mine\n");
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
+    expect(res.ok, res.notes.join("\n")).toBe(true);
+    expect(r.branch()).toBe("main");
+    expect(readFileSync(path.join(r.root, "scratch.txt"), "utf8")).toBe("mine\n");
+  });
+
+  it("git switch が失敗したら、ブランチを残して止める", { timeout: T }, () => {
+    const r = brRepos();
+    const exec = (root, args, o) => (args[0] === "switch" ? { status: 1, stdout: "", stderr: "boom" } : gitExec(root, args, o));
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge, exec);
+    expect(res.ok).toBe(false);
+    expect(res.switched).toBe(false);
+    expect(res.notes.join("\n")).toContain("git switch main が失敗した（boom）");
+    expect(r.branch()).toBe(HEAD_BRANCH);
+    expect(hasBranch(r.root, HEAD_BRANCH)).toBe(true);
+  });
+
+  it("git branch -D が失敗したら、main へは戻ったままブランチを残し、理由を出す", { timeout: T }, () => {
+    const r = brRepos();
+    const exec = (root, args, o) => (args[0] === "branch" ? { status: 1, stdout: "", stderr: "boom" } : gitExec(root, args, o));
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge, exec);
+    expect(res.ok).toBe(true);
+    expect(res.switched).toBe(true);
+    expect(r.branch()).toBe("main");
+    expect(hasBranch(r.root, HEAD_BRANCH)).toBe(true);
+    expect(res.notes.join("\n")).toContain(`ローカルブランチを残した: ${HEAD_BRANCH}（git branch -D が失敗した: boom）`);
   });
 });

@@ -109,11 +109,11 @@ export function fastForwardMain(root, mergeCommit, exec = gitExec) {
  *
  * 切り替えの前に `fetch origin main:main` でローカル main を origin/main へ進める。古いローカル main へ切り替えると、
  * 古い main だけが追跡するパスにある無視されたファイルを `git switch` が黙って上書きする（#1601 の敵対的調査で実測）。
- * 進めてから塞がれ判定を HEAD → main に当てれば、切り替えの行き先とマージ後の版が一致する。
+ * 進めてから `occupiedPaths` の判定を HEAD → main に当てれば、切り替えの行き先とマージ後の版が一致する。
  *
  * ブランチは `deleteMergedBranch` では消さない。squash マージの head は origin/main の祖先にならず、`-d` が通るかは
  * 手元に `origin/<head>` が残っているかで日によって変わる。中身が失われないことは、先端が PR の head（GitHub がマージした sha）と
- * 一致することで判定し、`-D` で消す
+ * 同じか、その祖先であることで判定し、`-D` で消す
  */
 export function returnToMain(root, headRefName, headRefOid, mergeCommit, exec = gitExec) {
   const idle = { ok: true, notes: [], switched: false };
@@ -121,18 +121,20 @@ export function returnToMain(root, headRefName, headRefOid, mergeCommit, exec = 
   const branch = exec(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
   if (branch.status !== 0 || branch.stdout.trim() !== headRefName) return idle;
 
-  const back = "git switch main";
+  // main を進める前に止めたら、案内も fetch から打たせる——素の `git switch main` は古い main へ切り替え、上の害を人が再現する
+  const back = `git -C "${root}" switch main`;
+  const fetchBack = `git -C "${root}" fetch origin main:main && ${back}`;
   const stop = (reason, todo) => ({ ok: false, switched: false, notes: [`本体を main へ戻さなかった: ${reason}`, todo] });
   const retry = `時間を置いて、本体の状態を確かめてから ${back}`;
 
   const dirty = exec(root, ["status", "--porcelain", "--untracked-files=no"]);
-  if (dirty.status !== 0) return stop(`本体の状態を読めない（${dirty.stderr}）`, retry);
-  if (dirty.stdout.trim() !== "") return stop("本体の追跡ファイルに変更がある", `本体の変更をコミットか退避してから、${back}`);
+  if (dirty.status !== 0) return stop(`本体の状態を読めない（${dirty.stderr}）`, `時間を置いて、本体の状態を確かめてから ${fetchBack}`);
+  if (dirty.stdout.trim() !== "") return stop("本体の追跡ファイルに変更がある", `本体の変更をコミットか退避してから、${fetchBack}`);
 
   // ローカル main が先行・分岐していれば non-fast-forward で、別の worktree で checkout 中なら git が拒む
   const fetched = exec(root, ["fetch", "origin", "main:main"], { timeout: FETCH_TIMEOUT_MS });
   if (fetched.status !== 0) {
-    return stop(`git fetch origin main:main が失敗した（${fetched.stderr || "timeout"}）`, `git の出力に従ってローカルの main を直してから、${back}`);
+    return stop(`git fetch origin main:main が失敗した（${fetched.stderr || "timeout"}）`, `git の出力に従ってローカルの main を直してから、${fetchBack}`);
   }
 
   if (!mergeCommit) return stop("マージ commit が取れなかった", retry);
@@ -152,10 +154,15 @@ export function returnToMain(root, headRefName, headRefOid, mergeCommit, exec = 
   if (switched.status !== 0) return stop(`git switch main が失敗した（${switched.stderr}）`, `git の出力に従って直してから、${back}`);
 
   const notes = [`本体を main へ戻した（${headRefName} から）`];
-  const tip = exec(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${headRefName}`]).stdout.trim();
-  if (tip !== headRefOid) {
-    notes.push(`ローカルブランチを残した: ${headRefName}（ローカルにだけあるコミットがある: 先端 ${tip.slice(0, 8)}、PR の head ${String(headRefOid).slice(0, 8)}）`);
-  } else {
+  // 先端が PR の head の祖先（同じか、遅れているだけ。GitHub の Update branch の後など）なら、中身はマージに入っている
+  const keep = (why) => notes.push(`ローカルブランチを残した: ${headRefName}（${why}）`);
+  const tip = exec(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${headRefName}`]);
+  const contained = tip.status === 0 ? exec(root, ["merge-base", "--is-ancestor", tip.stdout.trim(), String(headRefOid)]) : null;
+  if (tip.status !== 0) keep(`先端を読めない（${tip.stderr}）`);
+  else if (contained.status === 1) {
+    keep(`ローカルにだけあるコミットがある: 先端 ${tip.stdout.trim().slice(0, 8)}、PR の head ${String(headRefOid).slice(0, 8)}`);
+  } else if (contained.status !== 0) keep(`先端が PR の head に含まれるか判定できない（${contained.stderr}）`);
+  else {
     const deleted = exec(root, ["branch", "-D", headRefName]);
     notes.push(deleted.status === 0 ? `ローカルブランチを消した: ${headRefName}` : `ローカルブランチを残した: ${headRefName}（git branch -D が失敗した: ${deleted.stderr}）`);
   }

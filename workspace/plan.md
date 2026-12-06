@@ -45,7 +45,7 @@
 
 - 本体が head ブランチでないときは、`returnToMain` は git の書き込みを 1 つも打たない（2 で返る）
 - 切り替えより前に止めたら、本体のブランチと作業ツリーは変わらない
-- 中身を失う削除をしない: `-D` は先端 == `headRefOid` のときだけ
+- 中身を失う削除をしない: `-D` は先端が `headRefOid` と同じか、その祖先のときだけ（R1-M1 で広げた）
 - 例外は `run` の try で受け、exit 0 のまま理由を出す
 
 ## 実装の順序
@@ -65,7 +65,7 @@
   - (e) AC5: `origin/main` が新たに追跡するパスを無視されたファイルが塞ぐ／ディレクトリがファイルに変わり、中に無視されたファイルがある／古いローカル main だけが追跡し `origin/main` が消したパスを無視されたファイルが占める（fetch で main を進めるので塞がれない＝切り替わってファイルが残る） → 前 2 つは切り替えず中身が不変、3 つ目は切り替わり中身が不変
   - (f) AC6: fetch の失敗（origin の URL を壊す）・ローカル main の先行・main が別の worktree で checkout 中 → 切り替えず、それぞれの理由
   - (g) mergeCommit が null・含まれない → 切り替えず理由
-  - (h) 切り替え後の `-D` が通らない（head ブランチが別の worktree で checkout 中は 2 で弾かれるので、先端の不一致で代える）は (d) が覆う
+  - (h) `git switch` と `git branch -D` の失敗は、`exec` を差し替えて起こす（R1-M3。先端の不一致の (d) では覆えない）
 - `run` の配線: exit 0 で片づけの後・`syncMain` の前に呼ぶ、渡す引数、投げても exit 0、exit 1・2・3・dry-run では呼ばない、`realDeps.returnToMain === returnToMain`
 - 変異注入: `/implement` の委譲先が行う（検知器 `merge-pr.test.mjs` を足すので該当あり）
 - 検証: `docs/build-commands.md`「変更後の検証チェックリスト」の E（`npm test`）と F（`governance:check`）。Rust・UI・smoke は触らない
@@ -87,9 +87,11 @@
 
 - [x] `run` の配線・`realDeps`・`fake()`・配線のテスト
 - [x] `merge-pr.mjs` の冒頭コメントと `fastForwardMain` の doc
-- [x] `SKILL.md` の exit 0 の行と exit 3 の箇条
+- [x] `SKILL.md` の exit 0 の行
 - [x] `docs/build-commands.md` の書き込みの箇条
 - [ ] 変更後の検証（E・F）を実行する
+
+Step 3 ラウンド 1: アンカー `9f380cc7` / verify:tree green（E・F） / 委譲レビュー High 2・Medium 3・Low 4・⚠️ 5 / 直したもの: H2（main を進める前に止めたときの案内を `fetch origin main:main && switch main` にし、案内を逐語で打つ実 git テストを足す）・H1（造語を `occupiedPaths` の判定に）・M1（先端が PR の head の祖先なら消す。`rev-parse` の失敗を別の理由にする）・M2（`origin/<head>` を prune した構成のテスト）・M3（switch と `-D` の失敗を `exec` の差し替えで起こすテスト）・L2（関係のない未追跡ファイルを持ち越すテスト）・L4（計画の食い違い） / 直さないもの: L1・L3（言い回し・精度） / 変異注入 22 件: 赤 15・等価で生存 3（symbolic-ref の status 比較・`--no-guess`・diff の基準を origin/main に）・テストの穴で生存 4（M2・L2・M3 ×2、上で検知器を足した） / 実地の確かめ: 一時リポジトリで upstream 付きの head・リモートの head 削除・古いローカル main の構成（`origin/<head>` 残り・prune 済み・`fetch.prune=true`）で成功の経路を打ち、主張どおり。案内どおりに打つと古い main へ切り替わる害を実測（H2）
 
 ## セルフレビュー
 

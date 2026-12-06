@@ -123,6 +123,16 @@ Step 3 ラウンド 4: アンカー `732e6ba0` / verify:tree green（A・E・F �
 
 Step 3 ラウンド 5: アンカー `08b07604` / verify:tree green（A・E・F 全 exit 0） / 委譲レビュー: 前ラウンドの 5 件はすべて解消。新規 Low 2・⚠️ 1 → R5-L1（`unsettled_covers_in_flight_after_trailing_fired` の assert のメッセージにも M1 と同じ偽の前提が現在形で残っていた）を直した。R5-L2（L3 の書き直しの言い回し）・R5-W1（M1 の新しい文の条件が近似）は言い回しの精度だけなので直さない / 変異注入: 該当なし（差分は doc・テストの文言・記録だけで、判定式は変わっていない） / 実地の確かめ: 該当なし。上限の 5 サイクルに達したので、R5-L1 の修正（テストのメッセージ 1 行）は委譲へ回さず、verify:tree と軸の違うレビューで確かめる
 
+軸の違うレビュー 2 回目（`/code-review high feat/search-debounce-1599`。立った条件: Phase 4 の修正へ当て直す（`AGENTS.md`「レビュー指摘へ修正（fix-forward）を当てた」）／対象 `b9a738f0`）: important 1・nit 3。important（leading の判定がフレーム頼みで、打鍵の間に `poll` が走らないと発行の間隔を過ぎても trailing に落ちる。20 ms 間隔の BackSpace が 10 巡とも trailing だった）は、利用者の裁定で時刻判定に直す（Phase 5）。nit のうち、armed の読み手を数え上げた doc と glossary は正本（呼び出し点）を指す形へ直す（Phase 5）。残すもの: Enter の flush と `/r` が、走っている検索の錠を待つ件（`PERFORMANCE.md` の「測っていないもの」に既に書いてある）、20 ms の帯で途中の結果が `reason="seq"` で捨てられ、バースト中は行が変わらない件（最終の結果は A より早い。PR の「残したもの」へ書く）
+
+### Phase 5 — leading を打鍵の時刻で判定する（`/code-review` の指摘・利用者の裁定）
+
+- [x] （裁定）leading の判定を時刻判定にするか — AskUserQuestion の問い: 「#1599: いまの Debouncer は「最後の打鍵から 15 ms 過ぎたら次の打鍵は即座に検索（leading）」を、打鍵の間にフレームが 1 枚走ったときにしか実現しません。…打鍵の時刻で判定するよう直しますか？」 回答: 「この PR で時刻判定に直す (Recommended)」
+- [x] Red: `on_input` に前の入力からの経過を渡すシグネチャだけを置き、`input_after_fire_interval_leads_without_poll` が assert で落ちることを確かめた
+- [x] Green: `on_input` は、`LeadingOnly` か `TrailingPending` で経過が発行の間隔以上なら `Quiet` へ進めてから判定する（予約していた trailing は、より新しいクエリの leading が代わる）。`search_flow.rs` は `last_input_at` を更新する前の経過を渡す
+- [x] doc を直す（`Debouncer` の型の doc・`on_input` の doc・`new_search_debounce` の doc・glossary。armed の読み手の数え上げをやめ、呼び出し点を指す）
+- [ ] 測り直す: A と B″（Phase 5 の版）で、trace（300・30・20・10 ms）を交互に取り、`PERFORMANCE.md` の #1599 の節の表と箇条を B″ の値へ書き直す。CPU は測り直さない（発行数が変わる 20 ms の帯は、CPU の走りの 30 ms 間隔に入らない）。足場を撤去し、実 `%APPDATA%\Snotra` の SHA-256 が前後で一致することを確かめる
+
 ### Phase 3 — 検証
 
 - [ ] 変更後の検証（上の「テスト方針と検証コマンド」）を実行する

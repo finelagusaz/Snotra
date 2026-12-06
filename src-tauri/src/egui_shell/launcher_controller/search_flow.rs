@@ -264,8 +264,9 @@ impl LauncherController {
             let prefix = self.instant_prefix();
             match self.state.interp(&prefix) {
                 QueryIntent::Plain => {
+                    let since_prev = self.last_input_at.elapsed();
                     self.last_input_at = Instant::now();
-                    if self.search_debounce.on_input() {
+                    if self.search_debounce.on_input(since_prev) {
                         self.run_search_with(&prefix); // leading
                     }
                     if let Some(d) = self.search_debounce.next_deadline(Duration::ZERO) {

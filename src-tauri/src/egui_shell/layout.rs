@@ -667,10 +667,11 @@ impl FrameTimer {
 ///
 /// 2 つの時間を持つ（#1599）。**発行の間隔**（`interval`）は、検索をどれだけ詰めて出すかを決める。
 /// 最後の入力から発行の間隔が過ぎたら、予約した trailing を撃ち、次の入力はまた leading になれる。
+/// 次の入力が leading になるかは入力の時刻で決まり、間にフレームが走ったかには依らない。
 /// **armed の窓**（`armed_for`）は、[`Self::is_armed`] が真である長さで、最後の入力から数える。
-/// armed は「打鍵がまだ続いている」の信号として読まれる（アイコンのゲート・Enter の flush・
-/// folder 突入）ので、発行を詰めてもこの信号の長さは変えないために分けてある。
-/// - on_input: 入力フレーム。leading なら true を返し、以後 armed。
+/// armed の読み手（`LauncherController::is_search_armed` と `search_debounce.is_armed()` の呼び出し点）は
+/// 打鍵の続きを窓の長さで測っているので、発行を詰めてもこの長さは変えないために分けてある。
+/// - on_input: 入力フレーム。前の入力からの経過を受け取る。leading なら true を返し、以後 armed。
 /// - poll: 各フレーム。発行の間隔を過ぎたら trailing を撃ち（予約していれば）、armed の窓を過ぎたら disarm する。
 pub struct Debouncer {
     interval: Duration,
@@ -719,10 +720,20 @@ impl Debouncer {
         self.state != DebounceState::Idle
     }
 
-    /// 入力があったフレームで呼ぶ。leading 有効で、発行の間隔の内に撃っていなければ true（＝今すぐ検索）。
-    /// leading を撃たなかった入力は、trailing を予約する。
+    /// 入力があったフレームで呼ぶ。`elapsed_since_prev_input` は前の入力からの経過である。leading 有効で、
+    /// 前の入力から発行の間隔が過ぎていれば（間に `poll` が走ったかに依らず）、または armed でなければ
+    /// true（＝今すぐ検索）。leading を撃たなかった入力は、trailing を予約する。
     #[must_use = "leading 発火の信号を落とすとバースト先頭の検索が飛ぶ（#934）"]
-    pub fn on_input(&mut self) -> bool {
+    pub fn on_input(&mut self, elapsed_since_prev_input: Duration) -> bool {
+        // 発行の間隔の判定は打鍵の時刻で行う。間に `poll` が走らなかったら、ここで代わりに進める
+        // （予約していた trailing は撃たない——この入力が、より新しいクエリで撃つ）。
+        if matches!(
+            self.state,
+            DebounceState::LeadingOnly | DebounceState::TrailingPending
+        ) && elapsed_since_prev_input >= self.interval
+        {
+            self.state = DebounceState::Quiet;
+        }
         let fire_leading =
             self.leading && matches!(self.state, DebounceState::Idle | DebounceState::Quiet);
         self.state = if fire_leading {
@@ -911,8 +922,8 @@ mod tests {
     #[test]
     fn leading_fires_on_burst_start_then_trailing() {
         let mut d = Debouncer::new(Duration::from_millis(50), Duration::from_millis(50), true);
-        assert!(d.on_input(), "バースト先頭は leading 発火");
-        assert!(!d.on_input(), "連打中は leading 抑止");
+        assert!(d.on_input(Duration::ZERO), "バースト先頭は leading 発火");
+        assert!(!d.on_input(Duration::ZERO), "連打中は leading 抑止");
         assert!(
             !d.poll(Duration::from_millis(30)),
             "50ms 未満は trailing 抑止"
@@ -922,20 +933,26 @@ mod tests {
             "50ms 経過で trailing 発火"
         );
         assert!(!d.is_armed(), "trailing 発火後は disarm");
-        assert!(d.on_input(), "disarm 後の入力は次のバーストの leading");
+        assert!(
+            d.on_input(Duration::ZERO),
+            "disarm 後の入力は次のバーストの leading"
+        );
     }
 
     #[test]
     fn no_leading_mode_only_trailing() {
         let mut d = Debouncer::new(Duration::from_millis(30), Duration::from_millis(30), false);
-        assert!(!d.on_input(), "leading なしは即時発火しない");
+        assert!(!d.on_input(Duration::ZERO), "leading なしは即時発火しない");
         assert!(d.poll(Duration::from_millis(30)), "trailing のみ発火");
     }
 
     #[test]
     fn cancel_disarms_pending_trailing() {
         let mut d = Debouncer::new(Duration::from_millis(50), Duration::from_millis(50), true);
-        assert!(d.on_input(), "leading 有効の初回はバースト先頭");
+        assert!(
+            d.on_input(Duration::ZERO),
+            "leading 有効の初回はバースト先頭"
+        );
         assert!(d.is_armed());
         d.cancel();
         assert!(!d.is_armed());
@@ -944,7 +961,7 @@ mod tests {
             "cancel 後は trailing 発火しない"
         );
         // cancel 後の次入力はバースト先頭扱い（leading 再発火）
-        assert!(d.on_input());
+        assert!(d.on_input(Duration::ZERO));
     }
 
     /// 回帰テスト: leading だけで終わったバーストでは trailing を発火しない（#1443）。leading が
@@ -956,7 +973,7 @@ mod tests {
     #[test]
     fn leading_only_burst_does_not_fire_trailing() {
         let mut d = Debouncer::new(Duration::from_millis(50), Duration::from_millis(50), true);
-        assert!(d.on_input(), "バースト先頭は leading 発火");
+        assert!(d.on_input(Duration::ZERO), "バースト先頭は leading 発火");
         assert!(d.is_armed(), "leading の後も armed");
         assert!(
             !d.poll(Duration::from_millis(30)),
@@ -968,7 +985,10 @@ mod tests {
             "leading の後に入力が無ければ trailing は発火しない"
         );
         assert!(!d.is_armed(), "trailing を撃たなくても disarm する");
-        assert!(d.on_input(), "disarm 後の入力は次のバーストの leading");
+        assert!(
+            d.on_input(Duration::ZERO),
+            "disarm 後の入力は次のバーストの leading"
+        );
     }
 
     /// 発行の間隔と armed の窓は別の時間である（#1599）。発行の間隔を過ぎた後の入力は、armed の
@@ -976,17 +996,46 @@ mod tests {
     #[test]
     fn input_after_fire_interval_leads_even_while_armed() {
         let mut d = Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true);
-        assert!(d.on_input(), "バースト先頭は leading");
+        assert!(d.on_input(Duration::ZERO), "バースト先頭は leading");
         assert!(
             !d.poll(Duration::from_millis(20)),
             "leading だけなら撃たない"
         );
         assert!(d.is_armed(), "発行の間隔を過ぎても armed の窓の内は armed");
         assert!(
-            d.on_input(),
+            d.on_input(Duration::ZERO),
             "発行の間隔を過ぎた入力は、armed の窓の内でも leading"
         );
-        assert!(!d.on_input(), "発行の間隔の内の入力は leading しない");
+        assert!(
+            !d.on_input(Duration::ZERO),
+            "発行の間隔の内の入力は leading しない"
+        );
+    }
+
+    /// leading の判定は打鍵の時刻で行う（#1599）。前の打鍵から発行の間隔が過ぎていれば、その間に
+    /// `poll` が一度も走らなくても leading で撃つ——フレームの配送が打鍵より遅れる機体（60 Hz など）でも
+    /// 続けて打つ間の検索を待たせないため。予約していた trailing は、より新しいクエリの leading が代わる。
+    #[test]
+    fn input_after_fire_interval_leads_without_poll() {
+        let mut d = Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true);
+        assert!(d.on_input(Duration::ZERO), "バースト先頭は leading");
+        assert!(
+            d.on_input(Duration::from_millis(20)),
+            "poll が走らなくても、発行の間隔を過ぎた入力は leading"
+        );
+        assert!(
+            !d.on_input(Duration::from_millis(10)),
+            "発行の間隔の内は trailing を予約"
+        );
+        assert!(
+            d.on_input(Duration::from_millis(15)),
+            "trailing の予約があっても、発行の間隔を過ぎた入力は leading で代わる"
+        );
+        assert!(
+            !d.poll(Duration::from_millis(15)),
+            "leading が代わったので trailing は撃たない"
+        );
+        assert!(d.is_armed(), "armed の窓の内");
     }
 
     /// armed の窓は、発行の間隔とは別に、最後の入力から窓の長さまで続く（#1599）。アイコンの
@@ -994,8 +1043,8 @@ mod tests {
     #[test]
     fn armed_window_outlasts_fire_interval() {
         let mut d = Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true);
-        assert!(d.on_input());
-        assert!(!d.on_input(), "trailing を予約する");
+        assert!(d.on_input(Duration::ZERO));
+        assert!(!d.on_input(Duration::ZERO), "trailing を予約する");
         assert!(
             !d.poll(Duration::from_millis(10)),
             "発行の間隔の内は撃たない"
@@ -1016,8 +1065,8 @@ mod tests {
     #[test]
     fn poll_past_both_deadlines_fires_once_and_disarms() {
         let mut d = Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true);
-        assert!(d.on_input());
-        assert!(!d.on_input());
+        assert!(d.on_input(Duration::ZERO));
+        assert!(!d.on_input(Duration::ZERO));
         assert!(
             d.poll(Duration::from_millis(60)),
             "予約した trailing を撃つ"
@@ -1029,7 +1078,7 @@ mod tests {
     #[test]
     fn cancel_disarms_remaining_armed_window() {
         let mut d = Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true);
-        assert!(d.on_input());
+        assert!(d.on_input(Duration::ZERO));
         assert!(!d.poll(Duration::from_millis(20)));
         assert!(d.is_armed());
         d.cancel();
@@ -1043,7 +1092,7 @@ mod tests {
     fn next_deadline_tracks_the_nearer_state_change() {
         let mut d = Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true);
         assert_eq!(d.next_deadline(Duration::ZERO), None, "Idle には期限が無い");
-        assert!(d.on_input());
+        assert!(d.on_input(Duration::ZERO));
         assert_eq!(
             d.next_deadline(Duration::from_millis(5)),
             Some(Duration::from_millis(10)),

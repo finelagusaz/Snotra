@@ -131,7 +131,9 @@ Step 3 ラウンド 5: アンカー `08b07604` / verify:tree green（A・E・F �
 - [x] Red: `on_input` に前の入力からの経過を渡すシグネチャだけを置き、`input_after_fire_interval_leads_without_poll` が assert で落ちることを確かめた
 - [x] Green: `on_input` は、`LeadingOnly` か `TrailingPending` で経過が発行の間隔以上なら `Quiet` へ進めてから判定する（予約していた trailing は、より新しいクエリの leading が代わる）。`search_flow.rs` は `last_input_at` を更新する前の経過を渡す
 - [x] doc を直す（`Debouncer` の型の doc・`on_input` の doc・`new_search_debounce` の doc・glossary。armed の読み手の数え上げをやめ、呼び出し点を指す）
-- [ ] 測り直す: A と B″（Phase 5 の版）で、trace（300・30・20・10 ms）を交互に取り、`PERFORMANCE.md` の #1599 の節の表と箇条を B″ の値へ書き直す。CPU は測り直さない（発行数が変わる 20 ms の帯は、CPU の走りの 30 ms 間隔に入らない）。足場を撤去し、実 `%APPDATA%\Snotra` の SHA-256 が前後で一致することを確かめる
+- [x] 測り直す: A と B″（Phase 5 の版）で、trace（300・30・20・10 ms）を交互に取り、`PERFORMANCE.md` の #1599 の節の表と箇条を B″ の値へ書き直す。CPU は測り直さない（発行数が変わる 20 ms の帯は、CPU の走りの 30 ms 間隔に入らない）。足場を撤去し、実 `%APPDATA%\Snotra` の SHA-256 が前後で一致することを確かめる
+
+Phase 5 の測定（2026-12-06・HAL9000・A と B″ を交互）: 30 ms 間隔の最後の打鍵 p50 は `code` 58.0 → 7.4・`co` 58.1 → 4.0・`c:\` 70.2 → 22.7 ms で、全 90 件が leading。20 ms 間隔でも全打鍵が打鍵のフレームで発行された（発行数 100）。BackSpace → `co` の p50 22.7 ms は、`cod` の検索の残りを待った分。dropped seq は 11 件。300 ms 間隔の p50 の差は 0〜1.2 ms（`c:\` は B″ が +1.2 ms で、別の走りの揺れ 22.0〜24.6 ms に収まる）。`PERFORMANCE.md` の表は A と B（= B″）の 2 列にし、途中の 2 つの版は 30 ms の p50 だけを残した。CPU は途中の版（30 ms の発行数は同じ）の値を、その旨を書いて残した。足場は撤去し、SHA-256 は一致。委譲先が scratchpad に残した変異注入の足場（`target-1599`・`mut1599.mjs`）も消した
 
 ### Phase 3 — 検証
 

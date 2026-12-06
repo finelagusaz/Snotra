@@ -1409,7 +1409,6 @@ describe("rebasesBranch — コマンド位置の git rebase（ルート CLAUDE.
     expect(rebasesBranch(cmd)).toBe(true);
   });
 
-  // 進行中の rebase を終える操作は止めない（止めると、始まってしまった rebase から抜けられない）
   it.each([
     "git rebase --abort",
     "git rebase --continue",
@@ -1417,7 +1416,7 @@ describe("rebasesBranch — コマンド位置の git rebase（ルート CLAUDE.
     "git rebase --quit",
     "git merge origin/main",
     "git config pull.rebase false",
-    "git rebase-safe main", // `rebase` で始まる別名は rebase そのものではない
+    "git rebase-safe main", // 名前が rebase で始まる別のサブコマンド
     "git log --grep=rebase",
     "grep -n rebase CLAUDE.md",
     "git pull --ff-only",

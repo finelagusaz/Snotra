@@ -488,14 +488,12 @@ export function mergesPrByHand(command) {
 }
 
 const GIT_REBASE_FORMS = subcommandForms("rebase");
-// 進行中の rebase を終える・覗く操作。止めると、始まってしまった rebase から抜けられない
+// 進行中の rebase に対する操作。止めると、始まった rebase から抜けられない
 const REBASE_CONTROL = /(?:^|\s)--(?:abort|continue|skip|quit|edit-todo|show-current-patch)(?=\s|$)/;
 
 /**
- * コマンド位置の `git rebase` か（ルート CLAUDE.md「Git/GitHub 運用」・#1357）。push 済みのブランチを rebase すると
- * force-push が要り、auto mode の分類器がそれを拒む。upstream の有無は見ない——規則は「main を取り込むときは merge する」と
- * 無条件で、squash マージなので未 push のブランチでも rebase は要らない（I/O を足さずに形だけで決める）。
- * 進行中の rebase を終える操作（`REBASE_CONTROL`）は通す。`git pull --rebase` は `pullWithoutFfOnly` が止める。
+ * コマンド位置で rebase を始めるか（#1357）。push 済みのブランチの rebase は force-push が要り、auto mode の分類器が拒む。
+ * PR は squash でマージするので、未 push でも rebase は要らない。そのため upstream は見ない。
  */
 export function rebasesBranch(command) {
   return gitSegmentsInBothViews(command).some((s) => {

@@ -13,7 +13,7 @@ Claude Code 固有の運用を書く。開発プロセスは `AGENTS.md`（次�
 
 - main を守っているのは `.githooks/` と GitHub の ruleset である。`.githooks/` は best-effort で、`cherry-pick` / `revert` / `update-ref` などでは走らない。そこで漏れたものは、push のときに ruleset が止める。
 - ブランチへ main を取り込むときは、rebase ではなく merge する。push 済みのブランチを rebase すると force-push が要り、auto mode の分類器がそれを拒む（#1357）。squash マージなので、merge コミットは main に残らない。
-- squash マージは `/merge-pr` から、ツール（`npm run merge:pr`）で行う。`gh pr merge` を手で打たない（`--auto` も使わない）。ツールを経ないマージ（Web UI・手打ち）は人間だけが行う。理由は `docs/adr/ADR-squash-merge-issue-autoclose.md` にある。
+- squash マージは `/merge-pr` から、ツール（`npm run merge:pr`）で行う。手打ちの `gh pr merge` は hook が止める。理由は `docs/adr/ADR-squash-merge-issue-autoclose.md` にある。
 
 ## フック（.claude/settings.json）
 
@@ -33,7 +33,7 @@ Claude Code 固有の運用を書く。開発プロセスは `AGENTS.md`（次�
 - レビューを委譲するときは、意図して分けてある構造を、理由とあわせて先に伝える。伝えないと DRY 違反として指摘される。
 - 指摘 0 件の報告を受けたら、報告にあるブランチ・sha・件数が自分の状態と合っているかを確かめてから受け取る。
 - 確信の持てない所見（⚠️）も報告に含めさせる。前の段で決めたことは、争点として伝える。差分で消えた行が守っていた不変条件を探す、逆向きの監査を 1 つ置く。
-- **サブエージェントの報告が届かないとき、エージェントが死んだと決めない——`name:` を渡したかを見る。** `name:` 付きは最終テキストが呼び出し元へ配送されず（`SendMessage` が要る）、名前なしは完了時に自動配送される。**成果は消えていない**——`~/.claude/projects/<project>/<session>/subagents/` の `.jsonl` に全文が残る。督促で回復できるため 9 回中 8 回で機序を測らなかった: **安い回復手段は、根本原因を探す動機を奪う**
+- サブエージェントの報告が届かないときは、死んだと決める前に `name:` を渡したかを見る。`name:` 付きは最終テキストが自動では届かず（`SendMessage` が要る）、全文は `~/.claude/projects/<project>/<session>/subagents/` の `.jsonl` に残る（harness の版で変わりうる）。督促で回復しても、届かなかった機序は測る（9 回中 8 回で測らなかった）。
 - 採るのは所見であって、所見に添えられた原因の説明ではない。直した版を実データで試してから、対処を決める。
 
 ## コミュニケーション原則

@@ -1,0 +1,84 @@
+# reset / 並列列の網羅パターン化（branch chore/agent-text-m-reset, base origin/main 85bccfaa, commit ba107f18）
+
+状態: 完了。コミット ba107f18（push・PR はしていない）。*.md は一切編集していない。
+
+## 変換したサイト（すべて `let Self { .. }` の `..` 無し分解。各サイトに `//` でガードである旨のコメント）
+
+| # | サイト | 守る規則（散文の出所） |
+|---|---|---|
+| 1 | `src-tauri/src/egui_shell/search_state.rs` `SearchState::reset` | state-check のリセット漏れ。`put_rows` に任せるフィールドは `field: _` で明示 |
+| 2 | `src-tauri/src/egui_shell/launcher_controller/frame_stages.rs` `LauncherController::consume_reset_pending` | state-check のリセット漏れ・`lifecycle.rs` の `BlurGrace::reset` doc（「検知手段は無い」）。保持する 9 フィールドは `field: _` に理由を添えた |
+| 3 | `snotra-core/src/search/build.rs` `SearchEngine::assemble` | snotra-core/CLAUDE.md:35（`shrink_to_fit` と長さの `debug_assert!`）。この 2 つを、組み立て後の `&mut engine` の網羅分解の上へ移した。`SegVec::from_vec` は全要素を `tail` に置き、`SegVec::shrink_to_fit` は `tail.shrink_to_fit()` なので、縮める対象は同じ |
+| 4 | `snotra-core/src/search/build.rs` `SearchEngine::columns_ref` | snotra-core/CLAUDE.md:82（書く値は `columns_ref` から取る） |
+| 5 | `snotra-core/src/search/build.rs` `SearchEngine::extend_with_path_entries` | snotra-core/CLAUDE.md:87（PATH の末尾で足した列も伸ばす） |
+| 6 | `snotra-core/src/search/footprint.rs` `SearchEngine::column_file_bytes` | snotra-core/CLAUDE.md:88（`column_file_bytes` へ足す） |
+| 7 | `snotra-core/src/indexer/colfile.rs` `write`（`ColumnsRef` の分解） | snotra-core/CLAUDE.md:37（列ファイルの書き出し） |
+| 8 | `snotra-core/src/search.rs` `IncrementalCache::can_reuse` / `update` | .claude/rules/snotra-core-search.md:21（状態を足すときは read と write を対で変更する） |
+
+付随する .rs の doc 修正: `src-tauri/src/egui_shell/lifecycle.rs` の `BlurGrace::reset` doc。「show を跨ぐ状態を足して一覧へ入れ忘れる形には検知手段が無い」は、この変更で偽になる。そこで「LauncherController / SearchState のフィールドならコンパイルエラーになる。それ以外の所有者へ足した状態には検知手段が無い」に直した。
+
+既存で既に網羅だったもの（変更なし）:
+- `SearchEngine::footprint_rows`・`IncrementalCache::footprint_row`: `..` 無しの分解が既にある
+- `SearchEngine::from_columns`: `EngineColumns` の分解も `Self { .. }` の構築も網羅
+- `assemble` の `Self { .. }` の構築と、`colfile::parse` の `EngineColumns` の構築: 構築は元から網羅
+- colfile の `columns: [Pieces; col::COUNT]` と `LABELS: [&str; col::COUNT]`: 配列長で数の一致が既に型で縛られている
+
+## 検討して変換しなかったもの
+
+- `SearchEngine::entry_view` / `EntryView`: マスク 4 列は意図して EntryView から外してある（scoring.rs の `EntryView` の doc）。網羅分解にすると「列を足したら EntryView へ」という、規則より強い要求になる
+- `compute_wave1` / `compute_wave2` / `new_with_cached_masks` の分岐（CLAUDE.md:35–36）: どれも struct ではなくタプルの返り値と分岐である。分解で縛れる形を持たない
+- `SearchEngine::set_kana`: kana 2 列だけを扱う。全列の規則が無い
+- `activation.rs` の `LaunchTag::Tool` の `self.state.reset()`: 完了経路であって、全フィールドを畳む一覧ではない
+- `EguiShellState` / results ウィンドウ側（`ResultsView`）の show を跨ぐ状態: `consume_reset_pending` の外で、散文の規則が名指していない。lifecycle.rs の doc に残余として書いた
+- IndexCache の版上げ（CLAUDE.md:83–90 の 2–5, 8, 9）: 版の数値・フォールバックのチェーン・golden bytes で、フィールドの網羅ではない
+
+## 証拠（フォールトインジェクション。複製 = 本 worktree 上で、コミット後に入れて HEAD から書き戻した）
+
+各 struct にダミーフィールド `dummy_probe: u8` を足した。対象は SearchState・LauncherController・SearchEngine・IncrementalCache・ColumnsRef。コンストラクタ（`new` / `assemble` / `from_columns` / `columns_ref` の struct literal）にも初期化を足し、E0063 が混ざらないようにしてガードだけを観測した。IncrementalCache は `Default` を derive している。
+
+`cargo build -p snotra-core --all-targets`（core だけに注入）の結果は、E0027 が 9 件で、ほかの種類のエラーは 0 件:
+```
+error[E0027]: pattern does not mention field `dummy_probe`  --> snotra-core\src\indexer\colfile.rs:136:9      (write: 新規 #7)
+error[E0027]: ...  --> snotra-core\src\search\build.rs:379:13   (assemble: 新規 #3)
+error[E0027]: ...  --> snotra-core\src\search\build.rs:645:13   (columns_ref: 新規 #4)
+error[E0027]: ...  --> snotra-core\src\search\build.rs:733:13   (extend_with_path_entries: 新規 #5)
+error[E0027]: ...  --> snotra-core\src\search\footprint.rs:109:13 (footprint_rows: 既存)
+error[E0027]: ...  --> snotra-core\src\search\footprint.rs:240:13 (column_file_bytes: 新規 #6)
+error[E0027]: ...  --> snotra-core\src\search\footprint.rs:281:13 (IncrementalCache::footprint_row: 既存)
+error[E0027]: ...  --> snotra-core\src\search.rs:254:13         (can_reuse: 新規 #8)
+error[E0027]: ...  --> snotra-core\src\search.rs:296:13         (update: 新規 #8)
+```
+`cargo build -p snotra --all-targets`（core を戻し、src-tauri だけに注入）の結果:
+```
+error[E0027]: pattern does not mention field `dummy_probe`  --> src-tauri\src\egui_shell\search_state.rs:538:13  (SearchState::reset: 新規 #1)
+error[E0027]: pattern does not mention field `dummy_probe`  --> src-tauri\src\egui_shell\launcher_controller\frame_stages.rs:52:17  (consume_reset_pending: 新規 #2)
+```
+書き戻した後は `git status` が clean で、`cargo build -p snotra --all-targets` は緑。
+注意: 赤の理由はコンパイラ（E0027）である。これが「検出」に当たるのは、規則がフィールド単位で扱いの決定を求めている範囲に限る。扱いを決めた後の中身が正しいか（例: `field: _` にしたが、本当はクリアすべきだった）は見ていない。
+
+## 検証
+
+- `cargo test -p snotra-core`: 794 passed / 0 failed（lib）。ほかの統合テストも全緑。`assemble_shrinks_parallel_vecs_to_fit` を含む
+- `cargo test -p snotra`: 381 passed / 0 failed。`reset_clears_everything`・`reset_invalidates_folder_gen_and_clears_mode`・`reset_clears_tool_slot` を含む
+- `cargo clippy -p snotra-core --all-targets -- -D warnings`: 緑
+- `cargo clippy -p snotra --all-targets -- -D warnings`: 緑
+- `cargo fmt --all -- --check`: 緑
+- 未実施: `cargo doc`。変更した `///` は lifecycle.rs の 1 段落だけで、素のバッククォートしか使っておらず、intra-doc link は足していない
+
+## 今はコンパイラが守っていて、削除・縮約できる散文（行番号は origin/main 85bccfaa。worktree の *.md は無変更なので同じ）
+
+全部削除できるもの:
+- `snotra-core/CLAUDE.md:88` — 「7. 常駐の内訳（`SearchEngine::footprint_rows` と `column_file_bytes`）へ足す」。両方とも網羅分解になった（footprint_rows は既存、column_file_bytes は今回）
+
+部分的に削除できるもの（該当の句だけ。残りはコンパイラが守らない）:
+- `snotra-core/CLAUDE.md:35` — 「`assemble()` の `debug_assert!` と `shrink_to_fit()`」の句。`EntryView`・`entry_view()` と、`compute_wave1/2`・`new_with_cached_masks`・`Collapsed`/`Raw` 分岐・アリーナ表現の指示は残す
+- `snotra-core/CLAUDE.md:37` — 「書き出し（`write`）」の句（`ColumnsRef` のフィールドとして足す限り）。`parse` の全件検証・版上げ・`LABELS` は残す（`LABELS` と `columns` の数の一致は配列長で既に縛られているが、`col` の並びとの対応は縛られていない）
+- `snotra-core/CLAUDE.md:82` — 「書く値は `SearchEngine::columns_ref` から取り、読んだ値は `SearchEngine::from_columns` へ渡す」。前者は今回の分解、後者は既存の struct 構築が網羅を強制している。「colfile.rs の列の並び・write・parse・LABELS へ足す」の前半は 37 と同じ扱い
+- `snotra-core/CLAUDE.md:87` — 「PATH の末尾（`SearchEngine::extend_with_path_entries`）で、足した列も伸ばす」の句。「走査して建てる経路（`new_with_cached_masks` → `save_columns_in`）」の句は残す
+- `.claude/rules/snotra-core-search.md:21` — 「述語や状態を足すときは、`can_reuse`（read）と `update`（write）を対で変更する」のうち、**状態**（`IncrementalCache` のフィールド）の半分。**述語**の半分（単調性、既存フィールドへの新しい条件）は残す
+- `.claude/skills/state-check/SKILL.md:27`（典型バグ 1「リセット漏れ」）と `:63`（Step 3 の表の `consume_reset_pending` 行）— 新しいシグナルが `SearchState` か `LauncherController` のフィールドなら、クリアするか保持するかの決定はコンパイラが強制する。ただし、シグナルを別の所有者（`EguiShellState`・results ウィンドウ）へ足す場合と、「保持」の判断が妥当かどうかは守らない。削除より「フィールドなら網羅分解が強制する。それ以外の所有者を確かめる」への縮約が妥当
+- `src-tauri/CLAUDE.md:74` — 「hide を跨ぐ in-flight 状態は reset-on-show の backstop（クリア）とセットで設計する」。上と同じ条件付きで、LauncherController / SearchState のフィールドについては強制される。散文は残すのが妥当（意図の面）
+
+削除できないことを確かめたもの:
+- `.claude/rules/snotra-core.md:12`: 正本を指すだけのポインタで、規則を持たない
+- `docs/architecture.md:253`: `put_rows` 収束の説明で、今回の変更の対象外

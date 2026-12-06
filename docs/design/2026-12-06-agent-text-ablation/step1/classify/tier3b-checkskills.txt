@@ -1,0 +1,336 @@
+# Tier3b classification: check skills / code-reviewer / skeleton / comment-guidelines
+
+Read-only audit, branch chore/merge-pr-return-main @9f380cc7. Classes: R restate, E enforced, M mechanizable, J judgment (C concise / V verbose).
+
+(complete)
+### .claude/skills/dry-check/SKILL.md (2339 bytes)
+| line | claim/step | class | evidence |
+|---|---|---|---|
+| 1-9 | frontmatter (name, description, allowed-tools) | J-C | harness config; required |
+| 11-12 | target = $ARGUMENTS, else infer from recent diff | J-C | invocation contract |
+| 14-16 | background: defining fn != applying it everywhere; manual copies lack behaviour | J-C | rationale only here; AGENTS.md "新 API の導入と呼び出し点の移行は 1 タスクに束ねる" is adjacent, not identical |
+| 18-33 | Step 1: extract fn name + greppable key ops (example block) | J-C | needs reading the fn body; example block (~200 B) could shrink |
+| 35-38 | Step 2: grep each op repo-wide, exclude the fn itself | M (S) | candidate listing is deterministic: `scripts/dry-candidates.mjs --fn X --op p1 --op p2` printing per-op counts (0 included, no truncation; prose-sweep skeleton) |
+| 40-46 | Step 3: candidate = >=2 ops by hand AND no call to fn | M (S) | same script (co-occurrence predicate per enclosing fn); "read context" stays J |
+| 48-56 | Step 4: evaluate each candidate [置換]/[維持] template | J-C | semantic judgment |
+| 58-63 | Output: evidence per verdict; [要確認] if unread; list grep patterns on zero | J-C | evidence discipline; overlaps skeleton doc "必須 2/3" (see below) but short |
+
+Approx bytes: J-C ~1700 / M ~640 / R 0 / E 0. Minimal size ~1.6 KB (~1.1 KB if Steps 2-3 move into a script).
+
+### .claude/skills/health-check/references/mechanized-checks.md (2193 bytes)
+| line | claim/step | class | evidence |
+|---|---|---|---|
+| 1-3 | history table old Check N -> G-id; read only to ask "where did Check N go" | R | git history (#587, #1253); checks registry is derived from `scripts/governance/checks/` (`scripts/governance-check.mjs` header "検査の登録は…走査から導出") |
+| 7 | Check 2 -> G-architecture-table | R | `scripts/governance/checks/G-architecture-table.mjs` header says "旧 Check 2" |
+| 8,10 | Check 3/6 -> G-references; scope = governanceDocs() | R | `scripts/governance/lib.mjs` governanceDocs(); G-references header |
+| 9 | Check 4 -> G-spec-sections; scope limited to governanceDocs() | R | `G-spec-sections.mjs` header "旧 Check 4 + #587"; lib.mjs |
+| 11-13 | Check 8/9/11 removed 2026-09-29 | R | git history (#1253) |
+
+Approx bytes: R ~2190 (100%). Minimal size 0 (delete). ⚠️ `scripts/governance/lib.test.mjs:68-78` uses this path as a fixture key (looks snapshot-injected, so probably independent of the real file — verify); `health-check/SKILL.md:17` links it (G-references would go red until that link is removed).
+
+### .claude/skills/health-check/SKILL.md (12846 bytes)
+| line | claim/step | class | evidence |
+|---|---|---|---|
+| 1-13 | frontmatter | J-C | harness config |
+| 15 | report only, do not fix | J-C | scope |
+| 17 | governance:check is SSOT; old Checks 2/3/4/6/8/9 mechanized; mapping table; no renumber | R | `scripts/governance-check.mjs` header; mechanized-checks.md (itself R) |
+| 19 | step 1: run governance:check, red => Critical | J-C | keep (1 line); note CI already runs it per PR (`.github/workflows/ci.yml` governance-check job) so red on main is near-impossible -> could be E-ish |
+| 20 | step 2: run remaining manual checks 5/7/10 | J-C | index |
+| 24 | Check 1 mechanized by G-module-index | R | `G-module-index.mjs` |
+| 26 | only MODULE_INDEX_CRATES crates checked; new crate silently green | R | `G-module-index.mjs:43-55` doc comment states this |
+| 28 | canary test pins members ↔ MODULE_INDEX_CRATES ↔ governanceDocs | E | `scripts/governance-check.test.mjs:19` "母集団カナリア — #701" |
+| 30 | test-file exclusion / basename semantics fixed by script+test; facade re-exports nothing | R | `G-module-index.mjs` header (basename 包含方式), `vitest.config.ts`; `scripts/governance-check.mjs` header |
+| 32 | responsibility text correctness not mechanizable; report drift | J-C | semantic |
+| 36 | Check 5 command existence mechanized by G-build-commands | R | `G-build-commands.mjs` header |
+| 40 | grep AGENTS.md / SKILL.md for literal cargo/npm/npx commands not via build-commands.md | M (S) | regex check `G-command-literals.mjs` over governanceDocs(): flag fenced/backticked `cargo \w+ -…`/`npm run …` with args outside docs/build-commands.md, with an allowlist; cargo/npm names already parsed in G-build-commands |
+| 44 | MEMORY.md lives in harness user dir; path from system prompt; no slug rule here | J-C | environment fact (not in repo) |
+| 46-48 | glob-miss in repo is not a finding; tools reach abs paths; pass path to subagent (#489) | J-C | delegation pitfall; keep 1 line |
+| 52 | 7a index -> file existence | M (S) | `node scripts/memory-check.mjs --dir <abs>`: parse MEMORY.md links, stat each |
+| 53 | 7b description matches body | J-C | semantic |
+| 54 | 7c file -> index (orphans) | M (S) | same script: readdir vs links |
+| 55 | 7d stale-fact review via keyword grep; delegated to /retrospective Step 6 | R | `/retrospective` Step 6 owns it (this line says so) -> keep pointer only |
+| 57 | Check 7 guarantees index only; don't claim all memories true | J-V | restates AGENTS.md 検証の作法 universal-claim rule; cut to 1 sentence |
+| 59 | evidence required incl. "no findings"; same as /plan-review | R | `docs/check-skill-skeleton-design.md` 必須 3 (evidence) + AGENTS.md 検証の作法 |
+| 61-65 | three-valued verdict; empty-dir handling; [Skipped] when no path | J-V | real rule but verbose; with memory-check.mjs (exit codes 0/3/2) most collapses to "run script; exit 2 = Skipped" |
+| 67-71 | Skipped is not an excuse; re-delegate with path | J-V | cut to 1 line |
+| 73 | "norm not mechanism; best-effort like --no-verify" | J-V | meta-rationale; delete or 1 clause |
+| 77 | Check 10 machine part = G-ci-table | R | `G-ci-table.mjs` header |
+| 81 | table trigger text vs workflow `on:`/`paths` | M (M) | extend G-ci-table: parse `on:` keys/paths in `.github/workflows/*.yml` and compare to a controlled vocabulary in the table column ("PR 自動", "対象 paths を含む PR") |
+| 82 | reverse: commands run in workflow but absent from table | M (S) | extend G-ci-table: enumerate `run:` lines with `npm run`/`cargo`/`node scripts/` and require a table row |
+| 83 | category A-C required commands missing from table | M (S) | if build-commands.md category A-C rows are parseable, cross-check in G-ci-table |
+| 85 | report as Warning | J-C | |
+| 87-105 | output template | J-C | keep; shrink |
+| 107 | Critical/Warning/Info vs Skipped distinction | R | skeleton doc 三値 / 必須 rules |
+| 108 | Skipped legit only for Check 7; others skipping = finding | J-C | specific rule, 1-2 lines |
+| 109 | "All checks passed" only with 0 findings and 0 skipped | J-C | |
+| 110 | evidence line is a third category; rationale | J-V | ~800 B; cut to 1 line |
+| 111 | omit empty sections, always summary | J-C | |
+
+Approx bytes: R ~3300 / E ~500 / M ~1900 (Check 5 grep, 7a, 7c, 10x3) / J-C ~3500 / J-V ~3600 (cut to ~1200). Minimal size ~4.5 KB now; ~3 KB if memory-check.mjs + G-ci-table extensions land.
+
+### .claude/skills/persistence-check/SKILL.md (10134 bytes)
+| line | claim/step | class | evidence |
+|---|---|---|---|
+| 1-9 | frontmatter | J-C | harness config |
+| 11-14 | target; usable for plan review too | J-C | |
+| 18 | high-risk area; rules SSOT = snotra-core/CLAUDE.md; skill owns verification + failure types | J-C | self-scoping; issue list (#338…) optional |
+| 21 | pattern 1: format change without version bump | M (M) | index.bin already E: `snotra-core/src/indexer/cache/tests.rs:150-180` golden `index_cache_on_disk_format_is_stable` fails with "INDEX_CACHE_VERSION をバンプ" message. history.bin / window.bin have migration tests (`history.rs:647,675`, `window_data.rs:178,197,283`) but no golden-bytes test found -> add per-format golden (fixture bytes + `assert_eq!(VERSION, N)` in the same test so updating golden forces touching the version line) |
+| 22 | pattern 2: semantic change without bump (abs->monitor-relative) | J-C | bytes unchanged -> not detectable by golden; judgment |
+| 23 | pattern 3: only new-format round-trip -> false green | M (M) | per-format "frozen old bytes -> new load" test exists for index (`index_tree_raw_matches_frozen_v6_specimen`, tests/v11.rs), history v2, window v4; mechanize as convention: test named `*_loads_frozen_v{N-1}` required per version constant — a cargo test that greps its own module for one per `*_VERSION*` const (S-M) |
+| 24 | pattern 4: overwrite immediately after decode failure | J-C | `LoadOutcome` / `Config::load_from_dir_reporting` doc is SSOT (line 83); partial M: test "corrupt bytes -> file unchanged on disk" per format (S each) |
+| 25 | pattern 5: sibling match arms inconsistent | J-C | |
+| 27-39 | Step 1 change classification checklist | J-C | |
+| 41-50 | Step 2 bump decision tree: bump const, keep fallback struct, add chain | R/J | IndexCache part restates `snotra-core/CLAUDE.md` "IndexCache バージョン変更チェックリスト" (l.78); decision itself J-C |
+| 52-61 | Step 3: old-format read test separate from round-trip | M (M) | same as pattern 3 (duplicated within file -> R internally) |
+| 63-66 | fixed-point check: expectation must not pass through changed repr | J-C | genuine judgment |
+| 68 | anti-pattern: golden of new output only gives forward-stability (#461) | J-C | keep 1 sentence |
+| 69 | anti-pattern fixed point, iteration-10 narrative (~700 B) | J-V | cut story to 1 sentence; detail lives at `snotra-core/src/index_tree.rs:478` doc |
+| 70 | correct direction: frozen old bytes -> new load | R | duplicate of 57-58 within file |
+| 71 | serde repr change resets all config (#394); acceptance in snotra-core/CLAUDE.md; check apply_migrations | R+J-C | acceptance rules = `snotra-core/CLAUDE.md` データ永続化の注意 (l.57); migrate check J |
+| 72 | field-level serde(default): fixture must include section + sentinel key | M (S) | lint-able in tests? hard; better as a test helper `assert_field_default_applies(section_toml, key)` in `config/schema/tests.rs` that enforces sentinel; keep as J-C until helper exists |
+| 76-81 | Step 4: no immediate save on decode fail; per-kind handling; sibling arms | J-C | |
+| 83 | SSOT pointers LoadOutcome / load_from_dir_reporting | J-C | pointer |
+| 87-90 | Step 5: follow snotra-core/CLAUDE.md checklists (4 pointers) | R (pointer, keep 1 line) | `snotra-core/CLAUDE.md` l.57/68/78/134 |
+| 94-103 | Step 6 boundary-test table: old read / round-trip / decode fail / byte-stable | M (M) | the "which formats lack which of 4 tests" audit is mechanizable: `scripts/persistence-tests.mjs` or a cargo test listing on-disk formats (index.bin, history.bin, window.bin, config.toml) x 4 required test-name patterns |
+| 107-113 | Output + evidence discipline + "all safe" sentence | J-C | evidence rule duplicates skeleton doc 必須 |
+
+Approx bytes: R ~1500 / E ~300 (index golden) / M ~2600 / J-C ~4200 / J-V ~1300 (cut to ~400). Minimal size ~5 KB now; ~3.5 KB once per-format golden + frozen-old tests + version tripwire exist (Steps 3/6 shrink to "run cargo test; judge semantics/fixed-point").
+
+### .claude/skills/plan-review/SKILL.md (8363 bytes)
+| line | claim/step | class | evidence |
+|---|---|---|---|
+| 1-12 | frontmatter | J-C | |
+| 14 | goal: plan needs no extra judgment at impl; judge fit not review count | J-C | |
+| 20 | 1. each issue requirement has a work item | J-C | semantic mapping |
+| 21 | 2. changed files/symbols/interfaces exist | M (S) | extend `scripts/plan-check.mjs`: every backticked path in "変更するファイル" that is not marked 新設 must exist (G-references predicate reuse); symbols via `git grep -w` |
+| 22 | 3. invariants / error paths / test expectations concrete | J-C | |
+| 23 | 4. SPEC/doc update decision correct | J-C | (plan-check already forces human approval when SPEC.md listed: `plan-check.mjs:104-108`) |
+| 24 | 5. no unchecked item in 未確定 | E | `scripts/plan-check.mjs` judgePlan l.52-61 (countUnchecked); also `.claude/hooks/pre-bash.mjs` (2)/(5) at PR/`git rm workspace` |
+| 25 | 6. task split must not cross AGENTS.md triggers (API+migration one task; dead_code under -D warnings) | R+J-C | rule SSOT = AGENTS.md 条件別チェック row "関数・型を新規定義…1 タスクに束ねる"; keep pointer only |
+| 26 | 7. prose that becomes false listed; run prose:sweep; judge ★/☆; no hand grep; rephrase on 0 | J-V (tool E) | population = E via `scripts/prose-sweep.mjs` (its header owns output spec); keep "run it, judge each ★/☆, retry 0-hit terms"; PowerShell quoting pointer and #1142 history cut (~1000 B -> ~300 B) |
+| 28 | fix or add to 未確定; mark （裁定） else self-approval leaks | R/E | plan-check `RULING_MARK` + selfApprovalReasons rejects self-approval with （裁定） (`plan-check.mjs:89,96-100`); rule SSOT `/start-issue` Step 4 |
+| 32 | risk decides independent review, not approver (5c owns that) | J-C | |
+| 34-39 | high-risk criteria list | M (S) partial | file-path based bullets (hook/CI/rules/skills/governance docs = safety-nets `paths`; persistence files) could be auto-flagged by plan-check from "変更するファイル" vs `.claude/rules/safety-nets.md` frontmatter `paths`; "exhaustiveness is a requirement" / interface stays J |
+| 41 | normal -> Step 3; high -> 2b default; Step 2 only when unrecorded human ruling | J-C | core routing, keep |
+| 45-56 | Step 2 brief contents, slug, output path, 1 retry | J-C | delegation contract; partly restates CLAUDE.md "委譲した検査の結果は呼び出し側が決めたパスへ" (R for that clause) |
+| 60 | Step 2b: pass only WHAT; restrict search path (#1076); disclose if plan seen | J-V | essential but long (~900 B); cut history |
+| 62 | same slug/path/retry as Step 2 | J-C | |
+| 64-70 | compare derived vs plan (3 sets); run once; rerun conditions | J-C | |
+| 74 | re-verify only 要対処 evidence; downgrade with record | J-C | |
+| 76-94 | output template | J-C | |
+| 96 | no auto-repeat; re-review conditions | J-C | |
+
+Approx bytes: R ~600 / E ~700 / M ~600 / J-C ~4800 / J-V ~1900 (cut to ~700). Minimal size ~5.5 KB; ~5 KB with plan-check path-existence + risk auto-flag.
+
+### .claude/skills/race-check/SKILL.md (6089 bytes)
+| line | claim/step | class | evidence |
+|---|---|---|---|
+| 1-10 | frontmatter | J-C | |
+| 12 | core thesis: handoff across thread/frame/window = window for state change; await-count misses it | J-C | framing, keep |
+| 14 | not run at plan stage (#784); diff wins over $ARGUMENTS | J-C | |
+| 16 | invariant SSOTs named; copies listen-callback-sync fact | R (intentional copy) | `src-tauri/CLAUDE.md:83` heading states it verbatim; file says it copies deliberately ("最も見落とされやすい") — ⚠️ intentional duplicate, keep or reduce to pointer |
+| 20 | run `npm run race:boundaries`; flags SSOT in build-commands.md | E (pointer) | `scripts/race-boundaries.mjs`; `docs/build-commands.md` |
+| 22 | population & kinds ①-⑧ SSOT = race-boundaries.mjs | E (pointer) | `scripts/race-boundaries.mjs:1-2,28-45` |
+| 24 | hits are entry not exhaustive; 0 != none; 1 boundary per kind; trace 1 hop; symbol refs | J-C | reading rules |
+| 30 | a. what goes to whom | J-C | |
+| 31 | b. stale-result discard: shared vs per-request; 4 known patterns; all termination paths | J-C | core judgment; long but dense |
+| 32 | c. wake: request_repaint (self) vs wake handle (external) | R | `src-tauri/CLAUDE.md:70-72` イベント駆動 wake の不変条件 |
+| 32 | c. no egui::Context clone in managed state | R + M (M) | rule SSOT `snotra-egui-runtime/CLAUDE.md:35`; mechanize: `disallowed_types` cannot scope to managed state — add race-boundaries kind ⑨ "Context stored in struct field / `.manage(`" or a cargo test grepping `app.manage(` args' types for `egui::Context` |
+| 33 | d. what can arrive in-window (keystroke, hide/show, config, index done…) + reset-on-show pairing | J-C | hide-crossing rule restates `src-tauri/CLAUDE.md:74` (R for that clause) |
+| 34 | e. ordering + live-read 3 points (no re-read, no self. cache, keep hot-reload) | J-C | |
+| 38 | output: a-e + [安全]/[要修正]/[非該当]; file:symbol | J-C | [非該当] vs [安全] restates skeleton doc 三値 (R-ish) |
+| 40 | effort proportional to boundary count, not to conclusion | R | skeleton doc "仕事量" principle (`docs/check-skill-skeleton-design.md`) |
+| 44 | history pointers #703/#788/#894 | J-C | 1 line |
+
+Approx bytes: R ~900 / E ~500 (pointers, keep) / M ~150 / J-C ~4500 / J-V 0. Already compressed (#894). Minimal size ~5 KB; little to gain.
+
+### .claude/skills/state-check/SKILL.md (7519 bytes)
+| line | claim/step | class | evidence |
+|---|---|---|---|
+| 1-9 | frontmatter | J-C | |
+| 11-14 | target; also plan review | J-C | identical boilerplate in persistence/symmetric (R across skills; keep, tiny) |
+| 18-22 | mode model: Folder ⟂ Tool; Instant excl. Plain/Command; priority order | R | `SPEC.md` §8.6 / §18.5 / §19.7 (the line itself cites them); `QueryIntent`/`interpret()` doc in code |
+| 24 | every new mode x every existing mode: decide excl/orth/priority | J-C | core rule |
+| 27 | bug 1: reset leak on re-show | M (S) | make `SearchState::reset` (`src-tauri/src/egui_shell/search_state.rs:532`) destructure `let Self { query, folder, folder_filter, folder_gen, tool, .. }` exhaustively (no `..`) with explicit keep-list -> adding a field is a compile error until reset decides; current test `reset_clears_everything` (l.1403) checks only 3 fields |
+| 28 | bug 2: Escape chain order (SPEC §8.1) | R + J-C | order is SPEC §8.1; placement of new mode = J |
+| 29 | bug 3: implicit input-branch hold | J-C | (partial M: exhaustive `match` on (mode, key) enum instead of if-chains — design change, L) |
+| 30 | bug 4: guard over-blocking first launch/recovery | R | AGENTS.md 条件別チェック row "UI モード・ガード条件…初回起動・初期化パスを阻害しないか" (line cites it) |
+| 31 | bug 5: SPEC §8.6 diagram staleness | J-C | |
+| 35-40 | Step 1: extract change; file locations list | J-C (file list R-ish) | file responsibilities are in each file's `//!` and `src-tauri/CLAUDE.md` module index (G-module-index E); list ~400 B could go |
+| 44-51 | Step 2 orthogonality matrix template | J-C | |
+| 53 | minimum states to check (Folder, Tool, QueryIntent, indexing, launching) | J-C | |
+| 55 | "undefined but works" = red flag | J-C | |
+| 59-68 | Step 3 reset-path table (reset_pending, Escape, launch done, mode exit) | J-C + M (S) for row 1 | row 1 covered by destructuring mechanism above |
+| 72-81 | Step 4 input-event template; guard true-set; special paths | J-C | |
+| 85-90 | Step 5 SPEC §8.6 mermaid/summary/mode sections sync; spec-first | J-C | spec-first rule = AGENTS.md 開発ワークフロー 1 (R for that clause) |
+| 94-98 | output + evidence discipline | J-C | evidence rule duplicates skeleton doc |
+
+Approx bytes: R ~1300 / E 0 / M ~400 / J-C ~5800 / J-V 0. Minimal size ~5.5 KB (~5 KB after reset destructuring lands; Step 1 file list deletable).
+
+### .claude/skills/symmetric-check/SKILL.md (5932 bytes)
+| line | claim/step | class | evidence |
+|---|---|---|---|
+| 1-9 | frontmatter | J-C | |
+| 11-14 | target; also plan review | J-C | boilerplate shared with state/persistence |
+| 18-22 | 3 kinds: code-path pair, lifecycle pair, same-type swap | J-C | conceptual core |
+| 26-28 | Step 1 extract keywords/change kind | J-C | |
+| 32-42 | Step 2a pair table show/hide, enter/exit, expand/collapse, mount, register | M (S) | `scripts/symmetric-pairs.mjs --base origin/main`: for each fn/ident touched in diff with prefix in a pair table, list counterpart definitions/call sites and whether the diff touches them (race-boundaries skeleton: all pairs printed, 0 counts explicit) |
+| 46-52 | Step 2b create/register/destroy grep table | M (S/M) | same script for population (spawn/listen/Command::new/insert/store(true) vs join/kill/store(false)); structural fix per resource: owning RAII type with `Drop` join/kill (precedent: repaint worker `SchedulerInner::drop`, `snotra-egui-runtime/CLAUDE.md:35`), `#[must_use]` on handle-returning constructors |
+| 55 | early return between create and register leaks | J-C | (RAII type above removes the class where adopted) |
+| 56 | tracking-mechanism migration: grep all old .add/.set | J-C | overlaps AGENTS.md 条件別チェック "重複した読み…束ねる/消す" & "機構・層…撤去" (R-ish) |
+| 60 | Step 2c swap; newtype insufficient at origin (#671 PR D) | J-C + M (M) ⚠️ | possible mechanism: phantom-typed handles `attach::<Main>() -> WakeHandle<Main>` so origin differs by type param; skill claims newtype can't help because origin returns same type — a generic over window kind would; needs design check |
+| 62-68 | 2c table (origin by argument, field shorthand hides swaps, distinguishing observation) + "type-protected" wording | J-C | |
+| 72-82 | Step 3 per-candidate case template; unreasoned 不要 = red flag | J-C | |
+| 86-89 | output + evidence discipline; list grep patterns on zero | J-C | duplicate of dry-check/state-check wording (R across skills) |
+
+Approx bytes: R ~300 / E 0 / M ~1400 / J-C ~4200 / J-V 0. Minimal size ~4.5 KB; ~3.5 KB if Steps 2a/2b population moves into a script.
+
+### .claude/agents/code-reviewer.md (9974 bytes)
+| line | claim/step | class | evidence |
+|---|---|---|---|
+| 1-6 | frontmatter | J-C | |
+| 8 | persona: senior reviewer for quality & security | J-C | |
+| 11 | diff via `git diff origin/main...<sha>`; worktree empty; fetch rule | R | AGENTS.md 検証の作法 (3-dot diff, fetch origin/main) — the line cites it; keep only the worktree-specific clause |
+| 12-14 | read changed files fully, plan.md, dir CLAUDE.md | J-C | |
+| 15 | read docs named as SSOT; subagent doesn't inherit context | J-C | |
+| 16 | Phase order | J-C | |
+| 25 | no exposed secrets | J-C | (M (M) possible: gitleaks/secret-scan step in ci.yml — none found in `.github/workflows/ci.yml`) |
+| 26 | validate input at system boundaries | J-C | |
+| 27 | test coverage, independent view | J-C | |
+| 28a | comments must not copy structural facts (path counts, callers…); SSOT comment-guidelines 第一原則 | R + J-C | rule SSOT `docs/comment-guidelines.md` 第一原則; the "cargo doc only checks link landing" aside restates `[workspace.lints.rustdoc]` behaviour (R) |
+| 28b | code spans broken across lines: no check exists, look here | M (S) | lint: in `///`/`//!` blocks, a line with an odd count of backticks whose next comment line continues the span -> finding; fits as `G-code-span-wrap.mjs` next to `G-fullwidth-doc-link-bracket.mjs` (same `record` population) |
+| 28c | don't flag plain-prose wrapping | R | `docs/comment-guidelines.md` 日本語の折返し |
+| 29 | Japanese term coinage check via (A)/(B); glossary; git grep new terms; High (#1376) | J-V | judgment, but ~900 B; criteria SSOT = comment-guidelines 言語（日英）; the "new term appears in other files but not glossary" sub-step is M (M): script diffing new katakana/kanji compounds vs `docs/glossary.md` (noisy) |
+| 30 | recount numbers in diff from raw data (#1476/#1480/#1490) | J-C | keep rule, drop 3 anecdotes |
+| 32 | also review readability/naming/etc. not covered by 2c/Phase 3 | J-C | |
+| 38-48 | 2a plan invariants vs implementation template | J-C | |
+| 52-62 | 2b symmetric pairs -> /symmetric-check; template; unreasoned 不要 | R + J-C | method SSOT `.claude/skills/symmetric-check/SKILL.md` (line says so); template duplicates symmetric-check Step 3 |
+| 66-68 | 2c DRY grep of key ops | R | `.claude/skills/dry-check/SKILL.md` Steps 2-3 (same procedure, unreferenced) |
+| 70 | events: search by const names in events.rs; no literal emit | R + M (S) | rule SSOT `src-tauri/src/events.rs:11-12` which itself says "no lint or CI" -> add governance/cargo test rejecting `.emit("`/`.listen("` string literals in src-tauri |
+| 74-83 | 2d resource lifecycle; SSOT `.claude/rules/src-tauri.md`; template | R + J-C | rule SSOT rules/src-tauri.md; overlaps symmetric-check 2b |
+| 87 | fix commits still need SPEC sync | R | AGENTS.md 開発ワークフロー 1 |
+| 89-94 | SPEC-sensitive areas list (§8.6, §14.2, §4.3, §7, §13/§17) | J-C | ⚠️ list of § numbers is a copy that can go stale (G-spec-sections checks only `SPEC §N` prefixed refs — these are bare `§N`, explicitly out of scope per `G-spec-sections.mjs` header) |
+| 96-102 | SPEC sync template; High if SPEC not in diff | J-C | partial M (M): CI warning when diff touches files mapped to SPEC sections without SPEC.md (mapping table needed; noisy) |
+| 106-114 | 2f re-evaluate "no change needed" with cases | J-C | |
+| 120 | Phase 3 only for perf-sensitive files | J-C | |
+| 123-125 | complexity / allocation / Rust clone/collect checklist | J-C | generic; clippy `perf` group partly covers (E-ish only if `clippy::perf` lints enabled — default warn set includes some, CI `-D warnings`) ⚠️ |
+| 126 | egui per-frame alloc/lock/live-read; SSOT visual.rs `//!` | R | `src-tauri/src/egui_shell/visual.rs` `//!` |
+| 132 | flag "past-pattern recurrence" | J-C | |
+| 134-144 | severity levels and finding fields | J-C | |
+
+Approx bytes: R ~2600 / E ~100 / M ~700 / J-C ~5300 / J-V ~1000 (cut to ~350). Minimal size ~6 KB; ~5.5 KB with code-span lint + events-literal check.
+
+### docs/check-skill-skeleton-design.md (22610 bytes)
+| line | claim/step | class | evidence |
+|---|---|---|---|
+| 3 | defines skeleton for 6 check skills incl. `/cache-check`; rejected options go to ADR | J-C + stale | `/cache-check` removed (#894, line 44/109 say so); no `docs/adr/ADR-*skeleton*` exists — "回収する" never done ⚠️ |
+| 5 | only 2 mandatory: population + cost symmetry; other 3 optional (#788) | J-C | core thesis; keep |
+| 7-20 | background: 2 rewrites, 61+41 findings, same defect in 2 skills (table) | J-V | history; table refers to old race/symmetric wording no longer present (race-check now uses `scripts/race-boundaries.mjs`); cut to 2 sentences or move to ADR |
+| 17 | "①〜⑦ honestly 0" | stale R | race-boundaries now has ①-⑧ (`scripts/race-boundaries.mjs:28-45`) |
+| 24 | population is the only slot that fixes "everyone gets it wrong" defects | J-C | |
+| 28-32 | slot contents: what's in; deterministic procedure (revision explicit; `git show <base>:` for removals); name 1 thing outside | J-C | 3-dot/fetch part = R of AGENTS.md 検証の作法 |
+| 36 | keystone: non-deterministic population => no conclusion | J-C | cited by `scripts/race-boundaries.mjs:6` (keep — it is the SSOT for that citation) |
+| 38 | don't punish empty (#783 rejection 5) | J-C | |
+| 40-46 | anchor types table (structural / diff / enumeration) | J-C | keep; examples list `/cache-check` (stale) |
+| 48-52 | diff-anchored -> candidate set | J-C | now E for race-check via race-boundaries; keep as principle |
+| 56-62 | cost symmetry principle; structure not duties; test: flip conclusion | J-C | |
+| 64-71 | "current asymmetry example" in race-check (7 kinds) | stale / J-V | describes pre-#788/#894 race-check; current `race-check/SKILL.md:40` already fixed it -> delete |
+| 73 | generalisation of #703 rejection 4 | J-V | history; 1 clause |
+| 77-83 | optional: evidence / stop / connection; write in 1 sentence | J-C | |
+| 87-100 | clause form vs failure type table + 3 bullets (prohibition backfires, no nuance, exemption scope) | J-C (V in bullets) | general writing guidance; overlaps `docs/development-principles.md` "規範の書式" (⚠️ not verified in full) — bullets ~1500 B, cut to ~500 |
+| 102-113 | scoring table as of 2026-07-27 | R/stale | snapshot; race-check row (❌ population) is false today (E via race-boundaries) -> delete |
+| 115-131 | rejected 1-4 (merge skills, absorb dry-check, move race 4b, load skeleton at runtime) | J-V | ADR-class negative knowledge per AGENTS.md ADR criteria; move to `docs/adr/ADR-check-skill-skeleton.md` or keep condensed (~2600 B -> ~800) |
+| 133-142 | placement & area budget (102 chars, AREA_BUDGET, #898/#1052) | R/stale | area measurement abolished (line 142 says so) -> delete |
+| 144-151 | migration order (PR 1/2/3) | stale | completed history -> delete |
+| 155-166 | verification: 5/5, 18->21 stuck points; success metric = stuck points | J-V | the metric rule (166) is J-C keep 1 sentence; numbers = history |
+| 167-176 | baseline should go to ADR; calibration table; governance:check note; norm-review skill removed | R/stale | norm-review skill gone (f0e4b7e5); governance:check trigger = `docs/build-commands.md` category F; table -> ADR |
+| 180-182 | residuals: 3 skills unmeasured; #781 open; anchor hypothesis 2 cases | J-C (dated) | still true? ⚠️ unverified whether #781 still open |
+| 183 | no detector for skeleton compliance | J-C | M possibility: governance check that each `.claude/skills/*-check/SKILL.md` has a `## 母集団` heading or names a `scripts/*.mjs` population tool (S) — doc explicitly rejects (only checks heading existence); keep rejection |
+
+Approx bytes: R/stale ~7000 / E 0 / M ~100 / J-C ~7000 / J-V ~8500 (cut to ~2500). Minimal size ~7-8 KB (principles: population, cost symmetry, optional 3, clause-form table, success metric, 4 rejections condensed). Biggest single shrink candidate in this batch.
+
+### docs/comment-guidelines.md (16945 bytes)
+| line | claim/step | class | evidence |
+|---|---|---|---|
+| 3 | scope: rustdoc/TSDoc/inline; agents and humans | J-C | |
+| 5 | delivered via `.claude/rules/comments.md` router | R | `.claude/rules/comments.md` frontmatter `paths` |
+| 6 | applies to new/touched text; wrap + term rules also to existing | J-C | |
+| 10-18 | first principle: "what breaks if simplified?" -> test name / line above / nothing | J-C | core; keep |
+| 20 | history in commit/PR; comment keeps `#NNN` | J-C | (dup of 126-128 within file) |
+| 22-25 | reasons next to the line; precise facts single SSOT, refer via [`X`] | J-C | |
+| 29-30 | don't write: verbatim translation; structural facts (counts, branches, callers, reachability) | J-C | M (M) partial: heuristic lint flagging doc lines with "N 経路/N 箇所/呼び出し元は" + digits — noisy, judgment remains |
+| 31-32 | past changes ok via #NNN; naming ok, prefer [`Type::method`] | J-C | |
+| 33-36 | no claims about other code's current state (sameness, frequency); timeless evidence | J-C | |
+| 37 | no changelog / review notes / plans | J-C | |
+| 39-42 | exceptions: uniqueness declarations; anti-misread enumerations with reason | J-C | |
+| 44 | fix comments in same PR | J-C | |
+| 48-59 | keep short = split by surface; surface table (//!, ///, //, ADR, docs/) | J-C | docs/ row cites development-principles (R for that cell) |
+| 63-69 | measurement placement: 3 points from PERFORMANCE.md | R | `PERFORMANCE.md`「この文書へ記録するときの規約」(line says it is the decision) — keep 1-line pointer + line 69 |
+| 73 | [`X`] = "SSOT is there" declaration | J-C | |
+| 75-79 | per-surface guarantee table (prod doc / cfg(test) doc / //) | J-C | factual about rustdoc; useful decision aid |
+| 81 | landing checked by cargo doc; deny workspace-wide; CI only | R/E | `Cargo.toml` `[workspace.lints.rustdoc] broken_intra_doc_links = "deny"`; G-workspace-lints; ci.yml cargo doc |
+| 82-84 | // not resolved by RA; prod->cfg(test) link goes red; findReferences misses doc names | J-C | |
+| 85 | ASCII `[` + fullwidth close not a link; caught by G-fullwidth-doc-link-bracket | E | `scripts/governance/checks/G-fullwidth-doc-link-bracket.mjs` (header says it guards this row) -> keep at most a pointer |
+| 89 | `///` = contract; summary line + details; not mandatory on every pub item | J-C | |
+| 90 | inserting items can steal neighbour's `///`; no check sees it; insert after | J-C | M (L) only via custom rustc/RA lint; keep |
+| 91-94 | `//!` declares responsibility; `//!` is SSOT over CLAUDE.md; exceptions; exemplars | R + E | AGENTS.md 条件別チェック "ファイル（.rs）を追加/削除 → //! と CLAUDE.md"; index side E by G-module-index |
+| 95 | non-link brackets in doc must be backticked or cargo doc fails | E | `broken_intra_doc_links = "deny"` makes unresolved ones red in CI; rule text is the fix hint — keep 1 line |
+| 96 | long design rationale -> `# Why ...` headings; rejected options -> ADR | J-C | |
+| 100-102 | TSDoc: principles apply to .mjs; @param/@returns not required | J-C | |
+| 106-110 | code spans must not wrap across lines (grep breaks); whole tree; "no check" | M (S) | lint `G-code-span-wrap.mjs` (or extend G-fullwidth… which already walks `record` comments): flag a line in `///`/`//!`/`//`/markdown prose with an odd number of backticks outside fences/tables whose continuation line closes it; governanceDocs + `.rs` comments; ~100 LOC + fixtures |
+| 114-122 | standard labels table (保守注意/不変条件/実装メモ/検出マーカー/回帰テスト) + exemplars | J-C | M (S) low value: lint for synonym labels; exemplar paths covered by G-references for existence |
+| 126-130 | history memo: #NNN only; measured values need conditions; rejected alternatives -> ADR | J-C | ADR criteria SSOT = AGENTS.md ドキュメント参照 ADR bullet (R for the ADR clause) |
+| 134-136 | Japanese default; no ja/en mix in a block; identifiers untranslated | J-C | |
+| 137-141 | translation judgment (A) misassignment / (B) coinage; prefer not translating; per sense | J-C | genuinely judgment; dense |
+| 142-149 | scope incl. existing text and ADRs (word swaps only); superpowers excluded | J-C | |
+| 153 | test comments: state what is proven; 回帰テスト label | J-C | |
+| 154 | "this input catches this bug" must be verified by running the bad rule (#745) | R + J-C | AGENTS.md 条件別チェック "検知器を置き、呼び忘れを再現する変更を入れたときに検知器が落ちることまで確かめる" + 検証の作法 "書いた判定ロジック…実行して確かめる" |
+| 155-156 | split mixed-role asserts; no BDD boilerplate | J-C | |
+
+Approx bytes: R ~1800 / E ~900 / M ~700 / J-C ~13500 / J-V 0. Mostly concise judgment already. Minimal size ~14 KB (drop measurement-placement detail, E rows reduced to pointers); code-span lint converts the one "no check" rule into tooling.
+
+---
+
+## Totals (approx bytes, all 11 files = 104,944 B)
+
+| file | bytes | R | E | M | J-C | J-V | est. minimal |
+|---|---|---|---|---|---|---|---|
+| dry-check | 2339 | 0 | 0 | 640 | 1700 | 0 | 1.6 KB (1.1 with script) |
+| health-check SKILL | 12846 | 3300 | 500 | 1900 | 3500 | 3600 | 4.5 KB (3 with tools) |
+| health-check mechanized-checks | 2193 | 2190 | 0 | 0 | 0 | 0 | 0 (delete) |
+| persistence-check | 10134 | 1500 | 300 | 2600 | 4200 | 1300 | 5 KB (3.5 with tests) |
+| plan-review | 8363 | 600 | 700 | 600 | 4800 | 1900 | 5.5 KB (5) |
+| race-check | 6089 | 900 | 500 | 150 | 4500 | 0 | 5 KB |
+| state-check | 7519 | 1300 | 0 | 400 | 5800 | 0 | 5.5 KB (5) |
+| symmetric-check | 5932 | 300 | 0 | 1400 | 4200 | 0 | 4.5 KB (3.5) |
+| code-reviewer | 9974 | 2600 | 100 | 700 | 5300 | 1000 | 6 KB (5.5) |
+| check-skill-skeleton-design | 22610 | 7000 | 0 | 100 | 7000 | 8500 | 7-8 KB |
+| comment-guidelines | 16945 | 1800 | 900 | 700 | 13500 | 0 | 14 KB |
+| **total** | **104944** | **~21.5K** | **~3K** | **~9.2K** | **~54.5K** | **~16.3K** | **~59 KB now / ~54 KB after mechanisms** |
+
+## Top 10 highest-value conversions
+
+1. **Delete stale/history parts of `docs/check-skill-skeleton-design.md`** (R/stale): background table, "current asymmetry" example, scoring table (2026-07-27), area budget, migration order, calibration table. About 12 KB out of 22.6 KB. Move rejections 1-4 (condensed) into `docs/adr/ADR-check-skill-skeleton.md`, which the doc promises but which doesn't exist. Effort S.
+2. **Delete `.claude/skills/health-check/references/mechanized-checks.md`** (100% R) and the pointer sentence at `health-check/SKILL.md:17`. Effort S. Check the `lib.test.mjs` fixture first.
+3. **Per-format golden-bytes + frozen-previous-version tests + version tripwire for history.bin / window.bin** (persistence patterns 1/3, Step 3/6). index.bin already has them (`indexer/cache/tests.rs:150-194`). Put `assert_eq!(*_VERSION, N)` in the golden test so a format change forces a version touch. Effort M (about 2 tests per format).
+4. **`scripts/memory-check.mjs --dir <abs>`** for health-check 7a/7c, with exit 0/3/2 standing for ok/finding/skipped. Collapses about 3 KB of three-valued-verdict prose (61-73) into "run it; exit 2 = Skipped". Effort S.
+5. **`G-code-span-wrap.mjs` lint** for "code spans must not wrap across lines". Two places say no check exists: `comment-guidelines.md:110` and `code-reviewer.md:28`. It can reuse the `record` comment population of G-fullwidth-doc-link-bracket. Effort S.
+6. **Exhaustive destructuring in `SearchState::reset`** (`search_state.rs:532`, no `..`). A new field then fails to compile until reset decides keep or clear. This closes state-check bug pattern 1, and the current test `reset_clears_everything` checks only 3 fields. Effort S.
+7. **Extend G-ci-table**: the reverse direction (workflow `run:` commands missing from the table) and A-C coverage, plus later `on:`/`paths` vs the trigger column. This mechanizes the rest of health-check Check 10. Effort S for reverse and A-C, M for triggers.
+8. **`G-command-literals`** (health-check Check 5 remainder): flags literal `cargo …`/`npm run …` with arguments in governanceDocs outside `docs/build-commands.md`. Effort S.
+9. **`scripts/symmetric-pairs.mjs --base` (plus dry-check candidates)**: builds the Step 2a/2b population (and dry-check Steps 2-3) with the race-boundaries skeleton, printing 0 counts explicitly. This puts the skeleton doc's "diff anchor → candidate set" into practice for the second diff-anchored skill. Effort S-M.
+10. **Literal emit/listen check**: a cargo test or governance check that rejects `.emit("`/`.listen("` string literals in src-tauri. `src-tauri/src/events.rs:11-12` admits "no lint or CI". Effort S. It also lets code-reviewer 2c drop its paragraph.
+
+Runner-ups: `plan-check.mjs` path-existence for "変更するファイル" (plan-review item 2, S); plan-check high-risk auto-flag from safety-nets `paths` (S); trimming plan-review item 7 and Step 2b history (J-V); code-reviewer 2b/2c/2d restating symmetric-/dry-check (R, pointer only).
+
+## ⚠️ Uncertain items
+
+- `scripts/governance/lib.test.mjs:68-78` uses `mechanized-checks.md` as a fixture key. It looks snapshot-injected, so deleting the real file may not break it, but this was not run.
+- The history.bin / window.bin golden-bytes gap was inferred from test-name grep (`fn …golden|frozen|stable…`). A golden test under another name could exist.
+- `race-check/SKILL.md:16` copies the listen-callback-sync fact on purpose. It is marked R but is a deliberate duplicate ("最も見落とされやすい").
+- symmetric-check 2c phantom-typed handle mechanism: the skill argues newtypes can't separate handles at the origin. A window-kind generic might, but that needs a design check.
+- code-reviewer Phase 3 vs clippy `perf` group: I did not verify which perf lints are active under CI `-D warnings`.
+- The code-reviewer 2e list of SPEC § numbers is bare `§N`. G-spec-sections explicitly skips those, so the list can go stale silently.
+- skeleton doc 180-182: I did not check whether #781 is still open or whether the 3 skills are still unmeasured.
+- skeleton doc 87-100 may overlap `docs/development-principles.md`「規範の書式は文書の役割から選ぶ」. That doc was not read in full.
+- The "Approx bytes" figures are line-range estimates, not exact counts.

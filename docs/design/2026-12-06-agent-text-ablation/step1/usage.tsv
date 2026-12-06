@@ -1,0 +1,173 @@
+file	read	bash	edit	sessions
+.claude/agents/code-reviewer.md	30	91	5	52
+.claude/hooks/lsp-config.mjs	6	30	18	6
+.claude/hooks/lsp-config.test.mjs	0	8	0	4
+.claude/hooks/pre-bash.mjs	7	231	78	38
+.claude/hooks/pre-bash.test.mjs	8	133	58	19
+.claude/lsp/.claude-plugin/marketplace.json	0	0	0	0
+.claude/lsp/snotra-rust-lsp/.claude-plugin/plugin.json	0	0	0	0
+.claude/lsp/snotra-rust-lsp/.lsp.json	0	2	0	1
+.claude/rules/comments.md	16	21	1	18
+.claude/rules/governance-docs.md	16	75	7	22
+.claude/rules/rust.md	14	10	0	10
+.claude/rules/safety-nets.md	33	116	21	53
+.claude/rules/snotra-core-search.md	13	14	3	13
+.claude/rules/snotra-core.md	14	11	1	13
+.claude/rules/snotra-egui-runtime.md	0	0	2	1
+.claude/rules/snotra-settings.md	6	6	1	6
+.claude/rules/spec.md	6	2	1	4
+.claude/rules/src-tauri.md	8	52	1	15
+.claude/settings.json	0	53	2	24
+.claude/skills/deps-update/SKILL.md	2	34	15	11
+.claude/skills/dry-check/SKILL.md	2	5	1	4
+.claude/skills/health-check/SKILL.md	4	24	7	9
+.claude/skills/health-check/references/mechanized-checks.md	2	2	0	2
+.claude/skills/implement/SKILL.md	23	226	97	43
+.claude/skills/merge-pr/SKILL.md	7	59	16	21
+.claude/skills/persistence-check/SKILL.md	10	90	21	17
+.claude/skills/plan-review/SKILL.md	6	131	11	30
+.claude/skills/race-check/SKILL.md	2	42	1	12
+.claude/skills/retrospective/SKILL.md	4	48	3	13
+.claude/skills/start-issue/SKILL.md	11	143	39	29
+.claude/skills/state-check/SKILL.md	2	10	1	4
+.claude/skills/symmetric-check/SKILL.md	2	2	1	3
+.github/ISSUE_TEMPLATE/bug_report.md	0	7	0	3
+.github/ISSUE_TEMPLATE/feature_request.md	0	2	0	1
+.github/pull_request_template.md	1	20	0	12
+AGENTS.md	6	316	25	63
+CLAUDE.md	0	823	0	116
+CONTRIBUTING.md	0	23	0	8
+PERFORMANCE.md	35	713	190	105
+README.en.md	0	0	0	0
+README.md	0	14	0	7
+RETROSPECTIVE.md	7	142	3	48
+SPEC.md	11	358	41	82
+docs/adr/ADR-adr-frozen-history.md	0	15	0	8
+docs/adr/ADR-claude-code-ra-lsp-plugin-delivery.md	0	4	0	1
+docs/adr/ADR-implement-verification-tool-tree.md	0	12	4	6
+docs/adr/ADR-latin-fold-own-mapping.md	0	8	3	3
+docs/adr/ADR-mtime-differential-scan-ceiling.md	0	2	2	1
+docs/adr/ADR-rescan-explicit-only.md	0	7	0	3
+docs/adr/ADR-script-formatter-gate-rejected.md	0	0	0	0
+docs/adr/ADR-squash-merge-issue-autoclose.md	0	21	2	8
+docs/architecture.md	5	150	9	48
+docs/build-commands.md	9	537	40	104
+docs/check-skill-skeleton-design.md	0	32	0	12
+docs/comment-guidelines.md	19	213	22	67
+docs/design/2026-05-31-coherence-staleset.md	0	4	0	2
+docs/design/2026-08-20-governance-meta-demotion-derivations.md	0	8	0	2
+docs/development-principles.md	21	281	33	50
+docs/glossary.md	2	114	6	40
+docs/superpowers/README.md	0	2	0	1
+docs/superpowers/plans/2026-05-14-deps-update-skill.md	0	0	0	0
+docs/superpowers/plans/2026-06-27-instant-command-exec-action.md	0	0	0	0
+docs/superpowers/plans/2026-07-09-hook-responsibility-layers.md	0	0	0	0
+docs/superpowers/plans/2026-07-21-su1-softbuffer-runtime.md	0	0	0	0
+docs/superpowers/plans/2026-07-22-su2-window-shell.md	0	0	0	0
+docs/superpowers/plans/2026-07-22-su3-m1-core-search.md	0	0	0	0
+docs/superpowers/plans/2026-07-23-su3-m2-folder.md	0	0	0	0
+docs/superpowers/plans/2026-07-23-su3-m3-instant-slash.md	0	0	0	0
+docs/superpowers/plans/2026-07-23-su3.5-tool-selection.md	0	0	0	0
+docs/superpowers/plans/2026-07-23-su4-icons-visual-theme.md	0	0	0	0
+docs/superpowers/plans/2026-07-24-646-pr1-metrics-two-line-rows.md	0	0	0	0
+docs/superpowers/plans/2026-07-24-su5-updater-notification.md	0	2	0	1
+docs/superpowers/plans/2026-07-24-su6-config-glue.md	0	0	0	0
+docs/superpowers/plans/2026-07-24-su6.5-flip-hardening.md	0	2	0	1
+docs/superpowers/plans/2026-07-25-646-pr2-results-window-split.md	0	0	0	0
+docs/superpowers/plans/2026-07-25-pr-a-prime-results-window-newtype.md	0	2	0	1
+docs/superpowers/plans/2026-07-25-pr-a-smoke-coverage-and-hide-window-removal.md	0	0	0	0
+docs/superpowers/plans/2026-07-25-pr-b-read-visual-snapshot.md	0	0	0	0
+docs/superpowers/plans/2026-07-25-pr-c-platform-event-dissolution.md	0	0	0	0
+docs/superpowers/plans/2026-07-25-pr-d-ctx-consolidation.md	0	0	0	0
+docs/superpowers/plans/2026-07-26-skill-workflow-boundary.md	0	2	0	2
+docs/superpowers/plans/2026-07-27-opus5-skill-tuning.md	0	0	0	0
+docs/superpowers/plans/2026-07-27-plan-checklist-gate.md	0	0	0	0
+docs/superpowers/plans/2026-07-28-knowledge-placement.md	0	0	0	0
+docs/superpowers/plans/2026-08-04-main-show-height-derivation.md	0	0	0	0
+docs/superpowers/plans/2026-08-09-detector-scope-audit.md	0	0	0	0
+docs/superpowers/plans/2026-08-09-rescan-in-situ-instrument.md	0	0	0	0
+docs/superpowers/plans/2026-08-09-scan-all-seen-conditional.md	0	0	0	0
+docs/superpowers/plans/2026-08-10-explicit-scan-only.md	0	0	0	0
+docs/superpowers/plans/2026-08-10-rescan-applies-its-result.md	0	0	0	0
+docs/superpowers/plans/2026-08-10-search-worker.md	0	0	0	0
+docs/superpowers/plans/2026-08-11-entry-name-derivation-ssot.md	0	0	0	0
+docs/superpowers/plans/2026-08-14-governance-check-pruning.md	0	0	0	0
+docs/superpowers/plans/2026-08-15-governance-check-per-check-split.md	0	0	0	0
+docs/superpowers/plans/2026-08-19-governance-domains-phase1.md	0	0	0	0
+docs/superpowers/plans/2026-08-19-governance-domains-phase2.md	0	0	0	0
+docs/superpowers/plans/2026-08-20-governance-domains-phase3.md	0	0	0	0
+docs/superpowers/plans/2026-08-22-norm-format-by-role.md	0	0	0	0
+docs/superpowers/specs/2026-05-14-deps-update-skill-design.md	0	0	0	0
+docs/superpowers/specs/2026-06-27-instant-command-exec-action-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-09-hook-responsibility-layers-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-19-doc-governance-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-19-doc-minimization-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-21-phase2-softbuffer-migration-roadmap.md	0	0	0	0
+docs/superpowers/specs/2026-07-21-su1-softbuffer-runtime-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-22-su2-window-shell-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-22-su3-search-experience-design.md	0	4	0	2
+docs/superpowers/specs/2026-07-23-su3.5-tool-selection-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-23-su4-icons-visual-theme-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-24-646-two-window-ui-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-24-su5-updater-notification-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-24-su6-config-glue-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-24-su6.5-flip-hardening-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-24-su7-distribution-verification-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-24-su7-flip-implementation-design.md	0	1	0	1
+docs/superpowers/specs/2026-07-25-egui-window-ownership-and-event-delivery-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-26-frame-scheduling-contract-design.md	0	2	0	1
+docs/superpowers/specs/2026-07-26-skill-workflow-boundary-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-27-666-launcher-controller-main-view-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-27-opus5-skill-tuning-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-27-plan-checklist-gate-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-28-config-background-color-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-28-knowledge-placement-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-28-plan-review-loop-design.md	0	0	0	0
+docs/superpowers/specs/2026-07-29-plan-review-instrument-split-design.md	0	0	0	0
+docs/superpowers/specs/2026-08-02-results-visibility-single-thread-design.md	0	7	0	3
+docs/superpowers/specs/2026-08-04-main-show-height-derivation-design.md	0	0	0	0
+docs/superpowers/specs/2026-08-05-caret-test-mechanism-design.md	0	1	0	1
+docs/superpowers/specs/2026-08-07-index-memory-footprint-design.md	0	0	0	0
+docs/superpowers/specs/2026-08-07-normalized-keys-removal-design.md	0	0	0	0
+docs/superpowers/specs/2026-08-09-detector-scope-audit-design.md	0	1	0	1
+docs/superpowers/specs/2026-08-09-rescan-in-situ-instrument-design.md	0	0	0	0
+docs/superpowers/specs/2026-08-09-scan-all-seen-conditional-design.md	0	0	0	0
+docs/superpowers/specs/2026-08-10-explicit-scan-only-design.md	0	0	0	0
+docs/superpowers/specs/2026-08-10-rescan-applies-its-result-design.md	0	0	0	0
+docs/superpowers/specs/2026-08-10-search-worker-design.md	0	12	0	6
+docs/superpowers/specs/2026-08-10-stale-identifier-qualified-form-design.md	0	0	0	0
+docs/superpowers/specs/2026-08-11-entry-name-derivation-ssot-design.md	0	0	0	0
+docs/superpowers/specs/2026-08-12-kana-lower-names-arena-design.md	0	0	0	0
+docs/superpowers/specs/2026-08-14-governance-check-scope-design.md	0	0	0	0
+docs/superpowers/specs/2026-08-19-governance-population-anchors-design.md	0	0	0	0
+docs/superpowers/specs/2026-08-22-norm-format-by-role-design.md	0	4	0	2
+formal/CLAUDE.md	12	36	0	15
+formal/experiment/PREREGISTRATION.md	0	0	0	0
+formal/experiment/README.md	0	3	0	2
+snotra-core/CLAUDE.md	12	302	23	56
+snotra-egui-raster/CLAUDE.md	0	10	3	3
+snotra-egui-runtime/CLAUDE.md	2	53	6	15
+snotra-settings/CLAUDE.md	4	27	4	9
+snotra-settings/SETTINGS-DESIGN.md	0	3	0	2
+src-tauri/CLAUDE.md	11	199	1	39
+src-tauri/capabilities/README.md	0	0	0	0
+workspace/plan-review-derive.md	0	0	23	1
+workspace/plan.md	53	846	951	89
+workspace/research.md	85	110	233	91
+
+# skills
+symmetric-check	33
+dry-check	31
+implement	27
+start-issue	25
+plan-review	12
+code-review	12
+race-check	11
+ja-writing-tools-refine-ja:refine-ja	10
+simplify	6
+state-check	5
+persistence-check	4
+anthropic-skills:refine-ja	2
+chezmoi-dotfiles	1
+
+# transcripts=280 range=2026-10-20T10:50:58.801Z..2026-12-06T05:20:56.072Z

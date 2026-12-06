@@ -1,0 +1,52 @@
+# emit-literal: Tauri イベント名を文字列リテラルで emit / listen させない機構
+
+- worktree: C:/workspace/Snotra/.claude/worktrees/at-m-emit-literal
+- branch: chore/agent-text-m-emit-literal（起点 origin/main = 85bccfaa）
+- 状態: 実装・検証済み（コミット sha は末尾）
+
+## 機構の選択
+
+- 呼び出し点 17 件（src-tauri のみ。snotra-settings は tauri 非依存）はすべて Tauri の素の `Emitter::emit` / `Listener::listen` を直接呼んでおり、プロジェクトのラッパーは無かった。
+- 採用: (1) `events.rs` に newtype `EventName(&'static str)`（フィールド非公開）と、それを取るラッパー `events::emit` / `events::listen` を置く → ラッパーへリテラルを渡すと型エラー。(2) `src-tauri/clippy.toml` の `disallowed-methods` に群 3 として、イベント名を取る `tauri::Emitter` / `tauri::Listener` の全メソッドを足す → ラッパーを迂回する素の呼び出しは clippy error（workspace で deny 済み）。ラッパーの中だけ `#[allow]`。
+- 却下: governance check（regex 走査）。`let n = "x"; app.emit(n, ..)` や `format!` を見逃す近似であり、型 + clippy の方が安く強い。
+- 群 3 の 10 パスは `REQUIRED_DISALLOWED_METHODS`（G-clippy-disallowed）へ登録した（clippy.toml 冒頭の指示どおり。行の消失・コメントアウトは clippy が exit 0 で沈黙するため）。test fixture `CLIPPY_OK` にも群 3 を足した。
+- 既存の呼び出し点 17 件は `crate::events::emit(app, NAME, payload)` / `crate::events::listen(app, NAME, handler)` へ機械的に置換（引数・返り値・`let _ =` は同一で挙動保存）。未使用になった `use tauri::{Emitter|Listener}` を削除。リテラルの既存呼び出し点は 0 件だった（すべて既に定数経由）。
+
+## 証拠（ログはすべて同ディレクトリ）
+
+1. 素の呼び出しの注入（`inject-raw.rs` を `src-tauri/src/platform/tray.rs` 末尾へ追記 → 実行後 `tray.rs.bak` で復元）
+   - `cargo clippy -p snotra --all-targets` → exit 101。10 メソッドすべてが **lint の error**（コンパイラではない）: `error: use of a disallowed method \`tauri::Emitter::emit\`` … `emit_str` / `emit_to` / `emit_str_to` / `emit_filter` / `emit_str_filter` / `tauri::Listener::listen` / `once` / `listen_any` / `once_any`（`clippy-inject-raw.log`）
+   - AppHandle は `Listener::listen` を impl 側で上書きしている（tauri 2.13.0 `app.rs:1293`）が、それでも発火した
+2. ラッパー経由のリテラル注入（`inject-typed.rs`）→ `E0308 expected EventName, found &str`（emit・listen の 2 件）と `E0603 tuple struct constructor EventName is private`（`clippy-inject-typed.log`）。ここでは型エラーそのものが機構である
+3. パスが解決していることの確認: 1 本を `once_anyy` に書き損じると `warning: \`tauri::Listener::once_anyy\` does not refer to a reachable function` が出て `-D warnings` でも exit 0（`clippy-typo.log`）。最終の緑の `cargo clippy --workspace --all-targets -- -D warnings`（`clippy-final.log`）ではこの warning が 0 件 → 10 パスはすべて解決している
+4. 逆向き: clippy.toml から `tauri::Listener::once_any` の行を消すと `node scripts/governance-check.mjs` → exit 1 `src-tauri/clippy.toml:1  disallowed-methods に tauri::Listener::once_any が無い…`（`gov-drop-entry.log`）。復元後は全検査 passed
+5. 注入はすべて復元済み（`git diff` に INJECTION 文字列 0 件を確認）
+
+## 検証（最終状態）
+
+- `cargo check --workspace` exit 0
+- `cargo clippy --workspace --all-targets -- -D warnings` exit 0、`reachable` warning 0 件
+- `cargo test -p snotra -q`: 381 passed / 0 failed / 4 ignored
+- `cargo doc --workspace --no-deps --document-private-items`: warning/error 0
+- `cargo fmt --all --check` ok
+- `npm test`: 28 files / 1220 tests passed（npm ci 不要だった）
+- `npm run governance:check`: 全検査 passed（14 件）
+
+## いま機構が強制していて、消せる／直すべき散文（origin/main の file:line）
+
+- `src-tauri/src/events.rs:11-12` —「文字列リテラルで emit / listen しない」「これは規範であって機構ではない（新しいリテラルを弾く lint も CI も無い）」→ **本コミットで書き換え済み**（12 行目は偽になったため削除、機構の説明へ置換）
+- `.claude/agents/code-reviewer.md:70` —「文字列リテラルで emit / listen しないのが規範である（`src-tauri/src/events.rs` の `//!`）」→ 規範ではなく機構になった。「規範である」の部分は削れる／「clippy.toml 群 3 と EventName が強制する」へ。後半の「リテラルで grep すると取りこぼす」は引き続き真（.md は指示により未編集）
+- `src-tauri/CLAUDE.md:14` —「`events.rs` — アプリ内 Tauri イベント名の定数」→ 偽ではないが不完全（emit / listen の入口も持つ）。G-module-index は通過（.md は指示により未編集）
+- 参考（凍結記録ゆえ直さない）: `docs/superpowers/plans/2026-07-25-pr-c-platform-event-dissolution.md:201`
+
+## コミット
+
+- `9bc16e1f`（本体）+ `5d3bd684`（doc の折り返し・G-clippy-disallowed 前提 (3) に群 3 を追記。HEAD で npm test 1220 passed・governance:check passed・clippy/doc 緑を再確認）on chore/agent-text-m-emit-literal（push・PR なし）。scripts/** と clippy.toml はセーフティネットなので、マージはユーザーの合意が要る
+
+## 残余（機構が見ないもの）
+
+- 呼び出し点の `#[allow(clippy::disallowed_methods)]` による迂回（lint に内在。events.rs の `//!` に明記）
+- tauri のピン更新でパスが解決しなくなると warning のみで exit 0（G-clippy-disallowed は在否しか見ない。clippy.toml 群 3 のコメントに「ピンを動かしたら注入で測り直す」と明記）
+- 禁止は src-tauri だけに掛かる。`snotra-egui-runtime` も tauri に依存しているが、clippy.toml は crate ごとなので届かない。いま src-tauri の外に素の emit / listen 系の呼び出しは 0 件（全 crate の `*.rs` を grep して確認）。将来そこへ足されたら見えない
+- 概念語での追加 grep（origin/main の `*.md` を `イベント名|events\.rs|events::` で検索）: 上の 2 件（code-reviewer.md:70、src-tauri/CLAUDE.md:14）のほかに、この規範を述べる箇所は無かった（他にヒットした symmetric-check/SKILL.md:27・AGENTS.md:65・PERFORMANCE.md:948 は別の話）
+- `Manager` 以外の経路（`Window` / `WebviewWindow` も `Emitter` / `Listener` の impl を持つが、同じトレイトメソッドなので同じ禁止に当たる。測ったのは `AppHandle` のみ）

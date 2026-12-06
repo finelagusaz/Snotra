@@ -1,0 +1,63 @@
+> **注（2026-12-06 追記）**: この報告の削除量の見積もり（約 100 KB・−51%）は、検証で約 22 KB に下がり、実測は `../RESULTS.md`「文書の量（実測）」で置き換わった。
+
+# Step 1 — Agent-facing text inventory (2026-12-06, origin/main 85bccfaa)
+
+No `.cursor/` rules exist. 155 tracked md/agent files, 3.71 MB total.
+
+## Tiers by how text reaches context
+| Tier | Files | Bytes | Classified |
+|---|---|---|---|
+| 1 Always loaded | CLAUDE.md, AGENTS.md | 22.4 KB | per claim |
+| 2 Path-triggered | .claude/rules/* (10), crate CLAUDE.md (6) | 117 KB | per claim |
+| 3 On demand | 12 skills, code-reviewer agent | 168 KB | per claim |
+| 4 Reference | SPEC 134 KB, PERFORMANCE 420 KB, docs/*.md guides 190 KB | 744 KB | per file |
+| 5 Frozen records | docs/superpowers (83), docs/design (2), docs/adr (8) | 2.40 MB | per file |
+| (enforcement, not prose) | .claude/hooks/*.mjs, JSON | 185 KB | excluded |
+
+## Per-claim classification (tiers 1–3 + selected guides, ~365 KB)
+Sources: classify/tier1-root-rules.md, tier2-crates.md, tier3a-skills.md, tier3b-checkskills.md (≈1,400 table rows, line-cited).
+
+| Set | Bytes | R restates | E already enforced | M enforceable, not yet | J concise | J verbose | Est. floor |
+|---|---|---|---|---|---|---|---|
+| root + rules | 62 KB | 4.6 | 2.5 | 7.1 | 27.3 | 17.2 | 33–36 KB |
+| crate CLAUDE.md + glossary + settings design | 96 KB | 25 | 5 | 10 | 36 | 15 | 45–50 KB |
+| big skills (implement, start-issue, retro, merge-pr, deps) | 103 KB | ~45 (R+E) | | ~10 | | | 41 KB (31 after M) |
+| check skills + reviewer + 2 guides | 105 KB | 21.5 | 3 | 9 | 54.5 | 16 | 59 KB (54 after M) |
+| **Total** | **366 KB** | **~100 KB R+E** | | **~36 KB** | | | **~180 KB (−51%)** |
+
+J-verbose is mostly incident history ("#NNN で実測…") attached to one-sentence rules.
+
+## Highest-value M conversions (text → mechanism)
+1. Persistence: golden-bytes + frozen-previous-version tests + version-constant test for history.bin / window.bin (index.bin already has golden bytes) → shrinks persistence-check skill.
+2. Exhaustive destructuring in `SearchState::reset` and parallel-column structs (compile-time "new field must be handled") → shrinks state-check + core CLAUDE.md.
+3. pre-bash: reject 2-dot `git diff origin/main..` and 3-dot `git log` (AGENTS.md l.81, 933 B).
+4. `merge:pr --verify-merged` (post-hoc verification re-run) → deletes merge-pr exit-3 manual procedure.
+5. `verify:tree` auto-selects check categories A/C from changed paths (today ALWAYS=[E,F]).
+6. Governance check: `#[must_use]` on `&mut self` action methods (src-tauri).
+7. `snotra-settings/clippy.toml`: disallow `Color32::from_rgb`, `ScrollArea::vertical`.
+8. Lint rejecting string-literal `.emit("` / `.listen("` (events.rs says nothing enforces it).
+9. hook/merge-pr check: safety-net PR body must start with 「マージは合意してから」.
+10. History-key newtype in snotra-core (core CLAUDE.md L70-76).
+
+## Immediate deletes (R/E) — largest
+- implement/SKILL.md ~17 KB (restates verify-tree.mjs header, CLAUDE.md delegation section, hook-enforced "守ること" rows).
+- merge-pr「止められたとき」 (merge-pr.mjs messages already carry the fix).
+- health-check/references/mechanized-checks.md (100% R).
+- Module tables in src-tauri / snotra-settings / raster CLAUDE.md are pure copies of `//!`
+  — BLOCKED: G-module-index requires every .rs basename in each crate's 「モジュール構成」. Needs either a bare-name list or retiring that check direction (safety-net change).
+- docs/check-skill-skeleton-design.md 22.6 KB → ~7 KB (stale: lists /cache-check removed in #894; ①〜⑦ vs ①〜⑧).
+- CLAUDE.md lines duplicating hook enforcement: main commit ban, manual `gh pr merge`, heredoc.
+
+## Usage evidence (280 transcripts incl. subagents, 2026-10-20 → 2026-12-06; usage.tsv)
+Read-tool opens (Bash mentions are noisy and include greps):
+- Never opened: README.en.md, src-tauri/capabilities/README.md, formal/experiment/PREREGISTRATION.md, ADR-script-formatter-gate-rejected.md, .claude/lsp/*.json.
+- Read 0 times (only grepped): all 8 ADRs, both docs/design files, docs/check-skill-skeleton-design.md, SETTINGS-DESIGN.md, CONTRIBUTING.md.
+- docs/superpowers: 83 files / 2.27 MB — 70 never mentioned at all, 0 Read-tool opens.
+- .claude/rules/snotra-egui-runtime.md: 0 reads, 0 mentions.
+- Skills invoked: symmetric-check 33, dry-check 31, implement 27, start-issue 25, plan-review 12, race-check 11, state-check 5, persistence-check 4; health-check / retrospective / merge-pr / deps-update are user-invoked (not counted by Skill tool).
+- Most read: workspace/research.md 85, workspace/plan.md 53, PERFORMANCE.md 35, safety-nets.md 33, code-reviewer.md 30, implement 23.
+
+## Constraints found
+- Nearly every tier-1–3 file is a safety net (root rule 2): branch commits OK, merge needs agreement.
+- G-module-index / G-build-commands / G-architecture-table etc. bind docs to code; deleting docs requires touching checks.
+- Working tree on chore/merge-pr-return-main has uncommitted user changes — all work must go in a separate worktree.

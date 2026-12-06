@@ -1,0 +1,92 @@
+# history.bin / window.bin / config.toml の golden bytes と凍結デコードのテスト
+
+- worktree: C:/workspace/Snotra/.claude/worktrees/at-m-golden
+- branch: chore/agent-text-m-golden（base は origin/main 85bccfaa）
+- commits: 3add06ee（テストの追加）と 5f05f721（凍結 config の配列要素の比較を再帰にした修正）。どちらもテストだけで、製品コード・*.md・新しい .rs ファイルの変更はない
+- status: 完了。push も PR もしていない
+
+## 範囲
+
+| 形式 | (a) encode golden | (b) 凍結した旧版のデコード | (c) 版定数のガード | (d) デコード失敗時の保全 |
+|---|---|---|---|---|
+| history.bin | 追加 | 追加（v2 と v3。製品の `load_in` を通す） | 追加（golden に版を直書きした。golden の版の集合 == {HISTORY_VERSION} ∪ HISTORY_FALLBACKS） | 追加 |
+| window.bin | 追加 | 追加（v5 と v4。製品の `load_state_v5_in` を通す。v4 は書き戻したバイト列まで比べる） | golden に版を直書きした（版の一覧の定数が無いので、集合の検査は置いていない） | 追加 |
+| config.toml | 追加 | 追加（85bccfaa の書き出しを凍結した。load して書き直したあと、値が残っているかを見る） | 対象外（版の定数が無い） | 既存のテストで足りる。`config/io/tests.rs` の `load_from_dir_parse_failure_backs_up_and_does_not_save`、`load_from_dir_invalid_utf8_is_backed_up`、`load_from_dir_transient_read_error_leaves_file_intact`（C6 で赤になることを確かめた） |
+| icons.bin・scan-log.jsonl | 対象外。persistence-check のスキルが名指ししていない。icons.bin は作り直せるキャッシュである | | | |
+
+## 追加したテスト（HEAD 5f05f721）
+
+- snotra-core/src/history.rs
+  - `tests::history_bin_encoding_is_stable`: `save_in` の出力が `HISTORY_GOLDENS` の現行版の行と一致する。現行版の行が無ければ panic する
+  - `tests::history_goldens_cover_exactly_the_versions_load_in_reads`: golden の版の集合が、現行版と `HISTORY_FALLBACKS` を合わせた集合と一致する。各 golden の magic と版のバイトも確かめる
+  - `tests::every_frozen_history_golden_loads_through_load_in`: 凍結した v3・v2 を `load_in` で読み、回数・ms 単位の時刻（v2 は ×1000）・正規化したキーを確かめる。ファイルは書き換わらない
+  - `tests::undecodable_history_bin_loads_empty_and_is_not_rewritten`: ヘッダーの無いバイト列・知らない版・途中で切れた本体を読むと、空の履歴になる。ファイルは書き換わらない
+  - 定数: `GOLDEN_HISTORY_V3`、`GOLDEN_HISTORY_V2`、`HISTORY_GOLDENS`
+- snotra-core/src/window_data.rs
+  - `tests::window_bin_encoding_is_stable`: `save_state_in` の出力が `GOLDEN_WINDOW_V5` と一致する
+  - `tests::frozen_v5_window_bin_loads_through_load_state_v5_in`
+  - `tests::frozen_v4_window_bin_migrates_through_load_state_v5_in`: search を捨て、settings は残す。書き戻したファイルが `GOLDEN_WINDOW_V5_WITHOUT_SEARCH` と一致する
+  - `tests::undecodable_window_bin_loads_none_and_is_not_rewritten`: ヘッダーの無いバイト列・知らない版・途中で切れた v5・途中で切れた v4
+- snotra-core/src/config/io/tests.rs
+  - `config_toml_encoding_is_stable`: `golden_config()` を `save_to_dir` で書いた結果が `GOLDEN_CONFIG_TOML` と一致する。fixture は `Config::normalized_default()` に、固定した `paths.scan`（既定値は環境を読むので差し替えた）と opener 1 件を足したもの
+  - `frozen_config_toml_values_survive_load_and_resave`: `FROZEN_CONFIG_TOMLS` の各ファイルを `load_from_dir_reporting` で読み（`Loaded` になる）、`save_to_dir` で書き直す。凍結したファイルのキーと値が、書き直したファイルの部分集合になっている。比較は表と配列の要素へ再帰する（`assert_toml_subset`）
+- 凍結バイト列の出所: 製品の出力を貼り付けたものではない。postcard の線上規則から手で符号化した（C:/Users/user/AppData/Local/Temp/claude/s/032375265398/scratchpad/postcard_bytes.py）。手で組んだ v3 と v5 は製品の書き手の出力と一致したので、これが符号化の独立な検算になっている。旧版の構造体は、その版を導入したコミットで `git show <sha>:<file>` の定義を読み、欄の並びも型も現行と同じであることを確かめた（history v2 は aa08b729、v3 は b6ef1a0a、window v4 は aa08b729 の `WindowPlacementState`・`WindowPlacement`・`WindowSize`）。config の凍結は 85bccfaa の `save_to_dir` の出力そのもので、そう明記してある
+
+## フォールトインジェクションの証拠
+
+ハーネスは C:/Users/user/AppData/Local/Temp/claude/s/032375265398/scratchpad/inject.py と C:/Users/user/AppData/Local/Temp/claude/s/032375265398/scratchpad/inject2.py。変異を 1 つずつ製品の .rs（C4 だけはテストの凍結リテラル）へ当て、`cargo test -q -p snotra-core --lib <module>` を回し、変異を戻した。全文の記録は C:/Users/user/AppData/Local/Temp/claude/s/032375265398/scratchpad/m-results/inject-log.txt にある。戻したあとの worktree が clean であることを毎回確かめた。
+
+| 変異 | 結果 | 赤になったテスト（★ は新しいテスト） |
+|---|---|---|
+| H1 `GlobalEntry` の欄を並べ替える（版は据え置き） | RED | ★encode と ★frozen（v3）。既存の往復テストは緑だった |
+| H2 `HISTORY_VERSION = 4` だけを変える | RED | ★encode（「HISTORY_VERSION = 4 の golden が無い…」）・★goldens_cover・★frozen v3 |
+| H3 `prepare_save_in` が v2 で書く（書き手と定数がずれる） | RED | ★encode だけ |
+| H4 `load_in` が、読めないときに既定値を保存する | RED | ★undecodable_history だけ |
+| H5 `HISTORY_FALLBACKS = &[]` | RED | ★goldens_cover・★frozen v2・既存の `postcard_v2_seconds_migrates_to_milliseconds` |
+| H6 v2 の ×1000 の移行を消す | RED | ★frozen v2・既存の postcard_v2 テスト |
+| H7 `launch_count` を u32 から u64 にする | COMPILE ERROR（検出ではない） | 測れていない。小さい値では varint のバイト列が変わらないので、golden には見えない。ただし線上で互換なので害は無い |
+| H8 `HISTORY_FALLBACKS` に 1 を足す（golden を足し忘れる） | RED | ★goldens_cover だけ |
+| W1 `WindowPlacementState` の欄を並べ替える | RED | ★encode・★frozen v5・★frozen v4。既存の往復テストは緑だった |
+| W2 `WINDOW_VERSION_V5 = 6` | RED | ★encode・★frozen v5・★frozen v4 |
+| W3 v4 からの移行で search を残す | RED | ★frozen v4・既存の移行テスト |
+| W4 `load_state_v5_in` が、読めないときに既定値を保存する | RED | ★undecodable_window だけ |
+| W5 v4 から移した状態を v4 で書き戻す | RED | ★frozen v4・既存の移行テスト |
+| C1 `window_width` を `width` に改名する（移行なし） | RED | ★encode・★frozen（「85bccfaa.appearance.window_width が読み書きの往復で消えた」）。既存の config テストは緑だった |
+| C2 `AutoUpdateMode` の rename_all を SCREAMING_SNAKE_CASE にする（ログのラベルは誤って kebab と書いている） | RED | ★encode・★frozen（「85bccfaa が parse できない」）。既存のテストは緑だった |
+| C3 既定の window_width を 600 から 640 にする | RED | ★encode・既存の `load_from_dir_missing_section_is_loaded_not_recovered`。frozen は意図どおり緑のまま（明示した値は残る） |
+| C4 凍結した config の配列要素から、既定値を持つ欄を消す（期待は緑） | 5f05f721 で GREEN | 3add06ee の配列の完全一致の比較では、誤って赤になった（「paths.scan の値が…変わった」）。5f05f721 がこれを直した |
+| C5 配列要素の中のキーを改名する（`ScanPath.include_folders` を `folders` に） | RED | ★encode・★frozen（「85bccfaa.paths.scan[0].include_folders が…消えた」） |
+| C6 config の parse 失敗の腕で既定値を保存する | RED | 既存の `load_from_dir_parse_failure_backs_up_and_does_not_save` |
+
+H7 以外の赤は、どれも assert で落ちていることを panic メッセージで確かめた（コンパイルエラーではない）。
+
+機械では捕まえない盲点:
+- パターン 2（バイト列は同じまま、意味だけが変わる）。凍結デコードが捕まえるのは、移行の結果（×1000・search の破棄）が変わったときだけである
+- golden の書き換えそのもの。凍結した定数を書き換えないことは doc にしか書いていない。encode の golden を書き換えて形式の変更を隠しても旧版の凍結が赤になる、と確かめられたのは window だけである（W1 で frozen v4 が赤になった）。history の H1 は、ループが v3 の時点で止まったので v2 の行まで届いていない（測っていない）
+- config: 移行を正しく足して改名しても、frozen は赤になる（キーで比べているため）。そのときは、移行先のキーで値を確かめる形にテストを直す必要がある。`skip_serializing` の欄と `None` の欄は凍結に含まれない
+- 書き込みのときの保全: history.bin と window.bin は、読めなかったあと、次の通常の save で上書きされる（`snotra-core/CLAUDE.md` の方針どおり）。window.bin では、このとき settings の配置が既定値に戻る。報告だけで、変更はしていない
+
+## 機械で守られるようになった散文（行番号は origin/main 85bccfaa）
+
+**結論: 丸ごと消せる行は 0 行である。** 以下の条項は、どれも形式を限らない書き方をしている。そのため、新しい形式・新しい版・今回測っていない index.bin にもかかる。機械化されたのは「history.bin / window.bin / config.toml の既存の版」の部分だけなので、どの行も「狭められる」（この 3 形式ではテストが守る、と書き換える）にとどまる。根拠として、赤になることを確かめた変異の ID を添える。
+
+`.claude/skills/persistence-check/SKILL.md`:
+- L45 `  - 該当 version 定数（INDEX_CACHE_VERSION / magic+version ヘッダー / 各 struct の version）をバンプしたか`: history と window で狭められる（H1・H2・W1・W2）。L44 の「セマンティクスが変わる → バンプ必須」は残す（パターン 2 は捕まえない）
+- L46 `  - 旧バージョン用フォールバック構造体（IndexCacheVN / Legacy variant 等）を残したか` と L47 `  - load 経路に「新 → 旧」のフォールバックチェーンを追加したか`: history で狭められる（H5・H8 で goldens_cover が赤になる）。window の次の版では `frozen_v5_*` が読み手を通すが、今日の根拠は W2 の間接的な測定だけである
+- L57-L60（旧オンディスク形式の凍結バイト列を新コードで deserialize するテストがあるか。それが新形式の往復とは別にあるか）: history・window・config で狭められる（H1・W1・C1・C2・C5 は、既存の往復テストが緑のまま、新しいテストだけが赤になった）
+- L77 `[ ] deserialize 失敗時に空データを即時 save() で上書きしていないか（学習データ喪失・#338）`: history・window・config で狭められる（H4・W4・C6）
+- L96-L101（Step 6 の境界条件の表）: 狭められる。この 3 形式では、旧形式の読込・新形式の往復・デコード失敗・バイト安定の 4 行すべてにテストがあり、どの行にも赤になる変異がある（バイト安定は H1・H3・W1・C1、旧形式は H5・H6・W3・W5・C2・C5、デコード失敗は H4・W4・C6、往復は既存のテスト）
+
+`snotra-core/CLAUDE.md`:
+- L62 `` - `deserialize_failed → save()`（デコード失敗で空データを即保存）をしない。… ``: history.bin・window.bin・config.toml で狭められる（H4・W4・C6）。新しい形式に向けた規則としては残す
+- L65（serde 表現を変えるときは、旧形式を deserialize するテストを足す）: config.toml については一部を狭められる。85bccfaa の書き出しが parse できなくなると赤になる（C2）。ただし `Legacy { .. }` の形で受理する旧形式は凍結に含まれていない
+- L66（オンディスク struct は、旧形式の凍結バイト列からの load で後方互換を証明する）: history と window で狭められる（H1・W1）。「最小の spike で往復のバイト一致を確かめる」の文は残す
+
+`src-tauri/CLAUDE.md` と `.claude/rules/*`: 機械化された行は無い。src-tauri/CLAUDE.md で永続化に触れているのは L11 の icons.bin の索引だけで、icons.bin は範囲外である。rules/snotra-core.md の L23 は `/persistence-check` への誘導なので残す。
+
+## 検証（HEAD 5f05f721）
+
+- `cargo test -q -p snotra-core`: lib 804 passed / 0 failed。統合テストもすべて ok
+- `cargo clippy -q -p snotra-core --all-targets -- -D warnings`: exit 0
+- `cargo fmt --all -- --check`: exit 0
+- `git status --porcelain`: 空

@@ -1,0 +1,177 @@
+# prune-log: R/E prose deletion (branch chore/agent-text-prune, worktree .claude/worktrees/at-prune)
+
+Base: origin/main 85bccfaa (audit tables were written at 9f380cc7; the 2 extra commits touch only merge-pr SKILL/build-commands/scripts/workspace, so line numbers match except in merge-pr/SKILL.md).
+Per group: file, bytes before -> after, rows deleted, rows skipped with reason (⚠️ = uncertain).
+Policy: delete whole units only (sentence / bullet / table row / section). Rows labelled partial / mixed (R+J, E+M, R(*) ...) are skipped unless the R/E part is a whole sentence.
+
+## Group 1: root CLAUDE.md + AGENTS.md — commit d61c8233
+
+| file | bytes |
+|---|---|
+| CLAUDE.md | 6634 -> 5589 (-1045) |
+| AGENTS.md | 15727 -> 15431 (-296) |
+
+Deleted:
+- CLAUDE.md l.9a (E) "main へ直接コミット・プッシュしない。" — verified `.githooks/pre-commit` / `pre-push` die on main, `_lib.sh` die() also prints the feat/fix/chore advice.
+- CLAUDE.md l.21 (E) heredoc line — verified `pre-bash.mjs` `usesHeredoc` + `SHAPE_REMEDY.heredoc` text says Write + `-F` / `--body-file`. Section 「フック」 kept (cited by ADR-squash-merge-issue-autoclose).
+- CLAUDE.md l.49-54 (R) user-only skills table + the two sentences of l.47 that described "この表"; last two sentences of l.47 kept verbatim. Verified the 4 `disable-model-invocation: true` SKILL.md files = table; no script/check reads the table (old health-check Check 9 removed).
+- AGENTS.md l.19 (R) parenthetical list of the 6 crate CLAUDE.md dirs.
+- AGENTS.md l.26b (E) "連番を振らない" — verified `G-adr-file-names` predicate body (`ADR_FILE_NAME` regex rejects `0019-foo.md`, message cites 連番).
+- AGENTS.md l.62 (E) governance:check trigger row — verified `verify-tree.mjs` `ALWAYS=["E","F"]` (F = governance per build-commands「F.」), pre-bash requires green verify:tree for HEAD at `gh pr create`, and CI runs it.
+
+Skipped:
+- CLAUDE.md l.14 (R) ⚠️ — SSOT `.githooks/_lib.sh` states best-effort + ruleset as last line, but the "cherry-pick / revert / update-ref では走らない" part is not stated in any githooks file; R not confirmed.
+- CLAUDE.md l.16 (E) ⚠️ — hook remedy `SHAPE_REMEDY.ghPrMerge` does cover it, but `docs/adr/ADR-squash-merge-issue-autoclose.md` records a decision to keep exactly this line always-loaded as the pointer to `/merge-pr` (user-only skill, so the model reaches the procedure only through this pointer). Design decision, not mine to undo.
+- CLAUDE.md l.10, l.15 (M partly E), AGENTS l.43, l.64, l.65 (E partial / E+M) — mixed rows.
+
+## Group 2: .claude/rules — commit 014893ee
+
+| file | bytes |
+|---|---|
+| snotra-core-search.md | 2684 -> 1892 (-792) |
+| snotra-core.md | 1955 -> 1513 (-442) |
+| snotra-egui-runtime.md | 611 -> 277 (-334) |
+| snotra-settings.md | 1764 -> 1236 (-528) |
+| spec.md | 1254 -> 1059 (-195) |
+| src-tauri.md | 2966 -> 2417 (-549) |
+
+Deleted:
+- snotra-core-search l.16 (R) file-location blockquote; also removed the clause "位置は下の注記を参照" in l.13 that pointed at it.
+- snotra-core-search l.24 (R) Ord/BinaryHeap line — snotra-core.md (paths `snotra-core/**/*.rs`, always co-delivered) keeps the same pointer.
+- snotra-core l.22 (R) pointer to snotra-core-search l.21 (IncrementalCache / can_reuse live only under `search/`, so the search rule is co-delivered).
+- snotra-core l.23 (R) /persistence-check — AGENTS.md trigger row (always loaded).
+- snotra-core l.25 (R) baseline — AGENTS.md 開発ワークフロー「事前調査」 (always loaded).
+- snotra-egui-runtime l.12, snotra-settings l.21, src-tauri l.25 (R) /race-check lines — AGENTS.md trigger row. Section headings 「トリガー → 検査」 removed where they became empty. snotra-egui-runtime.md keeps frontmatter + router line (not 100% R/E, so file kept).
+- snotra-settings l.13, l.14 (R) parenthetical summaries only; pointers kept. Verified against snotra-settings/CLAUDE.md「API の型に注意」「フレームごとの重い処理を避ける」.
+- spec.md l.8 (E) — verified G-spec-sections predicate body: top-level `## N.` continuity, `### N.x` parent match and continuity.
+- src-tauri l.12, l.14 (R) parenthetical summaries only; verified against src-tauri/CLAUDE.md「ウィンドウ生成の制約」 and snotra-core/CLAUDE.md「engine.rs のロック最小化パターン」.
+
+Skipped:
+- snotra-core l.24 (R) — kept deliberately: its twin in snotra-core-search was deleted (never delete both ends).
+- snotra-settings l.12 (R) ⚠️ — summary says saved advances also "完全にロードしたとき"; not found in the cited sections (保存フロー shows only save success). R not confirmed.
+- snotra-settings l.15 (R) — no separable summary; the line is just trigger + pointer.
+- src-tauri l.13 (R) — no separable summary beyond "(EXE には要らない)"; statement acts as trigger.
+- governance-docs l.16 (E) ⚠️ — G-adr-file-names + registry id==filename cover ADR/G formats, but the sentence's general naming rule ("何を指すか分かる形で付ける") is not enforced; registry does not enforce the `G-` prefix either.
+- comments.md l.25 (E partial), src-tauri l.14 E-part — partial.
+
+## Group 3: crate CLAUDE.md — commit 39f5c275
+
+| file | bytes |
+|---|---|
+| snotra-core/CLAUDE.md | 21763 -> 20733 (-1030) |
+| snotra-egui-raster/CLAUDE.md | 840 -> 590 (-250) |
+| snotra-egui-runtime/CLAUDE.md | 12356 -> 11582 (-774) |
+| src-tauri/CLAUDE.md | 11918 -> 9740 (-2178) |
+| snotra-settings/CLAUDE.md | 25339 -> 23194 (-2145) |
+| formal/CLAUDE.md | 5735 -> 4267 (-1468) |
+
+Method for module tables: script printed each row next to the file's actual `//!` (at-prune tree); rows reduced to `` - `name` `` only where the description is a copy. Aggregate rows keep their backticked child names (G-module-index needs `` `base` `` or `` /base` `` in the section; read predicate body).
+
+Deleted / reduced:
+- src-tauri L10-46 reduced to bare names (all match `//!`; L40 "遷移は責務ごとの子モジュール" confirmed in launcher_controller.rs `//!`「子モジュール」). `commands/` / `platform/` keep child-name lists.
+- snotra-settings L18-23, L25 reduced; L24 (`tr: &Tr` wiring, R) deleted — verified 21 `tr: &Tr` in tabs, `self.tr = Tr(...)` in app.rs; L26 `tabs/` description dropped, child names kept.
+- snotra-egui-raster L9 (pub item list, verified `pub use`/`pub fn`/`pub type` in lib.rs), L10 (raster.rs `//!`) reduced.
+- snotra-egui-runtime L7 lib.rs, L10 keyboard.rs, L14 monitor.rs (cascade confirmed in `//!`), L16 repaint.rs (WindowWaker ownership in `//!` l.4), L18 stderr_line.rs (one-write rule in `//!`; lint E) reduced.
+- snotra-core L12 columns.rs description (verified `//!` + `Pod` bound) reduced; L22 crate-root tests list (R, filesystem; outside G-module-index) deleted.
+- snotra-core L39 (E) query.rs "pass these tests" — tests exist (query.rs:705/721/815), CI runs `cargo test -p snotra-core`.
+- snotra-core L132 (E) Default impls — `empty_section_deserializes_to_default_*` x7 in config/tests.rs.
+- snotra-settings L40 Key::ALL, L42 Stroke::new (R: compiler), L43 ThemePreset clone (E: clippy clone_on_copy, CI `cargo clippy --workspace --all-targets -- -D warnings`).
+- snotra-settings L208-216 timer table (R: app.rs literals 5.0/5.0/5.0/2.0/3.0/3.0 and stable_dt decrement verified), L227-229 window-position section (R: app.rs `last_position`, `on_exit` -> `save_settings_placement`, `load_settings_placement`).
+- formal L9-11 reduced (CheckAxioms/CheckModels headers verified); L19 axiom/sorry/example (E: CheckAxioms + G-formal-links l.139 already bans `example` — the audit's "M" part is in fact E); L20 `_satisfiable` (E, G-formal-links l.116-118); L27 `-- 対応:` format (E, message at l.83 carries the format).
+
+Skipped:
+- src-tauri L9 main.rs (J "業務ロジックを増やさない"), L47 activation/tests.rs (description differs from `//!`), L51 (E ⚠️ audit itself unsure), L55 (R, but it is the subject sentence of the J bullets below).
+- snotra-egui-runtime L8 env.rs (invariant), L9/11/12/13/17/19 (no `//!`: input, ime, windows_ime, renderer, runtime, surface), L15 proof.rs ⚠️ (aside corrects the `//!` "唯一の口" wording; not a copy), L34 (call sites unenforced), L44 (mixed J).
+- snotra-core L11/L17/L19/L21a (already bare lists), L15 (E partial), L18 count-param index ⚠️ (field docs exist but "Engine::search と capture_folder_list_context" detail not in docs), L20 (cited by rules/snotra-core-search.md「モジュール構成」の `search.rs` 行), L45 ⚠️ (also holds rule-definition pointer + grep instruction, section anchor), L90 item 9 (cited by ordinal "8 と 9 は要る"), L99-101 (lock-phase docs not fully confirmed).
+- snotra-settings L3 (pointer mixed), L11 (version-in-sidebar confirmed via CARGO_PKG_VERSION but row skipped with L12 as low-confidence architecture summary ⚠️), L12, L51/L153-154 (cited by rules/snotra-settings.md pointer, or mixed), L68-73, L79-84, L107-117 (cited by rules/snotra-settings.md pointers), L88-94, L98-101, L122-127, L176-178, L190 (rationale), L195-205 ⚠️ (behaviour spec, maybe SPEC-level), L219 (not verified), L74 (R+J).
+- formal L13 (`experiment/` "組まない" is info), L18/L28-30 (E+M / format partly not in messages ⚠️).
+- SETTINGS-DESIGN.md all R rows ⚠️ — snotra-settings/CLAUDE.md declares SETTINGS-DESIGN.md the SSOT for tokens; deleting the token tables would make that false.
+- docs/glossary.md all R rows — glossary's purpose is definitions; audit itself says "cut, not delete" for L44-47.
+
+## Group 4: skills — commit b256adaf
+
+| file | bytes |
+|---|---|
+| implement/SKILL.md | 47061 -> 44706 (-2355) |
+| start-issue/SKILL.md | 18257 -> 18031 (-226) |
+| deps-update/SKILL.md | 8972 -> 8426 (-546) |
+| retrospective/SKILL.md | 19218 -> 18889 (-329) |
+| health-check/SKILL.md | 12846 -> 11638 (-1208) |
+| health-check/references/mechanized-checks.md | 2193 -> deleted (-2193) |
+| merge-pr/SKILL.md | unchanged |
+
+Deleted:
+- implement l.95 (R AGENTS 3層分担), l.117 (R trivially implied), l.121 (E+R: AGENTS trigger row for .rs + G-module-index doc), l.122 (R AGENTS 3層/workflow), l.136 (E .githooks/pre-commit; die() prints the branch advice), l.138 (R dup l.118), l.147 (R verify-tree header exit 2), l.160, l.161 (R root CLAUDE.md delegation bullets), l.180 (R pointer+summary of development-principles「確かめるときの落とし穴」), l.208 (E pre-bash backslashPath/heredoc remedies).
+- start-issue l.76 sentences 2-3 (R root CLAUDE.md "採るのは所見であって…"); first sentence kept. l.187-189 「承認のあと」 (E/R: Step 6 opens with "plan:check が exit 0 であることを確かめてから実行する"; no reference to the heading).
+- deps-update l.47 (R self-referential SSOT statement), l.90 (R dup l.19), l.92 (R dup l.62).
+- retrospective l.119, l.120 (R AGENTS「RETROSPECTIVE.md の運用」), l.136 (R root CLAUDE.md チーム憲章; last numbered item so no renumbering).
+- health-check l.26-30 (R/E: `MODULE_INDEX_CRATES` doc in G-module-index.mjs states the silent-green scope; canary `governance-check.test.mjs` "母集団カナリア — #701"; basename/test exclusion in G-module-index header).
+- health-check/references/mechanized-checks.md (100% R: history of old Check -> G-id, each G-check header says "旧 Check N", removed checks are git history). Two sentences in health-check l.17 that pointed at it were removed. `scripts/governance/lib.test.mjs` only uses the path inside an in-memory `snap()` fixture — npm test green after deletion.
+
+Skipped:
+- implement 「守ること」 tables (l.42, 48, 54-58, 62) ⚠️ — section says "この節を変えるときは、ユーザーと合意する"; also intentionally classifies rules by enforcement mechanism, so E rows are the content.
+- implement l.139, 145, 157, 192 (R+J), 143/193/205/209 (core procedure commands), 154 (E-external), 163 (instruction the main agent must pass to the delegate), 171 (守ること row cites 3c), 179 (守ること row l.39 cites "(3c)" as its location), 197-201 (first reaction is to git's own refusal, not the hook), 195 (remedy text not checked).
+- start-issue l.41 (line numbering in audit does not match the at-prune file), l.68, l.72 (item 6 carries the unique path `workspace/adversarial-<N>.txt`), l.71 (would renumber item 6), l.83/93-102/169-183 (plan template that plan-check points at), l.117-130, 135, 148 (R+J / pointers).
+- merge-pr: all rows ⚠️ — l.38 and the exit table are changed by the user's branch 9f380cc7 (merge-conflict risk); l.45-51 「止められたとき」 is cited from the exit table row next to the changed line; l.23/l.28 are the procedure itself; l.30/32/43/60 carry extra measured facts or judgment beyond the tool's USAGE/messages; l.59 relates to #1601 behaviour not present in this tree; l.65 states the residual (what is NOT guarded).
+- retrospective Step 2/Step 3 ladder (l.59-84) ⚠️ — numbered ladder referenced as "Step 3 の順序"; partly unique content (canary decision, consult user on skill updates). l.121 (not a pure dup of l.70). Step 6/Step 7 vs health-check Check 7 rows — mutual pointers, kept both sides.
+- deps-update l.39/40/45/49 (R+J or instruction), l.68-70 (procedure).
+- health-check l.36/l.77 (scope pointers "ここでは実行しない"), l.55 (mutual pointer with retrospective), l.59/l.107 (cite skeleton doc that group 5 edits — never both ends).
+- ⚠️ health-check l.17 still says "旧 Check 2・3・4・6・8・9 は、すべてそこで機械検査する" although Check 8/9 were removed (pre-existing inaccuracy that the deleted table used to correct). Not rewritten (would be new prose); flag for the caller.
+- persistence-check l.70 (extra "凍結バイト列は旧ビルドから採取" content), l.87-90 (pure pointers), l.41-50/71 (R/J).
+- plan-review l.24/25/28 — numbered list items (renumbering / ordinal citations) or R/E mixed.
+- race-check l.16 (deliberate duplicate), l.20/22 (pointers), l.32 (R+M), l.40 (applies skeleton principle).
+- state-check l.18-22 ⚠️ (SPEC summary not re-verified), l.28/l.30 (numbered list, mixed).
+- code-reviewer all rows ⚠️ — review lenses: the SSOT does not trigger the reviewer, removing the lens removes the check from the review.
+
+## Group 5: docs — commit 70e063f0
+
+| file | bytes |
+|---|---|
+| docs/check-skill-skeleton-design.md | 22610 -> 18700 (-3910) |
+| docs/comment-guidelines.md | 16945 -> 16475 (-470) |
+
+Deleted (confirmed stale / R / E):
+- skeleton l.3: `/cache-check` removed from the list of check skills (doc's own l.44/l.109 say it was abolished in #894).
+- skeleton l.64-71 「現状の非対称の実例（/race-check）」 — "7 種" is stale (re-measured Unicode-safe: scripts/race-boundaries.mjs uses ①〜⑧) and race-check/SKILL.md l.40 now states the cost-symmetry rule; the "現状" claim is false.
+- skeleton l.102-113 「現状の採点（2026-07-27 時点）」 — race-check row "母集団 ❌" false today (race-boundaries.mjs owns the population); plus the dependent sentence "採点表は文言の読みに基づく推定…" in 受容する残余.
+- skeleton l.133-142 「配置と面積予算」 — area measurement abolished (l.142 itself says so); row "docs/adr/ の次番" never happened (no skeleton ADR in docs/adr).
+- skeleton l.144-151 「移行の順序」 — completed plan; step 3 names the removed norm-review skill. No inbound references to any of these headings (git grep).
+- skeleton l.167 bullet "ベースラインは ADR へ書く … 骨格確定の PR がこれを ADR へ記録した" — false (no such ADR); l.175 (R of docs/build-commands.md「F.」 trigger).
+- comment-guidelines l.5 (R: `.claude/rules/comments.md` frontmatter `paths` + its own router line), l.85 (E: G-fullwidth-doc-link-bracket reds the ASCII-open/fullwidth-close form in `///` / `//!`).
+
+Skipped:
+- skeleton l.17 "①〜⑦" — quotes the historical wording of the old race-check in a table about what happened then; true as history.
+- skeleton l.7-20, 73, 87-100, 115-131, 155-166 (J-V / history; condensing is out of scope), l.169-174 calibration table and l.176 (kept as the data record #783 cites; moving to an ADR is out of scope), l.180-182 ⚠️ (#781 status unverified).
+- comment-guidelines l.63-69 (pointer + J), l.81 (R/E mixed with J), l.91-94 (this doc is the norm's SSOT for `//!`; AGENTS row is only a trigger), l.95 (E, audit says keep 1 line = condense), l.154 (R+J).
+
+## Fix commit b624ed1a (after advisor review)
+
+Restored (R/E not confirmed, or a remaining citation pointed at the deleted text):
+- AGENTS.md l.19 crate-dir list — retrospective/SKILL.md says "（一覧は `AGENTS.md`「ドキュメント参照」）".
+- implement l.138 plan.md 消し込み bullet — the later Step 4 sentence "Step 2・3a のとおり" cites it.
+- implement l.180 state-gated bullet — it was the only pointer from implement to development-principles「確かめるときの落とし穴」.
+- implement l.208 body-file bullet — the "outside the repo" part is not enforced by any hook.
+- start-issue l.76 sentences 2-3 — "機序は一次証拠を使って自分で裁定する" is not what root CLAUDE.md says, so the R label was not confirmed.
+- formal L27 `-- 対応:` bullet — the "list every function" rule and the fingerprint semantics are not enforced by the G-formal-links message.
+- snotra-settings `tabs/` description — `tabs/mod.rs` has no `//!`. The other tabs/*.rs files do.
+Fixed:
+- retrospective l.79/l.145 no longer name the "スキル表" in root CLAUDE.md, which was deleted in group 1.
+- Restored the trailing newline in 4 rules files (snotra-core-search, snotra-core, snotra-egui-runtime, snotra-settings).
+Note: snotra-settings 常時表示 still uses the term "タイマーメッセージ" after its timer table was deleted. It reads fine without the table, so I left it.
+
+## Totals (final, measured as origin/main bytes minus HEAD bytes per file)
+
+| group | bytes removed |
+|---|---|
+| 1 root CLAUDE.md + AGENTS.md | 1229 (CLAUDE.md 1045, AGENTS.md 184) |
+| 2 .claude/rules | 2836 |
+| 3 crate CLAUDE.md (incl. formal) | 7515 (formal 1193, snotra-settings 2090) |
+| 4 skills (incl. mechanized-checks.md) | 6060 (implement 1663, start-issue 91, retrospective 359) |
+| 5 docs | 4380 |
+| **total** | **22020** |
+
+Per-group tables above give the bytes before the fix commit. The numbers in this table are final.
+
+Skipped rows: the audit tables have 273 rows whose class starts with R or E (tier1 31, tier2 88, tier3a 103, tier3b 51; counted from the class column). About 75 of them were deleted or reduced, so about 200 were skipped. The count is approximate because some audit rows cover line ranges that were partly reduced.
+
+Final HEAD b624ed1a: 6 commits on chore/agent-text-prune over origin/main 85bccfaa. After the fix commit, governance:check passed (14 checks) and npm test passed (1220/1220). Not pushed.

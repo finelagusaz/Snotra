@@ -1,0 +1,21 @@
+# integrate-log (chore/agent-text-prune, start 5fdc4217)
+
+## Task B pass 1 (on 5fdc4217, before Task A): all EXIT 0
+fmt / clippy -D warnings (0 warnings) / test core, snotra, settings, egui-runtime, egui-raster / doc (0 warnings)
+
+## Task A: committed 4dd0d5f1
+Blob byte deltas (5fdc4217 -> 4dd0d5f1):
+- .claude/agents/code-reviewer.md +58
+- .claude/rules/snotra-core-search.md -9
+- docs/build-commands.md +177 (snotra-settings pair + TARGETS pointer)
+- snotra-core/CLAUDE.md -287
+- snotra-core/src/indexer/cache/tests/v11.rs +165 (ordinal refs -> name refs)
+- snotra-settings/CLAUDE.md -33
+- snotra-settings/SETTINGS-DESIGN.md -129
+- snotra-settings/clippy.toml -88 (header comment no longer claims SETTINGS-DESIGN names from_rgb/vertical)
+- src-tauri/CLAUDE.md +56
+governance:check after edits: passed (14 checks)
+
+## Task B pass 2 (on 4dd0d5f1): all EXIT 0
+fmt / clippy (0 warnings) / test snotra-core / test snotra-settings / doc (0 warnings) / npm test (28 files, 1329 tests) / governance:check (14 checks passed)
+Not re-run on 4dd0d5f1: test snotra, egui-runtime, egui-raster (pass 1 green on 5fdc4217; the Task A commit's only non-doc changes are v11.rs comments in snotra-core and snotra-settings/clippy.toml comments)

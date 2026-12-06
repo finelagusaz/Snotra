@@ -1,0 +1,15 @@
+# ablate-log (chore/agent-text-ablation-prune, worktree at-ablate, base 4dd0d5f1)
+
+Phase 0: orientation. text set = 137 files; domain(B) = 18; A-only = 119 (superpowers 83, skills 12, adr 8, design 2, agents 1, rules 3, plus AGENTS/CLAUDE/RETROSPECTIVE/docs 4/formal/experiment 2/src-tauri/capabilities/README.md).
+
+Phase 1 (commit 1 build): deleted 117 files (manifest c1-delete-manifest.tsv, 2675404 B); CLAUDE.md -> B_ROOT (exact, 428 B); docs/build-commands.md trimmed to checklist section (exception: verify-tree input + VERIFY_REMEDY); capabilities/README.md -> .gitkeep + build.rs comment; retired G-adr-citations, G-adr-file-names, G-ci-table; STALE_EXTRA_DOCS drop AGENTS.md; 15 pointer removals in surviving docs; hook msgs ghPrMerge + workspaceRemoveRemedy self-contained. Running green bar.
+
+Phase 1 committed: 38470f25 (green: vitest 1308/1308, governance 11 checks, fmt, clippy, doc 0 warn, snotra-core tests ok). Extra: kept build-commands "git blame" section as G terminator.
+
+Phase 2 (commit 2) start.
+
+Phase 2 edits done: deleted 18 files (c2-delete-manifest.tsv, 687468 B); CLAUDE.md -> MIN_ROOT 275 B; retired G-spec-sections, G-module-index, G-architecture-table, G-stale-identifiers (+lib populations, runAll zero-checks, #701 canary); G-formal-links msg self-contained; CONTRIBUTING arch section + 3 build-commands pointers removed. Running green bar.
+
+Phase 2 committed: d250cd30 (green: vitest 1250/1250, governance 7 checks, fmt, clippy, doc 0 warn, snotra-core 810 pass).
+
+Phase 3: final verification. cargo test --workspace at HEAD 1325/0; commit-1 tree re-verified detached (vitest 1308, gov 11, fmt, clippy, doc 0, workspace tests 1325). Report sent.

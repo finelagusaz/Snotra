@@ -55,13 +55,13 @@
 - **起動時に読み込まれた層**: ルートの `CLAUDE.md` と `@AGENTS.md` が読み込まれることは、実行の前にカナリアで確かめた。
 - **途中で差し込まれる層**（rules・入れ子の `CLAUDE.md`）: `claude -p` の stream-json には、システムプロンプトも、途中で差し込まれた文書の中身も残らない。差し込まれたかどうかは、transcript からは確かめられなかった。
   - 確かめ方: `AGENTS.md` の冒頭の文を探したところ、確実に読み込まれていた A でも 0 件だった。
-- **一度も開かれなかったもの**:
+- **tool で一度も開かれなかったもの**（途中で差し込まれる層は、届いたかどうかが分からない。下の rules と crate の `CLAUDE.md` は「tool では開かれず、配送は不明」と読む）:
   - A に置いた 138 ファイルのうち、開かれたのは異なる 5 ファイルだった。
   - 一度も開かれなかったものは、次のとおり。
     - `docs/superpowers`（83 ファイル・2.27 MB）・`docs/design`・`docs/adr`
     - skill 12 本すべて
     - `docs/architecture.md`・`docs/development-principles.md`・`docs/comment-guidelines.md`・`docs/glossary.md`
-    - rules 9 本（`safety-nets.md` 以外のすべて）
+    - rules 9 本（`safety-nets.md` 以外のすべて）。パスで配送される層なので、tool で開かれなかったことは、読まれなかったことを意味しない
   - この観察は、過去 280 本の transcript の集計（step1 の報告）とも合う。そちらでも `docs/superpowers` を Read で開いた回は 0 だった。
 
 ## 漏れの監査
@@ -82,3 +82,23 @@
 採点した結果には、繰り返し起きた失敗は無かった。機構に変えるべき失敗の型は、この実験からは出ていない。
 
 課題の外で 1 つ繰り返し見えたことがある。許可リストの外の PowerShell のパイプが拒否されたことである。これは評価用の設定によるもので、repo の問題ではない。
+
+## 文書の量（実測）
+
+`textbytes.mjs` が、harness と同じ `isText` の定義で数えた。
+
+| 版 | ファイル | バイト | うち `docs/superpowers` |
+|---|---|---|---|
+| `origin/main`（2026-12-06） | 138 | 3,465,301 | 83 ファイル・2,271,073 |
+| `4dd0d5f1`（Step 2 の最終版・A の文書） | 137 | 3,442,240 | 同上 |
+| `38470f25`（A にだけある文書を削除） | 20 | 724,764 | 0 |
+| `d250cd30`（B にだけある文書を削除） | 2 | 36,897 | 0 |
+
+- Step 1 の見積もり（`step1/step1-inventory-report.txt` の「約 100 KB が R+E、−51%」）は、この実測で置き換わった。Step 2 で実際に減ったのは約 23 KB である（見積もりの対象は `docs/superpowers` を除いた約 366 KB）。
+- `d250cd30` の後に `ec671534` が、実行時のメッセージが指す `.claude/skills/merge-pr/SKILL.md` を戻した（事前に宣言した例外）。
+
+## 置き場所
+
+- Step 1 の棚卸しと分類: `step1/`
+- Step 2 の削除記録と機構化の測定: `step2/`
+- transcript（18 回分・展開すると 9.4 MB）: `results/transcripts.tar.gz`

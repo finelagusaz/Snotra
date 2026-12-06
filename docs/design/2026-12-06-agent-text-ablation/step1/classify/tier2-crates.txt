@@ -1,0 +1,373 @@
+# Tier 2 classification: per-crate agent instruction files
+
+Audit at HEAD 9f380cc7 (branch chore/merge-pr-return-main, clean tree). Read-only.
+Classes: R = restates code (delete cand.), E = mechanically enforced (delete cand.), M = enforceable, not yet (mechanism + effort), J = judgment (C concise / V verbose / J->comment = fits as 1-line `//` at code site).
+"H" in byte tallies = headings / blank / preamble.
+
+Checks read before labelling E: `G-module-index` (basename presence, both directions, only in the "## モジュール構成" section, only for the 5 crates in `MODULE_INDEX_CRATES`; formal/ NOT covered; crate-root `tests/` NOT covered), `G-module-linkage`, `G-references` (path existence; covers `*/CLAUDE.md`), `G-stale-identifiers` (covers SETTINGS-DESIGN.md and docs/**, explicitly EXCLUDES module CLAUDE.md), `G-formal-links`, `G-clippy-disallowed` + `src-tauri/clippy.toml` (only egui global-style setters + `Engine::sorted_by_path`), `[workspace.lints.clippy] disallowed_methods = "deny"`, `snotra-egui-runtime/src/lib.rs` `#![deny(clippy::print_stderr)]`, CI `cargo test -p <each>` + `cargo clippy --workspace --all-targets -- -D warnings` + `formal-check` (CheckAxioms / CheckModels).
+
+Side probe: I extracted every backticked identifier (>=4 chars) from the 6 module CLAUDE.md files and `git grep -w`'d it in *.rs/*.lean/*.toml/*.mjs/*.ps1/*.json. Only misses: `clone_on_copy`, `double_must_use` (clippy lint names), `Area`, `RunEvent`, `emit_filter` (egui/tauri external). So no stale identifiers today, but nothing keeps it that way (G-stale-identifiers excludes these files).
+
+### snotra-core/CLAUDE.md (21763 bytes)
+
+| line | claim (<=15 words, English) | class | evidence |
+|---|---|---|---|
+| 3 | Pure UI-independent logic lib; put new logic here, unit-test it | J C | intent; crate role partly R from Cargo.toml |
+| 5 | Items are edit-time instructions; point to SoT, no rationale | J C | doc-policy meta |
+| 9a | `//!` is responsibility SoT; this is index + cross-file invariants | J C | meta |
+| 9b | Tests live as child module; read parent private; don't widen visibility | J C | M possible (governance: no `pub(crate)` added only for tests) but not worth it |
+| 11 | File list (lib, engine, error, ... win_registry) | R + E | filesystem; G-module-index forces basename presence |
+| 12 | `columns.rs` base/tail storage; element type restricted to `Pod` | R | `columns.rs` `Pod` trait bound (compiler-enforced); glossary also defines base/tail |
+| 13 | All font-file loading goes through `font_file` (settings side unwatched) | M | clippy `disallowed-methods` in a new `snotra-settings/clippy.toml` for `std::fs::read`/`File::open` (allow in font_file only); S. ⚠️ `tabs/backup.rs:276` uses `fs::read_to_string` legitimately -> scope via `#[allow]` there |
+| 14 | autostart tests cover pure part only (OS I/O rewrites dev registry) | J->comment | belongs in `autostart/tests.rs` header |
+| 15 | Hotkey string parser lives only here; downstream consumes `ParsedHotkey` | E (partial) / J C | `ParsedHotkey` fields already private (hotkey.rs:160-163), so downstream cannot build one without `parse`; a parallel string parser elsewhere remains possible (J) |
+| 16 | Dependency direction config->opener; one reverse use via 2 `pub(crate)` fns | M | governance check: `opener.rs` may reference `crate::config` only for the 2 named fns; S |
+| 17 | config.rs + children list | R + E | G-module-index |
+| 18 | Name index of count params (visible_rows / result_limit / recent_limit) | R | field docs in `config/schema.rs` |
+| 19 | search.rs + children + tests/ list | R + E | G-module-index (includes `src/**` test files) |
+| 20 | Parallel columns are index-aligned; storage kinds per column | R | `SearchEngine` field types; `assemble()` `debug_assert!` lengths |
+| 21a | indexer.rs + children list | R + E | G-module-index |
+| 21b | Single shared test fixture `test_support.rs`; copying loses mutual exclusion | J->comment | put in `indexer/test_support.rs` `//!` |
+| 22 | Crate-root integration tests list | R | `snotra-core/tests/*.rs`; NOT covered by G-module-index (src only) |
+| 26 | No UI strings in core; errors as flags/types, text in UI layer | J C | M only at L effort (string-literal heuristic); keep |
+| 27 | Tests must not touch real `%APPDATA%\Snotra` (load/load_in, dir-injecting entries) | M | CI step: run `cargo test` with `APPDATA` pointed at an empty temp dir, fail if anything written; plus clippy disallowed `HistoryStore::load` under `cfg(test)` via governance grep; M. Prose V (cut to 1/3) |
+| 28 | Fixtures must straddle branching constants; tests reference constant | J C | testing principle (#1056) |
+| 29 | `#[cfg(windows)]` tests gate or skip, no env-dependent asserts | J C | |
+| 33 | State BinaryHeap head semantics; add order-invariance test for top-k | M | proptest: permuted input -> identical top-k; S |
+| 34 | Before adding `SearchEngine` field, consider derivation (early-return rule) | J C | pointer to PERFORMANCE.md |
+| 35 | Adding parallel column: touch EntryView/entry_view/assemble/shrink, wave1/wave2, cached path | M | exhaustive destructure `let SearchEngine { a, b, .. }` (no `..`) in `assemble()`/`shrink_to_fit()`/`entry_view()` -> compile error on new field; S. Remaining text J V |
+| 36 | kana columns only with migemo; guard is_empty; both CachedLower variants | J V | dense branch map; partially R (code); cut to 1/3 |
+| 37 | Colfile column change: write/parse/LABELS together, bump version | M | exhaustive destructure of column struct in `write`/`parse` + test `LABELS.len() == column count`; S |
+| 38 | Collapse derived strings after bitmask (pointer to doc) | J C | pointer only; could be deleted (doc owns it) |
+| 39 | After changing `query.rs` normalization, pass named codepoint tests | E | tests run in CI `cargo test -p snotra-core`; instruction to "pass" is redundant |
+| 45 | `normalize_entry_key` is idempotent; detector named | E | `migrate_normalize_keys_is_idempotent` (history.rs:850) |
+| 46 | Record and match sides use same function; path_store reimplements, guarded | J V | invariant intent J; path_store parity is E (`path_store_cursor_matches_*`); cut to 1/3 |
+| 47 | When changing rules check all dependents and idempotency | J C | duplicate of L45/46 -> delete |
+| 51 | `char_bitmask` family defined only in `query.rs` | M | governance grep: `fn .*char_(bit)?mask` defined outside `query.rs` -> red; S |
+| 55 | No incremental search for path queries; single predicate `caches_candidates` | J C | pointer; logic in doc of `can_reuse` |
+| 59 | Verify via `/persistence-check` | J C | pointer |
+| 61 | Changing serializer or data meaning: bump version + legacy fallback | J C | |
+| 62 | Never save() immediately after deserialize failure | J C | M possible (test that failed load leaves file untouched) S |
+| 63 | Load failures handled by kind; sibling branches consistent | J C | pointer to `LoadOutcome` doc |
+| 64 | Moving TOML field: keep as `Option`, migrate in `apply_migrations` | J C | recipe |
+| 65 | Changing serde representation: separate legacy-deserialize test | J C | |
+| 66 | Prove compat by frozen old bytes, spike before format change | J C | |
+| 70-74 | History key format: record / migrate / query APIs normalized together | M | newtype `NormalizedKey` constructible only by `normalize_entry_key`; maps keyed by it; M. High value |
+| 76 | Query keys via `normalize_history_query_key`; don't expose raw map | M | same newtype + private map; covered by above |
+| 80 | Current format is colfile v11; all items must align | J C | |
+| 82 | Item 1: col/write/parse/LABELS + columns_ref/from_columns | M | exhaustive destructure (see L37); S |
+| 83 | Item 2: bump `INDEX_CACHE_VERSION` | M | test pairing golden-bytes hash with version constant (bytes changed, version same -> red); S |
+| 84-85 | Items 3-4: keep previous parse; fallback chain; write back | J C | |
+| 86 | Item 5: add corrupted-input tests per column | J C | |
+| 87 | Item 6: extend columns in scan path and PATH tail | M | exhaustive destructure in `extend_with_path_entries`; S |
+| 88 | Item 7: footprint rows | M | same destructure pattern in `footprint_rows`; S |
+| 89 | Item 8: recount previous-version consumers (a)(b)(c) | J V | |
+| 90 | Item 9: golden bytes update | E | `v11_on_disk_format_is_stable` (cache/tests/v11.rs:311) goes red; instruction J C |
+| 92 | Semantic-only bump needs 8,9; derived meaning change -> cache-miss | J C | |
+| 94 | Keep postcard v2-v10 readers; wire-format detectors | J V | detectors are E (`*_wire_format_is_identical_to_*`); rationale J |
+| 98 | Config readable outside Mutex; writes inside; keep asymmetry | J->comment | already in `engine.rs` `config` field doc -> delete |
+| 99-101 | FolderListContext / PrebuiltIndex / PreparedHistorySave lock phases | R | encoded in `engine.rs` types/functions |
+| 102 | New Engine methods: no I/O or index build inside lock | J C | |
+| 106 | New index.bin writers must use `with_index_write_lock` | M | require `&IndexWriteGuard` token param on `save_cache_sorted*`; S. High value |
+| 107 | Upgrade/kana write-back window closed only by startup order | J C | pointer to `INDEX_WRITE_LOCK` doc |
+| 108 | Replace mapped index.bin via tmp+rename; never in-place | J V | |
+| 112 | Update trigger != write trigger; legacy write-back location | J C | pointer |
+| 113 | kana write-back only on startup Write path | J V | |
+| 114 | Never rebuild tree-only versions from tree (#1326) | J C | |
+| 118 | root_roles separation (pointer) | J C | pointer only |
+| 120 | Don't move dedup into parallel walk | J C | |
+| 124 | Entry naming: file_stem vs file_name; don't factor out | J->comment | 1 line at each site |
+| 128 | Config fields have no reachability detector | J C | |
+| 130 | New config field gets consumer in same change | M | governance check / test: every `Config` leaf field name appears outside `config/` (grep); M |
+| 131 | Don't copy default literals; `Default` impls are SoT | J C | |
+| 132 | `Default` impls call default fns; fixed by tests | E | `empty_section_deserializes_to_default_*` (config/tests.rs:232-271) |
+| 136 | New Config deserialization paths decide on `apply_migrations` | M | private `Deserialize` wrapper: only `Config::load*` returns migrated `Config` (typed API); M |
+| 137 | Option sentinel: Default=None, effective_*, normalized_default | J C | detector part E (`normalized_default_resolves_all_migration_sentinels`) |
+
+Approx bytes per class: see "Tally" at end of file.
+
+
+Per-file bytes (snotra-core/CLAUDE.md): J=11911 (V share ~4.5k: L27, L35-36, L46, L89, L94, L108, L113) / M=5020 / R=2928 / E=1173 / H=731.
+
+### snotra-egui-raster/CLAUDE.md (840 bytes)
+
+| line | claim (<=15 words, English) | class | evidence |
+|---|---|---|---|
+| 3 | CPU rasterizer lib; depends only on egui | R | `snotra-egui-raster/Cargo.toml` deps; `lib.rs` `//!` |
+| 7 | `//!` is responsibility SoT; this is file index | J C | meta |
+| 9 | `lib.rs`: public API list (fns + types) | R + E | `lib.rs` `pub` items; G-module-index (basename only) |
+| 10 | `raster.rs`: pure Mesh rasterizer + texture update | R + E | `raster.rs` `//!` (near-verbatim) |
+| 14 | No Tauri/winit/softbuffer dependency; caller owns buffers | M | governance check (or cargo-deny `bans`) asserting `[dependencies]` == {egui}; S |
+| 15 | No coverage AA; pointer to runtime for visual-defect hint | R | `raster.rs` `fill_mesh` (binary pixel-center test); pointer duplicates runtime L47 and settings L3 |
+
+Bytes: R=570 / M=113 / J=89 / H=68.
+
+### snotra-egui-runtime/CLAUDE.md (12356 bytes)
+
+| line | claim (<=15 words, English) | class | evidence |
+|---|---|---|---|
+| 3 | Snotra-only glue: egui on Tauri window via softbuffer | J C | ~ `lib.rs` `//!` (R-ish) |
+| 7 | `lib.rs`: public API | R + E | G-module-index |
+| 8 | `env.rs`: env predicates; the only place treating empty as unset | M | governance grep: `std::env::var(` in `snotra-egui-runtime/src/` outside `env.rs` -> red; S. Description R (`env.rs` `//!`) |
+| 9 | `input.rs`: Tao events + subclass -> egui input | R(*) + E | (*) `input.rs` has NO `//!`; table is the only description -> move into `//!` before deleting |
+| 10 | `keyboard.rs`: pure Win32 keyboard -> egui translator | R + E | `keyboard.rs` `//!` |
+| 11 | `ime.rs`: pure IME preedit/DPI conversion | R(*) + E | (*) no `//!` in `ime.rs` |
+| 12 | `windows_ime.rs`: subclass ownership, IMM32, candidate position | R(*) + E | (*) no `//!` in `windows_ime.rs` |
+| 13 | `renderer.rs`: softbuffer init, CPU raster, present | R(*) + E | (*) no `//!` in `renderer.rs` |
+| 14 | `monitor.rs`: refresh-rate cascade (#737) | R + E | `monitor.rs` `//!` |
+| 15 | `proof.rs`: `EventLoopProof` witness; `on_event_loop` sole witness source (long aside) | R + E | `proof.rs` `//!`; aside V, says "details in `//!`" itself |
+| 16 | `repaint.rs`: repaint dispatch; owns `WindowWaker` | R + E | `repaint.rs` `//!` |
+| 17 | `runtime.rs`: plugin + per-window state | R + E | `runtime.rs` `//!` |
+| 18 | `stderr_line.rs`: `trace_line!` single exit for stderr | E | `lib.rs` `#![deny(clippy::print_stderr)]` + CI clippy; G-module-index |
+| 19 | `surface.rs`: `is_renderable_extent` 0x0 guard | R(*) + E | (*) no `//!`; fn name says it |
+| 25 | Contract = min dispatch interval + single-slot reservation; consumer rules derive | J V | framing + pointer to dated design doc; cut to 1/3 |
+| 27 | `min_interval` change applies from next dispatch; refresh-rate cap, 60Hz fallback | J C | behavior partly R (`monitor.rs`, `repaint.rs`) |
+| 28 | Reservation does not promise a frame; single slot, later deadline dropped | J C | core contract; keep (also cited from src-tauri L75) |
+| 29 | Some windows never draw (surface init failure -> waker no-op) | J C | |
+| 33 | UI state requires `Send`; no unconditional `unsafe impl Send/Sync` | M | governance grep `unsafe impl.*\b(Send|Sync)\b` in this crate -> red (0 today); S. `Send` bound itself R |
+| 34 | Never configure/draw 0x0 surface | R + E | `surface.rs` `is_renderable_extent` + test `zero_extent_never_reaches_surface_configuration` (predicate only, not call sites) |
+| 35 | Worker stops on Drop+join; wake path holds no Context/Scheduler clone | J V | rationale (#646..#671) J; M possible: test that holding a `WindowWaker` past `Destroyed` still joins worker (M) |
+| 36 | Don't expose Tauri internal types to UI | M | `cargo public-api` diff / governance grep `pub .*tauri::` in `lib.rs`; M |
+| 37 | Keyboard input only from subclass; tao KeyboardInput/ReceivedImeText dropped | J V | design decision (#1289); pointer to `keyboard.rs` `//!` |
+| 38 | Don't read modifiers in subclass (AltGr bug) | M | clippy `disallowed-methods` for `GetKeyState` in a new runtime `clippy.toml`; S (rationale J->comment) |
+| 39 | Subclass RefCell borrowed only during translate; no CallbackState after DefSubclassProc | J->comment | belongs at the borrow site in `windows_ime.rs` |
+| 40 | tao ReceivedImeText count 0 is normal; tripwire | J->comment | at the `rx_text` drain site |
+| 41 | Only remaining tao dependency: TranslateMessage; smoke catches | J C | E only via local smoke (not CI) |
+| 42 | IME 3 messages owned by subclass (`is_owned_ime_message`); commit before preedit | J V | order test exists per text (`ime_events_for`); cut |
+| 43 | `RedrawRequested` separate arm, not fed to egui (#579 loop) | J->comment | at `on_event` match arm |
+| 44 | `predicted_dt` stays 0 (spin otherwise) | E | `input.rs` test `take_reports_zero_predicted_dt_so_repaint_delays_are_not_truncated` + comment at input.rs:136-145; prose V |
+| 45 | `set_clear_color` every frame; CLEAR_COLOR == core default (test) | M | make clear color a required arg of the frame API (or `RuntimeFrame::new(clear)`); S. Match part E: `runtime_fallback_matches_config_default_background` |
+| 46 | Keys held at focus gain suppressed until release; reset on focus change | J V | long; mechanism R (`held_keys`, `KeyboardTranslator`); keep 1/3 |
+| 47 | Visual defects: suspect no-coverage-AA first; sharpen symptom words | J V | cross-file duplicate (raster L15, settings L3, settings L63) -> keep once here |
+| 48 | Platform output only on change (cursor flicker) | J C | |
+
+Bytes: J=8044 (V ~5k: L25, L35, L37, L42, L46, L47) / R=1841 / M=1377 / E=944 / H=150.
+
+### src-tauri/CLAUDE.md (11918 bytes)
+
+| line | claim (<=15 words, English) | class | evidence |
+|---|---|---|---|
+| 3 | Binary crate role; only rules not in tests/types/docs live here | J C | meta |
+| 7 | `//!` is SoT; section is file index | J C | meta |
+| 9 | `main.rs` entry; don't add business logic | R + E / J C | `main.rs` `//!`; "no business logic" J |
+| 10-21 | state/icon/indexing/config_watcher/events/ime/trace/heap_trace/startup/scan_log/monitor/working_set | R + E | each `//!` first line matches (checked); G-module-index |
+| 22 | `commands/` aggregate | R + E | `commands/mod.rs` `//!`; children icon/instant/launch/window.rs have no `//!` (bare names only, nothing lost) |
+| 23 | `platform/` aggregate | R + E | `platform/mod.rs` `//!`; tray.rs/wndproc.rs have no `//!` |
+| 24-46 | egui_shell/* and launcher_controller/* one-liners | R + E | each `//!` first line (checked) |
+| 47 | `activation/tests.rs` source-text test | R + E | G-module-index |
+| 51 | Check Windows support before adding tauri.conf/platform settings | E | unsupported config fails `cargo build` in CI; rest is generic advice -> delete |
+| 55 | Mode derived from `ViewKind` x `QueryIntent` | R | `search_state.rs` types + `//!` ("2 軸モード導出") |
+| 57 | Don't mix overlay state into axes | J C | |
+| 58 | Keep 1:1 with SPEC 8.6 / 18.5; verify with `/state-check` | J C | |
+| 62 | `&mut self` fns returning actions carry `#[must_use = "..."]` | M | governance check over `src-tauri/src/egui_shell/**`: `fn .*\(&mut self[^)]*\) -> ` returning crate-owned enum/`bool`/`Option` without `#[must_use` within 3 lines above -> red; M. High value |
+| 64 | Placement: type-level for owned enums, method-level for primitives | J C | would become the check's doc |
+| 65 | Wrapped returns (&T, impl Trait, generics) need method-level too | J C | subtle compiler fact; same check could cover |
+| 66 | Exempt: token-returning and non-mutating fns | J C | |
+| 67 | When moving to type-level, remove old method attr (clippy misses messaged) | J C | M possible in same check |
+| 68 | `#[must_use]` only catches never-looked-at | J C | |
+| 72 | After paint / in worker, mutate UI state => `ctx.request_repaint()` | J C | core rule; not mechanizable cheaply |
+| 74 | Hidden: `update()` doesn't run; reset-on-show backstop | J C | pointer to `wake_main` doc |
+| 75 | Armed states re-request remaining every frame | J C | duplicates runtime L28 contract (by design: consumer side) |
+| 76 | Only time-resolving conditions may re-request | J C | |
+| 77 | Exception: fixed-interval polling (`SCAN_PROGRESS_REPAINT`) | J V | could be J->comment at `notify.rs` const |
+| 81 | New egui containers on main window must apply visuals themselves | J C | M weak (L: disallow `Area::new` etc. too broad) |
+| 85 | `app.listen` callbacks run synchronously on emitter thread | J C | measured platform behavior; keep |
+| 89 | trace presence != state; write "must-not-happen" assertions | J C | generic principle; candidate to move to development-principles |
+| 93 | Create windows in setup only; runtime show/hide | J C | |
+| 95 | setup runs inside event loop; no pump-waiting ops there | J V | tauri source citation could be trimmed |
+
+Bytes: J=7035 / R=3660 (module table) / M=369 / E=201 / H=653.
+
+### formal/CLAUDE.md (5735 bytes)
+
+| line | claim (<=15 words, English) | class | evidence |
+|---|---|---|---|
+| 3 | Theorems are the argument SoT; Rust docs cite names only | J C | |
+| 5 | Edit-time instructions; commands in build-commands.md | J C | meta |
+| 9 | `Snotra.lean` imports every `Snotra/*.lean` | E | G-formal-links property 1 |
+| 10 | `CheckAxioms.lean` standard axioms only; canaries | R + E | `CheckAxioms.lean`; CI formal-check |
+| 11 | `CheckModels.lean` compares model vs `model-cases.txt`; `modeledFns` | R + E | `CheckModels.lean:12`; `formal_model_cases` test + formal-check |
+| 12 | `Snotra/` mirrors Rust modules; file list SoT is imports | J C | |
+| 13 | `experiment/` preregistration record, not built | R | directory content |
+| 17 | Copy Rust call shape; external fns as opaque variables | J C | key modelling judgment (#1588) |
+| 18 | Premises in `structure ...Premises`; no raw premise args | E + M | structure+labels E (G-formal-links 3); "no raw args" is G-formal-links' stated residual -> M: Lean meta check in CheckAxioms that every theorem's explicit Prop binders are a `*Premises` type; M |
+| 19 | No `axiom`/`sorry`; no `example` | E + M | axiom/sorry E (CheckAxioms); `example` -> M governance grep `^\s*example\b` in `formal/Snotra/**`; S |
+| 20 | `_satisfiable` theorem per Premises | E | G-formal-links property 3 |
+| 21 | Counterexample theorems for non-trivial premises | J C | |
+| 22 | New file's main theorem -> `canaryTheorems` | M | G-formal-links: each `Snotra/**/*.lean` contributes >=1 name to `canaryTheorems`; S |
+| 23 | Executable models -> CheckModels + model-cases | J C | |
+| 27 | `-- 対応:` line format with fingerprint | E | G-formal-links property 2 |
+| 28-30 | Premise label format; `検知器:` names `premise_*`; `契約:` | E | G-formal-links properties 3-5 |
+| 31 | Known breach note; detector pins breaking set | J C | |
+| 35 | Fingerprint red: re-read theorem before rewriting | J C | essential judgment; keep |
+| 39-43 | When to use formal (unbounded input, silent, cross-library) | J C | |
+| 47-49 | Accepted residuals | J C | partly duplicates G-formal-links header (R) |
+
+Bytes: J=3025 / E=1531 / R=644 / M=331 / H=204. Note: formal/ module list is NOT checked by G-module-index (not in `MODULE_INDEX_CRATES`); `Snotra.lean` import completeness is checked by G-formal-links instead.
+
+### snotra-settings/CLAUDE.md (25339 bytes)
+
+| line | claim (<=15 words, English) | class | evidence |
+|---|---|---|---|
+| 3 | Separate-process egui settings bin; CPU raster, no AA pointer | R | `host.rs`/`main.rs` `//!`; AA pointer duplicates raster L15/runtime L47 |
+| 5 | Format: bold = instruction, rest = rationale | J C | meta |
+| 9 | Only link to main app is `config.toml`; no IPC | J C | architecture intent |
+| 10 | Scope note: autostart registry is outside "link"; SoT SPEC 7.7 | J V | cut to 1 clause |
+| 11 | 7 tabs listed; version in sidebar | R | `tabs/` files, `TabId` in `app.rs` |
+| 12 | Uses `snotra-core::Config` directly; main uses `notify` | R | imports; `config_watcher.rs` `//!` |
+| 16 | `//!` is SoT; section lists files + cross-cutting invariants | J C | meta |
+| 18-23 | main/host/app/font/hotkey_input/i18n one-liners "(責務は //!)" | R + E | each `//!` (checked); G-module-index |
+| 24 | Tab UI fns take `tr: &Tr`; `self.tr = Tr(new_language)` on save | R | fn signatures in `tabs/*.rs`, `app.rs` save |
+| 25-26 | style.rs, tabs/ aggregate | R + E | `//!`; G-module-index |
+| 30 | Design SoT is SETTINGS-DESIGN.md; impl in style.rs | J C | pointer |
+| 32 | Colors/spacing/ScrollArea/font sizes via `style`; `from_rgb` only in visual | M | new `snotra-settings/clippy.toml` `disallowed-methods`: `egui::Color32::from_rgb`, `egui::ScrollArea::vertical`; `#[allow]` in `style.rs` and visual color editor; S (+ G-clippy-disallowed registration). High value |
+| 33 | Type ramp sizes/weights; call order after `apply_win11_theme` | R | `style.rs` `apply_type_ramp` + consts; duplicates SETTINGS-DESIGN L12-21, L68 |
+| 34 | New tab/part: follow design checklist; update doc first | J C | |
+| 40 | `Key::ALL` is `&[Key]` | R | egui type; compiler rejects wrong form -> delete |
+| 41 | `color_edit_button_srgba` needs persistent `&mut Color32` | J C | semantic pitfall; duplicates SETTINGS-DESIGN L83 -> keep one |
+| 42 | `Stroke::new` takes 2 args; check `StrokeKind` on upgrade | R | compiler catches on egui upgrade -> delete |
+| 43 | `ThemePreset` is `Copy`; don't `.clone()` | E | clippy `clone_on_copy` (default warn) + CI `-D warnings` |
+| 47 | Conditional preceding widget destabilizes auto-id (`warn_if_rect_changes_id`) | J V | egui internals explanation; cut to 1/3 |
+| 49 | Example #456 footer status shifting RTL buttons | J V | history; delete or 1 clause |
+| 50 | Fix: `UiBuilder::new().scope_id(Id::unique(..))`, not push_id/id_salt | J V | keep recipe line, drop egui-internals detail |
+| 51 | Regression fixed by kittest red-stroke check | E | `kittest_discard_no_rect_id_instability_warning` (app.rs:1052) |
+| 55 | egui Modifiers lack Win key; hotkey capture Ctrl/Alt/Shift only | J C | egui fact R-ish; product decision J |
+| 59 | No heavy Win32 per frame; cache `list_system_fonts` | J C | |
+| 63 | One font per FontFamily for mixed scripts (#399) | J C | cross-file duplicate (SETTINGS-DESIGN L21, runtime L47) |
+| 64 | Validate face with `face_index_valid` before `set_fonts` | M | typed API: `font.rs` returns `ValidatedFace` only via `face_index_valid`; `configure_fonts` accepts only that; S |
+| 68-73 | draft/saved model, has_changes, Discard | R | `SettingsApp` fields + `has_changes`/discard in `app.rs` |
+| 74 | Reset uses `normalized_default()` (rationale PartialEq/tab order) | R + J->comment | rationale to a comment at reset site |
+| 75 | New Config section -> update `SECTION_TABLE`; no detector | M | strengthen `section_table_covers_all_config_fields` so each field's mutation is checked against `SECTION_TABLE` (field_mutations built by macro over fields); M-L |
+| 79-84 | Save flow diagram | R | `app.rs` `save()` (status_timer 5/5/2 verified at app.rs:223-252) |
+| 88-94 | Tab state table (IndexTabState etc.) | R | types in `tabs/*.rs`, `common.rs` |
+| 98-101 | Modal Create/Edit state machine | R | `tabs/common.rs` `ModalState`, `save_entry`, `delete_entry` |
+| 102 | Bounds checks only in save_entry/delete_entry; opener exception | J C | duplicate of L132 -> keep one |
+| 103 | Modal drawing stays per-tab; only state shared | J C | intentional non-DRY; keep (tell reviewers) |
+| 107-117 | Async picker pattern, struct, launch/poll semantics | R | `tabs/common.rs` `PickerState` (fields are `pub`) |
+| 118 | Reset `active=false` only in `poll()` | M | make `PickerState` fields private (`result`, `active` are `pub` at common.rs:147-148); S |
+| 122-127 | opener target string encoding `folder` / `ext:` | R | parse/format code in `tabs/opener.rs`; (M L: enum + serde, persistence change) |
+| 131 | Logic in snotra-core; UI-only crate | J C | |
+| 132 | Modal index may go stale; use save_entry/delete_entry | J C | duplicate of L102 |
+| 133 | Opener target change: move tool, don't overwrite target | J C | |
+| 134 | No unit tests policy (egui hard to mock) | J C | |
+| 135-138 | Exceptions 1-4 (pure helpers, kittest, preset/default match, PRESETS derivation) | J V | rationale-heavy; tests named are E (`default_config_matches_obsidian_preset`, `presets_keep_selection_distinguishable`); cut to 1/3 |
+| 142-145 | kittest scope: footer wiring; inline in app.rs (privacy) | J C | |
+| 147-149 | Write kittests as `Harness::new_ui_state(...)` | J C | recipe; R-ish from existing tests |
+| 150-152 | Fixed-step settle vs `run()` | J C | |
+| 153-154 | Don't send viewport cmd every frame; detector exists | E | `kittest_idle_stops_requesting_repaints` (app.rs:916) |
+| 155 | Fix language `En` in tests | J->comment | at kittest helper |
+| 156-157 | Don't duplicate pure-logic tests in kittest | J C | |
+| 158-162 | Never click Startup checkbox in kittest (writes real registry) | M | inject an `Autostart` port (trait) into `SettingsApp`; tests use fake; `general.rs` calls `autostart::enable/disable` directly today; M. High value |
+| 166-170 | kittest boundary; wgpu snapshot rejected; default-features=false | J C | ADR-like decision; `default-features = false` R (Cargo.toml) |
+| 176-178 | Save -> notify (100ms debounce) -> apply_config_change | R | `config_watcher.rs` `//!` |
+| 182-186 | First-run flow bypasses `open_settings` indexing guard | J C | cross-crate; facts R in src-tauri commands |
+| 190 | `--tab index` / `--first-run` default tab | R | arg parsing in `main.rs`/`app.rs` |
+| 195-205 | Escape / CloseRequested / title `*` behavior | R | `app.rs` (timers 3.0 at app.rs:403,413); also SPEC-level behavior |
+| 210-220 | Status timer table 5/5/3/2 s; persistent unsaved notice | R | `app.rs` status_timer literals (verified) |
+| 224 | Footer vs inline feedback choice | J C | |
+| 226 | Inline messages via `InlineMessage` | J C | M weak |
+| 230 | Window position persisted via window_data | R | `app.rs` `on_exit` |
+
+Bytes: J=11709 (V ~4k: L10, L47-50, L135-138) / R=9047 / M=2532 / E=942 / H=1109.
+
+### snotra-settings/SETTINGS-DESIGN.md (9424 bytes)
+
+(Covered by G-stale-identifiers via `STALE_EXTRA_DOCS` and by G-references.)
+
+| line | claim (<=15 words, English) | class | evidence |
+|---|---|---|---|
+| 4 | style.rs is SoT; this is as-built intent; update both | J C | |
+| 8 | Win11 Settings-inspired; tokens, no literals in tabs | J C | |
+| 12 | `apply_type_ramp` registers sizes via `all_styles_mut` | R | `style.rs` |
+| 14-18 | Type ramp table 18/14/12 + tokens | R | `style.rs:16-20` `FONT_*` (verified) |
+| 20 | Don't revert to egui 12.5/9 | M | unit test `FONT_BODY >= 14.0 && FONT_CAPTION >= 12.0` (allowed: pure non-egui test, cf. settings exception 1); S |
+| 21 | Semibold single-font, fallback, face validation | J V | duplicates settings L33/L63/L64; cut to pointer |
+| 22 | Monospace left default | J C | |
+| 26-32 | Spacing token table | R | `style.rs:24-32` (verified) |
+| 37 | Structural color token list | R | `style.rs` consts |
+| 40-45 | Semantic color tokens with RGB | R | `style.rs:59-67` (verified); "meaning" column J C |
+| 47 | No `Color32::from_rgb` in tabs | M | same clippy.toml as settings L32; S |
+| 50 | Field widths 60/80 | R | `style.rs:36-38` |
+| 54 | Tabs start with `tab_scroll_area`; no `ScrollArea::vertical` | M | clippy disallowed `egui::ScrollArea::vertical`; S |
+| 55 | Section = heading -> content -> gap | J C | |
+| 56 | Separator only for modal/result boundaries | J C | |
+| 57-62 | Grid / hint / list_item / reorder / modal conventions | J C | partly R (helper signatures) |
+| 66-78 | Helper table (signatures + roles) | R | `style.rs` fn signatures and `///` |
+| 82-84 | Not helperized: DragValue, color_row, modal save logic | J C | intentional non-DRY; keep |
+| 88-89 | Special parts exempt (theme_card, sidebar, color editor) | J C | becomes the `#[allow]` reason once clippy rule exists |
+| 93-97 | New-tab checklist | J C | restates L54-62; once M rules exist, items 1/3 are E |
+
+Bytes: J=4953 / R=3363 / M=574 / H=534.
+
+### docs/glossary.md (8260 bytes)
+
+(Covered by G-stale-identifiers (docs/**) and G-references.)
+
+| line | claim (<=15 words, English) | class | evidence |
+|---|---|---|---|
+| 3 | Purpose: meanings of terms used intentionally | J C | |
+| 7-9 | Usage rules (don't shift meaning; add on 2nd file; not a ban list) | J C | "add on 2nd file" M possible (governance: term in table vs `git grep` count) but low value |
+| 15-19 | 正本/写し/母集団/述語/照合 | J C | vocabulary |
+| 20 | 前順 (pre-order) definition | R | `indexer/scan.rs` (`scan_all` / `root_roles` docs) |
+| 21-41 | 分離プロファイル ... 証人 (process & testing vocabulary) | J C | vocabulary; 21 cites SPEC §13; 41 example `EventLoopProof` R-ish |
+| 42 | 列ファイル definition (8-byte aligned, mmapped) | R | `indexer/colfile.rs` `//!` |
+| 43 | 本体・末尾 definition | R | `columns.rs` `//!`; also duplicated in core L12 |
+| 44 | Color role names (地/パネル/...) mapped to config keys | R | `egui_shell/visual.rs` `//!` (row itself names it SoT); V |
+| 45 | Spacing grammar terms with derivation detail | R | `egui_shell/layout.rs` `//!`「余白と文字の位置の文法」; V (cut to term+原語+pointer) |
+| 46 | Corner grammar (nested / pill) | R | `layout.rs` `//!`「角丸の文法」; V |
+| 47 | Debounce fire interval / armed window | R | `Debouncer` doc, `LauncherController::new_search_debounce`; V |
+
+Bytes: J=4604 / R=3380 / H=276. Rows 44-47 (~2.6k) restate `//!` derivations; keeping term + 原語 + one-clause meaning + pointer would cut ~2/3.
+
+## Tally (bytes; line-level, mixed lines assigned to dominant class; script over the files at HEAD)
+
+| file | total | R | E | M | J | H |
+|---|---|---|---|---|---|---|
+| snotra-core/CLAUDE.md | 21763 | 2928 | 1173 | 5020 | 11911 | 731 |
+| snotra-egui-raster/CLAUDE.md | 840 | 570 | 0 | 113 | 89 | 68 |
+| snotra-egui-runtime/CLAUDE.md | 12356 | 1841 | 944 | 1377 | 8044 | 150 |
+| snotra-settings/CLAUDE.md | 25339 | 9047 | 942 | 2532 | 11709 | 1109 |
+| snotra-settings/SETTINGS-DESIGN.md | 9424 | 3363 | 0 | 574 | 4953 | 534 |
+| src-tauri/CLAUDE.md | 11918 | 3660 | 201 | 369 | 7035 | 653 |
+| formal/CLAUDE.md | 5735 | 644 | 1531 | 331 | 3025 | 204 |
+| docs/glossary.md | 8260 | 3380 | 0 | 0 | 4604 | 276 |
+| **total** | **95635** | **25433 (27%)** | **4791 (5%)** | **10316 (11%)** | **51370 (54%)** | 3725 |
+
+Rough cut potential: R+E ~30k bytes deletable (minus module tables that G-module-index requires, ~6k, see below); J-V lines (~15k) cut to 1/3 saves ~10k; after M conversions another ~8k of instruction prose becomes deletable (keep a 1-line pointer). Realistic floor ~45-50k of 95k.
+
+## Top 10 highest-value M conversions
+
+1. **History key newtype** (core L70-76): `NormalizedKey` constructible only via `normalize_entry_key*`; history maps keyed by it; query API takes `&str` and normalizes internally. Kills the 3-way checklist. Effort M.
+2. **`#[must_use]` governance check** (src-tauri L62-67): flag `&mut self` methods in `egui_shell/**` returning crate enums/`bool`/`Option` without `#[must_use`. Turns the most subtle rule (silently lost side effects) into red. Effort M.
+3. **Exhaustive destructuring for parallel columns** (core L35, L37, L82, L87, L88): `let SearchEngine { f1, f2, ... }` (no `..`) in `assemble`/`shrink_to_fit`/`entry_view`/`extend_with_path_entries`/`footprint_rows`/colfile `write`; plus `LABELS.len()` test. One idiom replaces ~2.5k of checklist. Effort S.
+4. **`with_index_write_lock` guard token** (core L106): `save_cache_sorted*` takes `&IndexWriteGuard`; only the lock fn can mint it. Effort S.
+5. **snotra-settings `clippy.toml`** (settings L32, SETTINGS-DESIGN L47/L54, checklist 3): disallow `Color32::from_rgb`, `ScrollArea::vertical` (and optionally raw `std::fs::read` for fonts, core L13) with `#[allow]` in `style.rs` / visual color editor; register in G-clippy-disallowed. Effort S.
+6. **Autostart port injection** (settings L158-162): trait/closure injected into `SettingsApp` so kittests cannot write `HKCU\...\Run`; today "this one line is the only brake". Effort M.
+7. **CI APPDATA sandbox** (core L27): run `cargo test` with `APPDATA` (and `SNOTRA_CONFIG_DIR` unset) pointed at an empty temp dir and fail if anything appears. Effort M.
+8. **Version-vs-golden pairing test** (core L83): golden-bytes hash recorded together with `INDEX_CACHE_VERSION`; bytes change without bump -> red. Effort S.
+9. **Runtime governance greps** (runtime L8, L33, L38): `std::env::var` only in `env.rs`; no `unsafe impl Send/Sync`; `GetKeyState` disallowed. Effort S each.
+10. **formal additions to G-formal-links** (formal L19, L22): ban `example` in `formal/Snotra/**`; every theorem file contributes >=1 entry to `canaryTheorems`. Effort S. (Raw-premise-argument ban, L18, is M effort via a Lean meta check.)
+
+Honourable mentions: `PickerState` fields private (settings L118, S); `char_bitmask` definitions only in `query.rs` grep (core L51, S); opener->config dependency grep (core L16, S); `RuntimeFrame` clear color as required arg (runtime L45, S); raster dependency allowlist (raster L14, S); extend G-stale-identifiers to module CLAUDE.md with an external-vocabulary allowlist (all 6 files; today 5 external names would need allowlisting) (S-M).
+
+## ⚠️ Uncertain items
+
+- core L15: `ParsedHotkey` already has private fields, so I downgraded from M to E-partial; whether a second parser "producing strings" is a real risk is judgment.
+- core L13 clippy route: `snotra-settings/src/tabs/backup.rs:276` reads files with `fs::read_to_string`; a crate-wide ban needs `#[allow]`s. Also unverified whether the "search window side detector" the line mentions exists (I did not locate it).
+- settings L32 / SETTINGS-DESIGN L47: `Color32::from_rgb` is a `const fn` used in `const` items in `style.rs`; I did not verify that clippy `disallowed_methods` fires in const contexts (expected yes, but an `#[allow]` on the module is needed anyway).
+- runtime L34: the 0x0 guard test covers the predicate, not that every configure/draw call site uses it; I labelled R+E but the call-site part is unenforced.
+- runtime L44 / L45 and core L39/L45/L90/L132: labelled E because a named test exists and CI runs `cargo test -p <crate>`; tests with `#[ignore]` would not count. I did not check each test for `#[ignore]` (spot checks show plain `#[test]`/`fn`).
+- src-tauri L51 "unsupported config -> build error": the doc says "may" fail; labelled E-ish, but a silently ignored setting would not be caught.
+- Byte tallies assign a mixed line wholly to one class; R/J split on lines such as core L20, L35, settings L74 is approximate.
+- Glossary R rows (L44-47) point to `//!` as SoT themselves; deleting the definitions would hurt the glossary's purpose (readers without code). Treat as "cut to 1/3", not delete.
+
+## Module-table sections that duplicate `//!`
+
+- **src-tauri/CLAUDE.md L9-47**: pure duplication. Every one-liner matches the file's first `//!` line (checked for all files that have one). Files without `//!` (`commands/{icon,instant,launch,window}.rs`, `platform/{tray,wndproc}.rs`) appear only as bare names in aggregate lines, so no information is lost by deleting descriptions. Only L9 "don't add business logic to main.rs" is non-derivable.
+- **snotra-settings/CLAUDE.md L18-26**: pure duplication (each line even says "(責務は `//!`)"), except L24 (`tr: &Tr` wiring, R from signatures).
+- **snotra-egui-raster/CLAUDE.md L9-10**: pure duplication of `lib.rs` pub items / `raster.rs` `//!`.
+- **snotra-egui-runtime/CLAUDE.md L7-19**: mostly duplication, BUT `input.rs`, `ime.rs`, `windows_ime.rs`, `renderer.rs`, `surface.rs` have **no `//!` at all**; for these 5 the table is the only responsibility statement. Move those lines into `//!` first. L8 (env.rs "only place") and L15 (proof.rs aside) carry invariants/asides.
+- **snotra-core/CLAUDE.md L11-22**: bare file list is duplication of the filesystem; interleaved invariants (L13, L15, L16, L18, L20, L21b) are not. L22 (crate-root `tests/`) is outside G-module-index's population.
+- **formal/CLAUDE.md L9-13**: not duplication of `//!` (Lean); L9/L10/L11 restate checks, L12 is a SoT pointer. Not covered by G-module-index.
+
+Important constraint: G-module-index **requires** every production `.rs` basename to appear in each crate's "## モジュール構成" section (reverse direction). Deleting these tables turns `governance:check` red. Options: (a) keep a bare-name list (minimal, ~40% of current table bytes), or (b) retire G-module-index's reverse direction in favour of G-module-linkage + `//!` presence (a `//!`-presence check would flag the 13 production files without `//!`: the 11 named above plus declaration-only `snotra-core/src/lib.rs` and `snotra-settings/src/tabs/mod.rs`). That is a safety-net change needing user agreement.

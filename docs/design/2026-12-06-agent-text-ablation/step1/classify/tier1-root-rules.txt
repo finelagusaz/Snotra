@@ -1,0 +1,348 @@
+# Tier-1 classification: root CLAUDE.md, AGENTS.md, .claude/rules/*.md
+
+Audit date 2026-12-06, branch chore/merge-pr-return-main @ 9f380cc7. Read-only (no repo file edited).
+Classes: R = restates an SSOT (delete candidate) / E = already enforced by a mechanism (delete candidate) / M = enforceable, not yet enforced (mechanism + effort S/M/L) / J-C = judgment, concise / J-V = judgment, verbose (cuttable to <=1/3).
+Byte sums are whole-line (LC_ALL=C awk over a line->class map, `map-tier1.txt` next to this file); a line split in the table (e.g. 9a/9b) is counted under one class only; headings/blank/frontmatter lines are unclassified, so per-file sums < file size.
+**Pointer rule (applied uniformly):** a pure pointer ("for X read file「heading」") restates nothing; its job is path-triggered delivery/routing -> J-C. A pointer line that additionally carries a parenthetical summary of the target, or that duplicates a line already in always-loaded AGENTS.md/CLAUDE.md, is R (the summary/duplicate is the deletable part).
+**Evidence depth:** E labels for pre-bash, githooks, verify-tree categories, clippy.toml, workspace lints, CI steps are code-level (read). For G-* checks the evidence is header-level (the `//!` contract line of each check), not their predicate bodies.
+
+Enforcement inventory actually read (basis for E):
+- `.claude/hooks/pre-bash.mjs` `judgeCommandShape` (l.549): blocks `--no-verify`/`commit -n`, non-FF `git pull`, discard forms (`git checkout -- .`, `restore`, `rm -f`), hand `gh pr merge` (incl. `--auto`); on win32 also heredoc, `\` paths, python w/o PYTHONIOENCODING. On `gh pr create`: empty PR, unchecked `workspace/plan.md`, no green `verify:tree` summary for HEAD (#1299). `git rm workspace/` with unchecked plan.
+- `.githooks/`: pre-commit (no commit on main), pre-merge-commit (no merge commit on main), pre-push (dest refs/heads/main), pre-rebase (main as rebase target only). `_lib.sh` only *prints* "feat/ fix/ chore/" as advice.
+- CI `ci.yml`: npm test (ubuntu+windows), governance-check, formal check, cargo fmt --check / check --workspace / test per crate / clippy --workspace --all-targets -D warnings / cargo doc --document-private-items, Pester.
+- `Cargo.toml [workspace.lints]`: rustdoc broken_intra_doc_links/invalid_html_tags deny; clippy disallowed_methods deny. `src-tauri/clippy.toml`: 7 egui global-style writers + `Engine::sorted_by_path`.
+- governance checks G-*: see headers in `scripts/governance/checks/`. `registry.mjs` l.28 enforces check id == filename.
+- `scripts/merge-pr.mjs`: issue-close verification; no safety-net/consent logic (grep "合意|safety" = 0 hits).
+
+---
+
+### CLAUDE.md (6634 bytes)
+| line | claim | class | evidence |
+|---|---|---|---|
+| 3,5 | CLAUDE.md is Claude-specific; imports AGENTS.md | J-C | structural |
+| 9a | Never commit/push directly to main | E | `.githooks/pre-commit`, `pre-push`, GitHub ruleset; `--no-verify` bypass blocked by pre-bash `noVerify` |
+| 9b | Work on `feat/`/`fix/`/`chore/` branches | M | `.githooks/pre-commit` reject branch not matching `^(feat|fix|chore)/`; message already printed by `_lib.sh` `die()`. **S**, but must allow harness branches: `git branch -a` shows `claude/clean-worktrees-npm-743ee6`; agent worktrees run detached HEAD (pass, since detached = undecidable). Allowlist `claude/` or apply at pre-push only ⚠️ |
+| 10 | Safety-net changes merge only after user consent; PR body starts with banner | M (partly E) | Partly E: `/merge-pr` is `disable-model-invocation: true` (user-only) and pre-bash blocks hand `gh pr merge`, so an agent cannot merge on its own initiative. Enforceable remainder: the PR-body banner -> pre-bash at `gh pr create --body-file <p>` (or `merge-pr.mjs` pre-merge check): if diff vs `origin/main` touches safety-nets `paths` or root CLAUDE.md/AGENTS.md, body must start with 「マージは合意してから」. **S-M**. (An agent-passable `--consented` flag would not be consent.) |
+| 14 | main is protected by .githooks + ruleset; githooks are best-effort | R | `.githooks/*` header comments, `docs/adr/ADR-squash-merge-issue-autoclose.md`; informational |
+| 15 | Merge main into branch, never rebase pushed branch | M (partly E) | pre-bash `pull` remedy already says fetch+merge; pre-rebase only guards main. Add pre-bash rule: block `git rebase` when current branch has upstream, and `git push --force*`. **S** |
+| 16 | Squash merge only via `/merge-pr`/`npm run merge:pr`; no hand `gh pr merge`/`--auto` | E | pre-bash `mergesPrByHand` + `SHAPE_REMEDY.ghPrMerge` (verified live: my own grep containing the string was blocked) |
+| 20 | On hook rejection follow the remedy; SSOT is pre-bash.mjs + tests | J-C | meta pointer; remedies themselves live in `SHAPE_REMEDY` |
+| 21 | Windows: multi-line text via Write + `-F`/`--body-file`; no heredoc | E | pre-bash `usesHeredoc` (win32) + `SHAPE_REMEDY.heredoc` says exactly this |
+| 25 | Speak up about complexity/over-engineering | J-C | |
+| 26 | Record learnings in repo; memory is temporary | J-C | |
+| 30 | Check file overlap before parallel delegation; impl agent resolves conflicts | J-C | |
+| 31 | Don't modify target while checks run | J-C | |
+| 32 | Delegated check writes to caller-chosen path; not `report*.md` | J-C | harness behaviour (⚠️ not in repo, cannot be R) |
+| 33 | Long delegations: commit per green phase; write partial early | J-C | |
+| 34 | Tell reviewers about intentional non-DRY structure | J-C | |
+| 35 | Verify branch/sha/count on 0-finding reports | J-C | |
+| 36 | Include ⚠️ findings; pass prior decisions as contested; add reverse audit | J-C | |
+| 37 | `name:` subagents don't auto-deliver; transcripts in jsonl | J-V | 569 B; harness fact + anecdote ("8 of 9 times not root-caused") - cut to 1 line |
+| 38 | Adopt findings, not their causal explanation; test fix on real data | J-C | |
+| 42 | Analysis requests: report only, don't change | J-C | overrides system-prompt default; must stay always-loaded |
+| 43 | Implement plans as written; don't revert intentional refactors | J-C | |
+| 47 | User-only skills can't be called via Skill tool; read SKILL.md when asked | J-C | keep the rule, drop the table |
+| 49-54 | Table of 4 user-only skills | R | SSOT: `disable-model-invocation: true` in `.claude/skills/{deps-update,health-check,merge-pr,retrospective}/SKILL.md` (grep = exactly these 4). If kept: M governance check table==set **S** |
+
+Summary CLAUDE.md: R ~742 B, E ~698 B, M ~685 B, J-C ~3669 B, J-V ~569 B.
+
+### AGENTS.md (15727 bytes)
+| line | claim | class | evidence |
+|---|---|---|---|
+| 3 | rules auto-load only via file tools, not bash; worktree subagents don't get rules | J-V | 1262 B; harness behaviour, essential but cut to ~3 sentences (drop dates/issue history) |
+| 7 | 3 layers: intent in SPEC/AGENTS, facts in code, align in same change | J-C | |
+| 11 | Index trailing phrase = clause format; format is a candidate | J-V | meta; drop with format annotations |
+| 13 | Intent -> SPEC.md | J-C | pure pointer (format annotations on 13-27 are R of `docs/development-principles.md`「規範の書式は文書の役割から選ぶ」, ~15-25 B each) |
+| 14 | Architecture -> docs/architecture.md | J-C | pointer |
+| 15 | Principles/debugging -> docs/development-principles.md | J-C | pointer |
+| 16 | Comment rules -> docs/comment-guidelines.md | J-C | pointer |
+| 17 | Glossary -> docs/glossary.md | J-C | pointer |
+| 18 | Build/test -> docs/build-commands.md | J-C | pointer |
+| 20 | Settings UI design -> SETTINGS-DESIGN.md | J-C | pointer |
+| 21 | Pre-implementation checks -> .claude/rules/ | J-C | pointer |
+| 22 | Perf records -> PERFORMANCE.md | J-C | pointer |
+| 23 | Check-skill skeleton -> docs/check-skill-skeleton-design.md | J-C | pointer |
+| 24 | Review lenses -> .claude/agents/code-reviewer.md | J-C | pointer |
+| 25 | Design memos -> docs/design/ (frozen) | J-C | pointer |
+| 27 | Ops guide = root CLAUDE.md + AGENTS.md | J-C | self-reference; could drop |
+| 19 | Per-crate CLAUDE.md list (6 dirs) | R | `ls */CLAUDE.md`; G-module-index already enumerates them |
+| 26a | ADR = costly negative knowledge; 3 criteria; else PR body; may delete migrated ADRs | J-V | 920 B; criteria are judgment, cut to 1/3 |
+| 26b | ADRs not numbered | E | G-adr-file-names (`ADR-<slug>.md` + heading match) |
+| 32 | Bug vs spec-change test | J-C | |
+| 33 | Define testable acceptance criteria | J-C | |
+| 34 | Scope: read/touch/not-touch | J-C | (plan template; ⚠️ maybe already checked by plan-check headings) |
+| 35 | Merged? check with `git diff`, not log | J-C | |
+| 36 | Find all same-pattern code paths | J-C | pointer to development-principles |
+| 37 | "No change" needs enumerated cases | J-C | |
+| 39 | Record baseline I/O for behaviour-preserving changes | J-C | duplicated by `.claude/rules/snotra-core.md` l.25 |
+| 40 | Boundary conditions each get a case | J-C | |
+| 41 | Red -> Green | J-C | not mechanically checkable reliably |
+| 43 | Run all applicable categories A-G | E (partial) | pre-bash requires green `verify:tree` summary for HEAD before `gh pr create` (`readVerifyState`); `verify-tree.mjs` l.36-37: `RUNNABLE=[A,C,E,F,G]`, `ALWAYS=[E,F]` - **A and C run only if the agent requests them** (code read). Gap is mechanisable: derive A/C from changed paths in verify-tree (**S**) |
+| 47 | Apply referenced check when trigger hits | J-C | |
+| 51 | Symmetric pair -> /symmetric-check; write undo path | J-C | |
+| 52 | UI mode/guard -> /state-check | J-C | |
+| 53 | Before merging redundant reads, list dependents line by line | J-C | |
+| 54 | Persistence format -> /persistence-check | J-C | |
+| 55 | Callers via LSP findReferences; rename to count; `--all-targets`; bundle migration | J-V | 832 B. `--all-targets` part is E in CI (`cargo clippy --workspace --all-targets`) |
+| 56 | Concurrency triggers -> /race-check | J-C | declared SSOT of the predicate (3 rules point here); `scripts/race-boundaries.mjs` is SSOT of kinds ⚠️ two SSOTs |
+| 57 | Exhaustiveness -> population first, /plan-review Step 2b | J-C | |
+| 58 | New verification means -> principles doc | J-C | |
+| 59 | Temporary scaffolding -> decide removal at creation | J-C | |
+| 60 | Safety-net change -> read safety-nets.md; "stays green when broken?" | J-C | |
+| 61 | Removing mechanism: git grep prose vocabulary | J-C | |
+| 62 | Governance doc change -> run governance:check | E | CI job `governance check` (`ci.yml` l.66) on every PR |
+| 63 | One SSOT per fact; count PR body copies | J-C | |
+| 64 | New/deleted .rs -> `//!` + crate CLAUDE.md module table | E (table) + M (`//!`) | table: G-module-index (bidirectional). `//!` presence: new governance check `G-module-doc` (every `src/**/*.rs` starts with `//!`) **S** |
+| 65 | Feature/trace/hotkey change -> check smoke scripts | E (partial) | `.github/workflows/smoke.yml` runs on `pull_request` with `paths` incl. `src-tauri/**` (its comment: "PR 側ではこの paths が唯一の自動ゲート"), so a broken smoke premise goes red on the PR. Residual M: governance check that trace names used by `smoke-egui.ps1` exist in Rust sources **M** ⚠️ (not verified whether Smoke is a required check) |
+| 66 | Value-source change: trace downstream, place detector | J-C | |
+| 67 | N/limit change: trace all consumers, esp. persisters | J-C | |
+| 68 | Fix-forward: rerun the framework that found it | J-C | |
+| 69 | Unbounded-input proofs -> formal/CLAUDE.md | J-C | fingerprint part E (G-formal-links) |
+| 70 | Arch/build/principles impact -> include docs/ | J-C | |
+| 74 | Universal claims: falsification probe; test new rules on all cases | J-C | short form; overlaps `.claude/rules/governance-docs.md` l.31 (keep this one; l.31 holds extra rules, see there) |
+| 75 | Universal negatives need a different search method | J-C | |
+| 76 | Enumerations/proxy predicates go stale; point to SSOT | J-C | |
+| 77 | Don't put unguaranteed counts next to guarantees | J-C | |
+| 78 | Verify against SSOT, not copies | J-C | |
+| 79 | Before merging two things: "one future where only one changes?" | J-C | |
+| 80 | Execute written predicates/commands on real inputs | J-C | |
+| 81 | `origin/main` after fetch; diff 3-dot, log 2-dot | M | pre-bash shape rule: block `git diff A..B` (2-dot) and `git log A...B` (3-dot) when an endpoint is `main`/`origin/main`, and bare local `main` as range base; remedy text = this line. **S** (933 B saved) |
+| 82 | Measure the object, not a proxy | J-C | |
+| 86 | RETROSPECTIVE.md: no carried-over tasks | J-C | pointer to `/retrospective` (procedure SSOT) |
+
+Summary AGENTS.md: R ~245 B, E ~747 B, M ~933 B, J-C ~10188 B, J-V ~3291 B.
+
+### .claude/rules/comments.md (2329 bytes)
+| line | claim | class | evidence |
+|---|---|---|---|
+| 12 | SSOT is docs/comment-guidelines.md; router only | J-C | |
+| 16 | What to write -> 「第一原則」 | J-C | pure pointer (could collapse 16-21 into one) |
+| 17 | Shortening -> 「短く保つ」 | J-C | pointer |
+| 18 | Naming notation -> 「名指しと正本の指名」 | J-C | pointer |
+| 19 | rustdoc style -> 「rustdoc の様式」 | J-C | pointer |
+| 20 | Line breaks -> 「日本語の折返し」 | J-C | pointer |
+| 21 | JA/EN choice -> 「言語（日英）」 | J-C | pointer |
+| 25 | After doc-comment edits run cargo doc (category A) | E (partial) | CI `cargo doc --workspace --no-deps --document-private-items` blocks merge. Local: verify-tree runs A only if requested (`ALWAYS=[E,F]`), so pre-PR gate does not guarantee it. M remainder = same as AGENTS l.43 (auto-select A from `.rs` diff) **S** |
+| 26 | `#[cfg(test)]` docs are not checked by rustdoc; inject to confirm | J-V | 877 B; tooling fact, keep 1 sentence. Could be M (governance check scanning intra-doc links inside `mod tests`) **L** |
+
+Summary: E ~450, J-C ~746, J-V ~877.
+
+### .claude/rules/governance-docs.md (11648 bytes)
+| line | claim | class | evidence |
+|---|---|---|---|
+| 10 | Writing contract: no duplication, only necessary, no stale info | J-C | core norm (#898) |
+| 12 | Cite file + heading name; heading not checked; grep old name on rename | J-C (path part E) | path existence: G-references; ADR short cite: G-adr-citations |
+| 14 | No ordinal references (Step N, check ID, serial numbers) | M | new governance check: (a) cited `G-<name>` must exist in registry, (b) flag `Step \d`/`手順\d`/`第\d` ordinal refs in governance docs. **S** |
+| 15 | Don't copy mechanism internals into prose (#984 story) | J-V | 837 B -> 1-2 sentences |
+| 16 | Name by theme; ADR `ADR-<slug>`, checks `G-<name>` | E | G-adr-file-names; `registry.mjs` l.28 (id == filename) |
+| 17 | Heading moves: set-diff backticks/issue#/ADR names old vs new; grep old locations | M | npm script `prose:diff-ids -- <file>` doing `git show HEAD:` vs worktree `grep -oE` + set diff (the line literally specifies the algorithm). **S**. Remaining "independent re-derivation" is J |
+| 18 | Deleting ADR: rewrite active citations first; ADR bodies frozen | J-V | citation part E (G-adr-citations within `adrCitationDocs`) |
+| 22 | New sentence inside a deletion diff is new content | J-C | |
+| 23 | Moving is subtraction; net size includes pointers | J-C | |
+| 24 | Falsified-by-me text can't be "out of scope" | J-C | |
+| 25 | "X owns it" requires X's population covers it | J-C | |
+| 26 | Location prose goes stale on moves; grep concept words | J-V | 493 B |
+| 27 | Re-verify new location claims against current function location | J-V | 162 B (story #749) |
+| 28 | Rewritten `//!` must re-check items given away too | J-V | 202 B |
+| 29 | Re-read corrected paragraph in full, not diff | J-V | 302 B |
+| 30 | Check scope declaration before adding a clause | J-V | 551 B |
+| 31 | Falsification probe; 3 remedies; equivalence/effectiveness claims -> report injection; re-probe caveats; mutate "redundant" claims | J-V | 1553 B. Overlaps AGENTS l.74 (that's the short form, kept); this line carries extra rules (equivalence/effectiveness -> injection report, caveat re-probe, "冗長/余裕" mutation) -> keep these, drop the restated core, cut to ~400 B |
+| 32 | When applying a rule, check what its predicate counts (#1222 story) | J-V | 995 B -> ~250 |
+| 33 | Don't replace closed rule with open enumerated prohibitions | J-V | 700 B -> ~200 |
+
+Summary: E ~433, M ~1973, J-C ~2671, J-V ~6411.
+
+### .claude/rules/rust.md (2180 bytes)
+| line | claim | class | evidence |
+|---|---|---|---|
+| 12 | Read when editing .rs in 5 crates; crate rules in crate CLAUDE.md | J-C | |
+| 14 | Detector tests -> read safety-nets section; test-doc wording | J-C | router (needed because safety-nets.md isn't delivered for .rs) |
+| 15 | Moving `//!` locations -> governance-docs section | J-C | router |
+| 16 | Don't copy config default literals | J-C | pointer to `snotra-core/CLAUDE.md`「Config のフィールドと既定値」; M possible (test asserting no literal duplicates) **L** ⚠️ |
+| 18 | Narrowing visibility: count remaining callers; `#[cfg(test)]` beats `pub(crate)` | J-V | 741 B. The failure itself is E (rustc `dead_code` + CI `-D warnings`); keep the guidance in 1 sentence |
+| 19 | Widening visibility for tests = wrong cut; extract pure derivation | J-V | 468 B |
+
+Summary: J-C ~773, J-V ~1209.
+
+### .claude/rules/safety-nets.md (12113 bytes)
+| line | claim | class | evidence |
+|---|---|---|---|
+| 18 | Delivery scope + root docs not delivered; pointers to principles | J-C | |
+| 22 | Fault-inject once before relying on automation | J-C | |
+| 23 | Re-measure when mechanism placement/population changes | J-C | |
+| 24 | Mutation must match real regression; compile error is not detection | J-C | |
+| 28 | Mutate copies, never disable live hooks | J-C | |
+| 29 | Mutate targets not named verbatim elsewhere | J-C | |
+| 30 | node_modules junction: recursive delete kills main; unlink first | M | make `scripts/clean-worktrees.mjs` handle junctions (unlink non-recursively) + pre-bash shape rule blocking `rm -rf`/`Remove-Item -Recurse` on a path outside repo whose `node_modules` is a junction (needs fs check). **M**. Data-loss risk -> high value |
+| 31 | Suspect the harness before reading results | J-C | |
+| 32 | Windows timeouts: spawn + own timer + process-tree snapshot kill | M | extract a helper `scripts/lib/spawn-with-tree-kill.mjs` (pattern partially exists in `scripts/lib/SnotraMemoryScope.psm1`) with tests; rule becomes "use the helper". **M** (1153 B) |
+| 36 | No fault-injection procedure for norms | J-C | |
+| 37 | Model-quirk tweaks must name model+quirk | J-C | |
+| 38 | New check skill: population + cost symmetry | J-C | pointer to `docs/check-skill-skeleton-design.md` |
+| 39 | Bare globs in rules `paths` match root only; verify delivery | M | new governance check `G-rules-paths`: parse `.claude/rules/*.md` frontmatter, flag bare globs without `/` that match no root file or whose `**/` twin is absent (allowlist `*.md` pair). **S** |
+| 43 | "All/matched" needs a named sample in input | J-C | |
+| 47 | Break per condition before claiming coverage | J-C | |
+| 48 | Tests per failure reason; assert message | J-C | |
+| 49 | Write mutations before detector design | J-C | |
+| 50 | CI measurement in PR checklist; temp `push:` for dispatch-only | J-C | |
+| 51 | Recovery mechanisms: decide who sees hidden regressions | J-C | |
+| 55 | Check expectations vs current SPEC; residual boundary as criterion | J-V | 579 B; rule = bold first sentence |
+| 56 | Mutate in 2 directions (target / "is it looking"); degenerate inputs | J-V | 548 B |
+| 57 | Non-firing injection proves nothing; fire rare-but-severe detectors once | J-V | 643 B |
+| 58 | Count paths a new detector uniquely covers | J-V | 548 B |
+| 59 | Find false-positives whose remedy doesn't apply | J-V | 508 B |
+| 60 | Moving a detector = new detector; measure firing | J-V | 473 B |
+| 61 | Residual "0" records: property vs predicate construction | J-V | 857 B. For all 55-61: the bold sentence is the rule; incident narrative (#749, #872, #1004, #768, #1056, #1095) belongs in PRs |
+| 65 | New meaning for "null" state: close all paths | J-C | |
+
+Summary: J-C ~4423, J-V ~4156, M ~2532.
+
+### .claude/rules/snotra-core-search.md (2684 bytes)
+| line | claim | class | evidence |
+|---|---|---|---|
+| 9 | Router only | J-C | |
+| 13 | Responsibilities/score tiers -> search.rs `//!`, SearchEngine doc, `mod score_tier` | J-C | pointer |
+| 14 | Incremental predicate -> IncrementalCache / score_one_entry docs | J-C | pointer |
+| 16 | Current file locations of symbols after split | R | derivable via grep/LSP; stale-prone (contradicts snotra-core.md l.8 "don't assume file names") |
+| 17 | Cross-cutting invariants -> snotra-core/CLAUDE.md sections | J-C | pointer |
+| 21 | Incremental predicates must be monotone; change can_reuse/update in pairs | J-C | ⚠️ could be M: typed API (single struct method producing both read+write keys) **M** |
+| 22 | New match kind vs bitmask pre-filter | J-C | |
+| 23 | Wave1/2/kana -> read docs | J-C | pointer to `compute_wave1` doc |
+| 24 | Ord/BinaryHeap -> core CLAUDE.md discipline | R | dup of `snotra-core.md` l.24 (always co-delivered for search.rs) with parenthetical summary of `snotra-core/CLAUDE.md`「実装前チェック」 |
+
+Summary: R ~757, J-C ~1753.
+
+### .claude/rules/snotra-core.md (1955 bytes)
+| line | claim | class | evidence |
+|---|---|---|---|
+| 8 | Router; find by heading/symbol not filename | J-C | |
+| 12 | Parallel Vec field -> 「実装前チェック（必須）」 | J-C | pure pointer (12-18 headings verified to exist in `snotra-core/CLAUDE.md`) |
+| 13 | normalize_entry_key -> idempotency + history checklist | J-C | pointer |
+| 14 | char bitmask -> 「char_bitmask は query.rs に一元化済み」 | J-C | pointer |
+| 15 | New index.bin writer -> 「index.bin 書き込みの排他」 | J-C | pointer |
+| 16 | Index refresh triggers -> 「indexer.rs の索引更新の契機」 | J-C | pointer |
+| 17 | scan_all dedupe -> 「scan_all の重複排除」 | J-C | pointer |
+| 18 | UI strings / is_error -> 「開発ルール」 | J-C | pointer |
+| 22 | Incremental cache monotone | R | dup of snotra-core-search.md l.21 |
+| 23 | Persistence -> /persistence-check | R | dup of AGENTS.md l.54 (always loaded) |
+| 24 | Ord/Reverse/BinaryHeap discipline | R | dup of snotra-core/CLAUDE.md「実装前チェック」 |
+| 25 | Behaviour-preserving optimisation -> baseline | R | dup of AGENTS.md l.39 |
+
+Summary: R ~647, J-C ~1134. (Trigger section 22-25 is entirely duplicates.)
+
+### .claude/rules/snotra-egui-runtime.md (611 bytes)
+| line | claim | class | evidence |
+|---|---|---|---|
+| 8 | SSOT is crate CLAUDE.md 不変条件 | J-C | |
+| 12 | Concurrency -> /race-check | R | dup of AGENTS.md l.56 (always loaded) |
+
+Summary: R ~304, J-C ~177. Whole file is a delete candidate.
+
+### .claude/rules/snotra-settings.md (1764 bytes)
+| line | claim | class | evidence |
+|---|---|---|---|
+| 8 | Router | J-C | |
+| 12 | saved/draft update rule (summary) -> 「draft / saved 二重状態モデル」「保存フロー」 | R | parenthetical summary of `snotra-settings/CLAUDE.md`; pointer part J-C |
+| 13 | egui API types (summary) -> 「API の型に注意」 | R | same |
+| 14 | Heavy per-frame calls cached in new() -> 「フレームごとの重い処理を避ける」 | R | same |
+| 15 | No per-frame send_viewport_cmd -> 「ヘッドレス UI テスト」 | R | same |
+| 16 | PickerState.active reset on both paths in poll() | M ⚠️ | `snotra-settings/src/tabs/common.rs` l.146: `pub active: bool`, `pub result`; `poll()` already centralises the reset. Make fields private + `start()`/`poll()` the only mutators. **S-M** (count external writers first) |
+| 17 | Opener target: remove+add, never write `OpenerRule.target` | M ⚠️ | `snotra-core/src/opener.rs` l.20: `pub target: String` with `Serialize, Deserialize` and crate boundary (settings writes it). Private field + getter keeps serde working (`#[serde]` on private fields is fine) but every constructor site changes -> **M** |
+| 21 | Concurrency -> /race-check | R | dup AGENTS.md l.56 |
+
+Summary: R ~983, M ~342, J-C ~253.
+
+### .claude/rules/spec.md (1254 bytes)
+| line | claim | class | evidence |
+|---|---|---|---|
+| 8 | Check section renumbering | E | G-spec-sections (numbering continuity + SPEC §N refs) |
+| 9 | SPEC is as-built; confirm optional sub-features were adopted | J-C | |
+| 10 | Read generated external artifact before writing "accepted residual" | J-V | 664 B -> 1 sentence |
+
+Summary: E ~195, J-C ~344, J-V ~664.
+
+### .claude/rules/src-tauri.md (2966 bytes)
+| line | claim | class | evidence |
+|---|---|---|---|
+| 8 | Router; uncovered invariants live here | J-C | |
+| 12 | No runtime window creation (deadlock) | R | `src-tauri/CLAUDE.md`「ウィンドウ生成の制約」 |
+| 13 | ShellExecuteW needs COM STA | R | `commands/launch.rs` `launch_item_core` doc |
+| 14 | Don't hold engine lock across async/blocking | R (part E) | `snotra-core/CLAUDE.md`「engine.rs のロック最小化パターン」; std/tokio guard across `.await` is caught by `clippy::await_holding_lock` (suspicious group, warn -> CI `-D warnings`) ⚠️ not across spawn_blocking |
+| 18 | Spawned child processes must be killed in exit handler | M | typed API: `ChildRegistry` / Drop guard that kills on drop, spawn only through it (`main.rs` l.746 is the current manual kill). **M** |
+| 19 | New Win32 paths go through PlatformBridge | J-C | M possible via clippy disallowed_methods on `windows::Win32::*` but many legit existing calls -> **L** |
+| 20 | Flag-true needs reset path; `#[must_use]`; `let _ =` passes | M (must_use part E) | `#[must_use]` discard: E (CI clippy -D warnings; `commands/window.rs` l.34). `let _ =` gap: `clippy::let_underscore_must_use = "deny"` in `[workspace.lints.clippy]`. There are **400 `let _ = ` sites** across the 5 crates (grep); only those binding a must_use value (incl. `Result`) fire, count unmeasured -> **M-L**, or scope narrowly to src-tauri via `#![deny]` ⚠️ |
+| 21 | Win32-dependent modules not unit-testable | J-C | |
+| 25 | Concurrency -> /race-check; `.await` exists in updater | R | dup AGENTS.md l.56; `.await` fact is code |
+| 26 | Hotkey/window/slash changes -> category C smoke | J-C | partly R of `docs/build-commands.md` l.406 (Smoke workflow paths) |
+
+Summary: R ~938, M ~649, J-C ~1142.
+
+---
+
+## Totals (classified lines, approx bytes)
+| file | R | E | M | J-C | J-V |
+|---|---|---|---|---|---|
+| CLAUDE.md | 742 | 698 | 685 | 3669 | 569 |
+| AGENTS.md | 245 | 747 | 933 | 10188 | 3291 |
+| comments | 0 | 450 | 0 | 746 | 877 |
+| governance-docs | 0 | 433 | 1973 | 2671 | 6411 |
+| rust | 0 | 0 | 0 | 773 | 1209 |
+| safety-nets | 0 | 0 | 2532 | 4423 | 4156 |
+| snotra-core-search | 757 | 0 | 0 | 1753 | 0 |
+| snotra-core | 647 | 0 | 0 | 1134 | 0 |
+| snotra-egui-runtime | 304 | 0 | 0 | 177 | 0 |
+| snotra-settings | 983 | 0 | 342 | 253 | 0 |
+| spec | 0 | 195 | 0 | 344 | 664 |
+| src-tauri | 938 | 0 | 649 | 1142 | 0 |
+| **sum** | **4616** | **2523** | **7114** | **27273** | **17177** |
+
+Delete candidates (R+E) ~7.1 KB; J-V cut to 1/3 saves ~11.5 KB more; M conversions remove ~7.1 KB of prose (leaving 1-line pointers). Realistic floor ~33-36 KB of the 61.9 KB. Most of the J-V mass is incident narrative (#NNN stories) attached to a 1-sentence rule.
+
+## (1) Top 10 M -> mechanism conversions (value / effort)
+1. **Safety-net PR banner** (CLAUDE.md l.10) -> pre-bash at `gh pr create` / `merge-pr.mjs` pre-merge: diff touches safety-net paths => body must start with the banner. S-M. (Merge itself is already user-gated: `/merge-pr` user-only + hand-merge blocked.)
+2. **git range forms** (AGENTS.md l.81, 933 B) -> pre-bash shape rule for 2-dot `diff` / 3-dot `log` against `main`/`origin/main` and local `main` base. S.
+3. **verify-tree category auto-selection** (AGENTS.md l.43, comments.md l.25) -> verify-tree adds A when the diff has `.rs`, C for Smoke paths (`ALWAYS=[E,F]` today). S.
+4. **Branch prefix** (CLAUDE.md l.9) -> pre-commit/pre-push rejects non `feat|fix|chore/` (allow `claude/` harness branches). S.
+5. **No rebase / force-push on pushed branch** (CLAUDE.md l.15) -> pre-bash shape rule. S.
+6. **Junction-safe deletion** (safety-nets.md l.30) -> `clean-worktrees.mjs` junction unlink + pre-bash guard. M. Prevents main `node_modules` loss.
+7. **Rules `paths` bare-glob** (safety-nets.md l.39) -> `G-rules-paths` governance check. S.
+8. **Ordinal / non-existent check-ID citations** (governance-docs.md l.14) -> governance check on `G-<name>` existence + ordinal patterns. S.
+9. **`//!` presence on every .rs** (AGENTS.md l.64) -> `G-module-doc`. S.
+10. **Identifier set-diff on heading moves** (governance-docs.md l.17) -> `npm run prose:diff-ids`. S. (Runners-up: `let_underscore_must_use` src-tauri l.20 M-L (400 `let _ =` sites); Windows tree-kill helper safety-nets l.32 M; `OpenerRule.target`/`PickerState.active` private fields snotra-settings l.16-17 M; child-process Drop guard src-tauri l.18 M; user-only skills table check CLAUDE.md l.49-54 S, or just delete the table.)
+
+## (2) Uncertain ⚠️
+- CLAUDE.md l.32, l.37 and AGENTS.md l.3: harness behaviours (report*.md Write refusal, `name:` delivery, rules delivery). Not derivable from repo -> labelled J, but they may be outdated with harness versions; not re-measured here.
+- AGENTS.md l.43 / comments.md l.25 E(partial): resolved by code read - verify-tree always runs only E,F; A/C only on request. So "partial" is accurate; mechanisable gap listed in Top-10 #3.
+- G-* evidence is header-level only (predicate bodies of G-module-index, G-spec-sections, G-adr-file-names not read). E labels AGENTS l.64, spec.md l.8, governance-docs l.16, AGENTS l.26b rest on those headers.
+- CLAUDE.md l.9b: prefix hook would hit harness branches (`claude/...` exists locally); allowlist needed.
+- snotra-settings l.16-17 private-field proposals: field visibility read, external writers not counted.
+- AGENTS.md l.34 might be partly enforced by `scripts/plan-check.mjs` (plan headings); only header read.
+- AGENTS.md l.56 vs `scripts/race-boundaries.mjs`: both claim SSOT status (predicate text vs kinds definition). Possible duplication not resolved.
+- AGENTS.md l.65 relabelled E(partial) after reading `smoke.yml` `on.pull_request.paths`; not verified whether Smoke is a required status check in the ruleset.
+- The scratchpad `classify/` dir is shared with sibling agents; an earlier `map.txt` was overwritten by another agent, so this file's sums use `map-tier1.txt`.
+- comments.md l.25 E: CI enforces before merge, but the rule's goal is *local* pre-push detection; E only via verify-tree gate if category A was requested.
+- src-tauri.md l.14: `await_holding_lock` covers std Mutex guards across `.await` only; the rule also covers async/blocking boundary (spawn_blocking) -> partial.
+- snotra-core-search.md l.21: whether a typed API can enforce monotonicity is speculative.
+- rust.md l.16 (no copying default literals): enforcement idea is L and may be impractical.
+- AGENTS.md l.74 vs governance-docs.md l.31: classified AGENTS short form J-C (kept), l.31 J-V (extra rules kept, restated core cut). Choosing the other direction is a valid design call.
+- Pointer rule (pure pointer = J-C) is a stance; if path-triggered routing is judged low-value, comments.md l.16-21 and snotra-core.md l.12-18 (~1.3 KB) become R.
+
+## (3) Minimal rewrite outline (J items only)
+Root CLAUDE.md
+- `@AGENTS.md` import; one line: Claude-specific ops here.
+- Safety-net changes: PR OK, merge only after user agreement (until mechanised; then a pointer to merge:pr).
+- Hook rejections: follow the remedy in the message (SSOT pre-bash.mjs).
+- Charter: speak up about over-complexity; record durable learnings in repo, memory is temporary.
+- Delegation: check file overlap before parallel work; don't change the target while checks run; delegated results go to a caller-chosen path (not `report*.md`); long work commits per green phase and writes partial results early; brief reviewers on intentional non-DRY; verify branch/sha/count of 0-finding reports; ask for ⚠️ findings + a reverse audit; `name:` agents need SendMessage, transcripts in `subagents/*.jsonl` (1 line); take findings, not their causal story.
+- Communication: analysis requests -> report only; implement plans as written, don't revert intentional refactors.
+- User-only skills cannot be invoked via Skill tool: read SKILL.md (no table).
+
+AGENTS.md
+- Rules delivery caveat (bash reads don't deliver; isolated worktrees need explicit Read) - 2 sentences.
+- 3-layer split (intent / code / same-change alignment).
+- Doc index: one pointer per doc, no format annotations, no crate list.
+- ADR criteria (3 conditions, else PR body) - 2 sentences.
+- Workflow: bug vs spec change; testable acceptance; read/touch/not-touch scope; merged? use diff; find same-pattern paths; enumerate "no change"; baseline I/O; boundary cases; Red->Green.
+- Trigger table (keep rows 51-61, 63, 66-70; shorten 55 to 2 sentences; drop 62/64 rows once E is relied on).
+- Verification manners: falsification probe for universals (single SSOT, short form); universal negatives need a different search; point to SSOT not counts; verify against SSOT; "one future where only one changes?"; execute written predicates on real input; measure the object not a proxy.
+- RETROSPECTIVE: no carried-over tasks -> pointer to `/retrospective`.

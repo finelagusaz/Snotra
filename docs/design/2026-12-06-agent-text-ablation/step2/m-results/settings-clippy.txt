@@ -1,0 +1,78 @@
+# settings-clippy: snotra-settings の「API X を直書きしない（Y を使う）」規則を clippy disallowed-methods にする
+
+- worktree: C:/workspace/Snotra/.claude/worktrees/at-m-settings-clippy
+- branch: chore/agent-text-m-settings-clippy（base origin/main = 85bccfaa）
+- toolchain: clippy 0.1.100（rust 1.100）、egui 0.37.0
+- 状態: 実装済み・検証済み・コミット済み（sha は末尾）
+
+## 変換した規則
+
+| 正本の散文（origin/main 85bccfaa） | 禁止パス | 置き換え先 (Y) |
+|---|---|---|
+| snotra-settings/SETTINGS-DESIGN.md:47 「`Color32::from_rgb(...)` をタブに直書きしない」 | `egui::Color32::from_rgb` と、RGB(A)/グレーを数値から作る兄弟の構築子 `from_rgba_premultiplied` / `from_rgba_unmultiplied` / `from_rgba_unmultiplied_const` / `from_gray` | `style` の色トークン |
+| snotra-settings/SETTINGS-DESIGN.md:54 「`ScrollArea::vertical()` を直書きしない」 | `egui::ScrollArea::vertical`（と `horizontal` / `both` / `new`） | `style::tab_scroll_area` |
+| snotra-settings/CLAUDE.md:32 「色 / 余白 / ScrollArea / フォントサイズは style のトークン・ヘルパーを通す……`Color32::from_rgb` の直書きが許されるのは visual の色編集機能だけ」 | 上の 2 群が、この行の「色」「ScrollArea」の部分を守る | 同上 |
+
+兄弟の構築子を含めた理由: 規約が守るのは「色を直書きしない」「ScrollArea は style を通す」なので、名指しされた 1 メソッドだけ禁じると同じ値を別の構築子で書いて素通りできる。除外したもの（`from_hex` は visual の色編集が使う明示の例外。`Color32::RED` などの関連定数はメソッドではないので止められない。`app.rs` のテストが正当に使っている）とその理由は `snotra-settings/clippy.toml` 冒頭のコメントにある。
+
+機構にしなかった、同じ種類に見える規則:
+- 「余白を直書きしない」（`add_space(リテラル)`）: `add_space` 自体はトークンを渡す正しい使い方なので、メソッドの禁止では書けない。
+- 「フォントサイズを直書きしない」: 散文に禁止 API が無い（`apply_type_ramp` が登録する）。
+- 「2 カラム設定は `settings_grid`」（`Grid::new`）、`section_heading`（`ui.heading`）: 書き方は「Y を使う」であって「X を呼ぶな」ではない。列数が違う `Grid` は正当に要りうるので、禁止は偽陽性になる。
+
+## 追加・変更した設定
+
+- `snotra-settings/clippy.toml`（新規）: 上の 9 パスに、置き換え先を名指す `reason` を付けた。
+- `snotra-settings/src/style.rs`: 1 行のコメント付きの `#![allow(clippy::disallowed_methods)]` を置いた。包む側のモジュール（16 個の `pub const … = Color32::from_rgb(…)` と `tab_scroll_area`）であり、ここだけが許可されている場所。他に違反している所は無かった（allow を足す前の clippy の指摘は、すべて style.rs の中だった）。
+- レベル: 新しい設定は不要だった。ルートの `[workspace.lints.clippy] disallowed_methods = "deny"` と、snotra-settings の `[lints] workspace = true` で、もう error になる（`-D warnings` が無くても exit 101 になることを実測した。下記）。
+- `scripts/governance/checks/G-clippy-disallowed.mjs`: `TARGETS`（crate ごとの clippy.toml・manifest・必須パス）を足し、`REQUIRED_SETTINGS_DISALLOWED_METHODS` を加えた。src-tauri と同じ 3 つの検査（ファイルの欠落・配列の欠落・必須パスの欠落や書き損じ、egui を依存として宣言しているか）が、snotra-settings にも掛かる。
+- `G-clippy-disallowed.test.mjs`: base fixture に settings の 2 ファイルを足し、母集団欠落のテストを 5 入力に広げた。settings 用の赤ケースを 5 つ（削除・1 行欠落・書き損じ・egui 依存の消滅・crate 間の集合の取り違え）と、実ファイルのカナリアを足した。
+- 古くなった数を直した: ルート `Cargo.toml` の [workspace.lints.clippy] のコメント（「src-tauri/clippy.toml の禁止」→「crate ごとの clippy.toml」、「clippy.toml を持たない 3 crate」→「…crate」）と、`src-tauri/clippy.toml:79` の「3 crate」。
+
+### 配置の判断（ガバナンス検査との関係）
+
+- crate ごとの clippy.toml で問題ない。clippy は `CARGO_MANIFEST_DIR` から上へ clippy.toml を探すので、`snotra-settings/clippy.toml` は snotra-settings にしか掛からない（src-tauri が #950 から使っているのと同じ配置）。G-clippy-disallowed も G-workspace-lints も、crate ごとのファイルを禁じていない。
+- ワークスペースのルートに clippy.toml を置く案は採らなかった。`clippy.toml` を持つ crate はルートのファイルを読まない（マージされない）ので、src-tauri には届かない。持たない crate（core / raster / runtime）には、Color32/ScrollArea の禁止が無関係に掛かる。src-tauri/clippy.toml の「Cargo.toml へ移せるのはレベルだけ」の段と同じ理由である。
+- G-clippy-disallowed を広げた理由: 書き損じたパスは沈黙する（下の証拠 3）。src-tauri/clippy.toml の冒頭は、禁止を足すたびに Node の検査へ登録することを求めている。ここは**セーフティネットの変更**なので、PR を作るなら本文の冒頭に「マージは合意してから」と書く必要がある。
+
+## 証拠
+
+1. allow が無いときに style.rs が赤くなる（設定が効いており、`const` 項目の中も見ていること）:
+   `cargo clippy -p snotra-settings --all-targets` → `use of a disallowed method egui::Color32::from_rgb` が 16 件（style.rs:42–67 の `pub const` 全部）、`egui::ScrollArea::vertical` が 1 件（style.rs:103）、exit 101。
+2. 注入（tabs/visual.rs の末尾に一時的に足し、その後元に戻した）。`cargo clippy -p snotra-settings --all-targets -- -D warnings` → exit 101。disallowed-method の error が、注入した 8 箇所すべてで出た:
+   - `const PROBE_CONST: Color32 = Color32::from_rgb(1,2,3);`（const 項目）→ 検出
+   - `static PROBE_STATIC: Color32 = Color32::from_gray(7);`（static）→ 検出
+   - `const fn probe_const_fn() -> Color32 { Color32::from_rgb(4,5,6) }`（const fn の本体）→ 検出
+   - `use egui::Color32 as ProbeAlias;` を経た、fn の中の `const INNER = ProbeAlias::from_rgba_unmultiplied_const(..)`（別名 + 入れ子の const）→ 検出
+   - `let f: fn(u8,u8,u8)->Color32 = Color32::from_rgb;`（呼ばずに関数ポインタにした形）→ 検出
+   - `egui::ScrollArea::vertical()` / `egui::ScrollArea::new([true,false])` → 検出
+   - `const { Color32::from_rgb(9,9,9) }`（インライン const ブロック）→ 検出
+   `-D warnings` を付けずに同じ注入で走らせても exit 101（disallowed の error が 8 件）だった。deny は workspace の lints から来ており、コマンドラインのフラグには依存していない。
+   **const の検出について**: clippy 0.1.100 は const 項目・static・const fn・インライン const の中の呼び出しを検出する。抜けは見つからなかったので、テストは足していない。clippy.toml にこの事実を 1 行書いた。
+3. 書き損じは沈黙する（Node 検査を広げた理由）: 一時的に `"egui::Color32::from_rgb"` → `"egui::Color32::from_rgbb"` と書き換え、tabs/search.rs に `egui::Color32::from_rgb(1,2,3)` の呼び出しを注入した → clippy は `does not refer to a reachable function` の warning（-D warnings でも error に昇格しない）を出すだけで、**呼び出しは検出しなかった**（出た error は、注入した fn の dead_code だけ）。元に戻した。G-clippy-disallowed の新しい赤ケース「snotra-settings の書き損じ」が、この形を捕まえる。
+4. 検査の変異: `TARGETS` から snotra-settings の行をコメントアウトする → 新しいテストのうち 6 本が赤になった（母集団欠落・削除・1 行欠落・書き損じ・egui 依存・取り違え）。元に戻した。
+
+## 検証（最終状態）
+
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0
+- `cargo test -p snotra-settings` → 64 passed
+- `cargo fmt --all -- --check` → exit 0
+- `npm run governance:check` → 全検査 passed（検査 14 件）
+- `npx vitest run scripts/governance` → 17 ファイル、275 tests passed（G-clippy-disallowed は 38 本）
+
+## 機構が守るようになり、消せるようになった散文（origin/main 85bccfaa の file:line）
+
+- `snotra-settings/SETTINGS-DESIGN.md:47` — 「`Color32::from_rgb(...)` をタブに直書きしない。意味色はこのトークンを使う。」 → 前半は clippy が守る（reason がトークンを指す）。後半の「意味色はトークンを使う」は、表の直後の 1 句として残してもよい。
+- `snotra-settings/SETTINGS-DESIGN.md:54` — 「`ScrollArea::vertical()` を直書きしない。」の文 → 消せる（前半の「タブ本体は `style::tab_scroll_area` で開始する」は案内として残す）。
+- `snotra-settings/CLAUDE.md:32` — 「**適用範囲**: `Color32::from_rgb` の直書きが許されるのは visual の色編集機能だけである。」の文 → 消せる。この文はもともと実態とずれていた（from_rgb があるのは style.rs のトークンだけで、visual の色編集は `from_hex` を使う）。正しい許可の場所は clippy.toml と style.rs の allow が持つ。太字の前半（色 / 余白 / ScrollArea / フォントサイズ）は、余白とフォントサイズが機構化されていないので残す。
+- `snotra-settings/SETTINGS-DESIGN.md:89` — 「（`from_rgb` 直書き禁止の対象外）」の括弧書き → clippy.toml の「含めなかったもの」が正本になったので、そちらを指す形にできる。
+- `snotra-settings/SETTINGS-DESIGN.md:95`（チェックリスト 3 の「色・ScrollArea」）→ 色と ScrollArea は機構化した。余白とフォントサイズは散文のまま。
+
+### 追従が要る .md（この作業では編集禁止なので未対応）
+
+- `docs/build-commands.md:57` — 「`src-tauri/clippy.toml` の `disallowed-methods` へ禁止を足したら……`REQUIRED_DISALLOWED_METHODS` へも足す」は src-tauri だけを名指している。snotra-settings/clippy.toml → `REQUIRED_SETTINGS_DISALLOWED_METHODS` の対を足す必要がある（今の文は偽ではないが、完全でもない）。
+- `snotra-settings/CLAUDE.md`「スタイルシステム」に、機構（clippy.toml + style.rs の allow）への 1 行の参照を置くとよい。
+
+## コミット
+
+- e97d6a8f077fdb3c9792adb320298bdc7545d2c3（chore/agent-text-m-settings-clippy、push していない）

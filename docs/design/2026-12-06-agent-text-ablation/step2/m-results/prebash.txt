@@ -1,0 +1,97 @@
+# pre-bash: git diff / git log の origin/main 範囲の形を機械化する
+
+- worktree: C:/workspace/Snotra/.claude/worktrees/at-m-prebash
+- branch: chore/agent-text-m-prebash（起点 origin/main = 85bccfaacea0a759e1cb2b10d9b5adcb41e9bce0）
+- 状態: 完了。コミット 2 本（push・PR はしていない。`.md` は編集していない）
+  - 99e289d4 chore(hooks): origin/main を片側に置いた git diff の 2 点形と git log の 3 点形を pre-bash で止める
+  - a9cb470c fix(hooks): origin/main の範囲の判定で、引用の内側の語を外し、コマンド置換の閉じを読む（HEAD）
+- worktree の `node_modules` は `npm ci` による実体のインストールで、junction ではない（再帰削除しても本体は消えない）
+
+## 規則の意味
+
+`.claude/hooks/pre-bash.mjs` に 2 つの述語を足し、`judgeCommandShape` の platform を問わない側（`mergesPrByHand` の後ろ）へ配線した。
+
+- `diffsMainTwoTrees(command)` → 理由 `SHAPE_REMEDY.diffMainTwoTrees`
+  - コマンド位置の `git ... diff`（グローバルフラグ可・`diff-tree`/`difftool` は対象外）で、`revWords` が返す語に
+    - 2 点形 `A..B`（点はちょうど 2 個。空の側可）で、どちらかの側が main 側、または
+    - 範囲でない位置引数の先頭 2 つの片方が main 側で、もう片方が rev の形（`OTHER_REV`: HEAD 系・7〜40 桁 hex（`~^` 接尾可）・`origin/`・`refs/`・`feat/`・`fix/`・`chore/` で始まる語・main 側）
+  - 除外: `--merge-base`・`--no-index` を含む
+- `logsMainSymmetric(command)` → 理由 `SHAPE_REMEDY.logMainSymmetric`
+  - コマンド位置の `git ... log`（`shortlog` は対象外）で、`revWords` が返す語に 3 点形 `A...B`（点はちょうど 3 個）があり片側が main 側
+  - 除外: `--left-right`・`--left-only`・`--right-only`・`--cherry-pick`・`--cherry-mark`・`--cherry`
+- `revWords`: サブコマンドより後ろで `--` より前の語。引用符を含む語と、引用の内側の語は返さない（`"`/`'` の数で対応を見る。エスケープは解釈しない）。語の末尾のコマンド置換の閉じ（`)` とそれに続く引用符）は外してから見る
+- main 側 = `MAIN_REV`: `main`・`origin/main`・`refs/heads/main`・`refs/remotes/origin/main` の語そのもの
+- 両述語とも前判定 `command.includes("main")` で、`main` を含まないコマンドでは正規表現を回さない
+- 走査は元の文字列の `gitSegments` だけ（`unquotedView` の見え方は使わない）
+
+拒否文言（復帰手順つき）:
+- diff: なぜ（merge-base を取らない・origin/main が進むと自分の変更が消え他 PR の変更が逆向きに出る）＋ `git fetch origin` してから `git diff origin/main...<rev>`、ローカル `main` は fetch で進まないので `origin/main` を起点に、2 語目がパスなら `--` を前に、意図して直接比べるなら `git rev-parse origin/main` で sha に、引用の言及は `-F <path>`
+- log: なぜ（対称差で他 PR のコミットが混ざる）＋ `git fetch origin` してから `git log origin/main..<rev>`、起点は `origin/main`、対称差を意図するなら `--left-right` 等、引用の言及は `-F <path>`
+
+## テスト（`.claude/hooks/pre-bash.test.mjs`）
+
+- `describe("diffsMainTwoTrees — main を片側に置いて 2 つの木を直接比べる git diff")`: 当たる 20 件・当たらない 32 件
+  - 当たる側に `x=$(git diff --name-only origin/main HEAD)`・`$(git diff HEAD..origin/main)`
+  - 当たらない側に、`git diff origin/main...HEAD`・`git diff HEAD`・`git diff --cached`・`git diff 85bccfaa 9f380cc7`・`git diff origin/main src/x.rs`・`git diff HEAD -- main`・`git diff --merge-base origin/main HEAD`・`src/main.rs`/`mainline`/`feature/main`/`origin/main-old`・`diff-tree`/`difftool`・`git commit -m "use git diff origin/main..HEAD"`・`echo "..."`・`grep -n "git diff origin/main HEAD" AGENTS.md`・`git log --grep "origin/main..HEAD"`・`git diff -G "x origin/main..HEAD"`・`git diff -G 'a origin/main HEAD b'`・`git diff $(git rev-parse origin/main) HEAD`
+- `describe("logsMainSymmetric — main を片側に置いた git log の 3 点形（対称差）")`: 当たる 10 件・当たらない 20 件（`--left-right`/`--cherry-pick`/`--cherry-mark`/`--cherry`・4 点・`shortlog`・`--grep "HEAD...origin/main"`・`--grep "see origin/main...HEAD"`・`-S "git log origin/main...HEAD"`・`git commit -m "x; git log origin/main...HEAD"` を含む）
+  - `it("区切りを含む引用の内側の言及は、範囲の語が閉じの引用符に接していなければ止める")`（受容する過剰検出の固定）
+  - `it("引用符で囲んだ範囲は見ない（受容する過小検出）")`
+- `describe("judgeCommandShape — origin/main の範囲の形の理由")`: 理由ごとの needle 7 件（3 platform）・「diff と log は別の理由で止める」・「拒否文言が勧める手は止めない」5 件
+- 既存への追加: import、`PLATFORM_FREE`（2 件）、`ALL_REASONS`（2 件）、全域関数の `PREDICATES`、`git` フラグの指数爆発の時間テスト、#1523 の時間テスト 2 本、プロセス起動 e2e `it("origin/main を片側に置いた diff の 2 点形と log の 3 点形はどの OS でも exit 2")`
+
+## Red の証拠
+
+- 1 本目: 述語を `false` を返すスタブとして export し（未配線）、テストを先に書いて走らせた: `Tests 42 failed | 513 passed (555)`。赤の一覧は `m-results/red.log` にある。ただしこのログは `2>&1 > file` の順で取ったので stderr（assert の本文）が入っていない（ファイル内の `AssertionError` は 0 件）。assert の本文はその場の端末出力で確かめた（すべて `AssertionError: expected false to be true` / `expected undefined to be 'block'` / スタブの null 理由を読む `TypeError` 1 件で、モジュール解決の失敗ではない）
+- 1 本目の実装後: 1 件が赤（`当たらない: git diff origin/main~1..origin/main`）。テストの誤り（右側が origin/main そのもので、規則上は当たるのが正しい）で、`git diff origin/main~1..HEAD` に直した。`Tests 555 passed (555)`。変異で生き残りが出たので `git diff HEAD -- main` を足して 556
+- 2 本目（advisor の指摘した 2 つの穴）: テストを足して 1 本目のコミット（99e289d4）の `pre-bash.mjs` で走らせた: `Tests 8 failed | 559 passed (567)`（`m-results/red2.log`、`> file 2>&1` で取り AssertionError を含む）。赤: `x=$(git diff --name-only origin/main HEAD)`・`$(git diff HEAD..origin/main)`・`echo $(git diff --stat HEAD..origin/main)`・`"$(git log --oneline HEAD...origin/main)"`（見落とし）、`git diff -G "x origin/main..HEAD"`・`git log --grep "see origin/main...HEAD"`・`git log -S "git log origin/main...HEAD" -- AGENTS.md`・`git commit -m "x; git log origin/main...HEAD"`（誤爆）。修正後 `Tests 567 passed (567)`
+
+## 変異注入（許可側のテストが空振りでないことの確認）
+
+worktree の `pre-bash.mjs` に 1 つずつ変異を当てて hook のテストを走らせ、終わったら元へ戻した（戻したことは `cmp` で確認）。スクリプト: `m-results/mutate.mjs`。最終版（a9cb470c）への結果: `m-results/mutations3.log`（下表。99e289d4 への結果は `mutations.log` / `mutations2.log`）。赤はすべて AssertionError。
+
+| 変異 | 結果（a9cb470c） |
+|---|---|
+| `MAIN_REV` の錨を外す（`/main/`） | 6 件赤（`src/main.rs`・`mainline`・`feature/main`・`origin/main-old`・`origin/main~1`・log の `mainline`） |
+| 点の数の確認を外す | 5 件赤 |
+| `--left-right` などの除外を外す | 5 件赤 |
+| `--merge-base` の除外を外す | 1 件赤 |
+| 2 語目の rev 判定を外す | 1 件赤（`git diff origin/main src/x.rs`） |
+| `--` の後ろも見る | 1 件赤（`git diff HEAD -- main`。99e289d4 の初回測定では生き残り、このテストを足した） |
+| 引用符を含む語を外さない | 4 件赤 |
+| 引用の内側の語を外さない | 1 件赤（`git diff -G 'a origin/main HEAD b'`） |
+| コマンド置換の閉じを外さない | 4 件赤 |
+| `unquotedView` の見え方でも探す | 3 件赤 |
+
+## 検証（a9cb470c）
+
+- `npm test`（全体）: `Tests 1324 passed (1324)`
+  - 99e289d4 の時点の 1 回目に `引用符で囲んだ値の病的入力でも時間内に終わる（#1523） > フラグの値が区切りを越えて食う形が時間内に終わる` が 500 ms の上限で 1 件赤。入力（`"; gh -a".repeat(3000)`）は `main` を含まないので、新しい述語は `includes("main")` の前判定で止まる。続けて 2 回走らせ、どちらも全件 green。並列実行の負荷による既存の時間テストの揺れと判断した
+- hook のテスト単体: `Tests 567 passed (567)`
+- `npm run governance:check`: `全検査 passed（検査 14 件）`
+- live の hook は本体の版なので、この規則はこのセッションでは効いていない（ヘッダの「この hook は CLAUDE_PROJECT_DIR が指す本体の版で走る」）。端から端の確認はプロセス起動の e2e テストだけである
+
+## 判断したこと
+
+1. **`--left-right` などを付けた log の 3 点形は止めない。** AGENTS.md の理由は「対称差なので他の PR のコミットが混ざる」で、左右を区別して出す形（`--left-right`・`--left-only`・`--right-only`・`--cherry-pick`・`--cherry-mark`・`--cherry`）では混ざっても見分けられ、2 点形へ直すと意図が壊れる（復帰手順が当てはまらない）。同じ節の「2 つの版を意図して直接比べるものは対象ではない」と同じ扱いにした
+2. **見え方（`unquotedView`）では探さない。** ファイルの慣習（git の判定は両方の見え方）から外れる。見え方では引用の内側の言及が範囲に見え、復帰手順の当てはまらない拒否になる（safety-nets「拒否する機構の誤爆は一様でない」）。この形を引用符で割る動機は無い（直すのは点 1 つ）。代償の過小検出（`git "diff" origin/main..HEAD`・`git diff "origin/main..HEAD"`）はテストで固定。逸脱の理由は `diffsMainTwoTrees` の doc とヘッダの判定単位の項に書いた
+3. **引用の内側の語は rev として読まない**（`revWords`）。複数語の引用（`-S "git log origin/main...HEAD"`）も、区切りを含む引用で範囲の語が閉じの引用符に接している形（`git commit -m "x; git log origin/main...HEAD"`）も止めない
+4. **残る過剰検出（依頼の「引用の内側の語では止めない」からの逸脱）**: 区切りを含む引用の内側で、範囲の語が閉じの引用符に接していない形（`git commit -m "x; git log origin/main...HEAD y"`）は止まる。`AT_CMD_POS` が引用の内側の区切りでコマンド位置を作り、切り出したセグメントには開きの引用符が無いため。引用パーサ無しには消せない。テストで意図として固定し、拒否文言に `-F <path>` を書いた
+5. **空白区切りの 2 つの rev は、2 語目が rev の形のときだけ止める。** `git diff origin/main src/x.rs` はパスと区別できないので止めない（受容する過小検出）。rev の形 = HEAD 系・7〜40 桁 hex（`~^` 可）・`origin/`・`refs/`・`feat/`・`fix/`・`chore/`（リポジトリのブランチ接頭辞。同名のディレクトリは無いことを確認）。`git diff origin/main feat/x` は止まり、`git diff origin/main other-branch` は通る
+6. **main 側は名前そのもの**（`main`・`origin/main`・`refs/heads/main`・`refs/remotes/origin/main`）。`origin/main~1` などの祖先指定は版を意図して選んだ形として見ない
+7. **見ないもの**: 1 つの rev だけの `git diff origin/main`（作業ツリーとの比較。依頼の範囲外）、`--merge-base`・`--no-index`、`git rev-list`・`git shortlog` の 3 点形（依頼の範囲外。足りないと分かったら足す）、ローカル `main` を起点にすること自体（`git log main..HEAD` は通す）、`sh -c`/`eval` の内側などコマンド位置に現れない形（ファイル全体の受容する未対応リスクと同じ）
+8. 拒否文言が勧める手（`git fetch origin && git diff origin/main...HEAD`・`git fetch origin && git log origin/main..HEAD`・`git diff origin/main -- src/x.rs`・`git diff $(git rev-parse origin/main) HEAD`・`git log --left-right ... origin/main...HEAD`）が win32 で別の判定に止められないことをテストで固定した
+9. 全コマンドで走るので、`mergesPrByHand` と同じく `command.includes("main")` の前判定を置いた
+
+## 機械化された散文と、消せるかどうか（行は origin/main = 85bccfaa の版）
+
+前提の但し書き: hook が見るのは Bash / PowerShell ツールで打つコマンドだけである。スクリプト・workflow・スキルや文書に書くコマンドは hook を通らない。`AGENTS.md:80` は「文書に書くコマンドも同じである」と書くので、散文を消すと、文書・スクリプトに書くコマンドの形を律するものは無くなる。
+
+- `AGENTS.md:81`（「検証の作法（全タスク共通）」の 2 段目の箇条）は**一部だけ**機械化された:
+  - 打つコマンドについては機械化済み: 「差分（`git diff`）は 3 点形（`origin/main...<rev>`）で取る。2 点形の `diff` は merge-base を取らずに 2 つのツリーを比べるので、`origin/main` が先へ進むと自分の変更が消え、他の PR の変更が逆向きに出る。コミットの範囲（`git log`）は 2 点形（`origin/main..<rev>`）で取る。`log` の 3 点形は対称差なので、他の PR のコミットが混ざる。」——理由も拒否文言へ移した。消すなら、上の但し書き（文書・スクリプトに書くコマンド）を受け入れるかの判断が要る
+  - 消せない（機械化していない）: 「main から切ったブランチの差分・範囲は、`git fetch` したあとの `origin/main` を起点にする。ローカルの `main` は … 古いことがある。… `origin/main` も、fetch しなければ古い。」（fetch の有無もローカル `main` の使用も止めていない。拒否文言は fetch と origin/main 起点を案内するが、拒否された人にしか届かない）。「2 つの版を意図して直接比べるもの（…）は、この項の対象ではない。」は範囲の宣言で、残す文と組で読む（消すなら hook の doc が正本になる）
+- `AGENTS.md:80` の括弧書き（`git diff origin/main...HEAD` は作業ツリーを見ない。`..` と空白区切りの 2 点形も同じ）は別の主張（作業ツリーを見ない）で、**消せない**
+- 散文を消すときに宙に浮く参照（`AGENTS.md`「検証の作法（全タスク共通）」を起点・比べ方の正本として指すもの）:
+  - `.claude/agents/code-reviewer.md:11`（「起点の選び方は … に従う」——起点の選び方は残す文にあるので、残す文を消さなければ浮かない）
+  - `.claude/skills/retrospective/SKILL.md:38`（「起点と比べ方の理由は … にある」——比べ方の理由を消すなら、hook の拒否文言 / `diffsMainTwoTrees` の doc を指すよう直す）
+  - `docs/build-commands.md:259`（「起点の選び方は …」。起点の文を残せば浮かない）
+- skills・rules に、この 2 点形 / 3 点形の規則そのものを書いた散文は見つからなかった（`git grep -nE "3 点形|2 点形|対称差" origin/main -- '*.md' '.claude/**'`。`docs/superpowers/`・`docs/design/` は凍結された記録として除いた）

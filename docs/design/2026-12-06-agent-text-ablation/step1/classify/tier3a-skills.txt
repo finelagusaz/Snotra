@@ -1,0 +1,331 @@
+# Tier 3a: skill files classification (R / E / M / J)
+
+Repo: C:\workspace\Snotra, branch chore/merge-pr-return-main @ 9f380cc7. Read-only audit, 2026-12-06.
+Classes: R = restates SSOT (delete), E = enforced by tooling (delete), M = mechanizable (mechanism, S/M/L), J-C / J-V = judgment, concise / verbose.
+Line numbers = `cat -n` of the SKILL.md. Byte estimates are approximate (Japanese UTF-8 ~3 bytes/char).
+Frontmatter (name/description/allowed-tools) is not classified (structural).
+
+### .claude/skills/merge-pr/SKILL.md (9649 bytes)
+
+| line | claim/step (≤15 words, English) | class | evidence |
+|---|---|---|---|
+| 18 | PR body decides closes; template fills Closes; tool checks; ADR pointer | R | scripts/merge-pr.mjs header l.1-3,16; docs/adr/ADR-squash-merge-issue-autoclose.md. Keep 1-line pointer only |
+| 22 | Decide which issues this merge closes (or `none`) | J-C | only the agent knows intent; tool requires `--closes` (USAGE l.38) |
+| 23 | Write squash body to file; body-file mandatory; no closing keyword | E | merge-pr.mjs USAGE l.39 (`--body-file` required), refusal l.377 (keyword in body-file) |
+| 24 | Subject comes from PR title; change via `gh pr edit --title` | R | merge-pr.mjs USAGE l.41; header l.15 (no `--subject`口) |
+| 28 | Command line `npm run merge:pr -- <PR> --closes --body-file` | R | merge-pr.mjs USAGE l.37 / header l.7 |
+| 30 | `--dry-run` semantics, placement after `--`, npm_config_dry_run fallback | R | merge-pr.mjs header l.20-23, USAGE l.40. "not default (#1529)" is J-C (1 clause) |
+| 32 | PowerShell: quote `'--'`; bare `--` eaten by npm.ps1 (#1296) | R | merge-pr.mjs USAGE l.42 |
+| 36-41 | Exit code meanings 0/1/2/3 | R | merge-pr.mjs header l.8-11 |
+| 38 | exit 0 cleanup: worktree/summary, return to main, ff main (#1359/#1528/#1601) | R | merge-pr.mjs header l.24-30, `returnToMain`/`fastForwardMain` doc |
+| 38 | Next action: follow printed notes; human types git; skill never runs git | J-C | policy boundary (agent must not run state-changing git here). Notes text itself R (tool prints `todo`) |
+| 43 | Post-verify polls up to 30 s; "観測 N 回" is latency data | R | merge-pr.mjs l.~470 (`#1321` comment, observation counter output) |
+| 47 | Undeclared close: remove keyword via `gh pr edit --body-file`, rerun | R | merge-pr.mjs refusal l.365 carries the remedy |
+| 47 | 9 keyword forms, case-insensitive, tables/checklists, multiple refs | R | merge-pr.mjs l.249-257 (`findClosingKeywords`); closingIssuesReferences is GitHub's own |
+| 48 | Title `fix: #985` closes; move number to end/brackets | E | merge-pr.mjs `titleClosesIssue` l.263, refusal l.373 with remedy |
+| 49 | Open PR based on this branch gets CLOSED; merge downstream/retarget | E | merge-pr.mjs l.380-383 refusal with remedy; #830 history is ADR material |
+| 50 | Summary mismatch: re-run verify:tree on PR head per "復帰" | E | merge-pr.mjs l.395 prints full 復帰 command |
+| 51 | Not CLEAN: resolve checks/conflicts; don't use `--auto` | E | merge-pr.mjs l.356-357; `--auto` not accepted (USAGE l.41); CLAUDE.md root also forbids |
+| 55-58 | exit 3 "cannot confirm": gh pr view, then 3 manual gh checks | M | add `merge:pr --verify-merged <PR> --closes ...` subcommand reusing the existing post-verify loop (code already exists l.~460-525). Effort M. Tool message l.455 could then print that command |
+| 57-58 | Pitfalls: raw mergedAt string, 0 hits ≠ none, 200-cap | E (after M) | already encoded in post-verify (header l.17; l.84-112). Disappears with the M above |
+| 59 | exit 3 merged: main not advanced; follow trailing guidance | R | merge-pr.mjs header l.28 ("exit 3 では進めず…案内する") |
+| 60 | Undeclared issue closed: check timeline, reopen if ours | R | merge-pr.mjs finding l.~516 prints exactly this |
+| 60 | reopen does not undo downstream; not a reason to skip checks | J-C | rationale; 1 sentence |
+| 61 | Other exit-3 findings: redo searches manually; 0 hits ≠ none | M | same `--verify-merged` subcommand (M) |
+| 65 | Non-tool merges human-only; hook blocks `gh pr merge` at command position | E | .claude/hooks/pre-bash.mjs `mergesPrByHand` l.480, remedy l.524; root CLAUDE.md "Git/GitHub 運用" (R) |
+| 66 | Body not frozen between check and merge; don't edit body meanwhile | J-C | real residual gap; could be M-S (re-read closingIssuesReferences right before `gh pr merge`), but post-verify already catches the effect |
+
+Approx bytes: R ~4300, E ~2100, M ~1700, J-C ~700, J-V 0. Frontmatter ~550.
+Minimal size if R/E removed and M implemented: ~1.3 KB (pointer to tool header + decide-closes + human-runs-git boundary + body-freeze caveat). Before M lands: ~3.0 KB (keep the exit-3 manual procedure).
+
+### .claude/skills/deps-update/SKILL.md (8972 bytes)
+
+| line | claim/step (≤15 words, English) | class | evidence |
+|---|---|---|---|
+| 19 | Update deps, verify, PR, wait CI; never merge | J-C | scope statement; "no merge" also R (root CLAUDE.md: merge only via /merge-pr) |
+| 25 | Refuse to run inside harness worktree; run in main checkout | M | script preflight `npm run deps:prepare` checking `git rev-parse --git-common-dir` ≠ `--git-dir`. S |
+| 26 | `git status` clean else stop | M | same preflight script. S |
+| 27 | fetch + `merge --ff-only origin/main` | M | same preflight script (reuse merge-pr.mjs `fastForwardMain`-style guards). S. The "fetch alone doesn't move main" note is R (AGENTS.md 検証の作法) |
+| 28 | Create `chore/deps-YYYYMMDD` from main; no direct main commit | M / E | branch creation = preflight script (S). "no main commit" E: .githooks/pre-commit l.7 + ruleset; R root CLAUDE.md rule 1 |
+| 33-34 | `cargo update` / `npm update` per argument | M | script `deps:update [cargo|npm]`. S |
+| 35-36 | Diff lockfiles, list updated crates, classify major vs minor/patch | M | script parses lockfile diff (Cargo.lock `[[package]]` version pairs, package-lock `packages`), emits table with major flag. M |
+| 37 | Toolchain pin hides new stable; check here instead (#1161) | J-C | rationale for doing it; 1 sentence |
+| 38-39 | `rustup check`; bump `rust-toolchain.toml` channel if behind | M | script step: compare `rustup check` stable vs channel, rewrite line. S |
+| 39 | channel line aligns local and CI; rustup auto-fetches | R | rust-toolchain.toml semantics / rustup docs |
+| 40 | rust-analyzer via `components` (#1239); restart Claude Code if LSP dead | R + J-V | components: R (rust-toolchain.toml). LSP-restart/index-warmup anecdote is J-V (cut to 1 line: "LSP dead after toolchain swap → restart Claude Code") |
+| 41 | New lints: split into separate PR, don't fix here | J-C | judgment on PR scope; rationale (#1160/#1159) is history → cut |
+| 41 | Count lint population with git grep; run new clippy via `cargo +<ver>` | M / J-V | M: script `deps:lint-preview <ver>` installs minimal toolchain and runs category-A clippy line with `+ver` (M). Remaining prose J-V |
+| 45 | Run category A locally, not C | R | docs/build-commands.md 変更後の検証チェックリスト; verify-tree.mjs runs it |
+| 47 | Category contents SSOT is build-commands.md; no copy (#736) | R | AGENTS.md 開発ワークフロー 6; self-referential meta-statement |
+| 49 | smoke runs via smoke.yml paths (lockfiles hit); not in ci.yml | R | .github/workflows/smoke.yml l.8-33 (paths include Cargo.lock, package-lock.json, **/Cargo.toml) |
+| 49 | update commands aren't verification, outside SSOT | J-C (or delete) | meta note to pre-empt governance confusion; low value |
+| 53-55 | On failure: read error, fix, re-verify; fix clippy/type/API drift here | J-C | judgment |
+| 59-60 | Abort on large breaking rewrite or after 5 cycles | J-C | judgment threshold |
+| 62 | Abort: diagnostic summary, no PR, keep branch | J-C | duplicated at l.92 (internal duplicate → delete l.92) |
+| 66 | Stage only skill-caused changes | J-C | judgment (could be M-S: script stages lockfiles + toolchain toml only, agent adds code fixes) |
+| 67 | `chore(deps): ...` conventional commit with summary | J-C | message content is judgment; format partly R (commit convention) |
+| 68 | Run `verify:tree run --sha HEAD --categories A` after commit | E | .claude/hooks/pre-bash.mjs (4) `readVerifyState` blocks `gh pr create` without green summary for HEAD (header l.3-4) |
+| 68 | PR gate blocks gh pr create without summary (#1299) | R | pre-bash.mjs header l.3-4 |
+| 69 | push then `gh pr create` | E | pre-bash.mjs (1): blocks gh pr create unless pushed (header l.1, l.14-15) |
+| 70 | PR body follows pull_request_template; major marked ⚠ | R + J-C | template is SSOT (R); ⚠ for major J-C (or M: emitted by the lockfile-diff script) |
+| 74-76 | Poll `gh pr checks` until done; retry if not indexed; Smoke appears too | M | `gh pr checks --watch` (one command) or script wrapper with retry. S. Smoke-workflow note R (smoke.yml) |
+| 82-85 | Report: updated list, local verify, PR URL, CI result | J-C | report shape; list can come from the M script |
+| 86 | Dependabot absorption: compare open PRs' target vs lockfile | M | script: `gh pr list --author app/dependabot --json title,headRefName`, parse "from X to Y", compare to lockfile version. M |
+| 86 | `cargo update` stays within semver; 0.x/major remain; check upstream assumptions (fontdb #1225) | J-V | semver fact is R (cargo docs); "check upstream changes vs our docs' assumptions" J-C; fontdb anecdote → cut |
+| 88 | Don't close absorbed Dependabot PRs; report only | J-C | keep rule; anecdote (#1213 auto-closed in 2 min) cut |
+| 90 | Stop without merging | R | duplicate of l.19 |
+| 92 | Abort → diagnostic summary instead of PR | R | duplicate of l.62 (internal) |
+
+Approx bytes: R ~2600, E ~500, M ~2300, J-C ~1900, J-V ~1100. Frontmatter ~500.
+Minimal size: ~2.0 KB if R/E removed and J-V condensed (M kept as prose); ~1.2 KB if a `deps:update` script absorbs Steps 1-2 + Dependabot comparison.
+
+### .claude/skills/start-issue/SKILL.md (18257 bytes)
+
+| line | claim/step (≤15 words, English) | class | evidence |
+|---|---|---|---|
+| 18 | Ask user only about requirements; approval before implement; human approval if rulings remain | J-C | core contract; "approval before implement" also E via plan-check (implement 1a runs it) |
+| 22-26 | `gh issue view`; read title/body/labels/comments | J-C | trivial; could drop code fence (agent knows gh) |
+| 28-29 | "how" unclear → research; "what" unclear → ask 1-2 questions | J-C | judgment |
+| 30 | "検討:/保留" issues: check preconditions, ask implement-or-close (#77/#488) | J-C | judgment; issue refs cut |
+| 34 | Ensure clean tree; no main checkout so works in worktree | M | script `npm run start:branch <type>/<name>`: checks clean, fetches, switches. S |
+| 36-39 | `git fetch origin` + `git switch --no-track -c ... origin/main` | M | same script. S |
+| 41 | fetch fails → stop; keep `--no-track` (pre-bash false block) | M | same script encodes both; rationale R (pre-bash.mjs dynamic check header l.15) |
+| 41 | diffs use origin/main, not local main | R | AGENTS.md 検証の作法 (cited inline) |
+| 47 | Don't reuse previous workspace/ artifacts; rewrite research/plan | J-C | could be M-S (script refuses if workspace/ has files from another issue #), but low value |
+| 49-55 | research.md contents: summary, files, patterns, constraints, open questions | J-C | template; concise |
+| 57 | grep to confirm named files/symbols exist; check upstream maintainer/version | M / J-C | M: `plan:check --research` validating backticked paths exist (S). Upstream check J-C |
+| 61-63 | Adversarial subagent: falsify all claims; declare broken AND unbroken | J-V | rationale of "both lists" is ~60% of the text; keep rule, cut why |
+| 65 | general-purpose / sonnet, 1 agent | J-C | config choice |
+| 67 | Pass ~5 falsifiable propositions; "don't rubber-stamp" | J-C | |
+| 68 | Pass absolute path of research.md + primary sources | R | root CLAUDE.md サブエージェント委譲 / l.74 below (internal dup) |
+| 69 | Doubt measurement environment; read real config/index (#1057 story) | J-V | keep instruction (1 line), cut #1057 narrative |
+| 70 | Each finding: steps to falsify it | J-C | |
+| 71 | Include ⚠️ uncertain findings in return value | R | root CLAUDE.md サブエージェント委譲 ("確信の持てない所見（⚠️）も報告に含めさせる") |
+| 72 | Output path set by caller; not `report*.md` | R | root CLAUDE.md サブエージェント委譲 (both clauses verbatim-equivalent) |
+| 74 | Delegation doesn't inherit context; images unreadable by subagent | J-C / R | context: R (Agent tool semantics, root CLAUDE.md); images caveat J-C |
+| 76 | Record adoption + reason; adopt finding not mechanism | R | root CLAUDE.md サブエージェント委譲 last bullet ("採るのは所見であって…") |
+| 80-89 | Plan contents list (goal, files, order, invariants, tests, docs, phases) | J-C | template; mostly concise |
+| 83 | `## 変更するファイル` heading; SPEC.md listed here; unchanged files not listed | E | plan-check.mjs `selfApprovalReasons` l.101-109 (requires heading, flags SPEC.md item on self-approval) |
+| 86 | Mutation injection belongs to delegate, not main (#1026) | J-C | cross-skill coupling; could be R if implement 3b is the SSOT (cut to pointer) |
+| 88 | New terms: apply comment-guidelines (A)/(B), glossary (#1376 story) | R + J-V | rule SSOT docs/comment-guidelines.md「言語（日英）」; narrative cut |
+| 93-102 | Mandatory `## 未確定` and `## 承認` sections template | E | plan-check.mjs l.53-79 (missing heading → refusal with pointer) — but template must exist somewhere: keep fence as the SSOT the tool points to (J-C) |
+| 104 | Mark `（裁定）` for human-only items, including pre-session rulings; mark persists | J-V | the marking criterion is judgment (keep); persistence of mark E-ish (plan-check RULING_MARK l.90 counts [x] too); cut to ~1/3 |
+| 106 | Branching work goes in 未確定, not work items (#749/#1059) | J-V | rule J-C (1 sentence); consequence chain is R (pre-bash (2) #749) |
+| 108 | No post-commit steps (commit/push/PR/merge) in work items (#922) | J-V / M | M-S: plan-check rule flagging `- [ ]` items containing commit/push/PR/マージ verbs in work sections (heuristic; skill says "not by word match", so ⚠️). Else cut to 1 sentence |
+| 116 | Convergence state lives only in plan.md | J-C | |
+| 118-124 | 5 self-checks (requirements↔items, boundaries, lifecycle, simpler pattern, invariant detection) | J-C | judgment checklist; overlaps AGENTS.md 開発ワークフロー 2-4 (partial R) |
+| 126 | Run check skills per AGENTS.md trigger table; not race-check | R + J-C | trigger table SSOT AGENTS.md; race-check exclusion J-C (or R if race-check SKILL states its population) |
+| 128-130 | plan-review only if high-risk; `--deep` for exhaustive/governance moves | R | /plan-review「リスク判定」 is SSOT for the condition; keep 1-line pointer |
+| 134-146 | Record セルフレビュー block in plan.md | J-C / E | template keep; "check スキル" line E (plan-check l.112-114) |
+| 148 | 散文の全件列挙 copied from prose:sweep header | R | /plan-review Step 1 owns prose:sweep; M-S: plan-check could require the line when risk=高 |
+| 152 | Approver chosen by 3 criteria; tech risk not a criterion; safety nets same | J-C | core rule |
+| 154 | Criterion 1 spec change (SPEC.md edits) | R + E | R AGENTS.md 開発ワークフロー 1; E plan-check listsSpec l.105 (self-approval + SPEC.md item → refuse) |
+| 155 | Criterion 2 irreversible = persistence trigger row | R + E (partial) | R AGENTS.md 条件別チェック; E plan-check l.115-118 (`/persistence-check` in self-review → refuse) |
+| 156 | Criterion 3 any （裁定） mark | E | plan-check RULING_MARK l.90/96-99 |
+| 160-165 | Human approval: present draft, ask annotate-or-approve; re-run plan-review if impl-changing | J-C | judgment |
+| 169-173 | Human approval line format with verbatim quotes | E | plan-check HUMAN_LINE (refuses empty quotes, l.74-77). Keep fence as format SSOT the tool cites |
+| 177-183 | Self-approval line format | E | plan-check SELF_LINE + selfApprovalReasons |
+| 185 | Run plan:check; exit codes; predicate SSOT is plan-check.mjs | R | plan-check.mjs header l.1-12, USAGE l.23. Keep "run plan:check" (1 line) |
+| 185 | Re-apply criteria if plan changes after recording | J-C | |
+| 189 | No Step 6 without approval | E | plan:check gate at l.193 + implement 1a; pre-bash (2)/(5) on unchecked items |
+| 193 | Confirm plan:check exit 0 before commit | M | fold into a `start:commit` script (plan:check → git add workspace → commit → push -u). S |
+| 195-199 | add/commit/push -u commands | M | same script. S; commit message format R-able |
+| 201 | Self-approved → call /implement with exact arg; human → only if instructed | J-C | |
+| 205-211 | Output list (7 items) | J-C | |
+| 213 | Handoff contract = plan:check passes; extra review if impl-changing diff | R + J-C | R: plan-check.mjs; second clause J-C (dup of l.165) |
+
+Approx bytes: R ~3800, E ~2600, M ~1300, J-C ~5600, J-V ~4200 (→ ~1400). Frontmatter ~500.
+Minimal size: ~8.0 KB (J-C 5.6 + condensed J-V 1.4 + templates kept as format SSOT ~1.0); ~7.0 KB if branch/commit steps move into scripts.
+
+### .claude/skills/retrospective/SKILL.md (19218 bytes)
+
+| line | claim/step (≤15 words, English) | class | evidence |
+|---|---|---|---|
+| 16 | Run autonomously; ask only on skill updates and undecidable start point | J-C | |
+| 18 | Cycle definition; human decides when; history of frequency; what other skills own | J-V | definition J-C (1 sentence); history ("当初は…毎回回していた") and ownership split cut |
+| 24 | fetch; pin `origin/main` sha as end point; use pinned sha | M | script `npm run retro:range [arg]` → prints `{start,end,prs[],unmergedBranchCommits}` JSON. M (covers l.24-41) |
+| 26 | `#N` list → those PRs only; bare numbers resolve as sha | M | same script (arg parsing) |
+| 27 | sha → start; date → `rev-list -1 --before="<date> 00:00"` | M | same script |
+| 28 | no arg → end sha from `git show <end>:RETROSPECTIVE.md` range line | M | same script (regex the 範囲 line) |
+| 29 | Validate start: `cat-file -e` then `merge-base --is-ancestor`; else ask user | M | same script; exit code → "ask user" (J-C residue 1 line) |
+| 32-38 | `git log`/`git diff --stat` with 2-dot/3-dot forms | M + R | script; the 2-dot/3-dot rationale is R (AGENTS.md 検証の作法, cited) |
+| 40 | Skip `<end>..HEAD` if this branch's PR MERGED; zero commits → stop | M | same script |
+| 41 | PR number = trailing `(#N)` of squash subjects; read body/reviews | M | same script lists PR numbers; reading bodies J-C |
+| 42 | Merged PRs: plan.md not on main → PR body is primary source | J-C | fact about squash workflow; 1 sentence |
+| 48-55 | Analyze: went well / room to grow (rework, missed scope, improvements) | J-C | |
+| 59-66 | Classify each lesson by trigger (mechanism/rules/skill/principles/AGENTS/skill update) | R | duplicated by Step 3 list l.74-80 (internal dup); and docs/development-principles.md「規則を守らせる強さ」 |
+| 70 | Place only recurring patterns at trigger docs; AGENTS.md last resort | J-C | keep (1-2 sentences) |
+| 72-74 | 1: mechanism first; checklists signal unabsorbed rules; canaries only for silent paths | R | docs/development-principles.md l.74-96 (序列 + "チェックリストが要る箇所は…" verbatim idea) |
+| 75 | 2: procedure→skill, negative knowledge→ADR/PR, failure evidence→issue, intent→SPEC | R | AGENTS.md ドキュメント参照 (ADR row conditions, SPEC row), RETROSPECTIVE.md の運用 |
+| 76 | 3: path-specific → `.claude/rules/` (append or new; canary decision) | R | AGENTS.md preamble (rules auto-delivered by path); .claude/rules/safety-nets.md for new nets |
+| 77 | 4: phase-specific → skill body + 1 trigger row in AGENTS.md | R | AGENTS.md 条件別チェック table structure |
+| 78-80 | 5-7: principles doc / module CLAUDE.md / AGENTS 検証の作法 | R | AGENTS.md ドキュメント参照 (each row names the doc's role) |
+| 82 | Invariant: always-loaded docs hold trigger+ref+issue only, no procedures | R | AGENTS.md ドキュメント参照 last row "(書式: トリガー → 行動／参照先)"; ⚠️ partly unique (the #488 precedent) |
+| 84 | Acceptance: lighter docs = better design; no duplicate lesson bodies | R | docs/development-principles.md l.95 + l.37 (同じ事実を複数の文書に書かない) |
+| 88 | RETROSPECTIVE.md is overwritten; don't park tasks there | R | AGENTS.md「RETROSPECTIVE.md の運用」 |
+| 90 | PR-lifecycle tasks → open PR body checklist; merged PR → issue | J-C | |
+| 91 | Cross-cycle tasks → `gh issue create`; when unsure, issue | J-C | |
+| 92 | Bundle by "one human yes unblocks all"; title = the decision (#1112 story) | J-V | rule J-C (2 sentences); #1112/#1113/#1114 narrative cut |
+| 94 | Skip done tasks; record issue/PR refs in output | J-C | dup of output item 3 |
+| 98-116 | Overwrite RETROSPECTIVE.md with 2-section template | J-C | template is the format SSOT; keep. M-S: governance check that the 範囲 line parses (`<40hex>..<40hex>（YYYY-MM-DD）`) since l.28 machine-reads it |
+| 118 | One point per section; brevity no excuse to skip Step 3 | J-V | cut to 1 sentence |
+| 119-120 | Overwrite, don't append; no tasks | R | template + AGENTS.md「RETROSPECTIVE.md の運用」 |
+| 121 | RETROSPECTIVE.md not read at work start; lessons go to trigger docs | R | dup of l.70 |
+| 122 | Range line semantics; end becomes next default start | M | the `retro:range` script would own parsing; keep 1 line of semantics |
+| 123 | Advance end only if contiguous with previous end; else copy previous range | M | script computes `canAdvance` (ancestor check vs previous end) and prints the line to write. S once range script exists |
+| 124 | Unmerged/own PR reappear next time; skip them | J-C | |
+| 128-136 | Memory freshness: read MEMORY.md, grep bodies not descriptions, fix contradictions | R | .claude/skills/health-check/SKILL.md Check 7d l.55 (says "実施は /retrospective Step 6 が担う" — mutual pointer; one side should hold the text) |
+| 136-138 | Permanent knowledge → repo; memory temporary only | R | root CLAUDE.md チーム憲章 (cited) |
+| 142 | Run health-check items inline (user-only skill), list SSOT is health-check | J-C | necessary workaround; concise enough, ~40% cuttable |
+| 144 | If delegating, pass memory absolute path; Skipped ≠ passed (#489) | R | health-check SKILL l.71, l.99-108 (Skipped rules) |
+| 146-150 | Triage health-check findings: fix drift / issue / PR body | J-C | |
+| 155-159 | Output list; evidence definition per health-check | J-C / R | item 5 detail R (health-check l.104 defines 根拠) |
+
+Approx bytes: R ~7600, E 0, M ~3300, J-C ~5300, J-V ~2400 (→ ~800). Frontmatter ~650.
+Minimal size: ~7.5 KB if R removed and J-V condensed (M kept as prose); ~5.0 KB if `retro:range` script absorbs Step 1 and range-advance logic.
+Note: zero E — nothing in tooling currently enforces any retrospective step.
+
+### .claude/skills/implement/SKILL.md (47061 bytes)
+
+| line | claim/step (≤15 words, English) | class | evidence |
+|---|---|---|---|
+| 19 | Autonomous; ask only requirement questions; announce steps (model-habit note #1230) | J-C | model-habit tag required by .claude/rules/safety-nets.md; keep |
+| 25-32 | "守ること" meta: 4 enforcement tiers; only repo mechanisms count | J-V | taxonomy prose; keep 1 sentence + tables |
+| 38 | Check plan.md identity before reading it (evidence in output) | J-C | genuine judgment (issue# / goal match) |
+| 39 | Measure resolution with the finding tool yourself | R | AGENTS.md 条件別チェック "レビュー指摘へ修正" row (verbatim idea); dup of l.179 |
+| 40 | Harvest negative knowledge before deleting workspace/ | J-C | dup of l.192 (table is the index; ok) |
+| 41 | Never pick "実行不能/該当なし" for time/effort | J-C | dup of l.247 |
+| 42 | Don't merge; hook blocks manual gh pr merge | E + R | pre-bash.mjs `mergesPrByHand` l.480; root CLAUDE.md |
+| 48 | Don't touch tree/HEAD until both reports arrive | E (detect) | pre-bash.mjs (4) `readVerifyState` — catches at PR time only. Partly J-C |
+| 54 | Verify on committed sha; verify-tree refuses dirty / sha≠HEAD | E | verify-tree.mjs l.233 (dirty) + header l.11-13; `align` l.~323 |
+| 55 | Don't move outside workspace/ after last tool run | E | pre-bash.mjs header l.3-4 |
+| 56 | No direct main commit/push | E | .githooks/pre-commit l.7, pre-push, ruleset; R root CLAUDE.md rule 1 |
+| 57 | After `git rm` refusal no `-f`/checkout/restore | E | pre-bash.mjs `discardsUncommitted` l.451 |
+| 58 | Don't start without plan:check pass | M | currently prose-invoked ("入口で呼ぶのは散文の指示"). Mechanism: pre-bash hook could run plan:check on first `git commit` of a branch having workspace/plan.md, or verify:tree could refuse when plan.md exists and plan:check≠0. S-M |
+| 62 | 散文のみ: (none) | R | empty section → delete |
+| 66 | Skill owns no plan; runs only with approved plan or no-plan | J-C | |
+| 70 | start-issue leaves workspace/ on abort → leftovers possible | J-C | rationale, 1 clause |
+| 72 | Identity: issue#/goal match; branch issue may differ | J-C | |
+| 73 | Run plan:check; exit 0/3/other; predicate SSOT plan-check.mjs | R | plan-check.mjs header l.1-12 (exit codes, SSOT statement) |
+| 74 | Own judgment/commit isn't approval; implement never records approval | J-C | |
+| 76 | Fail-closed default; asymmetric cost explanation | J-V | keep "fail-closed" 1 sentence |
+| 80-88 | 1b routing table (7 rows) | J-C | core routing; row 86 "gh issue view to read title" M-S (plan:check could flag 検討/保留 title) — low value |
+| 84 | Leftover plan: don't delete, report, ask | J-C | |
+| 92-96 | No-plan research: read SPEC/CLAUDE.md, find entry points, dup search, ask ambiguity | J-C | partial R of AGENTS.md 開発ワークフロー 1-4 and start-issue Step 1 |
+| 95 | 3-layer model constraint | R | AGENTS.md 3層分担 |
+| 98-103 | Signs a plan is needed (4) | J-C | |
+| 109 | 1c-A: report, draft issue, create on approval, hand to start-issue | J-C | |
+| 110 | 1c-B: return with plan:check reasons; route to 5a/5c; never self-fix | J-C | routing partly R (plan-check messages already name 5a / 5c: l.61, l.68) |
+| 111-112 | 1c-C ask; 1c-D hand to start-issue | J-C | |
+| 116 | Red→Green on pure core; stub with todo!(); compile error ≠ red (#745) | J-V | Red→Green R (AGENTS.md 開発ワークフロー 5); todo!() stub nuance J-C; scope list cut |
+| 117 | Follow plan | R | trivially implied |
+| 118 | Tick plan items as you go, commit with phase; append discovered work | J-C | rationale: pre-bash (2) #749 gate makes unticked visible (partial E) |
+| 119 | New pure logic gets #[cfg(test)] unit tests | J-C | (or R: crate CLAUDE.md files / AGENTS.md 5) |
+| 120 | Renaming/repurposing tests: keep proven invariant | J-C | |
+| 121 | New/deleted .rs → update CLAUDE.md module index; G-module-index scope | E + R | G-module-index.mjs (`MODULE_INDEX_CRATES` l.43); AGENTS.md 条件別チェック "ファイル（.rs）を追加/削除" row. Blind-spot description is R of the check's doc |
+| 122 | SPEC behaviour change → update SPEC | R | AGENTS.md 3層分担 / 開発ワークフロー 1 |
+| 123 | Self-approved plan needing SPEC/persistence change → stop (1c-B) | M | plan:check could re-run at PR time against actual diff: self-approval + diff touches SPEC.md → refuse (pre-bash (2) already reads plan.md at gh pr create). S. Persistence half stays J |
+| 127 | A-G and review run on committed sha in separate worktrees | J-C | architecture statement; 1 sentence |
+| 129 | Immutable target rationale; ADR pointer | R | root CLAUDE.md サブエージェント委譲 (検査中に対象を変えない); docs/adr/ADR-implement-verification-tool-tree.md |
+| 131 | Fast local fmt/clippy/test while editing; tool runs authoritative set | J-C | |
+| 135 | `git status --porcelain` empty before delegating (delegate tree bypasses tool) | M | `verify-tree align` could check that the anchor sha == main tree's HEAD and main tree is clean, or a `verify:tree run` invocation precedes delegation. Already: tool run (l.143) precedes delegation and rejects dirty → effectively E if order kept. Mark E-ish; ⚠️ |
+| 136 | On main → create feature branch; githooks reject main commits | E | .githooks/pre-commit l.7 (+ root CLAUDE.md rule 1) |
+| 137 | Stage task files; conventional commit with what/why | J-C | |
+| 138 | Include plan.md ticks in same commit | R | dup of l.118 |
+| 139 | Run check skills per AGENTS.md table; symmetric-check almost always; rerun after planning | R + J-V | table SSOT AGENTS.md; the inline list is admitted copy (#779) → delete list; "rerun even if run at plan stage" J-C (1 sentence) |
+| 143 | Run `verify:tree run --sha --categories`; commands read from build-commands.md | R | verify-tree.mjs header l.7, l.15-16 |
+| 145 | C/D chosen by code-path meaning, not extension; C local smoke; E/F always; `--also` | R + J-C | C criterion R (.claude/rules/src-tauri.md #558), D R (build-commands.md D), E/F always R (verify-tree header l.17); "by meaning not extension" J-C |
+| 146 | Run in background; don't parallelize smoke/test:powershell rounds | M | verify-tree could take a machine-wide lock (lockfile under .claude/worktrees) for C / test:powershell runs and refuse/wait. S-M. Rationale R (scripts/lib/SnotraSmoke.psm1) |
+| 147 | exit 2 = didn't run, not red | R | verify-tree.mjs header l.12-13 |
+| 149 | `git fetch` then 1 Agent isolation worktree with `name` | J-C / M | fetch could be done by `align` itself (S). `name` + SendMessage J-C (and note root CLAUDE.md: named agents don't auto-deliver) |
+| 151 | Pass anchor sha; `git show <sha>:<path>` is canonical | J-C | |
+| 152 | First op: `node <root>/scripts/verify-tree.mjs align --sha` absolute path; why | J-V | instruction J-C (1 line); harness-worktree rationale ~70% cut. Could be M: a `verify:tree delegate-prompt --sha` subcommand that prints the whole delegate preamble (abs paths, align cmd, delegate_dir, rule list). M — high value |
+| 153 | Delegate must Read matching `.claude/rules/*.md` itself; don't enumerate from main | R + J-V | R AGENTS.md preamble (isolation doesn't load rules; "手順は /implement 3b" — mutual pointer); path-matching details J-V. M alt: `align` prints matching rules for diff files (S) — but skill says "don't enumerate" (⚠️ conflicts with "silent drop" rationale; tool enumeration ≠ main enumeration) |
+| 154 | Git single commands in own cwd, no `cd &&` (#1324) | E | harness worktree isolation rejects compound forms (stated in text); not repo tooling → ⚠️ E-external |
+| 155 | Don't pass A-G to delegate | J-C | |
+| 156 | Review: read code-reviewer.md in full; fix Critical/High | J-C | |
+| 157 | Mutation injection: hash revert check, assert-not-timeout, only delegate injects; cleanup per safety-nets | R + J-C | R .claude/rules/safety-nets.md (複製に変異を当てる, 赤の理由 #1201, timeout cleanup #1352); "only delegate injects" J-C |
+| 158 | When mutation applies: detector-related diffs; where to inject; else 該当なし with reason | J-V | core judgment, but ~1.5 KB; rules partly R (governance-docs.md 条項…, safety-nets.md 規範を足すとき). Cut to ~1/3 |
+| 159 | Field-check: run described procedures in throwaway replica; git-state changes in temp repo | J-V | judgment; cut to ~1/3 |
+| 160 | Pass intentional structures with rationale | R | root CLAUDE.md サブエージェント委譲 (cited) |
+| 161 | Include ⚠️ findings | R | root CLAUDE.md サブエージェント委譲 |
+| 162 | Delegate must not end turn to await background work (#1533) | J-V | rule J-C (1-2 sentences); evidence counts cut |
+| 163 | Report into `.delegate/` (align's delegate_dir); not report*.md | R | verify-tree.mjs header l.22-24 (`.delegate/` rationale #1298); root CLAUDE.md (report*.md) |
+| 165 | Only this one Agent; don't re-run plan review | J-C | |
+| 167 | Category D manual-smoke visual → human via -PostToPr; automated parts run | R + J-C | R docs/build-commands.md D / verify-tree header l.19-20 (`handoff`) |
+| 171 | Don't touch tree until both reports (#1137) | R | dup of l.48 |
+| 173 | Read tool JSON: categories_run vs touched paths; warnings to evidence | J-C | real judgment ("green ≠ saw the change"); field names R (verify-tree.mjs l.274-291) |
+| 174 | Parallel red → rerun solo once | M | verify-tree could auto-retry timeout-class failures once when another run/lock was active (S-M). Else J-C |
+| 175 | Write one round line in plan.md (sha, verdict, counts, mutants, field-check) | M / J-V | M-S: `verify:tree run` prints a ready-made round line; agent fills counts. Prose cut to 1/3 |
+| 176 | Fix → commit → rerun tool → SendMessage same agent (#934) | J-C | |
+| 177 | Exit only when HEAD diff passed all triggered checks; re-trigger after fixes | J-C | race-check population note R (race-check SKILL / race-boundaries.mjs `--base`) |
+| 178 | Fix behaviour-changing findings only; drop wording-only (#1506 story) | J-V | rule J-C (2 sentences); story cut |
+| 179 | Measure resolution yourself | R | AGENTS.md 条件別チェック (レビュー指摘へ修正 row); dup l.39 |
+| 180 | State-gated behaviour: trigger the state | R | docs/development-principles.md「確かめるときの落とし穴」 (cited) |
+| 181 | Cross-axis `/code-review high <branch>` if 3 conditions | J-V | 3 conditions + command J-C; evidence (#755-#801) and fetch/diff note (R AGENTS.md) cut |
+| 183-186 | Abort after 5 cycles with diagnostic summary | J-C | |
+| 190 | Step 4 order; PR gate has no exceptions (#1299) | R | pre-bash.mjs header l.3-4 |
+| 192 | Harvest negative knowledge → ADR or PR body; ADR format/conditions | R + J-V | ADR conditions R (AGENTS.md ドキュメント参照 ADR row); slug/no-number R (.claude/rules/governance-docs.md, G-adr-file-names = E); decision itself J-C |
+| 193 | Re-run tool if outside-workspace moved | E | pre-bash.mjs (4) blocks gh pr create otherwise; message gives remedy |
+| 194 | `verify:tree remove --delegate-tree`; failure modes (lock, dir left, branch kept) | M + R | R: most branches are tool output (verify-tree remove / delete-merged-branch.mjs / clean-worktrees.mjs messages). M: make `remove` print its own next-step for each failure (lock → retry later cmd; dir-only → clean:worktrees --force after listing). S. ~2 KB deletable |
+| 195 | workspace/ deletion only when all ticked; hook blocks otherwise | E | pre-bash.mjs (5) `removesWorkspace` l.469 |
+| 196 | Commit final plan.md before `git rm -r workspace/`; separate commit | M / J-C | M-S: `removesWorkspace` hook could also refuse when plan.md has uncommitted changes. Else J-C |
+| 197-201 | On `git rm` local-mods refusal: inspect, no -f/checkout/restore, `git reset` only | E | pre-bash.mjs `discardsUncommitted` + remedy text; "inspect what's uncommitted" J-C (1 line) |
+| 205 | Don't move outside workspace after Step 4; don't merge | E | pre-bash.mjs (4); mergesPrByHand |
+| 207 | Read PR template, follow its sections; put harvested knowledge in 残したもの | R + J-C | template is SSOT (stated); "copy sections yourself since --body-file skips template" J-C |
+| 208 | Body file outside repo via Write, `/` paths | E | pre-bash.mjs `usesBackslashPath` l.329; heredoc block l.557; root CLAUDE.md フック |
+| 209 | `git push -u && gh pr create`; title issue# placement; no redirects | E | pre-bash.mjs (1) push-chain; merge-pr.mjs `titleClosesIssue` refuses at merge (late E). M-S: pre-bash could check title at `gh pr create` time with the same `titleClosesIssue` |
+| 210 | Ask human for `smoke:manual -PostToPr` | J-C | |
+| 214 | Output: "未到達" for unreached; populations A-G / reviews | J-C | |
+| 216-244 | Output template | J-C | format SSOT; keep |
+| 246 | "実行不能" only agent/env-derived (manual-smoke, non-Windows) | J-C | |
+| 247 | Never choose by time/effort | J-C | |
+| 248 | One line per check; rounds count | J-C | |
+| 249 | check-skill rows match 3a list; edit both when table changes | M | the copy disappears if l.139 list is deleted (R). If kept: governance check comparing list vs AGENTS.md table (S) |
+| 250-251 | Delegate/cross-axis rows: sha, mutation result, reasons for 該当なし | J-V | cut to ~1/3 (largely restates 3b/3c) |
+| 255 | Issue numbers are provenance; ADR holds rationale | J-C | meta note; keep 1 sentence |
+
+Approx bytes: R ~11500, E ~5500, M ~4000, J-C ~14000, J-V ~11500 (→ ~3800). Frontmatter ~600.
+Minimal size: ~20 KB if R/E removed and J-V condensed (M kept as prose); ~16 KB if `delegate-prompt`, `remove` self-guidance, and parallel-lock land.
+
+---
+
+## Totals (approx bytes, excluding frontmatter)
+
+| skill | size | R | E | M | J-C | J-V (→condensed) | minimal (R/E out, J-V ⅓) | minimal after M |
+|---|---|---|---|---|---|---|---|---|
+| implement | 47061 | 11.5K | 5.5K | 4.0K | 14.0K | 11.5K (→3.8K) | ~20 KB | ~16 KB |
+| start-issue | 18257 | 3.8K | 2.6K | 1.3K | 5.6K | 4.2K (→1.4K) | ~8 KB | ~7 KB |
+| retrospective | 19218 | 7.6K | 0 | 3.3K | 5.3K | 2.4K (→0.8K) | ~7.5 KB | ~5 KB |
+| merge-pr | 9649 | 4.3K | 2.1K | 1.7K | 0.7K | 0 | ~3 KB | ~1.3 KB |
+| deps-update | 8972 | 2.6K | 0.5K | 2.3K | 1.9K | 1.1K (→0.4K) | ~2 KB (+M prose ≈4.5) | ~1.2 KB |
+| **total** | **103157** | ~30K | ~11K | ~13K | ~27K | ~19K | **~41 KB** | **~31 KB** |
+
+(Minimal = J-C + condensed J-V + kept templates + M kept as prose where noted. ~60-70% reduction available.)
+
+## Top 10 highest-value conversions
+
+1. **implement: delete R/E bulk** (~17 KB) — 守ること tables' "機構で止める" rows (E), 3b restatements of verify-tree header / root CLAUDE.md delegation rules, Step 4 `remove` failure walkthrough. No mechanism needed, pure deletion.
+2. **merge-pr: `merge:pr --verify-merged <PR> --closes ...`** (M) — rerun the existing post-merge verification loop on an already-MERGED PR. Removes the whole exit-3 manual 3-step procedure (l.55-61, ~1.7 KB) and its error-prone pitfalls (ISO mergedAt, 0-hit, 200-cap). Code already exists in merge-pr.mjs.
+3. **merge-pr: delete §3 "止められたとき"** (E/R, ~2 KB) — every refusal message in merge-pr.mjs (l.357/365/373/377/383/395) already carries its remedy.
+4. **implement: `verify:tree delegate-prompt --sha <sha>`** (M, M-effort) — emits the delegate preamble (absolute root, `align` command, `delegate_dir`, matching `.claude/rules/` for diff files, report location). Replaces ~3 KB of 3b bullets that are deterministic and repeatedly re-derived.
+5. **retrospective: `retro:range [arg]` script** (M) — Step 1 (pin end sha, parse `#N`/sha/date, read previous 範囲 line, ancestor checks, merged-branch skip, PR number list) and Step 5 "can the end advance" rule. ~3.3 KB of fully deterministic git logic.
+6. **retrospective: delete Step 3 placement ladder + Step 2 list** (R, ~4 KB) — restates docs/development-principles.md「規則を守らせる強さ」 and AGENTS.md「ドキュメント参照」; Step 2 and Step 3 also duplicate each other.
+7. **start-issue/implement: delete subagent-delegation restatements** (R) — ⚠️ inclusion, output path not report*.md, adopt-finding-not-mechanism, intentional-structure handoff: all in root CLAUDE.md「サブエージェント委譲と worktree」.
+8. **deps-update: `deps:prepare` + lockfile-diff script** (M, S+M) — preflight (main checkout, clean, ff main, branch), update, major/minor classification, Dependabot-absorption comparison. Leaves only judgment (abort thresholds, lint split, report).
+9. **implement l.58/123 + start-issue: plan:check at enforcement points** (M, S) — have pre-bash (2) (already reads plan.md at `gh pr create`) also run `judgePlan` and, for self-approval, refuse when the actual diff touches `SPEC.md`. Turns "入口で呼ぶのは散文の指示" into a gate.
+10. **start-issue: `start:branch` / `start:commit` scripts** (M, S) — Step 2 (clean check, fetch-fail stop, `--no-track`) and Step 6 (plan:check → add → commit → push -u). Removes ~1.3 KB including the `--no-track` rationale.
+
+Honourable mentions: pre-bash `gh pr create` title check reusing `titleClosesIssue` (S; moves the closes-on-title catch from merge time to PR time); verify-tree machine-wide lock for C / `test:powershell` rounds (S-M).
+
+## ⚠️ Uncertain items
+
+- implement l.135 (`git status --porcelain` before delegating): labelled E-ish because the l.143 tool run precedes delegation and rejects dirty trees; but if the agent reorders (delegates first), nothing catches it. Kept as candidate M (align could check main-tree cleanliness).
+- implement l.153: skill says "main must not enumerate rules" (silent-drop risk). Proposed M has the *tool* enumerate by `paths` glob matching; whether that inherits the same silent-drop risk depends on whether the tool's glob semantics match Claude Code's matcher (memory: bare names = root only). Needs measurement before adopting.
+- implement l.154 (no compound git in delegate): enforced by harness worktree isolation, not repo tooling. The skill's own taxonomy excludes non-repo mechanisms, so arguably J-C, not E.
+- start-issue l.108 (no post-commit work items): M via plan-check verb heuristic contradicts the skill's "判定は語の一致で決めない". Probably keep as J-C.
+- retrospective l.82 invariant: mostly R of AGENTS.md, but the explicit "no procedures in always-loaded docs" may not be stated as plainly elsewhere; check AGENTS.md before deleting.
+- retrospective Step 6 vs health-check Check 7d: mutual pointers ("SSOT is 7d" / "実施は Step 6 が担う"). One side must keep the procedure; I labelled the retrospective side R, but the choice is a design decision.
+- Byte figures are estimates from line lengths (Japanese ≈3 bytes/char), ±20%.
+- E labels were verified by reading the cited code (merge-pr.mjs, plan-check.mjs, pre-bash.mjs headers/function list, verify-tree.mjs header, .githooks/pre-commit, smoke.yml paths); I did not run the tools or fault-inject.
+

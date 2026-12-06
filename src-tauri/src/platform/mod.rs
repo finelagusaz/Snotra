@@ -8,7 +8,7 @@ mod wndproc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use snotra_core::config::{HotkeyConfig, Language};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -249,7 +249,7 @@ fn platform_thread_loop(
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             match msg.message {
                 WM_HOTKEY => {
-                    let _ = app_handle.emit(crate::events::HOTKEY_PRESSED, ());
+                    let _ = crate::events::emit(&app_handle, crate::events::HOTKEY_PRESSED, ());
                 }
                 WM_TRAY_ICON => {
                     handle_tray_message(
@@ -352,7 +352,11 @@ fn process_commands(
                     // だけだった——袋の中身は grep に映らず、受け口の有無を機構で問えない
                     // （#652 の gap 特定が構造的に不可能だった原因）。payload は
                     // `hotkey-registration-failed` と同じ素の String に揃える。
-                    let _ = app_handle.emit(crate::events::INITIAL_HOTKEY_FAILED, hotkey_str);
+                    let _ = crate::events::emit(
+                        app_handle,
+                        crate::events::INITIAL_HOTKEY_FAILED,
+                        hotkey_str,
+                    );
                 }
                 // 起動の終端（成功側）。**ここが「押せばウィンドウが出る状態」の成立点である**
                 // ——listener は送信より前に登録され、ウィンドウは `egui_shell::create` で既に在る

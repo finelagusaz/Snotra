@@ -60,6 +60,17 @@ export const REQUIRED_DISALLOWED_METHODS = [
   "egui::Context::all_styles_mut",
   // 群 2（#1067）: 計測ハーネス専用の観測口。製品が読んで分岐してはならない。
   "snotra_core::engine::Engine::sorted_by_path",
+  // 群 3: イベント名を文字列で渡せる素の Tauri メソッド。名前は `events::EventName` に限る。
+  "tauri::Emitter::emit",
+  "tauri::Emitter::emit_str",
+  "tauri::Emitter::emit_to",
+  "tauri::Emitter::emit_str_to",
+  "tauri::Emitter::emit_filter",
+  "tauri::Emitter::emit_str_filter",
+  "tauri::Listener::listen",
+  "tauri::Listener::once",
+  "tauri::Listener::listen_any",
+  "tauri::Listener::once_any",
 ];
 
 const CLIPPY_TOML = "src-tauri/clippy.toml";

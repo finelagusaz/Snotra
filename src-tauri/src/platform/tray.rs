@@ -1,4 +1,4 @@
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Shell::{
     ExtractIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_WARNING, NIM_ADD,
@@ -53,10 +53,10 @@ pub(super) fn handle_menu_command(wparam: WPARAM, app_handle: &AppHandle, tray: 
     let id = wparam.0 & 0xFFFF;
     match id {
         ID_MENU_SETTINGS => {
-            let _ = app_handle.emit(crate::events::OPEN_SETTINGS, ());
+            let _ = crate::events::emit(app_handle, crate::events::OPEN_SETTINGS, ());
         }
         ID_MENU_EXIT => {
-            let _ = app_handle.emit(crate::events::EXIT_REQUESTED, ());
+            let _ = crate::events::emit(app_handle, crate::events::EXIT_REQUESTED, ());
         }
         // ID_MENU_TOOL_BASE > ID_MENU_RECENT_BASE のため先に評価する
         id if id >= ID_MENU_TOOL_BASE => {

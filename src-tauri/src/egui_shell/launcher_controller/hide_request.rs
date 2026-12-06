@@ -15,7 +15,7 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use snotra_core::config::GeneralConfig;
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 use super::LauncherController;
 use crate::egui_shell::EscapeOutcome;
@@ -33,7 +33,7 @@ impl LauncherController {
         if already {
             return;
         }
-        let _ = self.app_handle.emit(crate::events::EGUI_HIDE_REQUESTED, ());
+        let _ = crate::events::emit(&self.app_handle, crate::events::EGUI_HIDE_REQUESTED, ());
     }
 
     /// auto_hide_on_focus_lost を実行中 config から都度読む（キャッシュしない・#576 と同設計）。

@@ -31,6 +31,19 @@ describe("G-clippy-disallowed checkClippyDisallowed（clippy.toml の空洞化�
     // 群 2（#1067）。**fixture は群を跨いで持つ**——実ファイルが 1 つの関心ではなくなった以上、
     // 1 群だけの入力で緑にすると「群を足したらカナリアへも足す」運用が検算されない。
     `    { path = "snotra_core::engine::Engine::sorted_by_path", reason = "計測専用の観測口（#1067）" },`,
+    // 群 3: イベント名を文字列で渡せる素の Tauri メソッド。
+    ...[
+      "tauri::Emitter::emit",
+      "tauri::Emitter::emit_str",
+      "tauri::Emitter::emit_to",
+      "tauri::Emitter::emit_str_to",
+      "tauri::Emitter::emit_filter",
+      "tauri::Emitter::emit_str_filter",
+      "tauri::Listener::listen",
+      "tauri::Listener::once",
+      "tauri::Listener::listen_any",
+      "tauri::Listener::once_any",
+    ].map((p) => `    { path = "${p}", reason = "イベント名は EventName 定数に限る" },`),
     "]",
     "",
   ].join("\n");

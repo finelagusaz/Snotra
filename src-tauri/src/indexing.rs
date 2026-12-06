@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use snotra_core::engine::{DrainOutcome, IndexDrain, IndexInputs, PrebuiltIndex};
 use snotra_core::indexer;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use crate::platform::{PlatformBridge, PlatformCommand};
 use crate::scan_log;
@@ -277,7 +277,7 @@ fn notify_indexing_started(app: &AppHandle) {
         b.send_command(PlatformCommand::SetIndexing(true));
     }
     // Notify frontend that indexing has started
-    let _ = app.emit(crate::events::INDEXING_STARTED, ());
+    let _ = crate::events::emit(app, crate::events::INDEXING_STARTED, ());
 }
 
 fn notify_indexing_complete(app: &AppHandle) {
@@ -288,7 +288,7 @@ fn notify_indexing_complete(app: &AppHandle) {
         b.send_command(PlatformCommand::SetIndexing(false));
     }
     // Notify frontend
-    let _ = app.emit(crate::events::INDEXING_COMPLETE, ());
+    let _ = crate::events::emit(app, crate::events::INDEXING_COMPLETE, ());
 }
 
 #[cfg(test)]

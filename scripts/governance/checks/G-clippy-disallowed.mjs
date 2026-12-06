@@ -1,4 +1,4 @@
-//! G-clippy-disallowed — src-tauri/clippy.toml の禁止集合が実効しているか（#950）。
+//! G-clippy-disallowed — crate ごとの clippy.toml（src-tauri / snotra-settings）の禁止集合が実効しているか（#950）。
 import { finding, stripTomlComment, tomlLine, lintLevel } from "../lib.mjs";
 
 export const id = "G-clippy-disallowed";
@@ -9,14 +9,14 @@ export function run(snapshot, ctx) {
 }
 
 // ---------------------------------------------------------------------------
-// G-clippy-disallowed — src-tauri/clippy.toml の禁止集合が実効しているか（#950）。
+// G-clippy-disallowed — crate ごとの clippy.toml（src-tauri / snotra-settings）の禁止集合が実効しているか（#950）。
 //
-// **守る命題**: この検査が緑 ⇒ `REQUIRED_DISALLOWED_METHODS` が名指す各群の禁止が src-tauri の clippy で
-// error として落ちる（何を禁じているかと群ごとの理由は `src-tauri/clippy.toml` が正本）。
+// **守る命題**: この検査が緑 ⇒ `TARGETS` の各 crate について、`required` が名指す各群の禁止がその crate の clippy で
+// error として落ちる（何を禁じているかと群ごとの理由は各 crate の `clippy.toml` が正本）。
 // **前提はどれも緑が含意しない**（上流が振る舞いを足せば増える側なので、ここで数えない）——(1) clippy.toml と Cargo.toml を正規表現で
 // 近似パースする範囲で、(2) member 側の opt-in（`[lints] workspace = true`）は G-workspace-lints が見る、
 // (3) 名指しした各パスが解決し続ける（解決しなくなっても文字列は変わらないので沈黙する。
-//     群 1 は上流 egui のピン更新、群 2 は snotra-core 側の改名が契機になる）、
+//     egui を名指すパスは上流 egui のピン更新、snotra_core を名指すパスは snotra-core 側の改名が契機になる）、
 // (4) DISALLOWED_METHODS_GROUPS が上流の群構成に追随している。**単独の緑を「禁止は生きている」と読んではならない。**
 //
 // 塞ぐのは **clippy 自身が exit 0 で沈黙する** 次の経路である（clippy 1.94.0 で実測）:
@@ -36,7 +36,7 @@ export function run(snapshot, ctx) {
 // （挙動と 2026-08-18 の再測定は clippy.toml 冒頭の「この設定が死ぬ経路」が正本）。
 //
 // 受容する残余:
-// - member 側の opt-in（src-tauri の `[lints] workspace = true`）は **G-workspace-lints が全 member について
+// - member 側の opt-in（`TARGETS` の各 crate の `[lints] workspace = true`）は **G-workspace-lints が全 member について
 //   見る**ため重ねない。**deny が実効するのはその opt-in が在る間だけ**であり、両検査は組で 1 つの命題を守る。
 // - ルート Cargo.toml が読めない事実は G-workspace-lints でも鳴る（1 事実 2 件）。**沈黙させない側を選ぶ**
 //   ——黙って skip すれば、それ自体が新しい黙って失敗する経路になる。
@@ -62,8 +62,28 @@ export const REQUIRED_DISALLOWED_METHODS = [
   "snotra_core::engine::Engine::sorted_by_path",
 ];
 
-const CLIPPY_TOML = "src-tauri/clippy.toml";
-const SRC_TAURI_MANIFEST = "src-tauri/Cargo.toml";
+/** snotra-settings/clippy.toml に在ることを要求する禁止メソッド。名指しの理由は上と同じで、
+ *  **含めなかったメソッドと除外理由の正本は snotra-settings/clippy.toml 冒頭のコメントである**。 */
+export const REQUIRED_SETTINGS_DISALLOWED_METHODS = [
+  // 群 1: 色リテラルの構築子（style の色トークンを使う）
+  "egui::Color32::from_rgb",
+  "egui::Color32::from_rgba_premultiplied",
+  "egui::Color32::from_rgba_unmultiplied",
+  "egui::Color32::from_rgba_unmultiplied_const",
+  "egui::Color32::from_gray",
+  // 群 2: ScrollArea の構築子（style::tab_scroll_area を使う）
+  "egui::ScrollArea::vertical",
+  "egui::ScrollArea::horizontal",
+  "egui::ScrollArea::both",
+  "egui::ScrollArea::new",
+];
+
+/** 禁止集合を持つ crate ごとの入力。clippy.toml は crate の manifest ディレクトリから上へ探されるので、
+ *  **禁止集合は crate ごとに別ファイルで持つ**（ルートに 1 つ置くと全 member に掛かる）。 */
+const TARGETS = [
+  { toml: "src-tauri/clippy.toml", manifest: "src-tauri/Cargo.toml", required: REQUIRED_DISALLOWED_METHODS },
+  { toml: "snotra-settings/clippy.toml", manifest: "snotra-settings/Cargo.toml", required: REQUIRED_SETTINGS_DISALLOWED_METHODS },
+];
 
 /** disallowed-methods 配列の path 値を**全件**返す。配列そのものが無ければ `null`（「空」と区別する）。
  *  **全域 match である**——per-line の単発 match は 1 行形（インラインテーブルを並べた配列）で先頭 1 件しか
@@ -78,7 +98,7 @@ export function disallowedMethodPaths(text) {
   return [...array[1].matchAll(/path\s*=\s*"([^"]+)"/g)].map((m) => m[1]);
 }
 
-/** src-tauri が egui を**通常の依存として**宣言しているか。**字面ではなく構文的位置で判定する**——
+/** crate が egui を**通常の依存として**宣言しているか。**字面ではなく構文的位置で判定する**——
  *  `snotra-egui-runtime = { path = "../snotra-egui-runtime" }` が部分文字列で誤爆するためで、
  *  hasWorkspaceLintsOptIn と同じ理由である。実際の宣言形は dotted 形（`egui.workspace = true`）。
  *
@@ -86,7 +106,7 @@ export function disallowedMethodPaths(text) {
  *  受けると 3 つが紛れ込み、どれも実害を持つ: `[dev-dependencies]` だけに egui が在る形は **bin/lib で
  *  パスが解決しない**のに緑になり（clippy は診断そのものを出さない）、`[build-dependencies]` も同じ。
  *  ルートの `[workspace.dependencies]` は egui を宣言しているので、**checkClippyDisallowed が 3 つの
- *  同型な読み取り（clippy.toml / src-tauri の Cargo.toml / ルート Cargo.toml）を取り違えても緑を通す**。
+ *  同型な読み取り（clippy.toml / crate の Cargo.toml / ルート Cargo.toml）を取り違えても緑を通す**。
  *  節を絞ることで、その取り違えは赤として現れる（#950 の対称性検査で発見）。
  *
  *  ルート直下の dotted 形（`dependencies.egui = …`）は cargo 上有効だが非実効と判定する＝**赤になる**。
@@ -184,27 +204,29 @@ export function clippyMethodsDenied(rootText) {
 
 export function checkClippyDisallowed(snapshot) {
   const findings = [];
-  const toml = snapshot.read(CLIPPY_TOML);
-  if (toml == null) {
-    findings.push(finding(CLIPPY_TOML, 1, "禁止設定が読めない（G-clippy-disallowed 母集団の欠落）——消しても clippy は沈黙して exit 0 を返す（#950）"));
-  } else {
-    const paths = disallowedMethodPaths(toml);
-    if (paths == null) {
-      findings.push(finding(CLIPPY_TOML, 1, "disallowed-methods の配列が無い（#751 の禁止が丸ごと消えている・#950）"));
+  for (const { toml: tomlPath, manifest: manifestPath, required } of TARGETS) {
+    const toml = snapshot.read(tomlPath);
+    if (toml == null) {
+      findings.push(finding(tomlPath, 1, "禁止設定が読めない（G-clippy-disallowed 母集団の欠落）——消しても clippy は沈黙して exit 0 を返す（#950）"));
     } else {
-      const missing = REQUIRED_DISALLOWED_METHODS.filter((p) => !paths.includes(p));
-      if (missing.length > 0) {
-        findings.push(
-          finding(CLIPPY_TOML, 1, `disallowed-methods に ${missing.join(" / ")} が無い（行の消失・書き損じ・コメントアウトのいずれでも clippy は exit 0 で沈黙する・#950）`),
-        );
+      const paths = disallowedMethodPaths(toml);
+      if (paths == null) {
+        findings.push(finding(tomlPath, 1, "disallowed-methods の配列が無い（禁止が丸ごと消えている・#950）"));
+      } else {
+        const missing = required.filter((p) => !paths.includes(p));
+        if (missing.length > 0) {
+          findings.push(
+            finding(tomlPath, 1, `disallowed-methods に ${missing.join(" / ")} が無い（行の消失・書き損じ・コメントアウトのいずれでも clippy は exit 0 で沈黙する・#950）`),
+          );
+        }
       }
     }
-  }
-  const manifest = snapshot.read(SRC_TAURI_MANIFEST);
-  if (manifest == null) {
-    findings.push(finding(SRC_TAURI_MANIFEST, 1, "src-tauri の Cargo.toml が読めない（G-clippy-disallowed 母集団の欠落）"));
-  } else if (!declaresEguiDependency(manifest)) {
-    findings.push(finding(SRC_TAURI_MANIFEST, 1, "egui を依存に宣言していない（禁止パスが解決する前提が消え、clippy は診断そのものを出さなくなる・#950）"));
+    const manifest = snapshot.read(manifestPath);
+    if (manifest == null) {
+      findings.push(finding(manifestPath, 1, "crate の Cargo.toml が読めない（G-clippy-disallowed 母集団の欠落）"));
+    } else if (!declaresEguiDependency(manifest)) {
+      findings.push(finding(manifestPath, 1, "egui を依存に宣言していない（禁止パスが解決する前提が消え、clippy は診断そのものを出さなくなる・#950）"));
+    }
   }
   const root = snapshot.read("Cargo.toml");
   if (root == null) {

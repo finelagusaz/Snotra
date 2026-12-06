@@ -6,6 +6,9 @@
 //!
 //! 規約とトークンの意図は `SETTINGS-DESIGN.md`（クレート直下）を SSOT とする。
 
+// 色トークンと tab_scroll_area が、crate の clippy.toml が他所で禁じる構築子を包む唯一の場所である。
+#![allow(clippy::disallowed_methods)]
+
 use egui::Color32;
 
 use crate::i18n::{Tr, TrKey};

@@ -1403,6 +1403,7 @@ describe("rebasesBranch — コマンド位置の git rebase（ルート CLAUDE.
     "git -C x rebase main",
     'git "rebase" origin/main',
     "git fetch origin && git rebase origin/main",
+    'git -C "my dir" rebase main',
     "git rebase --autosquash --continue-not-a-flag main",
   ])("当たる: %s", (cmd) => {
     expect(rebasesBranch(cmd)).toBe(true);
@@ -1416,6 +1417,7 @@ describe("rebasesBranch — コマンド位置の git rebase（ルート CLAUDE.
     "git rebase --quit",
     "git merge origin/main",
     "git config pull.rebase false",
+    "git rebase-safe main", // `rebase` で始まる別名は rebase そのものではない
     "git log --grep=rebase",
     "grep -n rebase CLAUDE.md",
     "git pull --ff-only",

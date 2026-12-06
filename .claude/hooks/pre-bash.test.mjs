@@ -1411,6 +1411,9 @@ describe("diffsMainTwoTrees — main を片側に置いて 2 つの木を直接�
     "git -C repo diff origin/main..HEAD",
     "git --no-pager diff origin/main HEAD",
     "git fetch origin && git diff origin/main..HEAD",
+    "x=$(git diff --name-only origin/main HEAD)",
+    "$(git diff HEAD..origin/main)",
+    "echo $(git diff --stat HEAD..origin/main)",
   ])("当たる: %s", (cmd) => {
     expect(diffsMainTwoTrees(cmd)).toBe(true);
   });
@@ -1445,6 +1448,9 @@ describe("diffsMainTwoTrees — main を片側に置いて 2 つの木を直接�
     'grep -n "git diff origin/main HEAD" AGENTS.md',
     'git log --grep "origin/main..HEAD"',
     "git diff $(git rev-parse origin/main) HEAD",
+    'git diff -G "x origin/main..HEAD"',
+    'git diff -G "HEAD..origin/main"',
+    "git diff -G 'a origin/main HEAD b'",
   ])("当たらない: %s", (cmd) => {
     expect(diffsMainTwoTrees(cmd)).toBe(false);
   });
@@ -1461,6 +1467,7 @@ describe("logsMainSymmetric — main を片側に置いた git log の 3 点形�
     "git -C repo log origin/main...HEAD",
     "git --no-pager log origin/main...HEAD",
     "git fetch origin && git log --oneline origin/main...HEAD",
+    '"$(git log --oneline HEAD...origin/main)"',
   ])("当たる: %s", (cmd) => {
     expect(logsMainSymmetric(cmd)).toBe(true);
   });
@@ -1481,16 +1488,21 @@ describe("logsMainSymmetric — main を片側に置いた git log の 3 点形�
     "git diff origin/main...HEAD",
     'git commit -m "never git log origin/main...HEAD"',
     'git log --grep "origin/main...HEAD"',
+    'git log --grep "HEAD...origin/main"',
+    'git log --grep "see origin/main...HEAD"',
+    'git log -S "git log origin/main...HEAD" -- AGENTS.md',
     'grep -n "git log origin/main...HEAD" AGENTS.md',
+    'git commit -m "x; git log origin/main...HEAD"',
   ])("当たらない: %s", (cmd) => {
     expect(logsMainSymmetric(cmd)).toBe(false);
   });
 
-  // 引用の内側の区切りはコマンド位置を作る（`AT_CMD_POS` の doc）。他の git の判定と同じ過剰検出で、
-  // fail-closed の向きゆえ受容し、意図として固定する（拒否文言は `-F <path>` を示す）
-  it("区切りを含む引用の内側の言及は、意図として止める", () => {
-    expect(logsMainSymmetric('git commit -m "x; git log origin/main...HEAD"')).toBe(true);
-    expect(diffsMainTwoTrees('git commit -m "x; git diff origin/main..HEAD"')).toBe(true);
+  // 引用の内側の区切りはコマンド位置を作る（`AT_CMD_POS` の doc）。範囲の語が閉じの引用符に接していなければ、
+  // 引用の内側と分からない。他の git の判定と同じ過剰検出で、fail-closed の向きゆえ受容し、意図として固定する
+  // （拒否文言は `-F <path>` を示す）
+  it("区切りを含む引用の内側の言及は、範囲の語が閉じの引用符に接していなければ止める", () => {
+    expect(logsMainSymmetric('git commit -m "x; git log origin/main...HEAD y"')).toBe(true);
+    expect(diffsMainTwoTrees('git commit -m "x; git diff origin/main..HEAD y"')).toBe(true);
   });
 
   // 見え方（`unquotedView`）では探さない（`diffsMainTwoTrees` の doc）。引用符で語を割る形は通す（受容する過小検出）

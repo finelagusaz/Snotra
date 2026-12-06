@@ -500,11 +500,33 @@ const DIFF_NOT_TWO_TREES = /(?:^|\s)--(?:merge-base|no-index)(?=\s|$)/;
 // 対称差の左右を区別して出す形。他の PR のコミットが混ざっても見分けられ、2 点形へ直すと意図が壊れる
 const LOG_SIDES_MARKED = /(?:^|\s)--(?:left-right|left-only|right-only|cherry-pick|cherry-mark|cherry)(?=\s|$)/;
 
-/** サブコマンドより後ろの、`--` より前の語（`--` の後ろはパス） */
+// 語の末尾の、コマンド置換の閉じ（`)` とその後ろの引用符）。`x=$(git diff HEAD..origin/main)` の `origin/main)` を読むため
+const SUBSTITUTION_CLOSE = /\)[)"'`]*$/;
+
+/**
+ * サブコマンドより後ろの、`--` より前の語（`--` の後ろはパス）。引用符を含む語と、引用の内側の語は返さない——
+ * `git log -S "git log origin/main...HEAD"` の引用の内側は rev ではない。引用の対応は、`"` と `'` の数だけで見る
+ * （エスケープは解釈しない）。語の末尾のコマンド置換の閉じは外してから見る
+ */
 function revWords(args) {
-  const words = args.split(/\s+/).filter((w) => w !== "");
-  const end = words.indexOf("--");
-  return end < 0 ? words : words.slice(0, end);
+  const out = [];
+  let open = null;
+  for (const word of args.split(/\s+/)) {
+    if (word === "") continue;
+    if (open !== null) {
+      if (word.includes(open)) open = null;
+      continue;
+    }
+    if (word === "--") break;
+    const w = word.replace(SUBSTITUTION_CLOSE, "");
+    const quote = w.match(/["']/)?.[0];
+    if (quote !== undefined) {
+      if (w.split(quote).length % 2 === 0) open = quote;
+      continue;
+    }
+    out.push(w);
+  }
+  return out;
 }
 
 /** 語が `A<dots>B` の範囲で、どちらかの側が main か。点の数はちょうど `dots` 個（`..` と `...` を取り違えない） */
@@ -525,7 +547,8 @@ function mainRange(word, dots) {
  * 他の git の判定と違い、`unquotedView` の見え方では探さない。見え方では引用の内側の言及（`git log --grep "origin/main..HEAD"`）が
  * 範囲の語に見え、拒否文言の手（点の数を直す）が当てはまらない拒否になる。この形を引用符で割って書く動機は無い（直すのは
  * 点 1 つ）ので、引用符で語を割る形（`git "diff"`・`"origin/main..HEAD"`）を通すのは受容する過小検出である。
- * 区切りを含む引用の内側の言及（`git commit -m "x; git diff origin/main..HEAD"`）は、`AT_CMD_POS` の過剰検出で止まる。
+ * 区切りを含む引用の内側の言及（`git commit -m "x; git diff origin/main..HEAD y"`）は、`AT_CMD_POS` の過剰検出で止まる
+ * （範囲の語が閉じの引用符に接していれば、`revWords` が引用の語として外す）。
  */
 export function diffsMainTwoTrees(command) {
   // 全コマンドで走るので、`main` の語が無ければ正規表現を回さない（`mergesPrByHand` の前判定と同じ理由）

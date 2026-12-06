@@ -491,3 +491,235 @@ fn load_from_dir_loaded_keeps_the_written_hotkey() {
     assert_eq!(config.hotkey.key, "K");
     let _ = fs::remove_dir_all(&dir);
 }
+
+// -- config.toml の書き出しの凍結 --
+
+/// golden の fixture。移行を通した既定値に、環境を読む `paths.scan` を固定値で差し替え、
+/// 既定では空の `openers` を 1 件埋める（どちらも機械に依らない形を書かせるため）。
+fn golden_config() -> Config {
+    let mut config = Config::normalized_default();
+    config.paths.scan = vec![crate::config::ScanPath {
+        path: r"C:\Fixture\Start Menu".to_string(),
+        extensions: vec![".exe".to_string(), ".lnk".to_string()],
+        include_folders: true,
+    }];
+    config.openers = vec![crate::config::OpenerRule {
+        target: "ext:.md".to_string(),
+        tools: vec![crate::config::OpenerTool {
+            name: "Editor".to_string(),
+            exe: r"C:\Tools\editor.exe".to_string(),
+            args: "\"%1\"".to_string(),
+        }],
+    }];
+    config
+}
+
+/// 製品の書き手（`save_to_dir`）の出力が golden の文字列と一致する。
+#[test]
+fn config_toml_encoding_is_stable() {
+    let dir = temp_dir("golden_encode");
+    golden_config().save_to_dir(&dir).expect("save");
+    assert_eq!(
+        fs::read_to_string(dir.join("config.toml")).expect("read config.toml"),
+        GOLDEN_CONFIG_TOML,
+        "config.toml の書き出しが変わった。キーの改名・削除・serde 表現の変更なら、旧形式の受理と\
+         apply_migrations() での移行を足してから golden を更新すること（FROZEN_ の定数は書き換えない）"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// `frozen` のキーと値が、すべて `actual` にも同じ値で在る（`actual` にだけ在るキーは問わない）。
+fn assert_toml_subset(frozen: &toml::Value, actual: &toml::Value, at: &str) {
+    match (frozen, actual) {
+        (toml::Value::Table(f), toml::Value::Table(a)) => {
+            for (key, value) in f {
+                let path = format!("{at}.{key}");
+                let other = a
+                    .get(key)
+                    .unwrap_or_else(|| panic!("{path} が読み書きの往復で消えた"));
+                assert_toml_subset(value, other, &path);
+            }
+        }
+        // 配列の要素（`[[paths.scan]]` など）も同じ判定へ再帰する。要素に `#[serde(default)]` の欄を
+        // 足しただけで赤にしないため。要素の数は一致を要する。
+        (toml::Value::Array(f), toml::Value::Array(a)) => {
+            assert_eq!(f.len(), a.len(), "{at} の要素数が読み書きの往復で変わった");
+            for (i, (value, other)) in f.iter().zip(a).enumerate() {
+                assert_toml_subset(value, other, &format!("{at}[{i}]"));
+            }
+        }
+        _ => assert_eq!(frozen, actual, "{at} の値が読み書きの往復で変わった"),
+    }
+}
+
+/// **過去の版が書いた `config.toml` を製品の読み手で読み、書き直しても、書かれていた値が
+/// 1 つも失われない。** 未知のキーは黙って捨てられるので、キーを改名・削除して移行を足し忘れると、
+/// parse は通ったまま利用者の値だけが既定へ戻る。それをここで落とす。
+#[test]
+fn frozen_config_toml_values_survive_load_and_resave() {
+    for (what, frozen) in FROZEN_CONFIG_TOMLS {
+        let dir = temp_dir("golden_frozen");
+        fs::write(dir.join("config.toml"), frozen).expect("write config.toml");
+        let (config, outcome) = Config::load_from_dir_reporting(&dir, Config::default());
+        assert_eq!(outcome, LoadOutcome::Loaded, "{what} が parse できない");
+        config.save_to_dir(&dir).expect("save");
+        let resaved = fs::read_to_string(dir.join("config.toml")).expect("read back");
+        assert_toml_subset(
+            &toml::from_str(frozen).expect("frozen は TOML"),
+            &toml::from_str(&resaved).expect("resaved は TOML"),
+            what,
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+/// 過去の版が書いた `config.toml` の凍結。**既存の行を書き換えない**——書き換えると、その版の
+/// 利用者のファイルが読めるかを誰も確かめなくなる。書き出しを変えたら、変える前の
+/// `GOLDEN_CONFIG_TOML` を新しい行として足す。
+const FROZEN_CONFIG_TOMLS: &[(&str, &str)] = &[("85bccfaa", FROZEN_CONFIG_TOML_85BCCFAA)];
+
+/// `golden_config` の書き出し。
+const GOLDEN_CONFIG_TOML: &str = r##"[hotkey]
+modifier = "Alt"
+key = "Q"
+
+[general]
+language = "ja"
+hotkey_toggle = true
+show_on_startup = false
+auto_hide_on_focus_lost = true
+show_tray_icon = true
+ime_off_on_show = false
+follow_cursor_monitor = true
+auto_update = "full"
+
+[appearance]
+visible_rows = 8
+window_width = 600
+show_icons = true
+
+[visual]
+preset = "obsidian"
+background_color = "#282828"
+input_background_color = "#383838"
+text_color = "#E0E0E0"
+selected_row_color = "#505050"
+hint_text_color = "#808080"
+font_family = "Segoe UI"
+font_size = 15
+row_padding = 6
+bar_padding = 28
+window_gap = 4
+
+[[paths.scan]]
+path = 'C:\Fixture\Start Menu'
+extensions = [
+    ".exe",
+    ".lnk",
+]
+include_folders = true
+
+[search]
+normal_mode = "fuzzy"
+folder_mode = "fuzzy"
+show_hidden_system = false
+history_normalization = "disabled"
+fuzzy_history_cap_ratio = 0.3
+instant_command_prefix = "@"
+migemo_enabled = false
+migemo_min_chars = 2
+result_limit = 200
+recent_limit = 8
+include_path_env = false
+
+[[openers]]
+target = "ext:.md"
+
+[[openers.tools]]
+name = "Editor"
+exe = 'C:\Tools\editor.exe'
+args = '"%1"'
+
+[[instant_commands]]
+name = "g"
+description = "Google 検索"
+url = "https://www.google.com/search?q={query}"
+
+[[instant_commands]]
+name = "gh"
+description = "GitHub 検索"
+url = "https://github.com/search?q={query}"
+"##;
+
+/// 85bccfaa の `save_to_dir` が `golden_config` を書いた結果（その時点の `GOLDEN_CONFIG_TOML` の写し）。
+const FROZEN_CONFIG_TOML_85BCCFAA: &str = r##"[hotkey]
+modifier = "Alt"
+key = "Q"
+
+[general]
+language = "ja"
+hotkey_toggle = true
+show_on_startup = false
+auto_hide_on_focus_lost = true
+show_tray_icon = true
+ime_off_on_show = false
+follow_cursor_monitor = true
+auto_update = "full"
+
+[appearance]
+visible_rows = 8
+window_width = 600
+show_icons = true
+
+[visual]
+preset = "obsidian"
+background_color = "#282828"
+input_background_color = "#383838"
+text_color = "#E0E0E0"
+selected_row_color = "#505050"
+hint_text_color = "#808080"
+font_family = "Segoe UI"
+font_size = 15
+row_padding = 6
+bar_padding = 28
+window_gap = 4
+
+[[paths.scan]]
+path = 'C:\Fixture\Start Menu'
+extensions = [
+    ".exe",
+    ".lnk",
+]
+include_folders = true
+
+[search]
+normal_mode = "fuzzy"
+folder_mode = "fuzzy"
+show_hidden_system = false
+history_normalization = "disabled"
+fuzzy_history_cap_ratio = 0.3
+instant_command_prefix = "@"
+migemo_enabled = false
+migemo_min_chars = 2
+result_limit = 200
+recent_limit = 8
+include_path_env = false
+
+[[openers]]
+target = "ext:.md"
+
+[[openers.tools]]
+name = "Editor"
+exe = 'C:\Tools\editor.exe'
+args = '"%1"'
+
+[[instant_commands]]
+name = "g"
+description = "Google 検索"
+url = "https://www.google.com/search?q={query}"
+
+[[instant_commands]]
+name = "gh"
+description = "GitHub 検索"
+url = "https://github.com/search?q={query}"
+"##;

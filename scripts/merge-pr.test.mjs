@@ -14,12 +14,26 @@ import {
   normalizeRef,
   diffClosing,
   isIsoTimestamp,
+  safetyNetPatterns,
+  globToRegExp,
+  agreementTargets,
   run,
   realDeps,
   SEARCH_LIMIT,
 } from "./merge-pr.mjs";
 import { judgeCommandShape } from "../.claude/hooks/pre-bash.mjs";
 
+const SAFETY_NETS_FIXTURE = `---
+paths:
+  - ".claude/hooks/**"
+  - "scripts/**"
+  - "formal/CheckAxioms.lean"
+---
+
+# 本文
+`;
+/** squash 本文だけを差し替える readFile。safety-nets.md の読みは fixture のまま残す（別の理由で止まらないため） */
+const bodyFile = (text) => (p) => (p.replace(/\\/g, "/").endsWith(".claude/rules/safety-nets.md") ? SAFETY_NETS_FIXTURE : text);
 const HEAD = "a".repeat(40);
 const MERGE = "m".repeat(40);
 const ARGS = ["7", "--closes", "3", "--body-file", "body.md"];
@@ -43,6 +57,8 @@ function fake(over = {}) {
       closingIssuesReferences: [{ number: 3, repository: { name: "r", owner: { login: "o" } } }],
     }),
     "pr list:open": ok([]),
+    // 既定はセーフティネットにも規範文書にも当たらない差分（合意の要らない PR）
+    "pr diff": { status: 0, stdout: "src/a.rs\nsnotra-core/CLAUDE.md\n", stderr: "" },
     "cat-file": { status: 0, stdout: "", stderr: "" },
     fetch: { status: 0, stdout: "", stderr: "" },
     "pr merge": { status: 0, stdout: "", stderr: "" },
@@ -70,7 +86,7 @@ function fake(over = {}) {
       if (r === undefined) throw new Error(`想定外の呼び出し: ${cmd} ${args.join(" ")}`);
       return typeof r === "function" ? r(counts[key], args) : r;
     },
-    readFile: () => "本文\n",
+    readFile: over.readFile ?? ((p) => (p.replace(/\\/g, "/").endsWith(".claude/rules/safety-nets.md") ? SAFETY_NETS_FIXTURE : "本文\n")),
     mainRoot: () => "/repo",
     verify: over.verify ?? (() => ({ ok: true })),
     cleanup: over.cleanup ?? ((root, branch) => (cleanups.push({ root, branch, after: [...calls] }), { ok: true, notes: ["削除: worktree"] })),
@@ -301,7 +317,7 @@ describe("run — マージ前に止める（gh pr merge を呼ばない・exit 
   });
   it("--body-file に closing keyword があれば止める", () => {
     const f = fake();
-    f.deps.readFile = () => "まとめ\n\nfixes #3\n";
+    f.deps.readFile = bodyFile("まとめ\n\nfixes #3\n");
     expect(run(ARGS, "/repo", f.deps)).toBe(1);
     expect(f.calls).not.toContain("pr merge");
   });
@@ -318,11 +334,103 @@ describe("run — マージ前に止める（gh pr merge を呼ばない・exit 
   });
 });
 
+describe("run — セーフティネットと規範文書の変更は --agreed が無ければ止める（ルート CLAUDE.md 最重要ルール 2）", () => {
+  const diff = (stdout) => ({ "pr diff": { status: 0, stdout, stderr: "" } });
+
+  it("差分がセーフティネットに当たり --agreed が無ければ、当たったファイルを挙げて止める", () => {
+    const f = fake(diff("src/a.rs\nscripts/merge-pr.mjs\n"));
+    expect(run(ARGS, "/repo", f.deps)).toBe(1);
+    expect(f.calls).not.toContain("pr merge");
+    expect(f.text()).toContain("scripts/merge-pr.mjs");
+    expect(f.text()).toContain("--agreed");
+    expect(f.text()).not.toContain("src/a.rs");
+  });
+  it("ルートの CLAUDE.md・AGENTS.md も規範文書として止める", () => {
+    for (const file of ["CLAUDE.md", "AGENTS.md"]) {
+      const f = fake(diff(`${file}\n`));
+      expect(run(ARGS, "/repo", f.deps), file).toBe(1);
+      expect(f.text(), file).toContain(file);
+    }
+  });
+  it("--agreed があればマージする", () => {
+    const f = fake(diff("scripts/merge-pr.mjs\nCLAUDE.md\n"));
+    expect(run([...ARGS, "--agreed"], "/repo", f.deps)).toBe(0);
+    expect(f.calls).toContain("pr merge");
+  });
+  it("当たらない差分（crate の CLAUDE.md を含む）は --agreed なしでマージする", () => {
+    const f = fake();
+    expect(run(ARGS, "/repo", f.deps)).toBe(0);
+    expect(f.calls).toContain("pr diff"); // 差分を読まずに通す退行を、既定の差分の側で見分ける
+  });
+  it("差分を読めなければ、合意が要るものとして止める（fail-closed）", () => {
+    const f = fake({ "pr diff": { status: 1, stdout: "", stderr: "diff too large" } });
+    expect(run(ARGS, "/repo", f.deps)).toBe(1);
+    expect(f.text()).toContain("差分を読めない");
+    const g = fake({ "pr diff": { status: 1, stdout: "", stderr: "diff too large" } });
+    expect(run([...ARGS, "--agreed"], "/repo", g.deps)).toBe(0);
+  });
+  it("safety-nets.md から paths を読めなければ、合意が要るものとして止める（fail-closed）", () => {
+    for (const readFile of [
+      (p) => (p.replace(/\\/g, "/").endsWith("safety-nets.md") ? "# フロントマターが無い\n" : "本文\n"),
+      (p) => {
+        if (p.replace(/\\/g, "/").endsWith("safety-nets.md")) throw new Error("ENOENT");
+        return "本文\n";
+      },
+    ]) {
+      const f = fake({ readFile });
+      expect(run(ARGS, "/repo", f.deps)).toBe(1);
+      expect(f.text()).toContain("セーフティネットの範囲を読めない");
+    }
+  });
+  it("dry-run は合意の要否を示す", () => {
+    const f = fake(diff("scripts/x.mjs\n"));
+    expect(run([...ARGS, "--agreed", "--dry-run"], "/repo", f.deps)).toBe(0);
+    expect(f.text()).toContain("合意: 要る（--agreed あり）");
+    const g = fake();
+    expect(run([...ARGS, "--dry-run"], "/repo", g.deps)).toBe(0);
+    expect(g.text()).toContain("合意: 要らない");
+  });
+});
+
+describe("safetyNetPatterns / globToRegExp / agreementTargets — 合意が要るファイルの判定", () => {
+  it("フロントマターの paths を読む", () => {
+    expect(safetyNetPatterns(SAFETY_NETS_FIXTURE)).toEqual([".claude/hooks/**", "scripts/**", "formal/CheckAxioms.lean"]);
+  });
+  it("CRLF でも読む", () => {
+    expect(safetyNetPatterns(SAFETY_NETS_FIXTURE.replace(/\n/g, "\r\n"))).toEqual([".claude/hooks/**", "scripts/**", "formal/CheckAxioms.lean"]);
+  });
+  it("フロントマターか paths が無ければ null", () => {
+    expect(safetyNetPatterns("# 見出し\n")).toBeNull();
+    expect(safetyNetPatterns("---\nname: x\n---\n")).toBeNull();
+  });
+  it("実物の safety-nets.md から読める（配線）", () => {
+    const real = safetyNetPatterns(readFileSync(path.join(import.meta.dirname, "..", ".claude", "rules", "safety-nets.md"), "utf8"));
+    expect(real).toContain("scripts/**");
+    expect(real).toContain(".claude/hooks/**");
+  });
+  it("** は階層をまたぎ、* は階層をまたがない。ルートに固定する", () => {
+    expect(globToRegExp(".claude/hooks/**").test(".claude/hooks/a/b.mjs")).toBe(true);
+    expect(globToRegExp(".claude/hooks/**").test(".claude/hooksx/a.mjs")).toBe(false);
+    expect(globToRegExp("scripts/*.mjs").test("scripts/a.mjs")).toBe(true);
+    expect(globToRegExp("scripts/*.mjs").test("scripts/lib/a.mjs")).toBe(false);
+    expect(globToRegExp("formal/CheckAxioms.lean").test("formal/CheckAxioms.lean")).toBe(true);
+    expect(globToRegExp("formal/CheckAxioms.lean").test("x/formal/CheckAxioms.lean")).toBe(false);
+    expect(globToRegExp("formal/CheckAxioms.lean").test("formal/CheckAxiomsXlean")).toBe(false);
+  });
+  it("規範文書はルートの CLAUDE.md・AGENTS.md だけ", () => {
+    expect(agreementTargets(["CLAUDE.md", "AGENTS.md", "snotra-core/CLAUDE.md", "scripts/a.mjs", "src/a.rs"], ["scripts/**"])).toEqual([
+      "CLAUDE.md",
+      "AGENTS.md",
+      "scripts/a.mjs",
+    ]);
+  });
+});
+
 describe("run — --dry-run（検査をすべて行い、gh pr merge を呼ばない）", () => {
   const DRY = [...ARGS, "--dry-run"];
   it("検査がすべて通れば、マージする内容を出して 0。gh pr merge も事後の照会も呼ばない", () => {
     const f = fake();
-    f.deps.readFile = () => "まとめの 1 行目\n2 行目\n";
+    f.deps.readFile = bodyFile("まとめの 1 行目\n2 行目\n");
     expect(run(DRY, "/repo", f.deps)).toBe(0);
     expect(f.calls).not.toContain("pr merge");
     expect(f.calls).not.toContain("pr view:post");
@@ -605,7 +713,12 @@ describe("parseArgs — 口は 1 通りだけ", () => {
       closes: ["#3", "o/x#4"],
       bodyFile: "b.md",
       dryRun: false,
+      agreed: false,
     });
+  });
+  it("--agreed は位置を問わず読む", () => {
+    expect(parseArgs(["--agreed", "12", "--closes", "none", "--body-file", "b.md"]).agreed).toBe(true);
+    expect(parseArgs(["12", "--closes", "none", "--body-file", "b.md", "--agreed"]).agreed).toBe(true);
   });
   it("--dry-run は位置を問わず読む", () => {
     expect(parseArgs(["--dry-run", "12", "--closes", "none", "--body-file", "b.md"]).dryRun).toBe(true);

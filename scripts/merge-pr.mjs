@@ -4,7 +4,7 @@
 // shebang を置かない — CI の Windows checkout（autocrlf=true）で CRLF 化された shebang 行は
 // vitest の transform を SyntaxError で落とす（PR #592 で実測。起動は常に `node scripts/...` 経由）。
 //
-//   npm run merge:pr -- <PR> --closes <N[,N...]|owner/repo#N|none> --body-file <path> [--dry-run]
+//   npm run merge:pr -- <PR> --closes <N[,N...]|owner/repo#N|none> --body-file <path> [--agreed] [--dry-run]
 //
 // 終了コード: 0 = マージ済みで事後検証もすべて緑（--dry-run では、マージ前の検査がすべて通った） / 1 = マージ前に止めた（マージしていない）
 //   / 2 = 走らなかった（使用法・環境・マージ前の gh/git の失敗。マージしていない）
@@ -14,6 +14,8 @@
 // 構造で消している落とし穴（手順で守っていた頃の経緯は ADR の追記）:
 // - 件名（`--subject`）・`--auto`・`--delete-branch` を渡す口を持たない
 // - マージ前に `closingIssuesReferences` を宣言（`--closes`）と完全一致で照合する。本文は直さない（人へ返す）
+// - 差分がセーフティネットか規範文書に当たれば、`--agreed` が無いかぎり止める（ルート CLAUDE.md 最重要ルール 2）。
+//   範囲の正本は `SAFETY_NETS_RULE` のフロントマターで、写しを持たない。差分は `gh pr diff --name-only`（GitHub が見る PR の差分）で取る
 // - マージ後の検索は ISO 8601 の `mergedAt` だけを渡し、0 件を「該当なし」として受け取る経路を持たない
 // - ツールの要約の照合は hook と共有する（`.claude/hooks/pre-bash.mjs` の `verifiedSummaryState`）
 // - gh / git は `shell: false` で呼ぶ（`closed:>=` の `>` を shell に渡さない）
@@ -38,6 +40,7 @@ export const USAGE = `使い方: npm run merge:pr -- <PR> --closes <N[,N...]|own
   --closes     このマージで閉じる issue の宣言。閉じないなら none（必須）
   --body-file  squash commit の本文（必須）。closing keyword を書かない
   --dry-run    マージ前の検査だけ行い、通ればマージする内容を出して止める（gh pr merge を呼ばない）
+  --agreed     差分がセーフティネットか規範文書に当たるときに要る。ユーザーがマージに合意したと確かめたときだけ付ける
   件名は PR タイトルから組まれる（変えるなら gh pr edit <PR> --title）。--subject / --auto / --delete-branch は受け付けない
   PowerShell からは -- を引用して npm run merge:pr '--' <PR> ... と打つ（素の -- は npm.ps1 の経路によって消える）`;
 
@@ -233,11 +236,13 @@ export const SEARCH_LIMIT = 200;
 const REF = /^(?:[\w.-]+\/[\w.-]+)?#\d+$/;
 
 export function parseArgs(argv) {
-  const out = { pr: null, closes: null, bodyFile: null, dryRun: false };
+  const out = { pr: null, closes: null, bodyFile: null, dryRun: false, agreed: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--dry-run") {
       out.dryRun = true;
+    } else if (a === "--agreed") {
+      out.agreed = true;
     } else if (a === "--closes" || a === "--body-file") {
       if (i + 1 >= argv.length) throw new UsageError(`${a} に値が無い`);
       const v = argv[++i];
@@ -262,6 +267,55 @@ export function parseArgs(argv) {
   if (out.closes === null) throw new UsageError("--closes が無い（閉じないなら none）");
   if (out.bodyFile === null) throw new UsageError("--body-file が無い");
   return out;
+}
+
+/** セーフティネットの範囲の正本。フロントマターの `paths` を読む（ルート CLAUDE.md 最重要ルール 2） */
+export const SAFETY_NETS_RULE = ".claude/rules/safety-nets.md";
+/** 規範文書。ルート CLAUDE.md 最重要ルール 2 が、セーフティネットと並べて合意の対象に挙げる */
+const NORM_DOCS = ["CLAUDE.md", "AGENTS.md"];
+
+/**
+ * フロントマターの `paths:` の各項目を返す。フロントマターか `paths` が無い・空なら null（読めないことを呼び出し側が
+ * 合意の要る側へ倒すため、空配列にしない——空配列は「何にも当たらない」と区別できない）
+ */
+export function safetyNetPatterns(text) {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+  if (!m) return null;
+  const lines = m[1].split(/\r?\n/);
+  const start = lines.findIndex((l) => /^paths:\s*$/.test(l));
+  if (start < 0) return null;
+  const out = [];
+  for (const l of lines.slice(start + 1)) {
+    const item = /^\s+-\s+(?:"([^"]*)"|'([^']*)'|(\S+))\s*$/.exec(l);
+    if (!item) break;
+    out.push(item[1] ?? item[2] ?? item[3]);
+  }
+  return out.length > 0 ? out : null;
+}
+
+/**
+ * `.claude/rules/` の `paths` のグロブを、リポジトリのルートからの相対パス（`/` 区切り）に当てる正規表現にする。
+ * `**` は階層をまたぎ、`*` と `?` は `/` をまたがない。ルートに固定する（bare な名前はルート直下だけに当たる。
+ * Claude Code のマッチャーと同じ向き・`.claude/rules/safety-nets.md`「規範を足すとき」）。`{}` や `[]` は使っていないので扱わない
+ */
+export function globToRegExp(glob) {
+  let re = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === "*" && glob[i + 1] === "*") {
+      re += ".*";
+      i++;
+    } else if (c === "*") re += "[^/]*";
+    else if (c === "?") re += "[^/]";
+    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`);
+}
+
+/** 差分のファイルのうち、合意が要るもの（セーフティネットの `paths` に当たるか、ルートの規範文書）を差分の順で返す */
+export function agreementTargets(files, patterns) {
+  const res = patterns.map(globToRegExp);
+  return files.filter((f) => NORM_DOCS.includes(f) || res.some((re) => re.test(f)));
 }
 
 // 9 形（close / fix / resolve とその -s / -d 形）。コロンの有無・他リポジトリ・issue URL・`GH-N` を含め、
@@ -355,7 +409,7 @@ export function run(argv, cwd, deps = realDeps) {
   const dryRun = opts.dryRun || deps.env?.npm_config_dry_run === "true";
 
   // ---- マージ前: 読みをすべて終えてから書く ----
-  let pr, repo, root, body;
+  let pr, repo, root, body, agreement;
   const bodyPath = path.resolve(cwd, opts.bodyFile);
   try {
     root = deps.mainRoot(cwd);
@@ -402,6 +456,28 @@ export function run(argv, cwd, deps = realDeps) {
       );
     }
 
+    // セーフティネットと規範文書の変更は、ユーザーの合意を --agreed で宣言させる（ルート CLAUDE.md 最重要ルール 2）。
+    // フラグはエージェントも打てるので、防ぐ機構ではない。マージの瞬間に合意を確かめさせる予防の関門である。
+    // 差分か範囲を読めなければ、合意が要る側へ倒す
+    agreement = (() => {
+      let patterns = null;
+      try {
+        patterns = safetyNetPatterns(deps.readFile(path.join(root, SAFETY_NETS_RULE)));
+      } catch {
+        // 読めないことは null と同じに扱う（下で理由にする）
+      }
+      if (patterns === null) return { needed: true, why: `セーフティネットの範囲を読めない（${SAFETY_NETS_RULE} のフロントマターの paths）` };
+      const d = deps.exec("gh", ["pr", "diff", opts.pr, "--name-only"], root);
+      if (d.error || d.status !== 0) return { needed: true, why: `差分を読めない（gh pr diff: ${d.error?.message ?? `exit ${d.status}`} ${d.stderr ?? ""}`.trimEnd() + "）" };
+      const targets = agreementTargets(d.stdout.split(/\r?\n/).filter(Boolean), patterns);
+      return targets.length > 0 ? { needed: true, why: `差分がセーフティネットか規範文書に当たる: ${targets.join(", ")}` } : { needed: false };
+    })();
+    if (agreement.needed && !opts.agreed) {
+      refusals.push(
+        `${agreement.why}。ユーザーがこの PR のマージに合意したことを会話で確かめてから、--agreed を付けて再実行する。合意を確かめていなければマージしない`,
+      );
+    }
+
     // head の commit を手元に揃えてから、ツールの要約を照合する（#1304）
     if (deps.exec("git", ["cat-file", "-e", `${pr.headRefOid}^{commit}`], root).status !== 0) {
       call(deps, root, "git", ["fetch", "-q", "origin", `refs/pull/${opts.pr}/head`], EnvError);
@@ -434,6 +510,7 @@ export function run(argv, cwd, deps = realDeps) {
         `- PR: #${opts.pr}（件名は PR タイトルから組まれる: ${pr.title}）\n` +
         `- head: ${pr.headRefOid}（${pr.headRefName}。本番はこの sha にだけ当てる）\n` +
         `- 閉じる issue: ${closes}（宣言と PR 本文の一覧が一致）\n` +
+        `- 合意: ${agreement.needed ? "要る（--agreed あり）" : "要らない"}\n` +
         `- squash 本文の先頭（${opts.bodyFile}）:\n${preview}${rest}`,
     );
     return 0;

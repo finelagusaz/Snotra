@@ -7,7 +7,7 @@ Claude Code 固有の運用を書く。開発プロセスは `AGENTS.md`（次�
 ## 最重要ルール（常に適用）
 
 1. `main` 以外のブランチで作業する（`main` は `.githooks/` と GitHub の ruleset が守る）。
-2. セーフティネットの変更は、ユーザーと合意してからマージする。対象は、`.claude/rules/safety-nets.md` のフロントマターの `paths` に当たるファイルと、規範文書（ルート `CLAUDE.md` と `AGENTS.md`）である。PR の作成までは進めてよい。そのとき PR 本文の冒頭に「マージは合意してから」と書く（#1349）。
+2. セーフティネットの変更は、ユーザーと合意してからマージする。対象は、`.claude/rules/safety-nets.md` のフロントマターの `paths` に当たるファイルと、規範文書（ルート `CLAUDE.md` と `AGENTS.md`）である。PR の作成までは進めてよい。そのとき PR 本文の冒頭に「マージは合意してから」と書く（#1349）。`merge:pr` は、これらに当たる PR を `--agreed` が無ければ止める。
 
 ## Git/GitHub 運用
 

@@ -396,8 +396,9 @@ function Invoke-SnotraTraceJudgement {
                 # ので coalescing と同じ結果になり、追い越しが起きない。#1004 の当時（debounce の幅 50 ms）は
                 # それでも発火しなかった——`Debouncer`（leading）がバースト中の再発火を抑えるのに対し実運用点の
                 # 検索時間が debounce 幅と拮抗したためで、worker 側へ人工的な遅延を入れて初めて確実に追い越した
-                # （幅は #1599 で縮めた。#1599 の測定では、人工の遅延なしで 20 ms 間隔の打鍵が追い越しを起こした
-                # ——`PERFORMANCE.md`「採用: 検索 debounce の窓を縮める（#1599）」。H7 の発火は測り直していない）。一般則は
+                # （幅は #1599 で 15 ms に縮めた。#1599 の測定では、人工の遅延なしの 20 ms 間隔の打鍵でも、
+                # 追い越し（`reason="seq"`）は 20 巡で 0〜2 件しか起きなかった——`PERFORMANCE.md`
+                # 「採用: 検索 debounce の窓を縮める（#1599）」。H7 の発火は測り直していない）。一般則は
                 # `.claude/rules/safety-nets.md`「検出器を置く・動かすとき」。
                 #
                 # **とくに `dispatch.invalidate()` の呼び忘れは検知しない。** 同期で行を差し替えた

@@ -153,6 +153,14 @@ Step 3 ラウンド 6: アンカー `11131eb1` / verify:tree green（A・E・F �
 
 測り直し（2026-12-06・HAL9000・A と B を間隔ごとに 10 巡ずつ）: 20 ms 間隔の BackSpace → `co` は B で p50 4.0 ms（write-through で受けた測定では 22.7 ms）。B は 30 ms と 20 ms でバーストの中の `settled` 100/100 が leading、dropped seq は A・B・全間隔で 0 件。発行数は 30・20 ms で A 70 → B 100。300 ms の p50 の差は 0.1〜0.6 ms。上の Phase 5 の測定の行の 20 ms の記述（「全打鍵が打鍵のフレームで発行された」「`cod` の検索の残りを待った分」「dropped seq 11 件」）は誤りで、この行が置き換える。足場は撤去し、SHA-256 は一致
 
+### Phase 7 — 残りの指摘を直す（利用者の指示「残りの指摘を直して PR まで進めて」）
+
+- [x] R6-L1: glossary と `Debouncer` の doc の「発行の間隔が過ぎると trailing を出す」に、その前に次の打鍵が来たら leading が代わることを添える
+- [x] R6-W1: `activation/tests.rs` に `on_input_changed_passes_the_elapsed_time_before_updating_it` を足す（経過の読み出し → `last_input_at` の更新 → `on_input(since_prev)` の順を固定）。N8（`Duration::ZERO` を渡す）と N7（更新の後に読む）を本体へ一時的に当て、どちらも assert で落ちることを確かめてから戻した。`//!` の先頭行を検査の範囲に合わせる
+- [x] 軸の違うレビュー 3 回目の nit: `input_idle` の doc の括弧書きに `cancel` を足す。`input_after_fire_interval_leads_even_while_armed` が起こりえない経過（`poll(20)` の後の `ZERO`）を渡すのを、20 ms・5 ms に直す
+- [x] `SnotraTraceInvariants.psm1` のコメントの「#1599 の測定では人工の遅延なしで 20 ms 間隔の打鍵が追い越しを起こした」は write-through の測定に基づく誤りだったので、パイプで受けた測定（20 巡で 0〜2 件）へ直す
+- 残すもの（PR の「残したもの」へ）: M10（製品値の armed の窓 50 ms を守る検査は無い。計画の「定数のテストは置かない」）、M6（`armed_for.max(interval)` を外す変異が生き残る）、行が止まる帯（未測定。`PERFORMANCE.md` の「測っていないもの」）、Enter と `/r` が走っている検索の錠を待つ分（同）
+
 ### Phase 3 — 検証
 
 - [ ] 変更後の検証（上の「テスト方針と検証コマンド」）を実行する

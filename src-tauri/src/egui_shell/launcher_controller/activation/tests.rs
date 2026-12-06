@@ -1,4 +1,5 @@
-//! 起動の入口の呼び出し点をソーステキストで固定する検査（#1077 / #1106 / #1112 / #1201）。
+//! 起動の入口の呼び出し点（#1077 / #1106 / #1112 / #1201）と、打鍵の処置から debounce への配線（#1599）を
+//! ソーステキストで固定する検査。
 //!
 //! **母集団は `launcher_controller/` の直下にある子 `*.rs` である**——[`sources`] が実行時に
 //! `read_dir` で列挙する。**入口がどの子モジュールに在っても検査は生き続ける**ので、「入口を
@@ -861,5 +862,43 @@ fn on_enter_delegates_the_flush_decision_to_the_predicate() {
          結果が行へ反映される前の Enter が、leading 時点の結果や連打前のクエリの結果で\
          起動しうる）。**整形や分解でこの綴りが崩れただけの偽陽性もありうる**——その場合は\
          綴りを短くせず、現在の並びへ合わせて更新すること"
+    );
+}
+
+/// 打鍵の処置が、`Debouncer::on_input` へ**更新する前の** `last_input_at` からの経過を渡すことを
+/// 固定する（#1599）。leading を打鍵の時刻で判定する分岐は `Debouncer` の単体テストが守るが、
+/// その経過を渡す配線は `LauncherController` の打鍵経路にあり、単体テストの席が無い。
+///
+/// **捕まえる形**: 経過を `last_input_at` の更新の後に読む形（経過がほぼ 0 になる）と、
+/// 経過の代わりに定数（`Duration::ZERO` など）を渡す形。どちらも、leading の判定が
+/// 「打鍵の間に `poll` のフレームが走ったか」へ戻り、`Debouncer` のテストは緑のまま通る
+/// （#1599 の変異注入で 2 つとも全テスト緑だった）。
+///
+/// **整形や分解で綴りが崩れただけの偽陽性もありうる**——その場合は綴りを短くせず、現在の並びへ
+/// 合わせて更新すること。
+#[test]
+fn on_input_changed_passes_the_elapsed_time_before_updating_it() {
+    let sources = sources();
+    let anchor = "fn on_input_changed(";
+    let body = method_body(
+        sole_file_with(&sources, anchor),
+        anchor,
+        "self.search_debounce.on_input(",
+    );
+    let read = body.find("let since_prev = self.last_input_at.elapsed();");
+    let update = body.find("self.last_input_at = Instant::now();");
+    let pass = body.find("self.search_debounce.on_input(since_prev)");
+    let (Some(read), Some(update), Some(pass)) = (read, update, pass) else {
+        panic!(
+            "on_input_changed に、経過の読み出し・`last_input_at` の更新・`on_input(since_prev)` の\
+             どれかが無い（読み出し: {read:?}・更新: {update:?}・渡し: {pass:?}）——経過の代わりに\
+             定数を渡す形か、改名・分解で綴りが崩れた形である"
+        );
+    };
+    assert!(
+        read < update && update < pass,
+        "on_input_changed が、経過を `last_input_at` の更新より後に読んでいる（読み出し {read}・\
+         更新 {update}・渡し {pass}）——経過はほぼ 0 になり、leading の判定が打鍵の時刻ではなく\
+         フレームの配送に依る形へ戻る"
     );
 }

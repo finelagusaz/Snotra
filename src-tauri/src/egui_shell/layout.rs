@@ -666,7 +666,8 @@ impl FrameTimer {
 /// 打鍵 debounce（#532）。時刻は driver が注入する（純粋・テスト可能）。
 ///
 /// 2 つの時間を持つ（#1599）。**発行の間隔**（`interval`）は、検索をどれだけ詰めて出すかを決める。
-/// 最後の入力から発行の間隔が過ぎたら、予約した trailing を撃ち、次の入力はまた leading になれる。
+/// 最後の入力から発行の間隔が過ぎたら、予約した trailing を撃ち（その前に次の入力が来たら、その入力の leading が代わる）、
+/// 次の入力はまた leading になれる。
 /// 次の入力が leading になるかは入力の時刻で決まり、間にフレームが走ったかには依らない。
 /// **armed の窓**（`armed_for`）は、[`Self::is_armed`] が真である長さで、最後の入力から数える。
 /// armed の読み手（`LauncherController::is_search_armed` と `search_debounce.is_armed()` の呼び出し点）は
@@ -1003,11 +1004,11 @@ mod tests {
         );
         assert!(d.is_armed(), "発行の間隔を過ぎても armed の窓の内は armed");
         assert!(
-            d.on_input(Duration::ZERO),
+            d.on_input(Duration::from_millis(20)),
             "発行の間隔を過ぎた入力は、armed の窓の内でも leading"
         );
         assert!(
-            !d.on_input(Duration::ZERO),
+            !d.on_input(Duration::from_millis(5)),
             "発行の間隔の内の入力は leading しない"
         );
     }

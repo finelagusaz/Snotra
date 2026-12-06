@@ -166,7 +166,9 @@ Step 3 ラウンド 7: アンカー `3c826112` / verify:tree green（A・E・F�
 
 ### Phase 3 — 検証
 
-- [ ] 変更後の検証（上の「テスト方針と検証コマンド」）を実行する
+- [x] 変更後の検証（上の「テスト方針と検証コマンド」）を実行する — verify:tree `afda3e54`: A・E・F・`test:powershell` green、C（`smoke:startup`・`smoke:egui`）green
+
+Step 3 ラウンド 8: アンカー `afda3e54` / verify:tree green / 委譲レビュー: R7 の 4 件のうち R7-M1・L1・L3 は解消、R7-L2 は `activation/tests.rs` の 2 か所が残る（R8-L1）。⚠️ R8-W1（帯の上端に層 1 の正味を使っており、層 2 では Fuzzy の名前のクエリにも 15〜21 ms ほどの帯が開きうる。結論は変わらない）・R8-W2（層 1 の索引は件数が 1% 未満違う）。どれも言い回し・精度だけなので、`/implement` 3c に従い直さない / 変異注入: 該当なし（検知器の本体は不変。ラウンド 7 の結果が有効）
 
 ## 未確定（実装前に潰す）
 

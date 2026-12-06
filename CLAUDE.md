@@ -12,7 +12,7 @@ Claude Code 固有の運用を書く。開発プロセスは `AGENTS.md`（次�
 ## Git/GitHub 運用
 
 - main を守っているのは `.githooks/` と GitHub の ruleset である。`.githooks/` は best-effort で、`cherry-pick` / `revert` / `update-ref` などでは走らない。そこで漏れたものは、push のときに ruleset が止める。
-- ブランチへ main を取り込むときは、rebase ではなく merge する。push 済みのブランチを rebase すると force-push が要り、auto mode の分類器がそれを拒む（#1357）。squash マージなので、merge コミットは main に残らない。
+- ブランチへ main を取り込むときは、rebase ではなく merge する。`git rebase` は hook が止め、理由は拒否文にある。
 - squash マージは `/merge-pr` から、ツール（`npm run merge:pr`）で行う。手打ちの `gh pr merge` は hook が止める。ツールを経ないマージ（Web UI・API・手打ち）は人間だけが行う。理由は `docs/adr/ADR-squash-merge-issue-autoclose.md` にある。
 
 ## フック（.claude/settings.json）

@@ -31,6 +31,7 @@ import {
   discardsUncommitted,
   removesWorkspace,
   mergesPrByHand,
+  rebasesBranch,
   diffsMainTwoTrees,
   logsMainSymmetric,
   judgeCommandShape,
@@ -1394,6 +1395,55 @@ describe("judgeCommandShape — 捨てる形と gh pr merge の理由（#1551）
   });
 });
 
+describe("rebasesBranch — コマンド位置の git rebase（ルート CLAUDE.md「Git/GitHub 運用」・#1357）", () => {
+  it.each([
+    "git rebase origin/main",
+    "git rebase -i HEAD~3",
+    "git rebase --onto a b c",
+    "git -C x rebase main",
+    'git "rebase" origin/main',
+    "git fetch origin && git rebase origin/main",
+    'git -C "my dir" rebase main',
+    "git rebase --autosquash --continue-not-a-flag main",
+  ])("当たる: %s", (cmd) => {
+    expect(rebasesBranch(cmd)).toBe(true);
+  });
+
+  it.each([
+    "git rebase --abort",
+    "git rebase --continue",
+    "git rebase --skip",
+    "git rebase --quit",
+    "git merge origin/main",
+    "git config pull.rebase false",
+    "git rebase-safe main", // 名前が rebase で始まる別のサブコマンド
+    "git log --grep=rebase",
+    "grep -n rebase CLAUDE.md",
+    "git pull --ff-only",
+  ])("当たらない: %s", (cmd) => {
+    expect(rebasesBranch(cmd)).toBe(false);
+  });
+});
+
+describe("judgeCommandShape — rebase の理由", () => {
+  it.each([
+    ["git rebase origin/main", "git merge origin/main"],
+    ["git rebase origin/main", "force-push"],
+    ["git rebase origin/main", "--abort"],
+  ])("%s は理由つきで block", (cmd, needle) => {
+    for (const platform of ["win32", "darwin", undefined]) {
+      const r = judgeCommandShape(cmd, platform);
+      expect(r?.action, `${cmd} / ${platform}`).toBe("block");
+      expect(r.reason).toContain(needle);
+    }
+  });
+
+  // 拒否文言が勧める手が、別の判定に止められないこと（`.claude/rules/safety-nets.md`「拒否する機構の誤爆は一様でない」）
+  it.each(["git fetch origin", "git merge origin/main", "git rebase --abort"])("拒否文言が勧める手は止めない: %s", (cmd) => {
+    expect(judgeCommandShape(cmd, "win32")).toBeNull();
+  });
+});
+
 describe("diffsMainTwoTrees — main を片側に置いて 2 つの木を直接比べる git diff", () => {
   it.each([
     "git diff origin/main..HEAD",
@@ -1629,6 +1679,7 @@ describe("judgeCommandShape — platform ゲート", () => {
     ["gh pr merge", ghPrMerge(" 1")],
     ["diff の 2 点形", "git diff origin/main..HEAD"],
     ["log の 3 点形", "git log origin/main...HEAD"],
+    ["rebase", "git rebase origin/main"],
   ];
 
   it.each(PLATFORM_FREE)("%s は platform を問わず block（win32）", (_label, cmd) => {

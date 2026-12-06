@@ -487,6 +487,21 @@ export function mergesPrByHand(command) {
   return commandSites(GH_PR_MERGE_FORMS, command).length > 0;
 }
 
+const GIT_REBASE_FORMS = subcommandForms("rebase");
+// 進行中の rebase に対する操作。止めると、始まった rebase から抜けられない
+const REBASE_CONTROL = /(?:^|\s)--(?:abort|continue|skip|quit|edit-todo|show-current-patch)(?=\s|$)/;
+
+/**
+ * コマンド位置で rebase を始めるか（#1357）。push 済みのブランチの rebase は force-push が要り、auto mode の分類器が拒む。
+ * PR は squash でマージするので、未 push でも rebase は要らない。そのため upstream は見ない。
+ */
+export function rebasesBranch(command) {
+  return gitSegmentsInBothViews(command).some((s) => {
+    const args = argsAfter(GIT_REBASE_FORMS, s);
+    return args !== null && !REBASE_CONTROL.test(args);
+  });
+}
+
 // origin/main を起点にした差分と範囲の形。`diff` と `log` を `diff-tree`・`difftool`・`shortlog` と分ける（`(?![\w-])`）
 const GIT_DIFF_FORMS = subcommandForms("diff");
 const GIT_LOG_FORMS = subcommandForms("log");
@@ -620,6 +635,10 @@ const SHAPE_REMEDY = Object.freeze({
     "`npm run merge:pr -- <PR> --closes <N,...|none> --body-file <path>` を使ってください（PowerShell からは `--` を `'--'` と引用する）。" +
     "ツールを経ないマージ（Web UI・手打ち）は人間だけが行います。" +
     "マージするのは、ユーザーが `/merge-pr` でマージを頼んだときだけです。頼まれていなければ、マージせずにユーザーへ確かめてください。",
+  rebase:
+    "`git rebase` は止めています。push 済みのブランチを rebase すると force-push が要り、auto mode の分類器がそれを拒みます（#1357）。" +
+    "main を取り込むなら、`git fetch origin` してから `git merge origin/main` を打ってください（squash マージなので、merge コミットは main に残りません）。" +
+    "進行中の rebase を終える `--abort`・`--continue`・`--skip`・`--quit` は止めません。",
   diffMainTwoTrees:
     "main / origin/main を片側に置いた 2 点形（`A..B`）や空白区切りの 2 つの rev の `git diff` は、merge-base を取らずに 2 つの木を比べます。" +
     "origin/main が先へ進むと自分の変更が消え、他の PR の変更が逆向きに出ます。" +
@@ -658,6 +677,7 @@ export function judgeCommandShape(command, platform) {
   if (pullWithoutFfOnly(command)) return block(SHAPE_REMEDY.pull);
   if (discardsUncommitted(command)) return block(SHAPE_REMEDY.discard);
   if (mergesPrByHand(command)) return block(SHAPE_REMEDY.ghPrMerge);
+  if (rebasesBranch(command)) return block(SHAPE_REMEDY.rebase);
   if (diffsMainTwoTrees(command)) return block(SHAPE_REMEDY.diffMainTwoTrees);
   if (logsMainSymmetric(command)) return block(SHAPE_REMEDY.logMainSymmetric);
 

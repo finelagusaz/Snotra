@@ -1334,6 +1334,8 @@ describe("removesWorkspace — git rm で workspace/ を消す形（#1551）", (
 describe("mergesPrByHand — コマンド位置の gh pr merge（#1551）", () => {
   it.each([
     ghPrMerge(" 1 --squash"),
+    // ルート CLAUDE.md は「`--auto` も使わない」の散文を、この判定が止めることを根拠に消した
+    ghPrMerge(" 1 --auto --squash"),
     `GH_TOKEN=x ${ghPrMerge(" 1")}`,
     `GH_TOKEN="a b" ${ghPrMerge(" 1")}`,
     `${GH} --repo o/r ${PR_MERGE} 1`,

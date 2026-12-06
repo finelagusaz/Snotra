@@ -21,7 +21,7 @@
 | 「検知手段が無い」と書きかけた | 検知できる設計へ変えられないか | `docs/development-principles.md`「検出器を置くとき」 |
 | 検査・検証手段を新設する | その手段は何を見ていないか。出力は、消費する層まで届いているか | `docs/development-principles.md`「検証の手段と、見ていないもの」 |
 | 網羅性が要件 | その一覧の母集団を誰が知っているか | `docs/development-principles.md`「漏れなく数える」 |
-| 分岐を決める値・件数・上限の出所を変える | この値で初めて走る行はどこか。誰がこの値を永続化するか | `docs/development-principles.md`「値の出所と下流をたどる」 |
+| 分岐を決める値の出所、件数 N・上限・導出の入力を変える | この値で初めて走る行はどこか。誰がこの値を永続化するか | `docs/development-principles.md`「値の出所と下流をたどる」 |
 | バグを直す | 壊れた不変条件は何か。この修正は何を持ち込んだか | `docs/development-principles.md`「バグを直す」 |
 | 実機で計測する・足場を置く | 観測条件を変える作業が混ざっていないか。撤去の合図は何か | `docs/development-principles.md`「観測するとき」 |
 | 案の採否・欠陥の有無を実測で決める | 対照列は在るか | `docs/development-principles.md`「確かめるときの落とし穴」 |

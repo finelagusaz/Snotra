@@ -35,7 +35,7 @@ allowed-tools:
    git log --oneline <終点>..HEAD
    ```
 
-   （起点と比べ方の理由は `AGENTS.md`「検証の作法（全タスク共通）」にある）
+   （起点と比べ方の規則は `AGENTS.md`「検証の作法（全タスク共通）」に、逆の形が何を壊すかは `.claude/hooks/pre-bash.mjs` の `SHAPE_REMEDY` にある）
 
    `<終点>..HEAD` の列挙は、未マージのこのブランチを拾う。このブランチの PR が既にマージ済み（`gh pr view --json state` が `MERGED`）なら、squash で別のコミットとして main に入っているので、この列挙は打たない（打つと同じ変更を二度読む）。`gh pr view` が失敗したとき（main の上・detached HEAD・PR が無い）は打つ。`git rev-list --count <起点>..<終点>` と、`<終点>..HEAD` を打つ場合はその件数が、どちらも 0 なら、振り返る対象が無いと報告して止まる
 5. PR を読む。squash マージなので、範囲（`<起点>..<終点>`）の各コミットの件名の末尾の `(#N)` が PR 番号である（2 つ並ぶときの前は issue 番号）。PR ごとに、本文（とくに「残したもの」）とレビュー指摘を `gh pr view` で読む

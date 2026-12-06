@@ -295,6 +295,120 @@ mod tests {
         assert!(result.is_err(), "V4 data should not load as V5");
     }
 
+    // --- window.bin の線上表現の凍結 ---
+
+    /// golden の fixture。値は欄ごとに変え（並べ替えが見える）、負の座標で zigzag 符号化を縛る。
+    fn golden_window_state() -> WindowPlacementState {
+        WindowPlacementState {
+            search: Some(WindowPlacement { x: -1920, y: 300 }),
+            settings: Some(WindowPlacement { x: 100, y: 200 }),
+            settings_size: Some(WindowSize {
+                width: 800,
+                height: 600,
+            }),
+        }
+    }
+
+    /// 製品の書き手（`save_state_in`）の出力が、現行版の golden と 1 バイトも違わない。
+    /// 版のバイトは golden に直書きしてあるので、`save_state_in` が書く版を変えても落ちる。
+    #[test]
+    fn window_bin_encoding_is_stable() {
+        let dir = temp_dir("golden_encode");
+        assert!(save_state_in(&golden_window_state(), &dir));
+        assert_eq!(
+            std::fs::read(dir.join("window.bin")).expect("read window.bin"),
+            GOLDEN_WINDOW_V5,
+            "window.bin の線上表現が変わった。意図的なら版を上げ、新しい版の golden を足して、\
+             GOLDEN_WINDOW_V5 は旧版の凍結バイト列として残すこと（書き換えない）"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 凍結した v5 を製品の読み手（`load_state_v5_in`）で読むと fixture に戻り、ファイルは書き換えない。
+    #[test]
+    fn frozen_v5_window_bin_loads_through_load_state_v5_in() {
+        let dir = temp_dir("golden_decode_v5");
+        let path = dir.join("window.bin");
+        std::fs::write(&path, GOLDEN_WINDOW_V5).expect("write window.bin");
+        assert_eq!(load_state_v5_in(&dir), Some(golden_window_state()));
+        assert_eq!(
+            std::fs::read(&path).expect("read back"),
+            GOLDEN_WINDOW_V5,
+            "現行版を読んだだけで window.bin を書き換えてはならない"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **凍結した v4 を製品の読み手で読む**: search（絶対座標）だけを捨て、settings は残し、
+    /// v5 として書き戻す。書き戻したバイト列も凍結した v5 と比べる（書き戻しの版と線上表現を縛る）。
+    #[test]
+    fn frozen_v4_window_bin_migrates_through_load_state_v5_in() {
+        let dir = temp_dir("golden_decode_v4");
+        let path = dir.join("window.bin");
+        std::fs::write(&path, GOLDEN_WINDOW_V4).expect("write window.bin");
+        let migrated = load_state_v5_in(&dir).expect("v4 を読めること");
+        assert_eq!(
+            migrated,
+            WindowPlacementState {
+                search: None,
+                ..golden_window_state()
+            }
+        );
+        assert_eq!(
+            std::fs::read(&path).expect("read back"),
+            GOLDEN_WINDOW_V5_WITHOUT_SEARCH,
+            "v4 から移した状態を v5 として書き戻すこと"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 復号できない `window.bin` を読んでも `None` になるだけで、読む段ではファイルを書き換えない。
+    #[test]
+    fn undecodable_window_bin_loads_none_and_is_not_rewritten() {
+        let mut unknown_version = GOLDEN_WINDOW_V5.to_vec();
+        unknown_version[4..8].copy_from_slice(&99u32.to_le_bytes());
+        for (what, bytes) in [
+            ("ヘッダーの無いバイト列", &b"not a window file"[..]),
+            ("知らない版", &unknown_version[..]),
+            (
+                "途中で切れた v5",
+                &GOLDEN_WINDOW_V5[..GOLDEN_WINDOW_V5.len() - 1],
+            ),
+            (
+                "途中で切れた v4",
+                &GOLDEN_WINDOW_V4[..GOLDEN_WINDOW_V4.len() - 1],
+            ),
+        ] {
+            let dir = temp_dir("golden_undecodable");
+            let path = dir.join("window.bin");
+            std::fs::write(&path, bytes).expect("write window.bin");
+            assert_eq!(load_state_v5_in(&dir), None, "{what}");
+            assert_eq!(
+                std::fs::read(&path).expect("read back"),
+                bytes,
+                "{what} を読んで window.bin を書き換えてはならない"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// v5 の golden。postcard の線上規則（`Option` のタグ・zigzag varint・宣言順の欄）から
+    /// `golden_window_state` を手で符号化した。
+    const GOLDEN_WINDOW_V5: &[u8] = &[
+        87, 78, 68, 87, 5, 0, 0, 0, 1, 255, 29, 216, 4, 1, 200, 1, 144, 3, 1, 192, 12, 176, 9,
+    ];
+
+    /// v4 から移した状態（search なし）の v5。手で符号化した。
+    const GOLDEN_WINDOW_V5_WITHOUT_SEARCH: &[u8] = &[
+        87, 78, 68, 87, 5, 0, 0, 0, 0, 1, 200, 1, 144, 3, 1, 192, 12, 176, 9,
+    ];
+
+    /// v4 の凍結バイト列（search は絶対座標 2560, 300）。手で符号化した。v4 を postcard で導入した
+    /// aa08b729 の `WindowPlacementState` は、欄の並びも型も現行と同じである。
+    const GOLDEN_WINDOW_V4: &[u8] = &[
+        87, 78, 68, 87, 4, 0, 0, 0, 1, 128, 40, 216, 4, 1, 200, 1, 144, 3, 1, 192, 12, 176, 9,
+    ];
+
     const P: WindowPlacement = WindowPlacement { x: 10, y: 20 };
     const Q: WindowPlacement = WindowPlacement { x: 30, y: 40 };
 

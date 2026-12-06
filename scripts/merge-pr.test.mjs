@@ -15,6 +15,7 @@ import {
   diffClosing,
   isIsoTimestamp,
   safetyNetPatterns,
+  renamedFrom,
   globToRegExp,
   agreementTargets,
   run,
@@ -58,7 +59,8 @@ function fake(over = {}) {
     }),
     "pr list:open": ok([]),
     // 既定はセーフティネットにも規範文書にも当たらない差分（合意の要らない PR）
-    "pr diff": { status: 0, stdout: "src/a.rs\nsnotra-core/CLAUDE.md\n", stderr: "" },
+    "pr diff:names": { status: 0, stdout: "src/a.rs\nsnotra-core/CLAUDE.md\n", stderr: "" },
+    "pr diff:full": { status: 0, stdout: "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n", stderr: "" },
     "cat-file": { status: 0, stdout: "", stderr: "" },
     fetch: { status: 0, stdout: "", stderr: "" },
     "pr merge": { status: 0, stdout: "", stderr: "" },
@@ -74,6 +76,7 @@ function fake(over = {}) {
     // 完全一致で見る——`mergeCommit` を `--json` から落とす退行を、post の経路へ誤って振り分けないため
     if (k === "pr view") return args.includes("state,mergedAt,mergeCommit") ? "pr view:post" : "pr view:pre";
     if (k === "pr list") return args.includes("merged") ? "pr list:merged" : "pr list:open";
+    if (k === "pr diff") return args.includes("--name-only") ? "pr diff:names" : "pr diff:full";
     return k;
   };
   const counts = {};
@@ -335,7 +338,8 @@ describe("run — マージ前に止める（gh pr merge を呼ばない・exit 
 });
 
 describe("run — セーフティネットと規範文書の変更は --agreed が無ければ止める（ルート CLAUDE.md 最重要ルール 2）", () => {
-  const diff = (stdout) => ({ "pr diff": { status: 0, stdout, stderr: "" } });
+  const diff = (stdout) => ({ "pr diff:names": { status: 0, stdout, stderr: "" } });
+  const fail = { status: 1, stdout: "", stderr: "diff too large" };
 
   it("差分がセーフティネットに当たり --agreed が無ければ、当たったファイルを挙げて止める", () => {
     const f = fake(diff("src/a.rs\nscripts/merge-pr.mjs\n"));
@@ -360,14 +364,30 @@ describe("run — セーフティネットと規範文書の変更は --agreed �
   it("当たらない差分（crate の CLAUDE.md を含む）は --agreed なしでマージする", () => {
     const f = fake();
     expect(run(ARGS, "/repo", f.deps)).toBe(0);
-    expect(f.calls).toContain("pr diff"); // 差分を読まずに通す退行を、既定の差分の側で見分ける
+    // 差分を読まずに通す退行を、既定の差分の側で見分ける
+    expect(f.calls).toContain("pr diff:names");
+    expect(f.calls).toContain("pr diff:full");
   });
   it("差分を読めなければ、合意が要るものとして止める（fail-closed）", () => {
-    const f = fake({ "pr diff": { status: 1, stdout: "", stderr: "diff too large" } });
+    for (const key of ["pr diff:names", "pr diff:full"]) {
+      const f = fake({ [key]: fail });
+      expect(run(ARGS, "/repo", f.deps), key).toBe(1);
+      expect(f.text(), key).toContain("差分を読めない");
+      const g = fake({ [key]: fail });
+      expect(run([...ARGS, "--agreed"], "/repo", g.deps), key).toBe(0);
+    }
+  });
+  it("改名の元のパスがセーフティネットに当たれば止める（--name-only は改名の後のパスしか出さない）", () => {
+    const f = fake({
+      "pr diff:names": { status: 0, stdout: "tools/x.mjs\n", stderr: "" },
+      "pr diff:full": {
+        status: 0,
+        stdout: "diff --git a/scripts/x.mjs b/tools/x.mjs\nsimilarity index 100%\nrename from scripts/x.mjs\nrename to tools/x.mjs\n",
+        stderr: "",
+      },
+    });
     expect(run(ARGS, "/repo", f.deps)).toBe(1);
-    expect(f.text()).toContain("差分を読めない");
-    const g = fake({ "pr diff": { status: 1, stdout: "", stderr: "diff too large" } });
-    expect(run([...ARGS, "--agreed"], "/repo", g.deps)).toBe(0);
+    expect(f.text()).toContain("scripts/x.mjs");
   });
   it("safety-nets.md から paths を読めなければ、合意が要るものとして止める（fail-closed）", () => {
     for (const readFile of [
@@ -416,6 +436,11 @@ describe("safetyNetPatterns / globToRegExp / agreementTargets — 合意が要�
     expect(globToRegExp("formal/CheckAxioms.lean").test("formal/CheckAxioms.lean")).toBe(true);
     expect(globToRegExp("formal/CheckAxioms.lean").test("x/formal/CheckAxioms.lean")).toBe(false);
     expect(globToRegExp("formal/CheckAxioms.lean").test("formal/CheckAxiomsXlean")).toBe(false);
+  });
+  it("renamedFrom は差分の見出しの rename from だけを読む（本文の行は + / - / 空白で始まるので拾わない）", () => {
+    const text = "diff --git a/a b/b\r\nrename from scripts/a.mjs\r\nrename to tools/a.mjs\r\n@@ -1 +1 @@\n+rename from scripts/fake.mjs\n rename from x\n";
+    expect(renamedFrom(text)).toEqual(["scripts/a.mjs"]);
+    expect(renamedFrom("")).toEqual([]);
   });
   it("規範文書はルートの CLAUDE.md・AGENTS.md だけ", () => {
     expect(agreementTargets(["CLAUDE.md", "AGENTS.md", "snotra-core/CLAUDE.md", "scripts/a.mjs", "src/a.rs"], ["scripts/**"])).toEqual([

@@ -15,7 +15,7 @@
 // - 件名（`--subject`）・`--auto`・`--delete-branch` を渡す口を持たない
 // - マージ前に `closingIssuesReferences` を宣言（`--closes`）と完全一致で照合する。本文は直さない（人へ返す）
 // - 差分がセーフティネットか規範文書に当たれば、`--agreed` が無いかぎり止める（ルート CLAUDE.md 最重要ルール 2）。
-//   範囲の正本は `SAFETY_NETS_RULE` のフロントマターで、写しを持たない。差分は `gh pr diff --name-only`（GitHub が見る PR の差分）で取る
+//   範囲の正本は `SAFETY_NETS_RULE` のフロントマターで、写しを持たない。差分は `gh pr diff`（GitHub が見る PR の差分）で取り、改名は元のパスも見る
 // - マージ後の検索は ISO 8601 の `mergedAt` だけを渡し、0 件を「該当なし」として受け取る経路を持たない
 // - ツールの要約の照合は hook と共有する（`.claude/hooks/pre-bash.mjs` の `verifiedSummaryState`）
 // - gh / git は `shell: false` で呼ぶ（`closed:>=` の `>` を shell に渡さない）
@@ -294,6 +294,14 @@ export function safetyNetPatterns(text) {
 }
 
 /**
+ * 全文の差分から、改名の元のパスを返す。見出しの `rename from` の行だけを読む——本文の行は `+`・`-`・空白で始まるので当たらない。
+ * git が引用符で囲んだパス（制御文字や非 ASCII を含むもの）は、引用符を外すだけで復号しない
+ */
+export function renamedFrom(diffText) {
+  return [...diffText.matchAll(/^rename from (.+?)\r?$/gm)].map((m) => m[1].replace(/^"(.*)"$/, "$1"));
+}
+
+/**
  * `.claude/rules/` の `paths` のグロブを、リポジトリのルートからの相対パス（`/` 区切り）に当てる正規表現にする。
  * `**` は階層をまたぎ、`*` と `?` は `/` をまたがない。ルートに固定する（bare な名前はルート直下だけに当たる。
  * Claude Code のマッチャーと同じ向き・`.claude/rules/safety-nets.md`「規範を足すとき」）。`{}` や `[]` は使っていないので扱わない
@@ -467,9 +475,13 @@ export function run(argv, cwd, deps = realDeps) {
         // 読めないことは null と同じに扱う（下で理由にする）
       }
       if (patterns === null) return { needed: true, why: `セーフティネットの範囲を読めない（${SAFETY_NETS_RULE} のフロントマターの paths）` };
-      const d = deps.exec("gh", ["pr", "diff", opts.pr, "--name-only"], root);
-      if (d.error || d.status !== 0) return { needed: true, why: `差分を読めない（gh pr diff: ${d.error?.message ?? `exit ${d.status}`} ${d.stderr ?? ""}`.trimEnd() + "）" };
-      const targets = agreementTargets(d.stdout.split(/\r?\n/).filter(Boolean), patterns);
+      // --name-only は改名の後のパスしか出さない（#1556・#815 で実測）。元のパスは全文の差分の見出しから取る
+      const names = deps.exec("gh", ["pr", "diff", opts.pr, "--name-only"], root);
+      const full = deps.exec("gh", ["pr", "diff", opts.pr], root);
+      const failed = [names, full].find((d) => d.error || d.status !== 0);
+      if (failed) return { needed: true, why: `差分を読めない（gh pr diff: ${failed.error?.message ?? `exit ${failed.status}`} ${failed.stderr ?? ""}`.trimEnd() + "）" };
+      const files = [...new Set([...names.stdout.split(/\r?\n/).filter(Boolean), ...renamedFrom(full.stdout)])];
+      const targets = agreementTargets(files, patterns);
       return targets.length > 0 ? { needed: true, why: `差分がセーフティネットか規範文書に当たる: ${targets.join(", ")}` } : { needed: false };
     })();
     if (agreement.needed && !opts.agreed) {

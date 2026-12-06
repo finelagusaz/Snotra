@@ -31,6 +31,8 @@ import {
   discardsUncommitted,
   removesWorkspace,
   mergesPrByHand,
+  diffsMainTwoTrees,
+  logsMainSymmetric,
   judgeCommandShape,
   GIT_TIMEOUT_MS,
   VERIFY_GIT_TIMEOUT_MS,
@@ -974,6 +976,15 @@ describe("プロセス起動 — exit code の契約", () => {
     expect(res.stderr).toContain("--ff-only");
   });
 
+  it("origin/main を片側に置いた diff の 2 点形と log の 3 点形はどの OS でも exit 2", () => {
+    const diff = runHook({ tool_name: "Bash", tool_input: { command: "git diff origin/main..HEAD" } });
+    expect(diff.status).toBe(2);
+    expect(diff.stderr).toContain("origin/main...<rev>");
+    const log = runHook({ tool_name: "PowerShell", tool_input: { command: "git log origin/main...HEAD" } });
+    expect(log.status).toBe(2);
+    expect(log.stderr).toContain("origin/main..<rev>");
+  });
+
   // I13 と同型: import しただけで stdin 読み取りが走ると npm test が停止する
   it("import しただけでは main() が走らない", () => {
     const res = spawnSync(
@@ -1381,6 +1392,151 @@ describe("judgeCommandShape — 捨てる形と gh pr merge の理由（#1551）
   });
 });
 
+describe("diffsMainTwoTrees — main を片側に置いて 2 つの木を直接比べる git diff", () => {
+  it.each([
+    "git diff origin/main..HEAD",
+    "git diff main..HEAD",
+    "git diff HEAD..origin/main",
+    "git diff origin/main..",
+    "git diff ..origin/main",
+    "git diff --stat origin/main..HEAD",
+    "git diff --name-only origin/main..feat/x -- src",
+    "git diff refs/remotes/origin/main..HEAD",
+    "git diff origin/main HEAD",
+    "git diff HEAD origin/main",
+    "git diff --name-only main HEAD",
+    "git diff origin/main 85bccfaa",
+    "git diff origin/main feat/x",
+    "git diff origin/main origin/feat/x -- src",
+    "git -C repo diff origin/main..HEAD",
+    "git --no-pager diff origin/main HEAD",
+    "git fetch origin && git diff origin/main..HEAD",
+  ])("当たる: %s", (cmd) => {
+    expect(diffsMainTwoTrees(cmd)).toBe(true);
+  });
+
+  it.each([
+    "git diff origin/main...HEAD",
+    "git diff main...HEAD",
+    "git diff --name-only origin/main...HEAD -- src",
+    "git diff HEAD",
+    "git diff",
+    "git diff --cached",
+    "git diff origin/main",
+    "git diff origin/main -- src/x.rs",
+    "git diff origin/main src/x.rs",
+    "git diff --merge-base origin/main HEAD",
+    "git diff 85bccfaa 9f380cc7",
+    "git diff 85bccfaa..9f380cc7",
+    "git diff HEAD~1 HEAD",
+    "git diff origin/main~1..HEAD",
+    "git diff HEAD -- main",
+    "git diff src/main.rs HEAD",
+    "git diff mainline..HEAD",
+    "git diff feature/main..HEAD",
+    "git diff origin/main-old..HEAD",
+    "git diff ../main..x",
+    "git diff-tree origin/main HEAD",
+    "git difftool origin/main HEAD",
+    "git log origin/main..HEAD",
+    "git show origin/main..HEAD",
+    'git commit -m "use git diff origin/main..HEAD"',
+    'echo "git diff origin/main..HEAD"',
+    'grep -n "git diff origin/main HEAD" AGENTS.md',
+    'git log --grep "origin/main..HEAD"',
+    "git diff $(git rev-parse origin/main) HEAD",
+  ])("当たらない: %s", (cmd) => {
+    expect(diffsMainTwoTrees(cmd)).toBe(false);
+  });
+});
+
+describe("logsMainSymmetric — main を片側に置いた git log の 3 点形（対称差）", () => {
+  it.each([
+    "git log origin/main...HEAD",
+    "git log main...HEAD",
+    "git log HEAD...origin/main",
+    "git log origin/main...",
+    "git log --oneline origin/main...HEAD",
+    "git log --oneline origin/main...HEAD -- workspace/",
+    "git -C repo log origin/main...HEAD",
+    "git --no-pager log origin/main...HEAD",
+    "git fetch origin && git log --oneline origin/main...HEAD",
+  ])("当たる: %s", (cmd) => {
+    expect(logsMainSymmetric(cmd)).toBe(true);
+  });
+
+  it.each([
+    "git log origin/main..HEAD",
+    "git log --oneline main..HEAD -- workspace/",
+    "git log",
+    "git log -3 --oneline",
+    "git log 85bccfaa...9f380cc7",
+    "git log --left-right --oneline origin/main...HEAD",
+    "git log --cherry-pick --right-only origin/main...HEAD",
+    "git log --cherry-mark origin/main...HEAD",
+    "git log --cherry origin/main...HEAD",
+    "git log mainline...HEAD",
+    "git log origin/main....HEAD",
+    "git shortlog origin/main...HEAD",
+    "git diff origin/main...HEAD",
+    'git commit -m "never git log origin/main...HEAD"',
+    'git log --grep "origin/main...HEAD"',
+    'grep -n "git log origin/main...HEAD" AGENTS.md',
+  ])("当たらない: %s", (cmd) => {
+    expect(logsMainSymmetric(cmd)).toBe(false);
+  });
+
+  // 引用の内側の区切りはコマンド位置を作る（`AT_CMD_POS` の doc）。他の git の判定と同じ過剰検出で、
+  // fail-closed の向きゆえ受容し、意図として固定する（拒否文言は `-F <path>` を示す）
+  it("区切りを含む引用の内側の言及は、意図として止める", () => {
+    expect(logsMainSymmetric('git commit -m "x; git log origin/main...HEAD"')).toBe(true);
+    expect(diffsMainTwoTrees('git commit -m "x; git diff origin/main..HEAD"')).toBe(true);
+  });
+
+  // 見え方（`unquotedView`）では探さない（`diffsMainTwoTrees` の doc）。引用符で語を割る形は通す（受容する過小検出）
+  it("引用符で囲んだ範囲は見ない（受容する過小検出）", () => {
+    expect(diffsMainTwoTrees('git diff "origin/main..HEAD"')).toBe(false);
+    expect(logsMainSymmetric('git "log" origin/main...HEAD')).toBe(false);
+  });
+});
+
+describe("judgeCommandShape — origin/main の範囲の形の理由", () => {
+  it.each([
+    ["git diff origin/main..HEAD", "origin/main...<rev>"],
+    ["git diff origin/main..HEAD", "merge-base"],
+    ["git diff origin/main HEAD", "`--`"],
+    ["git diff origin/main HEAD", "git rev-parse origin/main"],
+    ["git log origin/main...HEAD", "origin/main..<rev>"],
+    ["git log origin/main...HEAD", "対称差"],
+    ["git log origin/main...HEAD", "--left-right"],
+  ])("%s は理由つきで block（%s）", (cmd, needle) => {
+    for (const platform of ["win32", "darwin", undefined]) {
+      const r = judgeCommandShape(cmd, platform);
+      expect(r?.action, `${cmd} / ${platform}`).toBe("block");
+      expect(r.reason).toContain(needle);
+    }
+  });
+
+  it("diff と log は別の理由で止める", () => {
+    const diff = judgeCommandShape("git diff origin/main..HEAD", "darwin").reason;
+    const log = judgeCommandShape("git log origin/main...HEAD", "darwin").reason;
+    expect(diff).not.toBe(log);
+    expect(diff).toContain("git fetch");
+    expect(log).toContain("git fetch");
+  });
+
+  // 拒否文言が勧める手が、別の判定に止められないこと（`.claude/rules/safety-nets.md`「拒否する機構の誤爆は一様でない」）
+  it.each([
+    "git fetch origin && git diff origin/main...HEAD",
+    "git fetch origin && git log origin/main..HEAD",
+    "git diff origin/main -- src/x.rs",
+    "git diff $(git rev-parse origin/main) HEAD",
+    "git log --left-right --oneline origin/main...HEAD",
+  ])("拒否文言が勧める手は止めない: %s", (cmd) => {
+    expect(judgeCommandShape(cmd, "win32")).toBeNull();
+  });
+});
+
 describe("decide — git rm で workspace/ を消すときの plan.md（#1551）", () => {
   const RM = "git rm -r workspace/";
   it("未チェックが残っていれば、件数と次の一手つきで block", () => {
@@ -1457,6 +1613,8 @@ describe("judgeCommandShape — platform ゲート", () => {
     ["pull", "git pull origin main"],
     ["捨てる形", "git restore a.rs"],
     ["gh pr merge", ghPrMerge(" 1")],
+    ["diff の 2 点形", "git diff origin/main..HEAD"],
+    ["log の 3 点形", "git log origin/main...HEAD"],
   ];
 
   it.each(PLATFORM_FREE)("%s は platform を問わず block（win32）", (_label, cmd) => {
@@ -1506,6 +1664,8 @@ describe("judgeCommandShape — platform ゲート", () => {
     "git pull",
     "git restore a.rs",
     ghPrMerge(" 1"),
+    "git diff origin/main HEAD",
+    "git log origin/main...HEAD",
   ].map((cmd) => judgeCommandShape(cmd, "win32")?.reason ?? `(止めなかった: ${cmd})`);
 
   // `\b` が要る: `\w+` は貪欲でもバックトラックするので、これが無いと `$env:TEM` で
@@ -1580,6 +1740,8 @@ describe("形の判定の述語は全域関数である（I2・no-throw）", () 
     discardsUncommitted,
     removesWorkspace,
     mergesPrByHand,
+    diffsMainTwoTrees,
+    logsMainSymmetric,
   ];
   const PATHOLOGICAL = [
     "", "<", "<<", "<<<", "<<-", "<<'", '<<"', "$env:", "%", "C:", ":\\", "git", "git ", "python",
@@ -1611,6 +1773,8 @@ describe("形の判定の述語は全域関数である（I2・no-throw）", () 
     expect(discardsUncommitted(cmd)).toBe(false);
     expect(removesWorkspace(cmd)).toBe(false);
     expect(mergesPrByHand(`${GH} ${flags} x`)).toBe(false);
+    expect(diffsMainTwoTrees(`git ${flags} main`)).toBe(false);
+    expect(logsMainSymmetric(`git ${flags} main`)).toBe(false);
     expect(Number(process.hrtime.bigint() - t0) / 1e6).toBeLessThan(500);
   });
 
@@ -1830,6 +1994,8 @@ describe("引用符で囲んだ値の病的入力でも時間内に終わる（#
       pullWithoutFfOnly(`${quoted} git ${flags} x`);
       discardsUncommitted(`${quoted} git ${flags} x`);
       removesWorkspace(`${quoted} git ${flags} x`);
+      diffsMainTwoTrees(`${quoted} git ${flags} main`);
+      logsMainSymmetric(`${quoted} git ${flags} main`);
     });
   });
   it("対にならない引用符が大量に並ぶ", () => {
@@ -1841,6 +2007,8 @@ describe("引用符で囲んだ値の病的入力でも時間内に終わる（#
       removesWorkspace(cmd);
       ghPrCreateSites(cmd);
       mergesPrByHand(cmd);
+      diffsMainTwoTrees(`${cmd} main`);
+      logsMainSymmetric(`${cmd} main`);
     });
   });
   it.each(["A=$(x) ", "A=${x} "])("展開を値に持つ前置の並び（%s の繰り返し）で二乗にならない", (unit) => {

@@ -18,7 +18,8 @@
 //   - コマンド位置: `gh` と `git` の各判定。`git` 系はさらに次の区切りまでのセグメントに閉じる
 //     （`gitSegments`）。`python` を見る判定もコマンド位置の `python` を起点にする。`gh` と `git` の判定は、
 //     元の文字列に加えて、引用符とエスケープ文字を取り除いた見え方（`unquotedView`）の上でもコマンド位置を探す
-//     （#1499・#1523）。前置の値とフラグは、旧い正規表現と
+//     （#1499・#1523。例外は origin/main の範囲の形の判定で、元の文字列だけを見る。理由は `diffsMainTwoTrees` の doc）。
+//     前置の値とフラグは、旧い正規表現と
 //     引用符で囲んだ値を読む正規表現の両方で読む（`ENV_PREFIX_QUOTED` の doc）
 //   - コマンド全体: heredoc 演算子と `\` パス、および `python` の判定のうち非 ASCII を探す部分。
 //     この失敗様態（シェルが `\` を食う・cp932 が非 ASCII で落ちる）には、言及と実行を分ける構文的位置が無い
@@ -486,6 +487,76 @@ export function mergesPrByHand(command) {
   return commandSites(GH_PR_MERGE_FORMS, command).length > 0;
 }
 
+// origin/main を起点にした差分と範囲の形。`diff` と `log` を `diff-tree`・`difftool`・`shortlog` と分ける（`(?![\w-])`）
+const GIT_DIFF_FORMS = subcommandForms("diff");
+const GIT_LOG_FORMS = subcommandForms("log");
+// main の側。名前そのものに限る。`origin/main~1` のような祖先の指定は、版を意図して選んだ形として見ない
+const MAIN_REV = /^(?:(?:refs\/remotes\/)?origin\/main|(?:refs\/heads\/)?main)$/;
+// 空白区切りの 2 語目を rev とみなす形。パスと区別できない語（`src/x`）は rev とみなさない。`feat/`・`fix/`・`chore/` は
+// このリポジトリのブランチの接頭辞（ルート CLAUDE.md）で、その名前のディレクトリは無い
+const OTHER_REV = /^(?:(?:HEAD|@|ORIG_HEAD|FETCH_HEAD|MERGE_HEAD|[0-9a-f]{7,40})(?:[~^]\d*)*|(?:origin|refs|feat|fix|chore)\/\S+)$/;
+// diff を 2 つの木の比較にしない形（merge-base と比べる・リポジトリの外のファイルを比べる）
+const DIFF_NOT_TWO_TREES = /(?:^|\s)--(?:merge-base|no-index)(?=\s|$)/;
+// 対称差の左右を区別して出す形。他の PR のコミットが混ざっても見分けられ、2 点形へ直すと意図が壊れる
+const LOG_SIDES_MARKED = /(?:^|\s)--(?:left-right|left-only|right-only|cherry-pick|cherry-mark|cherry)(?=\s|$)/;
+
+/** サブコマンドより後ろの、`--` より前の語（`--` の後ろはパス） */
+function revWords(args) {
+  const words = args.split(/\s+/).filter((w) => w !== "");
+  const end = words.indexOf("--");
+  return end < 0 ? words : words.slice(0, end);
+}
+
+/** 語が `A<dots>B` の範囲で、どちらかの側が main か。点の数はちょうど `dots` 個（`..` と `...` を取り違えない） */
+function mainRange(word, dots) {
+  if (word.startsWith("-")) return false;
+  const sides = word.split(".".repeat(dots));
+  if (sides.length !== 2 || sides.some((s) => s.startsWith(".") || s.endsWith("."))) return false;
+  return sides.some((s) => MAIN_REV.test(s));
+}
+
+/**
+ * main / origin/main を片側に置き、2 つの木を直接比べる `git diff` か（2 点形 `A..B`、または空白区切りの 2 つの rev）。
+ * 2 点形の diff は merge-base を取らないので、origin/main が先へ進むと自分の変更が消え、他の PR の変更が逆向きに出る。
+ * main を含まない 2 つの版の比較（`git diff <sha1> <sha2>`・`git diff HEAD`）は意図した比較として見ない。
+ * 空白区切りでは、2 語目がパスと区別できる rev の形（`OTHER_REV`）のときだけ当てる。1 つの rev だけの形
+ * （`git diff origin/main`。作業ツリーとの比較）も見ない。
+ *
+ * 他の git の判定と違い、`unquotedView` の見え方では探さない。見え方では引用の内側の言及（`git log --grep "origin/main..HEAD"`）が
+ * 範囲の語に見え、拒否文言の手（点の数を直す）が当てはまらない拒否になる。この形を引用符で割って書く動機は無い（直すのは
+ * 点 1 つ）ので、引用符で語を割る形（`git "diff"`・`"origin/main..HEAD"`）を通すのは受容する過小検出である。
+ * 区切りを含む引用の内側の言及（`git commit -m "x; git diff origin/main..HEAD"`）は、`AT_CMD_POS` の過剰検出で止まる。
+ */
+export function diffsMainTwoTrees(command) {
+  // 全コマンドで走るので、`main` の語が無ければ正規表現を回さない（`mergesPrByHand` の前判定と同じ理由）
+  if (!command.includes("main")) return false;
+  return gitSegments(command).some((s) => {
+    const args = argsAfter(GIT_DIFF_FORMS, s);
+    if (args === null || DIFF_NOT_TWO_TREES.test(args)) return false;
+    const words = revWords(args);
+    if (words.some((w) => mainRange(w, 2))) return true;
+    const revs = words.filter((w) => !w.startsWith("-") && !w.includes(".."));
+    if (revs.length < 2) return false;
+    const [a, b] = revs;
+    const isRev = (w) => MAIN_REV.test(w) || OTHER_REV.test(w);
+    return (MAIN_REV.test(a) && isRev(b)) || (MAIN_REV.test(b) && isRev(a));
+  });
+}
+
+/**
+ * main / origin/main を片側に置いた `git log` の 3 点形（`A...B`）か。log の 3 点形は対称差なので、origin/main が先へ進むと
+ * 他の PR のコミットが混ざる。左右を区別して出す形（`LOG_SIDES_MARKED`）は、対称差を意図して使う形として見ない。
+ * 見え方で探さない理由と、引用の扱いは `diffsMainTwoTrees` の doc と同じである。
+ */
+export function logsMainSymmetric(command) {
+  if (!command.includes("main")) return false;
+  return gitSegments(command).some((s) => {
+    const args = argsAfter(GIT_LOG_FORMS, s);
+    if (args === null || LOG_SIDES_MARKED.test(args)) return false;
+    return revWords(args).some((w) => mainRange(w, 3));
+  });
+}
+
 /**
  * 拒否文言。**「なぜ止めたか」と「代わりに何をするか」を必ず持つ**（#768）。
  *
@@ -525,6 +596,18 @@ const SHAPE_REMEDY = Object.freeze({
     "`npm run merge:pr -- <PR> --closes <N,...|none> --body-file <path>` を使ってください（PowerShell からは `--` を `'--'` と引用する）。" +
     "ツールを経ないマージ（Web UI・手打ち）は人間だけが行います。" +
     "マージするのは、ユーザーが `/merge-pr` でマージを頼んだときだけです。頼まれていなければ、マージせずにユーザーへ確かめてください。",
+  diffMainTwoTrees:
+    "main / origin/main を片側に置いた 2 点形（`A..B`）や空白区切りの 2 つの rev の `git diff` は、merge-base を取らずに 2 つの木を比べます。" +
+    "origin/main が先へ進むと自分の変更が消え、他の PR の変更が逆向きに出ます。" +
+    "`git fetch origin` してから、3 点形の `git diff origin/main...<rev>` で取ってください（ローカルの `main` は fetch では進まないので、起点は `origin/main` にする）。" +
+    "2 語目がパスなら、前に `--` を置いてください（`git diff origin/main -- <path>`）。" +
+    "版を意図して直接比べるなら、`git rev-parse origin/main` で sha にしてから渡してください。" +
+    "（引用符で囲んだ言及も、区切りを含むと止まります。コミットメッセージで触れるなら `-F <path>` で渡してください。）",
+  logMainSymmetric:
+    "main / origin/main を片側に置いた `git log` の 3 点形（`A...B`）は対称差なので、他の PR のコミットが混ざります。" +
+    "`git fetch origin` してから、2 点形の `git log origin/main..<rev>` で取ってください（ローカルの `main` は fetch では進まないので、起点は `origin/main` にする）。" +
+    "対称差を意図して見るなら、左右を区別する `--left-right`（か `--cherry-pick` などの左右を分けるフラグ）を付けてください。" +
+    "（引用符で囲んだ言及も、区切りを含むと止まります。コミットメッセージで触れるなら `-F <path>` で渡してください。）",
 });
 
 /** `git rm` で `workspace/` を消そうとしたのに、`plan.md` に未チェックが残っているときの文言（#1551） */
@@ -551,6 +634,8 @@ export function judgeCommandShape(command, platform) {
   if (pullWithoutFfOnly(command)) return block(SHAPE_REMEDY.pull);
   if (discardsUncommitted(command)) return block(SHAPE_REMEDY.discard);
   if (mergesPrByHand(command)) return block(SHAPE_REMEDY.ghPrMerge);
+  if (diffsMainTwoTrees(command)) return block(SHAPE_REMEDY.diffMainTwoTrees);
+  if (logsMainSymmetric(command)) return block(SHAPE_REMEDY.logMainSymmetric);
 
   // 以下は Windows 固有の失敗様態（cp932 コンソール・`\` を食う shell）にのみ当たる。
   if (platform !== "win32") return null;

@@ -540,6 +540,14 @@ fn assert_toml_subset(frozen: &toml::Value, actual: &toml::Value, at: &str) {
                 assert_toml_subset(value, other, &path);
             }
         }
+        // 配列の要素（`[[paths.scan]]` など）も同じ判定へ再帰する。要素に `#[serde(default)]` の欄を
+        // 足しただけで赤にしないため。要素の数は一致を要する。
+        (toml::Value::Array(f), toml::Value::Array(a)) => {
+            assert_eq!(f.len(), a.len(), "{at} の要素数が読み書きの往復で変わった");
+            for (i, (value, other)) in f.iter().zip(a).enumerate() {
+                assert_toml_subset(value, other, &format!("{at}[{i}]"));
+            }
+        }
         _ => assert_eq!(frozen, actual, "{at} の値が読み書きの往復で変わった"),
     }
 }

@@ -58,6 +58,9 @@ function build(task, cond, outDir, textRev) {
         fs.writeFileSync(patch, diff);
         try { git(['apply', '-3', '--include=*.md', '--include=.claude/skills/*', '--include=.claude/agents/*', '--include=.claude/rules/*', patch], tmp); }
         catch (e) { console.error('apply conflicts:', e.stdout || e.message); }
+        // Conflicting files keep the task base's version: taking textRev's would leak post-fix knowledge.
+        const unmerged = git(['diff', '--name-only', '--diff-filter=U'], tmp).trim().split('\n').filter(Boolean);
+        for (const f of unmerged) { git(['checkout', '--ours', '--', f], tmp); console.error('kept base version (conflict):', f); }
         fs.rmSync(patch);
       }
       for (const f of git(['ls-files'], tmp).trim().split('\n')) {

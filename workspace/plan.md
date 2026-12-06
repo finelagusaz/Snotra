@@ -95,6 +95,10 @@ Step 3 ラウンド 1: アンカー `9f380cc7` / verify:tree green（E・F） / 
 
 Step 3 ラウンド 2: アンカー `72e1b8aa` / verify:tree green（E・F） / 委譲レビュー Medium 2・Low 2・⚠️ 3。R1 の H1・H2・M1・M2・M3・L2・L4 は見つけた枠組み（案内の逐語の実地・変異）で解消 / 直したもの: M4（PR の head が手元に無く祖先判定が 128 のときにブランチを残すテスト）・M5（fetch の失敗と状態を読めないときの案内の逐語テスト）・L5（先端を読めないときのテスト） / 直さないもの: L6（`returnToMain` 単体での headRefOid の形の検証。呼び出し元の `run` が検証済み） / 変異注入 13 件: 赤 9・生存 4（M4・M5 ×2・L5。上で検知器を足した） / 実地の確かめ: 案内を cmd と pwsh で逐語に打ち、無視されたファイルが残ることを確認。headRefOid が手元に無い単体呼び出しは「判定できない」で残す側に倒れた
 
+Step 3 ラウンド 3: アンカー `5d8964af` / verify:tree green（E・F） / 委譲レビュー 新しい指摘 0・⚠️ 2（switch の途中失敗の作業ツリー・fork の同名ブランチは未測定） / R2 の生存 4 件はすべて赤（rev-parse の分岐は素の変異が製品の TypeError で落ちたので、`-D` まで進む強い形を足して assert で赤を確認） / 実地の確かめ: 該当なし（テストだけの差分）
+
+軸の違うレビュー: 立った条件 (1) L6 を主が退けた (2) 本体を守る判定を足した / 対象 `chore/merge-pr-return-main`（`/code-review high`） / 5 件・直した 4 件・残した 1 件 / 直したもの: fetch の後に止まったとき（マージ commit が無い・main に未反映・確かめられない）の案内も fetch から打たせる・exit 3 の案内と SKILL.md の exit 3 の箇条に head ブランチから戻る手順（fetch から）を足す・名前が同じだけで PR の head と祖先/子孫の関係に無いブランチには触らない（⚠️ fork の同名ブランチもこれで解消）・`returnToMain` が止まったら `fastForwardMain` を飛ばし、fetch を含まない案内を重ねない / 残したもの: マージ commit が手元に無いとき「確かめられない」と出る文言の精度（案内はどちらも時間を置いて打ち直すで同じ）
+
 ## セルフレビュー
 
 - リスク: 高（`scripts/` と `.claude/skills/` のセーフティネット。本体の git を書き換える）
@@ -105,7 +109,7 @@ Step 3 ラウンド 2: アンカー `72e1b8aa` / verify:tree green（E・F） / 
   - 導出 ∖ plan: 既存の `syncMain` の引数を変える案 → 別関数 `returnToMain` にするので既存の呼び出しと `toEqual` は変わらない。`fake()` の `returnToMain` の記録と配線のテストは計画にある
   - 導出 ∖ plan: 案内の文字列が hook に拒まれないか → 計画の案内は `git switch main` と退避の指示だけで、`pull` を含めない。hook のテストは `git switch main` を対象外と明示している（`pre-bash.test.mjs`）。反映不要
   - 判断の不一致: rev-parse と `-D` の間の窓を、期待値付きの `update-ref -d` で閉じる案 → 採らない。`update-ref -d` は `branch.<name>.*` の設定を残し、checkout 中の保護も通らない。窓はマージ直後の数ミリ秒で、本体の head ブランチは切り替え済み
-  - 判断の不一致: 導出は SKILL.md の exit 3 の箇条を直さないと判断 → 合わせて計画から外した
+  - 判断の不一致: 導出は SKILL.md の exit 3 の箇条を直さないと判断 → 合わせて計画から外した（軸の違うレビューの所見で、exit 3 の箇条にも戻る手順を足した）
   - plan ∖ 導出: なし（変更ファイルの集合は一致）
 - 未検証: 切り替えが途中で失敗したときの作業ツリーの状態（`git switch` は事前判定を通った後に失敗する経路を持つが、再現していない）。失敗したら stderr を出して止める
 - check スキル: `/dry-check`（主が照合: 塞がれ判定は `occupiedPaths`、fetch の上限は `FETCH_TIMEOUT_MS`、git の呼び出しは `gitExec` を再利用する。ブランチの削除は `deleteMergedBranch` と目的が違う——squash では祖先判定が通らない——ので共有しない。理由を `returnToMain` の doc に書く）。`/symmetric-check`（切り替えに戻す経路は無いが、止めたときに本体を変えないことをテスト (b)(c)(e)(f)(g) が測る）

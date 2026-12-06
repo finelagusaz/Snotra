@@ -202,6 +202,7 @@ describe("run — マージ後に本体のローカル main を進める（#1528
     expect(f.syncs).toHaveLength(0);
     expect(f.text()).toContain("本体の main は進めていない");
     expect(f.text()).toContain('git -C "/repo" fetch origin main && git -C "/repo" merge --ff-only origin/main');
+    expect(f.text()).toContain('先に git -C "/repo" fetch origin main:main && git -C "/repo" switch main で戻る');
   });
   it("マージの成否を確かめられない（exit 3）なら、進めず案内もしない", () => {
     const f = fake({ "pr view:post": { status: 1, stdout: "", stderr: "boom" } });
@@ -238,11 +239,11 @@ describe("run — マージ後に本体を main へ戻す（#1601）", () => {
     expect(run(ARGS, "/repo", f2.deps)).toBe(0);
     expect(f2.text()).not.toContain("main へ戻");
   });
-  it("戻せなくても exit 0 のまま。理由を出し、main を進める処理へ続く", () => {
+  it("戻せなくても exit 0 のまま。理由を出し、main を進める処理は飛ばす（fetch を含まない案内を重ねない）", () => {
     const f = fake({ returnToMain: () => ({ ok: false, switched: false, notes: ["本体を main へ戻さなかった: 本体の追跡ファイルに変更がある"] }) });
     expect(run(ARGS, "/repo", f.deps)).toBe(0);
     expect(f.text()).toContain("本体の追跡ファイルに変更がある");
-    expect(f.syncs).toHaveLength(1);
+    expect(f.syncs).toHaveLength(0);
   });
   it("戻す処理が投げても exit 0 のまま。理由を出し、main を進める処理へ続く", () => {
     const f = fake({
@@ -1177,6 +1178,7 @@ describe("returnToMain — マージしたブランチから本体を main へ�
     const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, stray);
     expect(res.ok).toBe(false);
     expect(res.notes.join("\n")).toContain("main にまだマージが現れていない");
+    expect(res.notes.join("\n")).toContain(`git -C "${r.root}" fetch origin main:main && git -C "${r.root}" switch main`);
     expect(r.branch()).toBe(HEAD_BRANCH);
   });
 
@@ -1248,18 +1250,46 @@ describe("returnToMain — マージしたブランチから本体を main へ�
     expect(hasBranch(r.root, HEAD_BRANCH)).toBe(true);
     expect(res.notes.join("\n")).toContain(`ローカルブランチを残した: ${HEAD_BRANCH}（git branch -D が失敗した: boom）`);
   });
-  it("PR の head が手元に無く祖先か判定できなければ、main へは戻るがブランチは残す", { timeout: T }, () => {
+  it("PR の head が手元に無く関係を判定できなければ、本体に触らない", { timeout: T }, () => {
     const r = brRepos();
+    const before = r.refs();
     const res = returnToMain(r.root, HEAD_BRANCH, "e".repeat(40), r.merge);
+    expect(res).toEqual({ ok: true, notes: [], switched: false });
+    expect(r.branch()).toBe(HEAD_BRANCH);
+    expect(r.refs()).toBe(before);
+  });
+
+  it("名前が同じだけで PR の head と関係の無いブランチなら、本体に触らない（fork の PR と同名の自前のブランチなど）", { timeout: T }, () => {
+    const r = brRepos();
+    const unrelated = g(r.root, ["commit-tree", "HEAD^{tree}", "-m", "fork の head"]);
+    const before = r.refs();
+    const res = returnToMain(r.root, HEAD_BRANCH, unrelated, r.merge);
+    expect(res).toEqual({ ok: true, notes: [], switched: false });
+    expect(r.branch()).toBe(HEAD_BRANCH);
+    expect(r.refs()).toBe(before);
+  });
+
+  // 切り替えの前に関係を確かめるので、次の 2 つの分岐は切り替えの後の git の失敗でしか通らない。exec を差し替えて起こす
+  const failAfterSwitch = (cmd) => {
+    let switched = false;
+    return (root, args, o) => {
+      if (args[0] === "switch") switched = true;
+      return switched && args[0] === cmd ? { status: 128, stdout: "", stderr: "boom" } : gitExec(root, args, o);
+    };
+  };
+
+  it("切り替えの後に祖先か判定できなければ、main へは戻るがブランチは残す", { timeout: T }, () => {
+    const r = brRepos();
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge, failAfterSwitch("merge-base"));
     expect(res.ok, res.notes.join("\n")).toBe(true);
     expect(r.branch()).toBe("main");
     expect(hasBranch(r.root, HEAD_BRANCH)).toBe(true);
-    expect(res.notes.join("\n")).toContain(`ローカルブランチを残した: ${HEAD_BRANCH}（先端が PR の head に含まれるか判定できない`);
+    expect(res.notes.join("\n")).toContain(`ローカルブランチを残した: ${HEAD_BRANCH}（先端が PR の head に含まれるか判定できない（boom）`);
   });
 
   it("ローカルの head ブランチの先端を読めなければ、ブランチを残す", { timeout: T }, () => {
     const r = brRepos();
-    const exec = (root, args, o) => (args[0] === "rev-parse" ? { status: 128, stdout: "", stderr: "boom" } : gitExec(root, args, o));
+    const exec = failAfterSwitch("rev-parse");
     const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge, exec);
     expect(res.ok).toBe(true);
     expect(hasBranch(r.root, HEAD_BRANCH)).toBe(true);

@@ -16,7 +16,7 @@ export function run(snapshot, ctx) {
 // **前提はどれも緑が含意しない**（上流が振る舞いを足せば増える側なので、ここで数えない）——(1) clippy.toml と Cargo.toml を正規表現で
 // 近似パースする範囲で、(2) member 側の opt-in（`[lints] workspace = true`）は G-workspace-lints が見る、
 // (3) 名指しした各パスが解決し続ける（解決しなくなっても文字列は変わらないので沈黙する。
-//     群 1 は上流 egui のピン更新、群 2 は snotra-core 側の改名が契機になる）、
+//     群 1 は上流 egui のピン更新、群 2 は snotra-core 側の改名、群 3 は上流 tauri のピン更新が契機になる）、
 // (4) DISALLOWED_METHODS_GROUPS が上流の群構成に追随している。**単独の緑を「禁止は生きている」と読んではならない。**
 //
 // 塞ぐのは **clippy 自身が exit 0 で沈黙する** 次の経路である（clippy 1.94.0 で実測）:

@@ -12,7 +12,8 @@
 //! 機構は 2 段である: (1) 名前は [`EventName`]（フィールド非公開）で、ラッパー [`emit`] / [`listen`]
 //! は `&str` を受けない（リテラルは型エラー）。(2) ラッパーを迂回する素の `tauri::Emitter` /
 //! `tauri::Listener` の呼び出しは `src-tauri/clippy.toml` の `disallowed-methods` が error にする
-//! （許すのはこのファイルのラッパーの中だけ）。呼び出し点の `#[allow]` はこの機構を素通りする（lint に内在する穴）。
+//! （許すのはこのファイルのラッパーの中だけ）。呼び出し点の `#[allow]` はこの機構を
+//! 素通りする（lint に内在する穴）。禁止が掛かるのは src-tauri だけである（`clippy.toml` は crate ごと）。
 
 use serde::Serialize;
 use tauri::{Emitter, Event, EventId, Listener, Runtime};

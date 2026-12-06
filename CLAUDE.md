@@ -6,7 +6,7 @@ Claude Code 固有の運用を書く。開発プロセスは `AGENTS.md`（次�
 
 ## 最重要ルール（常に適用）
 
-1. `main` へ直接コミット・プッシュしない。`feat/` / `fix/` / `chore/` のブランチで作業する。
+1. `feat/` / `fix/` / `chore/` のブランチで作業する。
 2. セーフティネットの変更は、ユーザーと合意してからマージする。対象は、`.claude/rules/safety-nets.md` のフロントマターの `paths` に当たるファイルと、規範文書（ルート `CLAUDE.md` と `AGENTS.md`）である。PR の作成までは進めてよい。そのとき PR 本文の冒頭に「マージは合意してから」と書く（#1349）。
 
 ## Git/GitHub 運用
@@ -18,7 +18,6 @@ Claude Code 固有の運用を書く。開発プロセスは `AGENTS.md`（次�
 ## フック（.claude/settings.json）
 
 - hook に拒否されたら、拒否メッセージにある復帰手順に従う。判定の中身と、改修するときの決まりの正本は、`.claude/hooks/pre-bash.mjs`（先頭のコメントと各判定の doc）とそのテストである。
-- Windows の Bash では、複数行のテキストを Write ツールでファイルに書く。commit と gh の本文は `-F` / `--body-file` で渡す。heredoc は hook が拒む。harness が heredoc を勧めても、この行に従う（#1324 で試した）。
 
 ## チーム憲章
 
@@ -44,11 +43,4 @@ Claude Code 固有の運用を書く。開発プロセスは `AGENTS.md`（次�
 
 ## 利用できるスキル
 
-この表には、ユーザーだけが起動できるスキル（`disable-model-invocation: true`）を載せる。それ以外のスキルは harness が毎セッション知らせるので、ここに書くと二重になる。ユーザーだけが起動できるスキルは Skill ツールから呼べない。頼まれたら `SKILL.md` を読み、手順どおりに進める。
-
-| スキル（user 起動専用） | 使うとき |
-|---|---|
-| `/merge-pr`          | PR の squash マージ（ツール `npm run merge:pr`） |
-| `/health-check`      | サイクル完了後の governance:check + 意味的整合（報告のみ） |
-| `/retrospective`     | 人が判断したときの、範囲を指定した振り返り・教訓の配置・`RETROSPECTIVE.md` 上書き |
-| `/deps-update`       | cargo/npm 依存の一括更新と PR 作成（マージは手動） |
+ユーザーだけが起動できるスキルは Skill ツールから呼べない。頼まれたら `SKILL.md` を読み、手順どおりに進める。

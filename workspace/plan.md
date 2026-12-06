@@ -99,6 +99,8 @@ Step 3 ラウンド 3: アンカー `5d8964af` / verify:tree green（E・F） / 
 
 軸の違うレビュー: 立った条件 (1) L6 を主が退けた (2) 本体を守る判定を足した / 対象 `chore/merge-pr-return-main`（`/code-review high`） / 5 件・直した 4 件・残した 1 件 / 直したもの: fetch の後に止まったとき（マージ commit が無い・main に未反映・確かめられない）の案内も fetch から打たせる・exit 3 の案内と SKILL.md の exit 3 の箇条に head ブランチから戻る手順（fetch から）を足す・名前が同じだけで PR の head と祖先/子孫の関係に無いブランチには触らない（⚠️ fork の同名ブランチもこれで解消）・`returnToMain` が止まったら `fastForwardMain` を飛ばし、fetch を含まない案内を重ねない / 残したもの: マージ commit が手元に無いとき「確かめられない」と出る文言の精度（案内はどちらも時間を置いて打ち直すで同じ）
 
+Step 3 ラウンド 4: アンカー `aa56f7e9` / verify:tree green（E・F） / 委譲レビュー Medium 1・Low 2・⚠️ 3。正常経路 3 通りと fork と同名の無関係な枝（共通の祖先あり）を実地で確認 / 直したもの: M6（分岐したマージ済みブランチは idle になり、続く `fastForwardMain` の「main に居ない」「detached」の案内が fetch を含まなかった → その案内に fetch から戻る手順を添える。本体は動かさない）・L7（マージ commit が取れない・確かめられないときの案内の逐語テスト） / 直さないもの: L8（JSDoc の精度） / 変異注入 10 件: 赤 7・等価で生存 1（`tip0.status` のガード）・テストの穴で生存 2（L7。上で検知器を足した） / 実地の確かめ: 一時リポジトリで正常経路 3 通り・fork と同名の枝・分岐したマージ済みブランチを打った
+
 ## セルフレビュー
 
 - リスク: 高（`scripts/` と `.claude/skills/` のセーフティネット。本体の git を書き換える）

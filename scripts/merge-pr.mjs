@@ -64,9 +64,12 @@ export function fastForwardMain(root, mergeCommit, exec = gitExec) {
 
   // symbolic-ref が detached を表すのは rc=1 だけである。128 や起動の失敗（null）は本体を読めないという別の理由
   const branch = exec(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
-  if (branch.status === 1) return stop("本体が detached HEAD である", `本体の作業を片づけて main へ戻してから、${manual}`);
+  // main へ戻る手順も fetch から書く——素の `git switch main` は古いローカル main へ切り替え、古い main だけが追跡する
+  // パスにある無視されたファイルを黙って上書きする（#1601。`returnToMain` が戻さなかった枝もここへ来る）
+  const backToMain = `本体の作業を片づけて main へ戻ってから（戻るときは git -C "${root}" fetch origin main:main && git -C "${root}" switch main。素の git switch main は古い main へ切り替える）、${manual}`;
+  if (branch.status === 1) return stop("本体が detached HEAD である", backToMain);
   if (branch.status !== 0) return stop(`本体のブランチを読めない（${branch.stderr}）`, `本体（${root}）が git の作業ツリーとして読めるかを確かめてから、${manual}`);
-  if (branch.stdout.trim() !== "main") return stop(`本体が main に居ない（${branch.stdout.trim()}）`, `本体の作業を片づけて main へ戻してから、${manual}`);
+  if (branch.stdout.trim() !== "main") return stop(`本体が main に居ない（${branch.stdout.trim()}）`, backToMain);
 
   const dirty = exec(root, ["status", "--porcelain", "--untracked-files=no"]);
   if (dirty.status !== 0) return stop(`本体の状態を読めない（${dirty.stderr}）`, manual);

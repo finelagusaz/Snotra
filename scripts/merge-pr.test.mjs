@@ -766,7 +766,7 @@ describe("fastForwardMain — 本体のローカル main を origin/main へ進�
     const res = fastForwardMain(r.root, r.merge);
     expect(res.ok).toBe(false);
     expect(res.notes.join("\n")).toContain("本体が main に居ない（feat/y）");
-    expect(res.notes.join("\n")).toContain("main へ戻してから");
+    expect(res.notes.join("\n")).toContain(`main へ戻ってから（戻るときは git -C "${r.root}" fetch origin main:main && git -C "${r.root}" switch main`);
     expect(g(r.root, ["rev-parse", "feat/y"])).toBe(before);
     expect(g(r.root, ["rev-parse", "main"])).toBe(before);
   });
@@ -1169,6 +1169,16 @@ describe("returnToMain — マージしたブランチから本体を main へ�
     const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, null);
     expect(res.ok).toBe(false);
     expect(res.notes.join("\n")).toContain("マージ commit が取れなかった");
+    expect(res.notes.join("\n")).toContain(`git -C "${r.root}" fetch origin main:main && git -C "${r.root}" switch main`);
+    expect(r.branch()).toBe(HEAD_BRANCH);
+  });
+
+  it("マージ commit が不正で確かめられなければ切り替えず、案内は fetch から打たせる", { timeout: T }, () => {
+    const r = brRepos();
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, "f".repeat(40));
+    expect(res.ok).toBe(false);
+    expect(res.notes.join("\n")).toContain("マージ commit を確かめられない");
+    expect(res.notes.join("\n")).toContain(`git -C "${r.root}" fetch origin main:main && git -C "${r.root}" switch main`);
     expect(r.branch()).toBe(HEAD_BRANCH);
   });
 

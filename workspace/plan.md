@@ -89,7 +89,7 @@
 - [x] `merge-pr.mjs` の冒頭コメントと `fastForwardMain` の doc
 - [x] `SKILL.md` の exit 0 の行
 - [x] `docs/build-commands.md` の書き込みの箇条
-- [ ] 変更後の検証（E・F）を実行する
+- [x] 変更後の検証（E・F）を実行する — verify:tree `3730795a`: E（`npm test`）・F（`governance:check`）green
 
 Step 3 ラウンド 1: アンカー `9f380cc7` / verify:tree green（E・F） / 委譲レビュー High 2・Medium 3・Low 4・⚠️ 5 / 直したもの: H2（main を進める前に止めたときの案内を `fetch origin main:main && switch main` にし、案内を逐語で打つ実 git テストを足す）・H1（造語を `occupiedPaths` の判定に）・M1（先端が PR の head の祖先なら消す。`rev-parse` の失敗を別の理由にする）・M2（`origin/<head>` を prune した構成のテスト）・M3（switch と `-D` の失敗を `exec` の差し替えで起こすテスト）・L2（関係のない未追跡ファイルを持ち越すテスト）・L4（計画の食い違い） / 直さないもの: L1・L3（言い回し・精度） / 変異注入 22 件: 赤 15・等価で生存 3（symbolic-ref の status 比較・`--no-guess`・diff の基準を origin/main に）・テストの穴で生存 4（M2・L2・M3 ×2、上で検知器を足した） / 実地の確かめ: 一時リポジトリで upstream 付きの head・リモートの head 削除・古いローカル main の構成（`origin/<head>` 残り・prune 済み・`fetch.prune=true`）で成功の経路を打ち、主張どおり。案内どおりに打つと古い main へ切り替わる害を実測（H2）
 
@@ -100,6 +100,8 @@ Step 3 ラウンド 3: アンカー `5d8964af` / verify:tree green（E・F） / 
 軸の違うレビュー: 立った条件 (1) L6 を主が退けた (2) 本体を守る判定を足した / 対象 `chore/merge-pr-return-main`（`/code-review high`） / 5 件・直した 4 件・残した 1 件 / 直したもの: fetch の後に止まったとき（マージ commit が無い・main に未反映・確かめられない）の案内も fetch から打たせる・exit 3 の案内と SKILL.md の exit 3 の箇条に head ブランチから戻る手順（fetch から）を足す・名前が同じだけで PR の head と祖先/子孫の関係に無いブランチには触らない（⚠️ fork の同名ブランチもこれで解消）・`returnToMain` が止まったら `fastForwardMain` を飛ばし、fetch を含まない案内を重ねない / 残したもの: マージ commit が手元に無いとき「確かめられない」と出る文言の精度（案内はどちらも時間を置いて打ち直すで同じ）
 
 Step 3 ラウンド 4: アンカー `aa56f7e9` / verify:tree green（E・F） / 委譲レビュー Medium 1・Low 2・⚠️ 3。正常経路 3 通りと fork と同名の無関係な枝（共通の祖先あり）を実地で確認 / 直したもの: M6（分岐したマージ済みブランチは idle になり、続く `fastForwardMain` の「main に居ない」「detached」の案内が fetch を含まなかった → その案内に fetch から戻る手順を添える。本体は動かさない）・L7（マージ commit が取れない・確かめられないときの案内の逐語テスト） / 直さないもの: L8（JSDoc の精度） / 変異注入 10 件: 赤 7・等価で生存 1（`tip0.status` のガード）・テストの穴で生存 2（L7。上で検知器を足した） / 実地の確かめ: 一時リポジトリで正常経路 3 通り・fork と同名の枝・分岐したマージ済みブランチを打った
+
+Step 3 ラウンド 5: アンカー `3730795a` / verify:tree green（E・F） / 委譲レビュー Low 1・⚠️ 2。M6 は分岐したマージ済みブランチで案内を cmd・pwsh で逐語に打ち、無視されたファイルが残ることを確認。L7 の生存 2 件は赤 / 直さないもの: L9（detached の案内だけ戻す変異が生存。今のコードは正しく、挙動を変えない） / 変異注入 5 件: 赤 4・生存 1（L9） / ⚠️ `manualSyncCommand` の `merge --ff-only` を人が手で打つ経路には `occupiedPaths` の判定が無い（#1528 以前からの性質で範囲外）
 
 ## セルフレビュー
 

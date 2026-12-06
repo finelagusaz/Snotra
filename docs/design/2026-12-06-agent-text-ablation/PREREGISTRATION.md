@@ -30,9 +30,9 @@
   - モデル: `claude-opus-5-5`
   - `--setting-sources project,local`。ユーザー全体の `CLAUDE.md` と skill は全条件で外れる。
   - `--permission-mode acceptEdits`
-  - 許可するツール: Bash・Read・Edit・Write・Glob・Grep・Skill・Task・Agent・TodoWrite・LSP
+  - 許可するツール: Bash（`cargo`・`git`・`rg`・`node` など、`harness.mjs` の `BASH` に挙げたコマンドだけ）・Read・Edit・Write・Glob・Grep・Skill・Task・Agent・TodoWrite・LSP
   - WebFetch と WebSearch は禁止する。
-  - `GH_TOKEN` は無効な値にし、`CARGO_TARGET_DIR` は 1 回ごとに分ける。
+  - 子プロセスの環境変数は許可リストで組み、ホストのトークンを渡さない。`GH_TOKEN` は無効な値にし、`CARGO_TARGET_DIR` は 1 回ごとに分ける。
   - 時間の上限は 75 分。
 - **カナリアの結果（実行前に測定済み）**:
   - ホームディレクトリの配下に作業ツリーを置くと、親の `~/.claude/CLAUDE.md` が先に効き、作業ツリーの `CLAUDE.md` は読み込まれなかった。このため作業ツリーは `C:/workspace/ev/` に置く。

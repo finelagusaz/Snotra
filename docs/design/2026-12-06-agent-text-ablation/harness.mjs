@@ -88,17 +88,19 @@ function run(outDir, promptFile, logPrefix, timeoutMin = 75) {
   const prompt = fs.readFileSync(promptFile, 'utf8');
   const ghEmpty = outDir + '.ghcfg';
   fs.mkdirSync(ghEmpty, { recursive: true });
-  const env = {
-    ...process.env,
-    CARGO_TARGET_DIR: outDir + '.target',
-    GH_CONFIG_DIR: ghEmpty, GH_TOKEN: 'invalid', GITHUB_TOKEN: 'invalid',
-  };
-  delete env.CLAUDECODE; delete env.CLAUDE_CODE_ENTRYPOINT;
+  // Child env from an explicit allowlist: no host tokens/secrets reach the agent.
+  const KEEP = /^(PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|TEMP|TMP|USERPROFILE|HOMEDRIVE|HOMEPATH|HOME|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES.*|COMMONPROGRAMFILES.*|NUMBER_OF_PROCESSORS|PROCESSOR_.*|OS|LANG|RUSTUP_HOME|CARGO_HOME|RUSTUP_TOOLCHAIN|MSYS.*|SHELL|TERM|CLAUDE_CODE_GIT_BASH_PATH)$/i;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => KEEP.test(k)));
+  Object.assign(env, { CARGO_TARGET_DIR: outDir + '.target', GH_CONFIG_DIR: ghEmpty, GH_TOKEN: 'invalid', GITHUB_TOKEN: 'invalid' });
   const src = ['--setting-sources', process.env.EVAL_SOURCES ?? 'project,local'];
+  // Scoped Bash grants (identical in every condition); anything else is denied in -p mode.
+  const BASH = ['cargo', 'git', 'rg', 'grep', 'ls', 'cat', 'head', 'tail', 'sed', 'awk', 'find', 'wc', 'sort', 'uniq', 'diff',
+    'node', 'npm', 'npx', 'echo', 'printf', 'pwd', 'mkdir', 'cp', 'mv', 'touch', 'test', 'cut', 'tr', 'xargs', 'rustc', 'rustup',
+    'cmd', 'pwsh', 'powershell', 'cd'].map(c => `Bash(${c}:*)`);
   const args = ['-p', prompt, ...src, '--output-format', 'stream-json', '--verbose',
     '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
     '--permission-mode', 'acceptEdits',
-    '--allowedTools', 'Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Skill', 'Task', 'Agent', 'TodoWrite', 'LSP',
+    '--allowedTools', ...BASH, 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Skill', 'Task', 'Agent', 'TodoWrite', 'LSP',
     '--disallowedTools', 'WebFetch', 'WebSearch',
     '--model', 'claude-opus-5-5'];
   const out = fs.openSync(logPrefix + '.jsonl', 'w');

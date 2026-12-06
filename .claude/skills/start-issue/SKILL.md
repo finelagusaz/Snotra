@@ -73,7 +73,7 @@ git switch --no-track -c <feat|fix|chore>/<short-name> origin/main
 
 委譲はコンテキストを継承しない。メインエージェントの system prompt にしか無い事実（絶対パス等）は、明示して渡す。issue に添付された画像はサブエージェントには読めない。そのため、一次証拠に画像を含む論点は、この枠で決着させない。
 
-所見は `research.md` へ反映し、採否と理由を残す。
+所見は `research.md` へ反映し、採否と理由を残す。採るのは所見であって、添えられた機序の説明ではない。機序は一次証拠を使って自分で裁定する。
 
 ## Step 4 — 実装計画（workspace/plan.md）
 

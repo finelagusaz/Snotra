@@ -22,7 +22,7 @@ egui ベースの設定・about バイナリ crate。本体（`src-tauri`）と�
 - `hotkey_input.rs`
 - `i18n.rs`
 - `style.rs`
-- `tabs/`（`mod.rs` + `common.rs` / `general.rs` / `search.rs` / `index.rs` / `visual.rs` / `opener.rs` / `instant.rs` / `backup.rs`）
+- `tabs/` — 7タブの UI 実装（`mod.rs` + `common.rs` / `general.rs` / `search.rs` / `index.rs` / `visual.rs` / `opener.rs` / `instant.rs` / `backup.rs`。各タブの責務は `//!`）
 
 ## スタイルシステム
 

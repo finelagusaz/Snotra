@@ -493,7 +493,8 @@ const GIT_LOG_FORMS = subcommandForms("log");
 // main の側。名前そのものに限る。`origin/main~1` のような祖先の指定は、版を意図して選んだ形として見ない
 const MAIN_REV = /^(?:(?:refs\/remotes\/)?origin\/main|(?:refs\/heads\/)?main)$/;
 // 空白区切りの 2 語目を rev とみなす形。パスと区別できない語（`src/x`）は rev とみなさない。`feat/`・`fix/`・`chore/` は
-// このリポジトリのブランチの接頭辞（ルート CLAUDE.md）で、その名前のディレクトリは無い
+// このリポジトリでよく使うブランチの接頭辞で、その名前のディレクトリは無い。ほかの接頭辞（`claude/` など）のブランチ名は
+// rev とみなさないので、`git diff origin/main claude/x` は止まらない（パスと区別できないため受容する）
 const OTHER_REV = /^(?:(?:HEAD|@|ORIG_HEAD|FETCH_HEAD|MERGE_HEAD|[0-9a-f]{7,40})(?:[~^]\d*)*|(?:origin|refs|feat|fix|chore)\/\S+)$/;
 // diff を 2 つの木の比較にしない形（merge-base と比べる・リポジトリの外のファイルを比べる）
 const DIFF_NOT_TWO_TREES = /(?:^|\s)--(?:merge-base|no-index)(?=\s|$)/;

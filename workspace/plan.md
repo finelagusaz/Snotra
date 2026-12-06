@@ -93,6 +93,8 @@
 
 Step 3 ラウンド 1: アンカー `9f380cc7` / verify:tree green（E・F） / 委譲レビュー High 2・Medium 3・Low 4・⚠️ 5 / 直したもの: H2（main を進める前に止めたときの案内を `fetch origin main:main && switch main` にし、案内を逐語で打つ実 git テストを足す）・H1（造語を `occupiedPaths` の判定に）・M1（先端が PR の head の祖先なら消す。`rev-parse` の失敗を別の理由にする）・M2（`origin/<head>` を prune した構成のテスト）・M3（switch と `-D` の失敗を `exec` の差し替えで起こすテスト）・L2（関係のない未追跡ファイルを持ち越すテスト）・L4（計画の食い違い） / 直さないもの: L1・L3（言い回し・精度） / 変異注入 22 件: 赤 15・等価で生存 3（symbolic-ref の status 比較・`--no-guess`・diff の基準を origin/main に）・テストの穴で生存 4（M2・L2・M3 ×2、上で検知器を足した） / 実地の確かめ: 一時リポジトリで upstream 付きの head・リモートの head 削除・古いローカル main の構成（`origin/<head>` 残り・prune 済み・`fetch.prune=true`）で成功の経路を打ち、主張どおり。案内どおりに打つと古い main へ切り替わる害を実測（H2）
 
+Step 3 ラウンド 2: アンカー `72e1b8aa` / verify:tree green（E・F） / 委譲レビュー Medium 2・Low 2・⚠️ 3。R1 の H1・H2・M1・M2・M3・L2・L4 は見つけた枠組み（案内の逐語の実地・変異）で解消 / 直したもの: M4（PR の head が手元に無く祖先判定が 128 のときにブランチを残すテスト）・M5（fetch の失敗と状態を読めないときの案内の逐語テスト）・L5（先端を読めないときのテスト） / 直さないもの: L6（`returnToMain` 単体での headRefOid の形の検証。呼び出し元の `run` が検証済み） / 変異注入 13 件: 赤 9・生存 4（M4・M5 ×2・L5。上で検知器を足した） / 実地の確かめ: 案内を cmd と pwsh で逐語に打ち、無視されたファイルが残ることを確認。headRefOid が手元に無い単体呼び出しは「判定できない」で残す側に倒れた
+
 ## セルフレビュー
 
 - リスク: 高（`scripts/` と `.claude/skills/` のセーフティネット。本体の git を書き換える）

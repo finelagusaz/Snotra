@@ -1248,4 +1248,33 @@ describe("returnToMain — マージしたブランチから本体を main へ�
     expect(hasBranch(r.root, HEAD_BRANCH)).toBe(true);
     expect(res.notes.join("\n")).toContain(`ローカルブランチを残した: ${HEAD_BRANCH}（git branch -D が失敗した: boom）`);
   });
+  it("PR の head が手元に無く祖先か判定できなければ、main へは戻るがブランチは残す", { timeout: T }, () => {
+    const r = brRepos();
+    const res = returnToMain(r.root, HEAD_BRANCH, "e".repeat(40), r.merge);
+    expect(res.ok, res.notes.join("\n")).toBe(true);
+    expect(r.branch()).toBe("main");
+    expect(hasBranch(r.root, HEAD_BRANCH)).toBe(true);
+    expect(res.notes.join("\n")).toContain(`ローカルブランチを残した: ${HEAD_BRANCH}（先端が PR の head に含まれるか判定できない`);
+  });
+
+  it("ローカルの head ブランチの先端を読めなければ、ブランチを残す", { timeout: T }, () => {
+    const r = brRepos();
+    const exec = (root, args, o) => (args[0] === "rev-parse" ? { status: 128, stdout: "", stderr: "boom" } : gitExec(root, args, o));
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge, exec);
+    expect(res.ok).toBe(true);
+    expect(hasBranch(r.root, HEAD_BRANCH)).toBe(true);
+    expect(res.notes.join("\n")).toContain(`ローカルブランチを残した: ${HEAD_BRANCH}（先端を読めない（boom）`);
+  });
+
+  it("fetch の失敗と状態を読めないときの案内も、fetch から打たせる", { timeout: T }, () => {
+    const r = brRepos();
+    const guide = `git -C "${r.root}" fetch origin main:main && git -C "${r.root}" switch main`;
+    const failing = (cmd) => (root, args, o) => (args[0] === cmd ? { status: 128, stdout: "", stderr: "boom" } : gitExec(root, args, o));
+    for (const cmd of ["fetch", "status"]) {
+      const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge, failing(cmd));
+      expect(res.ok, cmd).toBe(false);
+      expect(res.notes.join("\n"), cmd).toContain(guide);
+    }
+    expect(r.branch()).toBe(HEAD_BRANCH);
+  });
 });

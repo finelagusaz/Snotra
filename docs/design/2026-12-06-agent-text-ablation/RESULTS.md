@@ -89,13 +89,14 @@
 
 | 版 | ファイル | バイト | うち `docs/superpowers` |
 |---|---|---|---|
-| `origin/main`（2026-12-06） | 138 | 3,465,301 | 83 ファイル・2,271,073 |
+| `85bccfaa`（作業の分岐点。`origin/main` と `4dd0d5f1` の merge-base） | 138 | 3,464,427 | 83 ファイル・2,271,073 |
 | `4dd0d5f1`（Step 2 の最終版・A の文書） | 137 | 3,442,240 | 同上 |
 | `38470f25`（A にだけある文書を削除） | 20 | 724,764 | 0 |
 | `d250cd30`（B にだけある文書を削除） | 2 | 36,897 | 0 |
+| `ec91939e`（最終版。`merge-pr` の skill を戻した後） | 3 | 45,815 | 0 |
 
-- Step 1 の見積もり（`step1/step1-inventory-report.txt` の「約 100 KB が R+E、−51%」）は、この実測で置き換わった。Step 2 で実際に減ったのは約 23 KB である（見積もりの対象は `docs/superpowers` を除いた約 366 KB）。
-- `d250cd30` の後に `ec671534` が、実行時のメッセージが指す `.claude/skills/merge-pr/SKILL.md` を戻した（事前に宣言した例外）。
+- Step 1 の見積もり（`step1/step1-inventory-report.txt` の「約 100 KB が R+E、−51%」）は、この実測で置き換わった。Step 2 で実際に減ったのは約 22 KB である（分岐点 `85bccfaa` との差）（見積もりの対象は `docs/superpowers` を除いた約 366 KB）。
+- `d250cd30` の後に `ec671534` と `ec91939e` が、実行時のメッセージが指す `.claude/skills/merge-pr/SKILL.md` を戻した（事前に宣言した例外）。
 
 ## 置き場所
 

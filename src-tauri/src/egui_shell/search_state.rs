@@ -530,11 +530,27 @@ impl SearchState {
     /// query と prefix から毎回導出する値ゆえ、`query.clear()` の帰結として落ちる
     /// （§19.7「ホットキーによる再表示でインスタントコマンドモードはリセットされる」の実体）。
     pub fn reset(&mut self) {
-        self.query.clear();
-        self.folder = None;
-        self.folder_filter.clear();
-        self.folder_gen += 1;
-        self.tool = None;
+        // **`..` を書かない。** フィールドを足すと、ここで「show を跨いでクリアするか・
+        // `put_rows` に任せるか・意図して保持するか」を決めるまでコンパイルが通らない
+        // ——この網羅パターンがリセット漏れのガードである。
+        let Self {
+            query,
+            folder,
+            folder_filter,
+            folder_gen,
+            tool,
+            // 以下は直後の `put_rows` がクリア・前進させる。
+            results: _,
+            selected: _,
+            rows_generation: _,
+            dispatch: _,
+            restored_rows_stale: _,
+        } = self;
+        query.clear();
+        *folder = None;
+        folder_filter.clear();
+        *folder_gen += 1;
+        *tool = None;
         // 空行への総入れ替え（#699）——hide を跨いだ stale クリックはこれで失効する。
         // hide を跨いだ in-flight もここで失効する（#1039）。
         // `Arc::default()` は空の行を static で共有し、確保しない（`Vec::new().into()` は確保する）。

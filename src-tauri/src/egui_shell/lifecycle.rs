@@ -135,10 +135,12 @@ impl BlurGrace {
     /// `dead_code` でコンパイルが落ちる**（#930 で実測。CI も同じ形で走る）。**2 つ目の非テスト
     /// 呼び出し点を足すとこの検知は消える。**
     ///
-    /// **残る欠落は「show を跨ぐ新しい状態を足して、`consume_reset_pending` の一覧へ入れ忘れる」
-    /// 形であり、そこに検知手段は無い**（#745 の実際の形）。trace 側に検出器を置く案は #930 で
-    /// 測って却下した——`smoke:egui` は武装が hide を跨ぐ状態を作れず、判定対象の事象を一度も
-    /// 出せない（恒久 SKIP になる）。
+    /// **「show を跨ぐ新しい状態を足して、`consume_reset_pending` の一覧へ入れ忘れる」形**
+    /// （#745 の実際の形）は、状態が `LauncherController` か `SearchState` のフィールドである限り、
+    /// `consume_reset_pending` と `SearchState::reset` の網羅パターン（`..` 無しの分解）が
+    /// コンパイルエラーにする。**それ以外の所有者（results ウィンドウ側・共有 state）へ足した状態には
+    /// 検知手段が無い。** trace 側に検出器を置く案は #930 で測って却下した——`smoke:egui` は
+    /// 武装が hide を跨ぐ状態を作れず、判定対象の事象を一度も出せない（恒久 SKIP になる）。
     pub(crate) fn reset(&mut self) {
         *self = Self::default();
     }

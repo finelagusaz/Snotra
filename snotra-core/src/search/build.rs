@@ -254,9 +254,7 @@ impl SearchEngine {
         file_name_char_masks: Vec<u64>,
         kana: (NameArena, Vec<u64>),
     ) -> Self {
-        let (mut kana_lower_names, mut kana_char_masks) = kana;
-        let mut char_masks = char_masks;
-        let mut file_name_char_masks = file_name_char_masks;
+        let (kana_lower_names, kana_char_masks) = kana;
         // **長さの検証は展開より前に行う。** 下の `debug_assert` は `PathStore` に対して測るので、
         // 派生文字列の長さはここで見ておかないと、ずれた入力が展開の添字 panic として先に出る。
         debug_assert!(
@@ -295,7 +293,7 @@ impl SearchEngine {
         // **`match` の中で分ける。** 外で `matches!` を取ると、variant を足したときに既定値へ
         // 黙って落ちる——「測らない」側に誤れば削減だけが減り、「測る」側に誤れば結果が
         // 壊れる。どちらも沈黙するので、コンパイラに列挙させる。
-        let (mut lower_names, mut lower_file_names) = match derived {
+        let (lower_names, lower_file_names) = match derived {
             // **フラグはここで立てる**（`mark_file_name_is_lower_name` は `CompactEntry` の空き
             // パディングへ書くので、ツリーが建った後でしか呼べない）。ディスクは 3 状態を
             // `LowerFileName` で運び、メモリは「フラグ + `Absent`」で表す——**その 2 状態を
@@ -354,27 +352,6 @@ impl SearchEngine {
                 (names, files)
             }
         };
-        lower_names.shrink_to_fit();
-        lower_file_names.shrink_to_fit();
-        char_masks.shrink_to_fit();
-        file_name_char_masks.shrink_to_fit();
-        kana_lower_names.shrink_to_fit();
-        kana_char_masks.shrink_to_fit();
-        debug_assert!(
-            lower_names.len() == entries.len()
-                && lower_file_names.len() == entries.len()
-                && char_masks.len() == entries.len()
-                && file_name_char_masks.len() == entries.len(),
-            "SearchEngine: all parallel Vecs must have the same length as entries"
-        );
-        // kana 系の 2 列は {0, entries.len()} を許す（migemo 無効時は空、issue #337）。
-        debug_assert!(
-            (kana_lower_names.is_empty() && kana_char_masks.is_empty())
-                || (kana_lower_names.len() == entries.len()
-                    && kana_char_masks.len() == entries.len()),
-            "SearchEngine: kana parallel Vecs must both be empty or match entries length"
-        );
-
         // **合流点は `assemble` の末尾そのものである。** 両経路の分岐は上の `match` だけに
         // 絞ってあり、組み立てを別関数へ切り出すと「長さの検証と `shrink_to_fit` を迂回して
         // 直接呼ぶ」経路が表現できてしまう（doc で禁じるより構造で消すほうが強い）。
@@ -395,6 +372,43 @@ impl SearchEngine {
             // 構築直後の初回検索は必ず full scan になる（#601）。
             incremental_cache: IncrementalCache::default(),
         };
+        // **`..` を書かない。** 列を足すと、ここで `shrink_to_fit` と長さの検証に入れるまで
+        // コンパイルが通らない——この網羅パターンが余剰容量と長さずれのガードである。
+        // `SegVec::from_vec` は全要素を末尾に置くので、組み立て後に縮めても `Vec` を縮めるのと同じである。
+        let Self {
+            // `PathStore` は組み替え直後に縮め、件数も測ってある（上の `debug_assert_eq`）。
+            entries,
+            lower_names,
+            lower_file_names,
+            char_masks,
+            file_name_char_masks,
+            kana_lower_names,
+            kana_char_masks,
+            // 下で測る `bool` で、確保も長さも持たない。
+            any_name_has_path_sep: _,
+            // `Default` の空で、検索ごとの一時状態である。
+            incremental_cache: _,
+        } = &mut engine;
+        lower_names.shrink_to_fit();
+        lower_file_names.shrink_to_fit();
+        char_masks.shrink_to_fit();
+        file_name_char_masks.shrink_to_fit();
+        kana_lower_names.shrink_to_fit();
+        kana_char_masks.shrink_to_fit();
+        debug_assert!(
+            lower_names.len() == entries.len()
+                && lower_file_names.len() == entries.len()
+                && char_masks.len() == entries.len()
+                && file_name_char_masks.len() == entries.len(),
+            "SearchEngine: all parallel Vecs must have the same length as entries"
+        );
+        // kana 系の 2 列は {0, entries.len()} を許す（migemo 無効時は空、issue #337）。
+        debug_assert!(
+            (kana_lower_names.is_empty() && kana_char_masks.is_empty())
+                || (kana_lower_names.len() == entries.len()
+                    && kana_char_masks.len() == entries.len()),
+            "SearchEngine: kana parallel Vecs must both be empty or match entries length"
+        );
         // **連結バイト列を舐める。** `entry_view` で 1 件ずつ解決する形は、オフセット表と blob の
         // 2 読みが 31 万件ぶん走って**構築を数倍に伸ばす**。額の正本は
         // `PERFORMANCE.md`「採用: パスクエリで name の Fuzzy スコアリングを行わない」
@@ -625,18 +639,32 @@ impl SearchEngine {
     ///
     /// kana は持っていれば書く（migemo 無効で建てた索引は kana を持たないので書かない）。
     pub(crate) fn columns_ref(&self) -> ColumnsRef<'_> {
-        let (entries, names, table, sorted_prefix_len) = self.entries.columns();
+        // **`..` を書かない。** 列を足すと、ここで列ファイルへ書くか（`ColumnsRef` へ足すか）を
+        // 決めるまでコンパイルが通らない——この網羅パターンが書き出し漏れのガードである。
+        let Self {
+            entries: paths,
+            lower_names,
+            lower_file_names,
+            char_masks,
+            file_name_char_masks,
+            kana_lower_names,
+            kana_char_masks,
+            // ファイルに持たず、`colfile::parse` が検証のついでに測り直す。
+            any_name_has_path_sep: _,
+            // 検索ごとの一時状態で、索引の列ではない。
+            incremental_cache: _,
+        } = self;
+        let (entries, names, table, sorted_prefix_len) = paths.columns();
         ColumnsRef {
             entries,
             names,
             table,
             sorted_prefix_len,
-            lower_names: &self.lower_names,
-            lower_file_names: &self.lower_file_names,
-            char_masks: &self.char_masks,
-            file_name_char_masks: &self.file_name_char_masks,
-            kana: (!self.kana_lower_names.is_empty())
-                .then_some((&self.kana_lower_names, &self.kana_char_masks)),
+            lower_names,
+            lower_file_names,
+            char_masks,
+            file_name_char_masks,
+            kana: (!kana_lower_names.is_empty()).then_some((kana_lower_names, kana_char_masks)),
         }
     }
 
@@ -697,26 +725,40 @@ impl SearchEngine {
         if entries.is_empty() {
             return;
         }
-        let start = self.entries.len();
-        self.entries.extend_with_roots(entries);
+        // **`..` を書かない。** 列を足すと、ここで PATH の末尾ぶん伸ばすまでコンパイルが通らない
+        // ——この網羅パターンが並列の列の長さずれのガードである。
+        let Self {
+            entries: paths,
+            lower_names,
+            lower_file_names,
+            char_masks,
+            file_name_char_masks,
+            kana_lower_names,
+            kana_char_masks,
+            any_name_has_path_sep,
+            // 検索ごとの一時状態で、索引の列ではない。
+            incremental_cache: _,
+        } = self;
+        let start = paths.len();
+        paths.extend_with_roots(entries);
         for (k, entry) in entries.iter().enumerate() {
             let (char_mask, file_mask, lower, file) = derive_entry_collapsed(entry);
-            self.char_masks.push(char_mask);
-            self.file_name_char_masks.push(file_mask);
-            self.lower_names.push(lower.as_deref());
+            char_masks.push(char_mask);
+            file_name_char_masks.push(file_mask);
+            lower_names.push(lower.as_deref());
             let slot = file.as_slot();
             if slot == LowerFileSlot::SameAsLowerName {
-                self.entries.mark_file_name_is_lower_name(start + k);
+                paths.mark_file_name_is_lower_name(start + k);
             }
             let sep = contains_path_sep(&entry.name)
                 || lower.as_deref().is_some_and(contains_path_sep)
                 || matches!(slot, LowerFileSlot::Text(s) if contains_path_sep(s));
-            self.any_name_has_path_sep |= sep;
-            self.lower_file_names.push(slot);
+            *any_name_has_path_sep |= sep;
+            lower_file_names.push(slot);
             if migemo_enabled {
                 let kana = entry_kana(&entry.name);
-                self.kana_char_masks.push(kana_char_mask(&kana));
-                self.kana_lower_names.push(&kana);
+                kana_char_masks.push(kana_char_mask(&kana));
+                kana_lower_names.push(&kana);
             }
         }
     }

@@ -130,22 +130,35 @@ fn str_pieces([a, b]: [&str; 2]) -> Pieces<'_> {
 /// 保存する経路のピークになっていた（額は `PERFORMANCE.md`）。大きさの計算と書き込みは同じ
 /// 列の記述（`columns`）を使う。詰め物は、0 で初期化した確保がそのまま担う。
 pub(crate) fn write(cols: &ColumnsRef<'_>, built_at: u64, config_hash: u64) -> Backing {
-    let n = cols.entries.len();
-    let (names_blob, names_off) = cols.names.raw_parts();
-    let (lower_blob, lower_off, lower_present) = cols.lower_names.arena().raw_parts();
+    // **`..` を書かない。** `ColumnsRef` に列を足すと、ここで書き出すまでコンパイルが通らない
+    // ——この網羅パターンが書き出し漏れのガードである。
+    let ColumnsRef {
+        entries,
+        names,
+        table,
+        sorted_prefix_len,
+        lower_names,
+        lower_file_names,
+        char_masks,
+        file_name_char_masks,
+        kana,
+    } = *cols;
+    let n = entries.len();
+    let (names_blob, names_off) = names.raw_parts();
+    let (lower_blob, lower_off, lower_present) = lower_names.arena().raw_parts();
     let lower_present = lower_present.to_words();
-    let (lf_strings, lf_same) = cols.lower_file_names.parts();
+    let (lf_strings, lf_same) = lower_file_names.parts();
     let (lf_blob, lf_off, lf_present) = lf_strings.raw_parts();
     let lf_present = lf_present.to_words();
     let lf_same = lf_same.to_words();
     let meta = postcard::to_allocvec(&Meta {
         config_hash,
-        table: cols.table.iter().map(|s| s.to_string()).collect(),
-        sorted_prefix_len: cols.sorted_prefix_len as u64,
+        table: table.iter().map(|s| s.to_string()).collect(),
+        sorted_prefix_len: sorted_prefix_len as u64,
     })
     .expect("メタの節は書ける");
     let none: Pieces<'_> = [&[], &[]];
-    let (kana_blob, kana_off, kana_masks) = match cols.kana {
+    let (kana_blob, kana_off, kana_masks) = match kana {
         Some((arena, masks)) => {
             let (blob, off) = arena.raw_parts();
             (str_pieces(blob), pieces(off), pieces(masks.parts()))
@@ -156,7 +169,7 @@ pub(crate) fn write(cols: &ColumnsRef<'_>, built_at: u64, config_hash: u64) -> B
     let columns: [Pieces<'_>; col::COUNT] = [
         str_pieces(names_blob),
         pieces(names_off),
-        pieces(cols.entries.parts()),
+        pieces(entries.parts()),
         str_pieces(lower_blob),
         pieces(lower_off),
         [bytes_of(&lower_present), &[]],
@@ -164,8 +177,8 @@ pub(crate) fn write(cols: &ColumnsRef<'_>, built_at: u64, config_hash: u64) -> B
         pieces(lf_off),
         [bytes_of(&lf_present), &[]],
         [bytes_of(&lf_same), &[]],
-        pieces(cols.char_masks.parts()),
-        pieces(cols.file_name_char_masks.parts()),
+        pieces(char_masks.parts()),
+        pieces(file_name_char_masks.parts()),
         kana_blob,
         kana_off,
         kana_masks,

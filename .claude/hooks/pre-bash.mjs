@@ -487,6 +487,23 @@ export function mergesPrByHand(command) {
   return commandSites(GH_PR_MERGE_FORMS, command).length > 0;
 }
 
+const GIT_REBASE_FORMS = subcommandForms("rebase");
+// 進行中の rebase を終える・覗く操作。止めると、始まってしまった rebase から抜けられない
+const REBASE_CONTROL = /(?:^|\s)--(?:abort|continue|skip|quit|edit-todo|show-current-patch)(?=\s|$)/;
+
+/**
+ * コマンド位置の `git rebase` か（ルート CLAUDE.md「Git/GitHub 運用」・#1357）。push 済みのブランチを rebase すると
+ * force-push が要り、auto mode の分類器がそれを拒む。upstream の有無は見ない——規則は「main を取り込むときは merge する」と
+ * 無条件で、squash マージなので未 push のブランチでも rebase は要らない（I/O を足さずに形だけで決める）。
+ * 進行中の rebase を終える操作（`REBASE_CONTROL`）は通す。`git pull --rebase` は `pullWithoutFfOnly` が止める。
+ */
+export function rebasesBranch(command) {
+  return gitSegmentsInBothViews(command).some((s) => {
+    const args = argsAfter(GIT_REBASE_FORMS, s);
+    return args !== null && !REBASE_CONTROL.test(args);
+  });
+}
+
 // origin/main を起点にした差分と範囲の形。`diff` と `log` を `diff-tree`・`difftool`・`shortlog` と分ける（`(?![\w-])`）
 const GIT_DIFF_FORMS = subcommandForms("diff");
 const GIT_LOG_FORMS = subcommandForms("log");
@@ -620,6 +637,10 @@ const SHAPE_REMEDY = Object.freeze({
     "`npm run merge:pr -- <PR> --closes <N,...|none> --body-file <path>` を使ってください（PowerShell からは `--` を `'--'` と引用する）。" +
     "ツールを経ないマージ（Web UI・手打ち）は人間だけが行います。" +
     "マージするのは、ユーザーが `/merge-pr` でマージを頼んだときだけです。頼まれていなければ、マージせずにユーザーへ確かめてください。",
+  rebase:
+    "`git rebase` は止めています。push 済みのブランチを rebase すると force-push が要り、auto mode の分類器がそれを拒みます（#1357）。" +
+    "main を取り込むなら、`git fetch origin` してから `git merge origin/main` を打ってください（squash マージなので、merge コミットは main に残りません）。" +
+    "進行中の rebase を終える `--abort`・`--continue`・`--skip`・`--quit` は止めません。",
   diffMainTwoTrees:
     "main / origin/main を片側に置いた 2 点形（`A..B`）や空白区切りの 2 つの rev の `git diff` は、merge-base を取らずに 2 つの木を比べます。" +
     "origin/main が先へ進むと自分の変更が消え、他の PR の変更が逆向きに出ます。" +
@@ -658,6 +679,7 @@ export function judgeCommandShape(command, platform) {
   if (pullWithoutFfOnly(command)) return block(SHAPE_REMEDY.pull);
   if (discardsUncommitted(command)) return block(SHAPE_REMEDY.discard);
   if (mergesPrByHand(command)) return block(SHAPE_REMEDY.ghPrMerge);
+  if (rebasesBranch(command)) return block(SHAPE_REMEDY.rebase);
   if (diffsMainTwoTrees(command)) return block(SHAPE_REMEDY.diffMainTwoTrees);
   if (logsMainSymmetric(command)) return block(SHAPE_REMEDY.logMainSymmetric);
 

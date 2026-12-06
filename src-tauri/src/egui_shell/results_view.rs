@@ -34,9 +34,9 @@ pub(crate) struct RowsSnapshot {
     /// 偶然 0 のまま」を検出できないため、この世代番号で ResultsView の scroll gate を
     /// 独立にリセットする。Default=0（PartialEq 比較にも自然に入る）。
     pub generation: u64,
-    /// main の `search_debounce` が**予約を持っていない**かどうか（= 非 armed。[`crate::egui_shell::layout::Debouncer::is_armed`] の**否定**）。連打中は icon worker を積まない perf 最適化のゲートで、`ResultsView` は `search_debounce` を持てないため、main が代わりに live 値を snapshot に載せて運ぶ（#532・#646）。Default=false（PartialEq 比較にも自然に入る。armed → 非 armed の遷移だけで snapshot 差分が生まれ wake が 1 回走るのは「打鍵停止後にアイコン要求を起こす」という意図どおりの信号）。
+    /// main の `search_debounce` が**armed でない**かどうか（最後の打鍵から armed の窓が過ぎたか、`cancel` されたか。[`crate::egui_shell::layout::Debouncer::is_armed`] の**否定**）。連打中は icon worker を積まない perf 最適化のゲートで、`ResultsView` は `search_debounce` を持てないため、main が代わりに live 値を snapshot に載せて運ぶ（#532・#646）。Default=false（PartialEq 比較にも自然に入る。armed → 非 armed の遷移だけで snapshot 差分が生まれ wake が 1 回走るのは「打鍵停止後にアイコン要求を起こす」という意図どおりの信号）。
     ///
-    /// **「打鍵が止まった」より広い**（#1074）——`armed` は [`crate::egui_shell::layout::Debouncer::cancel`] でも下りるため、Enter の flush 経路を通った直後もここは真になる。名前が言うのは**debounce が予約を持っていないこと**であって、ユーザーが打鍵を止めたことではない。
+    /// **「打鍵が止まった」より広い**（#1074）——`armed` は [`crate::egui_shell::layout::Debouncer::cancel`] でも下りるため、Enter の flush 経路を通った直後もここは真になる。名前が言うのは**debounce が armed でないこと**であって、ユーザーが打鍵を止めたことではない。
     ///
     /// **これは perf ヒューリスティックであって正しさの述語ではない。** [`crate::egui_shell::search_state::SearchState::is_unsettled`]（最終クエリの結果が未反映か）とは別概念であり、否定の関係にも無い——食い違うのは `armed == false` かつ、あちらの残る disjunct のいずれかが立つときである（#1079 で `pending != 0` に「folder の往復を跨いで運ばれた未反映」が加わったため、**式ではなく `is_unsettled` の doc を正本として指す**）。**同じ修正を当ててはならない**（worker 走査中のアイコン取得が遅れて悪化する）。
     pub input_idle: bool,

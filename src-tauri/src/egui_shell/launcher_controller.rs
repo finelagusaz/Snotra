@@ -126,13 +126,21 @@ impl LauncherController {
 
     /// 検索 debounce を建てる唯一の口（構築時と reset-on-show の 2 か所が共有する）。
     ///
-    /// **ウィンドウの長さ（interval）の正本はここである**——[`crate::egui_shell::search_state`] の
+    /// **発行の間隔と armed の窓の長さの正本はここである**——[`crate::egui_shell::search_state`] の
     /// `is_unsettled` の doc が「`LauncherController` が `Debouncer::new` へ渡す値」と名指して
     /// いる先がこの関数である。2 か所は別のファイルにあるので、値を綴る点をここ 1 つに保つ（#1200）。
-    /// 第 2 引数は `leading`（バースト先頭で即発火するか）であって `armed` ではない——
-    /// [`crate::egui_shell::Debouncer::new`] は常に `armed: false` で建てる。
+    /// 第 3 引数は `leading`（バースト先頭で即発火するか）であって `armed` ではない——
+    /// [`crate::egui_shell::Debouncer::new`] は常に armed でない状態で建てる。
+    ///
+    /// **発行の間隔は検索の正味と同じ桁まで縮めてある**（#1599）。前の打鍵から発行の間隔が
+    /// 過ぎていれば次の打鍵は leading になり、続けて打つ間も見える遅れは検索の正味だけになる（検索は
+    /// worker で走るので、毎打鍵の発行でもフレームは止まらない。溜まった要求は worker が最新の 1 つに
+    /// 畳む）。発行の間隔より詰めて打った打鍵は trailing で発行の間隔の後に出る。
+    /// **armed の窓は縮める前の長さのまま**にしてある——armed を読むアイコンのゲートは、続けて打つ間に
+    /// アイコン抽出を積まないためのもので、抽出は検索と同じ rayon のプールを使う。測った値と CPU の
+    /// 測定は `PERFORMANCE.md`「採用: 検索 debounce の窓を縮める（#1599）」にある。
     fn new_search_debounce() -> Debouncer {
-        Debouncer::new(Duration::from_millis(50), true)
+        Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true)
     }
 
     // ---- view へ公開する読み口（すべて `&self`）------------------------------------------

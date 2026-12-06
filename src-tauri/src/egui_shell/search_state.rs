@@ -89,15 +89,15 @@ pub struct FolderFrame {
     /// までの間も観測できるが、届いたかどうかが Escape の時点で判らない以上、**常に**有効な点ではない。）
     ///
     /// **控えた `armed` は減衰しない**（受容する残余）。`armed` はそれ自体が過剰近似で、
-    /// [`crate::egui_shell::layout::Debouncer::poll`] によって**最後の打鍵から** debounce
-    /// interval の後に落ちる——ところがここへ写した値は folder に居る間に落ちる契機を持たない。
-    /// ゆえに「打鍵 → interval 内に結果が届いて行は最新 → まだ armed のまま `→`」で突入すると、
+    /// [`crate::egui_shell::layout::Debouncer::poll`] によって**最後の打鍵から** debounce の
+    /// armed の窓の後に落ちる——ところがここへ写した値は folder に居る間に落ちる契機を持たない。
+    /// ゆえに「打鍵 → armed の窓の内に結果が届いて行は最新 → まだ armed のまま `→`」で突入すると、
     /// 復帰後の Enter に不要な同期 `engine.search` が 1 回乗る。**受容する。** 余分な費用はその 1 回
     /// だけであり、**過剰近似の向きは安全側である**——[`should_flush_on_enter`] は `unsettled` が
     /// 真のときに flush を**足す**だけなので、**古い行のまま起動する side にはならない**（偽陽性が
     /// 何をするかは flush の分岐で分かれる: 通常は行を作り直し、空クエリ・`indexing()` 中は
     /// `set_results(Vec::new())` で起動そのものが止まる——後者は flush の既定の扱いである）。
-    /// **ウィンドウの長さをここに書かない**（interval の正本は `LauncherController` が `Debouncer::new` へ
+    /// **ウィンドウの長さをここに書かない**（armed の窓の正本は `LauncherController` が `Debouncer::new` へ
     /// 渡す値であって、この doc ではない）。
     pub unsettled_at_entry: bool,
 }
@@ -593,8 +593,9 @@ impl SearchState {
     /// **最終クエリの結果がまだ行へ反映されていないか**（#1038・#1039）。
     /// [`should_flush_on_enter`] の第 3 引数がこれである。
     ///
-    /// **`armed` だけでは足りない。** trailing 発火の直後は必ず「`armed == false` かつ in-flight
-    /// あり」になるので、`armed == false` は「反映済み」を含意しない（#1004）。
+    /// **`armed` だけでは足りない。** armed が下りた時点で、最後に出した要求の走査が終わっているとは
+    /// 限らない（armed の窓より走査が長いとき・`cancel` の直後）ので、`armed == false` は「反映済み」を
+    /// 含意しない（#1004）。
     ///
     /// **`armed` を残すのは、最新クエリの要求がまだ出ていない間を覆うためである。**
     /// `pending_seq == 0` だが未反映、という状態はバースト継続中に直前の seq が `accept` 済みの
@@ -604,7 +605,7 @@ impl SearchState {
     /// 送信失敗が行を同期で差し替えた（＝ [`SearchState::put_rows`] が in-flight を失効させた）後に
     /// 打鍵が armed だけ残した状態で生じる。**これらを名指すのは、「打鍵したフレームの一瞬」と
     /// 誤読されるのを防ぐためである**——どちらも複数フレームにわたって続き、解けるのは disarm
-    /// するか（[`crate::egui_shell::layout::Debouncer::poll`]・**最後の**打鍵から interval）、
+    /// するか（[`crate::egui_shell::layout::Debouncer::poll`]・**最後の**打鍵から armed の窓）、
     /// `cancel` か行の差し替えが起きたときである。**打鍵が続く限り armed は立ったままなので、
     /// 持続はバーストの長さで決まる。**
     ///
@@ -617,7 +618,7 @@ impl SearchState {
     /// **armed が下りる経路はメソッドだけではない。**
     /// [`crate::egui_shell::launcher_controller::LauncherController::consume_reset_pending`] は show の
     /// たびに [`crate::egui_shell::layout::Debouncer`] を丸ごと作り直すため、`poll` も `cancel` も
-    /// 通らずに armed が落ちる（[`crate::egui_shell::layout::Debouncer::new`] は `armed: false` で
+    /// 通らずに armed が落ちる（[`crate::egui_shell::layout::Debouncer::new`] は armed でない状態で
     /// 作る）。**`armed` 側の状態をこの型へ移すなら、reset 経路で落とす責務も一緒に移ること**——
     /// いま取り残しが起きないのは `Debouncer` ごと捨てているからであり、フィールドだけを移した瞬間に
     /// その救いは消える。対で動く `last_input_at`（同じ `impl` のフィールド）は
@@ -1112,11 +1113,11 @@ mod tests {
     #[test]
     fn unsettled_covers_in_flight_after_trailing_fired() {
         let base = Instant::now();
-        // 予約も in-flight も無い
+        // armed も in-flight も無い
         let mut s = SearchState::new();
         assert!(
             !s.is_unsettled(false),
-            "予約も in-flight も無ければ反映済み"
+            "armed も in-flight も無ければ反映済み"
         );
         assert!(
             s.is_unsettled(true),
@@ -1126,7 +1127,7 @@ mod tests {
         let _ = s.issue_search(base, base);
         assert!(
             s.is_unsettled(false),
-            "trailing 発火の直後（armed == false かつ in-flight あり）が #1038 の欠陥そのものである"
+            "armed が下りた後も in-flight が残る状態（#1038 の当時は trailing 発火の直後がこれだった）が #1038 の欠陥そのものである"
         );
         assert!(s.is_unsettled(true), "両方立っていても未反映");
         // #1038 の受け入れ 1 を逐語で写す（`should_flush_on_enter` との合成まで固定する）。

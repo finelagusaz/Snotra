@@ -392,7 +392,7 @@ mod tests {
     /// **述語のテストでは呼び出し点の脱落を検出できない**（この規範の正本は
     /// `launcher_controller/activation/tests.rs` の
     /// `activation_entry_points_consult_the_display_gate` の doc）。
-    /// `input_idle` が運ぶのは「main の `search_debounce` が予約を持っていないか」だけで、
+    /// `input_idle` が運ぶのは「main の `search_debounce` が armed でないか」だけで、
     /// `ResultsView` にはテスト席が無い（構築が `AppHandle` を要求する）——ソーステキスト検査は
     /// そのどちらも要らない。
     ///

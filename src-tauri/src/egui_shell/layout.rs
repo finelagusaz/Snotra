@@ -664,49 +664,79 @@ impl FrameTimer {
 }
 
 /// 打鍵 debounce（#532）。時刻は driver が注入する（純粋・テスト可能）。
-/// - on_input: 入力フレーム。leading（バースト先頭）なら true を返し、以後 armed。
-/// - poll: 各フレーム。armed かつ elapsed>=interval で disarm し、trailing を予約していれば発火する。
+///
+/// 2 つの時間を持つ（#1599）。**発行の間隔**（`interval`）は、検索をどれだけ詰めて出すかを決める。
+/// 最後の入力から発行の間隔が過ぎたら、予約した trailing を撃ち（その前に次の入力が来たら、その入力の leading が代わる）、
+/// 次の入力はまた leading になれる。
+/// 次の入力が leading になるかは入力の時刻で決まり、間にフレームが走ったかには依らない。
+/// **armed の窓**（`armed_for`）は、[`Self::is_armed`] が真である長さで、最後の入力から数える。
+/// armed の読み手（`LauncherController::is_search_armed` と `search_debounce.is_armed()` の呼び出し点）は
+/// 打鍵の続きを窓の長さで測っているので、発行を詰めてもこの長さは変えないために分けてある。
+/// - on_input: 入力フレーム。前の入力からの経過を受け取る。leading なら true を返し、以後 armed。
+/// - poll: 各フレーム。発行の間隔を過ぎたら trailing を撃ち（予約していれば）、armed の窓を過ぎたら disarm する。
 pub struct Debouncer {
     interval: Duration,
+    armed_for: Duration,
     leading: bool,
     state: DebounceState,
 }
 
-/// [`Debouncer`] の状態。armed とは、`Idle` 以外の 2 状態を指す。
+/// [`Debouncer`] の状態。armed とは、`Idle` 以外の 3 状態を指す。
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DebounceState {
     Idle,
-    /// leading を撃った後、入力が無い。disarm しても trailing を撃たない——leading が既に
+    /// leading を撃った後、入力が無い。発行の間隔を過ぎても trailing を撃たない——leading が既に
     /// 同じクエリで検索している（#1443）。
     LeadingOnly,
-    /// armed の間に、leading を撃たなかった入力があった。disarm するときに trailing を撃つ。
+    /// 発行の間隔の内に、leading を撃たなかった入力があった。発行の間隔を過ぎたら trailing を撃つ。
     TrailingPending,
+    /// 発行の間隔は過ぎ、armed の窓だけが残っている。撃つものは無く、次の入力は leading になる。
+    Quiet,
 }
 
 impl Debouncer {
-    pub fn new(interval: Duration, leading: bool) -> Self {
+    /// `armed_for` が `interval` より短ければ `interval` に揃える（armed の窓は発行の間隔を含む）。
+    pub fn new(interval: Duration, armed_for: Duration, leading: bool) -> Self {
         Self {
             interval,
+            armed_for: armed_for.max(interval),
             leading,
             state: DebounceState::Idle,
         }
     }
 
-    pub fn interval(&self) -> Duration {
-        self.interval
+    /// 次に状態が変わるまでの残り。呼び出し側が repaint の deadline を再要求するために使う
+    /// （coalescing 対策・#532）。armed でなければ `None`。
+    pub fn next_deadline(&self, elapsed_since_input: Duration) -> Option<Duration> {
+        let until = match self.state {
+            DebounceState::Idle => return None,
+            DebounceState::LeadingOnly | DebounceState::TrailingPending => self.interval,
+            DebounceState::Quiet => self.armed_for,
+        };
+        Some(until.saturating_sub(elapsed_since_input))
     }
 
-    /// armed のままか。呼び出し側が repaint deadline の再要求要否を判定するために使う
-    /// （coalescing 対策・#532）。
+    /// armed のままか（最後の入力から armed の窓の内か）。
     pub fn is_armed(&self) -> bool {
         self.state != DebounceState::Idle
     }
 
-    /// 入力があったフレームで呼ぶ。leading 有効かつバースト先頭なら true（＝今すぐ検索）。
-    /// leading を撃たなかった入力は、trailing を予約する。
+    /// 入力があったフレームで呼ぶ。`elapsed_since_prev_input` は前の入力からの経過である。leading 有効で、
+    /// 前の入力から発行の間隔が過ぎていれば（間に `poll` が走ったかに依らず）、または armed でなければ
+    /// true（＝今すぐ検索）。leading を撃たなかった入力は、trailing を予約する。
     #[must_use = "leading 発火の信号を落とすとバースト先頭の検索が飛ぶ（#934）"]
-    pub fn on_input(&mut self) -> bool {
-        let fire_leading = self.leading && self.state == DebounceState::Idle;
+    pub fn on_input(&mut self, elapsed_since_prev_input: Duration) -> bool {
+        // 発行の間隔の判定は、渡された前の入力からの経過で行う。間に `poll` が走らなかったら、ここで代わりに進める
+        // （予約していた trailing は撃たない——この入力が、より新しいクエリで撃つ）。
+        if matches!(
+            self.state,
+            DebounceState::LeadingOnly | DebounceState::TrailingPending
+        ) && elapsed_since_prev_input >= self.interval
+        {
+            self.state = DebounceState::Quiet;
+        }
+        let fire_leading =
+            self.leading && matches!(self.state, DebounceState::Idle | DebounceState::Quiet);
         self.state = if fire_leading {
             DebounceState::LeadingOnly
         } else {
@@ -715,15 +745,24 @@ impl Debouncer {
         fire_leading
     }
 
-    /// 入力の無いフレームで呼ぶ。前回入力からの経過が interval 以上なら disarm し、
-    /// trailing を予約していたときだけ true（trailing 発火）を返す。
-    #[must_use = "trailing 発火の信号を落とすと、既に disarm 済ゆえこのバーストの最終クエリでは検索が走らない（次の打鍵が再武装するまで戻らない・#934）"]
+    /// 入力の無いフレームで呼ぶ。前回入力からの経過が発行の間隔以上なら、trailing を予約していた
+    /// ときだけ true（trailing 発火）を返す。経過が armed の窓以上なら disarm する（同じ呼び出しで
+    /// 両方を過ぎていれば両方が起きる）。
+    #[must_use = "trailing 発火の信号を落とすと、予約は既に消えているのでこのバーストの最終クエリでは検索が走らない（次の打鍵が予約し直すまで戻らない・#934）"]
     pub fn poll(&mut self, elapsed_since_input: Duration) -> bool {
-        if self.is_armed() && elapsed_since_input >= self.interval {
-            let was = std::mem::replace(&mut self.state, DebounceState::Idle);
-            return was == DebounceState::TrailingPending;
+        let mut fired = false;
+        if matches!(
+            self.state,
+            DebounceState::LeadingOnly | DebounceState::TrailingPending
+        ) && elapsed_since_input >= self.interval
+        {
+            fired = self.state == DebounceState::TrailingPending;
+            self.state = DebounceState::Quiet;
         }
-        false
+        if self.state == DebounceState::Quiet && elapsed_since_input >= self.armed_for {
+            self.state = DebounceState::Idle;
+        }
+        fired
     }
 
     /// armed を解除し予約済み trailing を取り消す（#532）。
@@ -883,9 +922,9 @@ mod tests {
 
     #[test]
     fn leading_fires_on_burst_start_then_trailing() {
-        let mut d = Debouncer::new(Duration::from_millis(50), true);
-        assert!(d.on_input(), "バースト先頭は leading 発火");
-        assert!(!d.on_input(), "連打中は leading 抑止");
+        let mut d = Debouncer::new(Duration::from_millis(50), Duration::from_millis(50), true);
+        assert!(d.on_input(Duration::ZERO), "バースト先頭は leading 発火");
+        assert!(!d.on_input(Duration::ZERO), "連打中は leading 抑止");
         assert!(
             !d.poll(Duration::from_millis(30)),
             "50ms 未満は trailing 抑止"
@@ -895,20 +934,26 @@ mod tests {
             "50ms 経過で trailing 発火"
         );
         assert!(!d.is_armed(), "trailing 発火後は disarm");
-        assert!(d.on_input(), "disarm 後の入力は次のバーストの leading");
+        assert!(
+            d.on_input(Duration::ZERO),
+            "disarm 後の入力は次のバーストの leading"
+        );
     }
 
     #[test]
     fn no_leading_mode_only_trailing() {
-        let mut d = Debouncer::new(Duration::from_millis(30), false);
-        assert!(!d.on_input(), "leading なしは即時発火しない");
+        let mut d = Debouncer::new(Duration::from_millis(30), Duration::from_millis(30), false);
+        assert!(!d.on_input(Duration::ZERO), "leading なしは即時発火しない");
         assert!(d.poll(Duration::from_millis(30)), "trailing のみ発火");
     }
 
     #[test]
     fn cancel_disarms_pending_trailing() {
-        let mut d = Debouncer::new(Duration::from_millis(50), true);
-        assert!(d.on_input(), "leading 有効の初回はバースト先頭");
+        let mut d = Debouncer::new(Duration::from_millis(50), Duration::from_millis(50), true);
+        assert!(
+            d.on_input(Duration::ZERO),
+            "leading 有効の初回はバースト先頭"
+        );
         assert!(d.is_armed());
         d.cancel();
         assert!(!d.is_armed());
@@ -917,7 +962,7 @@ mod tests {
             "cancel 後は trailing 発火しない"
         );
         // cancel 後の次入力はバースト先頭扱い（leading 再発火）
-        assert!(d.on_input());
+        assert!(d.on_input(Duration::ZERO));
     }
 
     /// 回帰テスト: leading だけで終わったバーストでは trailing を発火しない（#1443）。leading が
@@ -928,8 +973,8 @@ mod tests {
     /// ゆえに `is_armed()` の偽と、次の入力が leading になることまで表明する。
     #[test]
     fn leading_only_burst_does_not_fire_trailing() {
-        let mut d = Debouncer::new(Duration::from_millis(50), true);
-        assert!(d.on_input(), "バースト先頭は leading 発火");
+        let mut d = Debouncer::new(Duration::from_millis(50), Duration::from_millis(50), true);
+        assert!(d.on_input(Duration::ZERO), "バースト先頭は leading 発火");
         assert!(d.is_armed(), "leading の後も armed");
         assert!(
             !d.poll(Duration::from_millis(30)),
@@ -941,7 +986,125 @@ mod tests {
             "leading の後に入力が無ければ trailing は発火しない"
         );
         assert!(!d.is_armed(), "trailing を撃たなくても disarm する");
-        assert!(d.on_input(), "disarm 後の入力は次のバーストの leading");
+        assert!(
+            d.on_input(Duration::ZERO),
+            "disarm 後の入力は次のバーストの leading"
+        );
+    }
+
+    /// 発行の間隔と armed の窓は別の時間である（#1599）。発行の間隔を過ぎた後の入力は、armed の
+    /// 窓の内でも leading で撃つ——続けて打つ間も、打鍵ごとに待たずに検索を出すため。
+    #[test]
+    fn input_after_fire_interval_leads_even_while_armed() {
+        let mut d = Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true);
+        assert!(d.on_input(Duration::ZERO), "バースト先頭は leading");
+        assert!(
+            !d.poll(Duration::from_millis(20)),
+            "leading だけなら撃たない"
+        );
+        assert!(d.is_armed(), "発行の間隔を過ぎても armed の窓の内は armed");
+        assert!(
+            d.on_input(Duration::from_millis(20)),
+            "発行の間隔を過ぎた入力は、armed の窓の内でも leading"
+        );
+        assert!(
+            !d.on_input(Duration::from_millis(5)),
+            "発行の間隔の内の入力は leading しない"
+        );
+    }
+
+    /// leading の判定は前の打鍵からの経過で行う（#1599）。前の打鍵から発行の間隔が過ぎていれば、その間に
+    /// `poll` が一度も走らなくても leading で撃つ——フレームの配送が打鍵より遅れる機体（60 Hz など）でも
+    /// 続けて打つ間の検索を待たせないため。予約していた trailing は、より新しいクエリの leading が代わる。
+    #[test]
+    fn input_after_fire_interval_leads_without_poll() {
+        let mut d = Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true);
+        assert!(d.on_input(Duration::ZERO), "バースト先頭は leading");
+        assert!(
+            d.on_input(Duration::from_millis(20)),
+            "poll が走らなくても、発行の間隔を過ぎた入力は leading"
+        );
+        assert!(
+            !d.on_input(Duration::from_millis(10)),
+            "発行の間隔の内は trailing を予約"
+        );
+        assert!(
+            d.on_input(Duration::from_millis(15)),
+            "trailing の予約があっても、発行の間隔を過ぎた入力は leading で代わる"
+        );
+        assert!(
+            !d.poll(Duration::from_millis(15)),
+            "leading が代わったので trailing は撃たない"
+        );
+        assert!(d.is_armed(), "armed の窓の内");
+    }
+
+    /// armed の窓は、発行の間隔とは別に、最後の入力から窓の長さまで続く（#1599）。アイコンの
+    /// ゲート・Enter の flush・folder 突入が読む armed は、この窓である。
+    #[test]
+    fn armed_window_outlasts_fire_interval() {
+        let mut d = Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true);
+        assert!(d.on_input(Duration::ZERO));
+        assert!(!d.on_input(Duration::ZERO), "trailing を予約する");
+        assert!(
+            !d.poll(Duration::from_millis(10)),
+            "発行の間隔の内は撃たない"
+        );
+        assert!(
+            d.poll(Duration::from_millis(15)),
+            "発行の間隔で trailing を撃つ"
+        );
+        assert!(d.is_armed(), "trailing の後も armed の窓の内は armed");
+        assert!(!d.poll(Duration::from_millis(30)), "trailing は 1 回だけ");
+        assert!(d.is_armed());
+        assert!(!d.poll(Duration::from_millis(50)), "窓の終わりでは撃たない");
+        assert!(!d.is_armed(), "armed の窓を過ぎたら disarm");
+    }
+
+    /// 1 回の `poll` で発行の間隔と armed の窓を両方過ぎたら、trailing を 1 回撃って disarm まで
+    /// 進む（フレームが来なかった間に両方の期限が過ぎた場合）。
+    #[test]
+    fn poll_past_both_deadlines_fires_once_and_disarms() {
+        let mut d = Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true);
+        assert!(d.on_input(Duration::ZERO));
+        assert!(!d.on_input(Duration::ZERO));
+        assert!(
+            d.poll(Duration::from_millis(60)),
+            "予約した trailing を撃つ"
+        );
+        assert!(!d.is_armed(), "同じ poll で窓も過ぎていれば disarm");
+    }
+
+    /// `cancel` は、発行の間隔を過ぎて armed の窓だけが残った状態からも disarm する。
+    #[test]
+    fn cancel_disarms_remaining_armed_window() {
+        let mut d = Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true);
+        assert!(d.on_input(Duration::ZERO));
+        assert!(!d.poll(Duration::from_millis(20)));
+        assert!(d.is_armed());
+        d.cancel();
+        assert!(!d.is_armed());
+        assert_eq!(d.next_deadline(Duration::from_millis(20)), None);
+    }
+
+    /// 次に状態が変わる期限（repaint の再要求に使う）: 発行の間隔の内はその終わりまで、
+    /// armed の窓だけが残るときは窓の終わりまで、disarm したら無い。
+    #[test]
+    fn next_deadline_tracks_the_nearer_state_change() {
+        let mut d = Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true);
+        assert_eq!(d.next_deadline(Duration::ZERO), None, "Idle には期限が無い");
+        assert!(d.on_input(Duration::ZERO));
+        assert_eq!(
+            d.next_deadline(Duration::from_millis(5)),
+            Some(Duration::from_millis(10)),
+            "発行の間隔の終わりまで"
+        );
+        assert!(!d.poll(Duration::from_millis(20)));
+        assert_eq!(
+            d.next_deadline(Duration::from_millis(20)),
+            Some(Duration::from_millis(30)),
+            "armed の窓の終わりまで"
+        );
     }
 
     /// #646: bar_padding=28 は font 24 で 52px をピクセル再現する(後方互換の要)。

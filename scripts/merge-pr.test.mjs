@@ -1,10 +1,12 @@
 import { afterAll, describe, it, expect } from "vitest";
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   fastForwardMain,
+  returnToMain,
+  gitExec,
   parseArgs,
   UsageError,
   findClosingKeywords,
@@ -16,6 +18,7 @@ import {
   realDeps,
   SEARCH_LIMIT,
 } from "./merge-pr.mjs";
+import { judgeCommandShape } from "../.claude/hooks/pre-bash.mjs";
 
 const HEAD = "a".repeat(40);
 const MERGE = "m".repeat(40);
@@ -71,6 +74,9 @@ function fake(over = {}) {
     mainRoot: () => "/repo",
     verify: over.verify ?? (() => ({ ok: true })),
     cleanup: over.cleanup ?? ((root, branch) => (cleanups.push({ root, branch, after: [...calls] }), { ok: true, notes: ["削除: worktree"] })),
+    returnToMain:
+      over.returnToMain ??
+      ((root, headRefName, headRefOid, mergeCommit) => (backs.push({ root, headRefName, headRefOid, mergeCommit, afterCleanup: cleanups.length, beforeSync: syncs.length }), { ok: true, notes: [], switched: false })),
     syncMain:
       over.syncMain ??
       ((root, mergeCommit) => (syncs.push({ root, mergeCommit, afterCleanup: cleanups.length }), { ok: true, notes: ["本体の main を進めた: x..y"] })),
@@ -82,7 +88,8 @@ function fake(over = {}) {
   const sleeps = [];
   const cleanups = [];
   const syncs = [];
-  return { deps, calls, out, sleeps, cleanups, syncs, text: () => out.join("\n") };
+  const backs = [];
+  return { deps, calls, out, sleeps, cleanups, syncs, backs, text: () => out.join("\n") };
 }
 const ok = (v) => ({ status: 0, stdout: JSON.stringify(v), stderr: "" });
 const preview = (patch) =>
@@ -195,6 +202,7 @@ describe("run — マージ後に本体のローカル main を進める（#1528
     expect(f.syncs).toHaveLength(0);
     expect(f.text()).toContain("本体の main は進めていない");
     expect(f.text()).toContain('git -C "/repo" fetch origin main && git -C "/repo" merge --ff-only origin/main');
+    expect(f.text()).toContain('先に git -C "/repo" fetch origin main:main && git -C "/repo" switch main で戻る');
   });
   it("マージの成否を確かめられない（exit 3）なら、進めず案内もしない", () => {
     const f = fake({ "pr view:post": { status: 1, stdout: "", stderr: "boom" } });
@@ -213,6 +221,54 @@ describe("run — マージ後に本体のローカル main を進める（#1528
   });
   it("実際の依存は fastForwardMain へ直結している", () => {
     expect(realDeps.syncMain).toBe(fastForwardMain);
+  });
+});
+
+describe("run — マージ後に本体を main へ戻す（#1601）", () => {
+  it("exit 0 のとき、片づけの後・main を進める前に、本体のルート・head ブランチ・head の sha・マージ commit を渡す", () => {
+    const f = fake();
+    expect(run(ARGS, "/repo", f.deps)).toBe(0);
+    expect(f.backs).toEqual([{ root: "/repo", headRefName: "chore/x", headRefOid: HEAD, mergeCommit: MERGE, afterCleanup: 1, beforeSync: 0 }]);
+    expect(f.syncs).toHaveLength(1);
+  });
+  it("戻したら結果を出し、何もしなかったら何も出さない", () => {
+    const f1 = fake({ returnToMain: () => ({ ok: true, switched: true, notes: ["本体を main へ戻した（chore/x から）", "ローカルブランチを消した: chore/x"] }) });
+    expect(run(ARGS, "/repo", f1.deps)).toBe(0);
+    expect(f1.text()).toContain("ローカルブランチを消した: chore/x");
+    const f2 = fake();
+    expect(run(ARGS, "/repo", f2.deps)).toBe(0);
+    expect(f2.text()).not.toContain("main へ戻");
+  });
+  it("戻せなくても exit 0 のまま。理由を出し、main を進める処理は飛ばす（fetch を含まない案内を重ねない）", () => {
+    const f = fake({ returnToMain: () => ({ ok: false, switched: false, notes: ["本体を main へ戻さなかった: 本体の追跡ファイルに変更がある"] }) });
+    expect(run(ARGS, "/repo", f.deps)).toBe(0);
+    expect(f.text()).toContain("本体の追跡ファイルに変更がある");
+    expect(f.syncs).toHaveLength(0);
+  });
+  it("戻す処理が投げても exit 0 のまま。理由を出し、main を進める処理へ続く", () => {
+    const f = fake({
+      returnToMain: () => {
+        throw new Error("想定外の失敗");
+      },
+    });
+    expect(run(ARGS, "/repo", f.deps)).toBe(0);
+    expect(f.text()).toContain("本体を main へ戻さなかった");
+    expect(f.text()).toContain("想定外の失敗");
+    expect(f.syncs).toHaveLength(1);
+  });
+  it("マージ前に止めた（exit 1）・走らなかった（exit 2）・事後検証が赤（exit 3）・--dry-run では戻さない", () => {
+    const f1 = fake({ "pr view:pre": preview({ state: "CLOSED" }) });
+    expect(run(ARGS, "/repo", f1.deps)).toBe(1);
+    const f2 = fake({ "repo view": { status: 1, stdout: "", stderr: "no gh" } });
+    expect(run(ARGS, "/repo", f2.deps)).toBe(2);
+    const f3 = fake({ "issue view": ok({ state: "OPEN" }) });
+    expect(run(ARGS, "/repo", f3.deps)).toBe(3);
+    const f4 = fake();
+    expect(run([...ARGS, "--dry-run"], "/repo", f4.deps)).toBe(0);
+    expect([f1.backs, f2.backs, f3.backs, f4.backs]).toEqual([[], [], [], []]);
+  });
+  it("実際の依存は returnToMain へ直結している", () => {
+    expect(realDeps.returnToMain).toBe(returnToMain);
   });
 });
 
@@ -710,7 +766,7 @@ describe("fastForwardMain — 本体のローカル main を origin/main へ進�
     const res = fastForwardMain(r.root, r.merge);
     expect(res.ok).toBe(false);
     expect(res.notes.join("\n")).toContain("本体が main に居ない（feat/y）");
-    expect(res.notes.join("\n")).toContain("main へ戻してから");
+    expect(res.notes.join("\n")).toContain(`main へ戻ってから（戻るときは git -C "${r.root}" fetch origin main:main && git -C "${r.root}" switch main`);
     expect(g(r.root, ["rev-parse", "feat/y"])).toBe(before);
     expect(g(r.root, ["rev-parse", "main"])).toBe(before);
   });
@@ -916,5 +972,349 @@ describe("fastForwardMain — 本体のローカル main を origin/main へ進�
     const res = fastForwardMain("/nowhere", MERGE, exec);
     expect(res.ok).toBe(false);
     expect(res.notes.join("\n")).toContain(reason);
+  });
+});
+
+// ---- returnToMain（#1601）: head ブランチを push し、seed が squash 相当のコミットで main へ取り込む構成を実 git で作る ----
+
+const HEAD_BRANCH = "feat/x";
+
+/**
+ * origin（bare）・seed・root（本体）を作る。root は `feat/x` を切って `feat` を当ててコミットし、push する。
+ * seed は `feat/x` を squash で main へ取り込み（GitHub の squash マージの代わり）、`extraMain` があれば続けてコミットして push する。
+ * root のローカル main はマージ前のまま（実運用の本体と同じく古い）。返す `headOid` は push した先端、`merge` は origin/main の先端
+ */
+function brRepos({ files = { "a.txt": "a\n" }, feat = (root) => writeFileSync(path.join(root, "f.txt"), "f\n"), extraMain } = {}) {
+  const dir = mkdtempSync(path.join(tmpdir(), "merge-pr-rtm-"));
+  scratchDirs.push(dir);
+  const origin = path.join(dir, "origin.git");
+  const seed = path.join(dir, "seed");
+  const root = path.join(dir, "root");
+  g(dir, ["init", "-q", "--bare", "-b", "main", origin]);
+  g(dir, ["init", "-q", "-b", "main", seed]);
+  for (const [name, body] of Object.entries(files)) writeFileSync(path.join(seed, name), body);
+  g(seed, ["add", "-A"]);
+  g(seed, ["commit", "-q", "-m", "init"]);
+  g(seed, ["remote", "add", "origin", origin]);
+  g(seed, ["push", "-q", "origin", "main"]);
+  g(dir, ["clone", "-q", origin, root]);
+  g(root, ["switch", "-q", "-c", HEAD_BRANCH]);
+  feat(root);
+  g(root, ["add", "-A"]);
+  g(root, ["commit", "-q", "-m", "feat"]);
+  g(root, ["push", "-q", "-u", "origin", HEAD_BRANCH]);
+  const headOid = g(root, ["rev-parse", "HEAD"]);
+  g(seed, ["fetch", "-q", "origin", HEAD_BRANCH]);
+  g(seed, ["merge", "-q", "--squash", "FETCH_HEAD"]);
+  g(seed, ["commit", "-q", "-m", "squash"]);
+  if (extraMain) {
+    extraMain(seed);
+    g(seed, ["add", "-A"]);
+    g(seed, ["commit", "-q", "-m", "after"]);
+  }
+  g(seed, ["push", "-q", "origin", "main"]);
+  const refs = () => g(root, ["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"]);
+  const branch = () => g(root, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  return { dir, root, seed, headOid, merge: g(seed, ["rev-parse", "HEAD"]), refs, branch, head: () => g(root, ["rev-parse", "HEAD"]) };
+}
+
+const hasBranch = (root, name) => g(root, ["branch", "--list", name]) !== "";
+
+describe("returnToMain — マージしたブランチから本体を main へ戻し、ローカルブランチを消す（#1601）", () => {
+  it("head ブランチに居てきれいで、先端が PR の head と一致すれば、main へ戻って origin/main に並び、ブランチを消す", { timeout: T }, () => {
+    const r = brRepos();
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
+    const text = res.notes.join("\n");
+    expect(res.ok, text).toBe(true);
+    expect(res.switched).toBe(true);
+    expect(r.branch()).toBe("main");
+    expect(r.head()).toBe(r.merge);
+    expect(hasBranch(r.root, HEAD_BRANCH)).toBe(false);
+    expect(text).toContain(`本体を main へ戻した（${HEAD_BRANCH} から）`);
+    expect(text).toContain(`ローカルブランチを消した: ${HEAD_BRANCH}`);
+  });
+
+  it("別のブランチに居れば何もしない（git の書き込みを打たない）", { timeout: T }, () => {
+    const r = brRepos();
+    g(r.root, ["switch", "-q", "-c", "other"]);
+    const before = r.refs();
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
+    expect(res).toEqual({ ok: true, notes: [], switched: false });
+    expect(r.branch()).toBe("other");
+    expect(r.refs()).toBe(before);
+  });
+
+  it("detached HEAD なら何もしない", { timeout: T }, () => {
+    const r = brRepos();
+    g(r.root, ["switch", "-q", "--detach"]);
+    const before = r.refs();
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
+    expect(res).toEqual({ ok: true, notes: [], switched: false });
+    expect(r.refs()).toBe(before);
+  });
+
+  it("PR の head ブランチの名前が main なら、main に居ても何もしない（fork の PR で main を消さない）", { timeout: T }, () => {
+    const r = brRepos();
+    g(r.root, ["switch", "-q", "main"]);
+    const before = r.refs();
+    const res = returnToMain(r.root, "main", g(r.root, ["rev-parse", "main"]), r.merge);
+    expect(res).toEqual({ ok: true, notes: [], switched: false });
+    expect(r.refs()).toBe(before);
+  });
+
+  it("追跡ファイルに変更があれば、切り替えず、ローカル main も進めない", { timeout: T }, () => {
+    const r = brRepos();
+    writeFileSync(path.join(r.root, "a.txt"), "作業中\n");
+    const before = r.refs();
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
+    const text = res.notes.join("\n");
+    expect(res.ok).toBe(false);
+    expect(res.switched).toBe(false);
+    expect(text).toContain("本体を main へ戻さなかった: 本体の追跡ファイルに変更がある");
+    expect(text).toContain("コミットか退避してから");
+    expect(r.branch()).toBe(HEAD_BRANCH);
+    expect(r.refs()).toBe(before);
+    expect(readFileSync(path.join(r.root, "a.txt"), "utf8")).toBe("作業中\n");
+  });
+
+  it("ローカルの先端が PR の head と違えば、main へ戻るがブランチは残し、理由を出す", { timeout: T }, () => {
+    const r = brRepos();
+    writeFileSync(path.join(r.root, "late.txt"), "l\n");
+    g(r.root, ["add", "late.txt"]);
+    g(r.root, ["commit", "-q", "-m", "late"]);
+    const local = r.head();
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
+    const text = res.notes.join("\n");
+    expect(res.ok, text).toBe(true);
+    expect(res.switched).toBe(true);
+    expect(r.branch()).toBe("main");
+    expect(r.head()).toBe(r.merge);
+    expect(g(r.root, ["rev-parse", HEAD_BRANCH])).toBe(local);
+    expect(text).toContain(`ローカルブランチを残した: ${HEAD_BRANCH}（ローカルにだけあるコミットがある`);
+  });
+
+  it("origin/main が新たに追跡するパスを無視されたファイルが塞いでいれば、切り替えず内容を守る", { timeout: T }, () => {
+    const r = brRepos({ extraMain: (seed) => writeFileSync(path.join(seed, "n.txt"), "n\n") });
+    appendFileSync(path.join(r.root, ".git", "info", "exclude"), "n.txt\n");
+    writeFileSync(path.join(r.root, "n.txt"), "mine\n");
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
+    const text = res.notes.join("\n");
+    expect(res.ok).toBe(false);
+    expect(res.switched).toBe(false);
+    expect(text).toContain("切り替えで追跡されるパスに、追跡していないファイルがある");
+    expect(text).toContain("n.txt");
+    expect(r.branch()).toBe(HEAD_BRANCH);
+    expect(hasBranch(r.root, HEAD_BRANCH)).toBe(true);
+    expect(readFileSync(path.join(r.root, "n.txt"), "utf8")).toBe("mine\n");
+  });
+
+  it("ディレクトリがファイルに変わり、中に無視されたファイルがあれば、切り替えず内容を守る", { timeout: T }, () => {
+    const r = brRepos({ extraMain: (seed) => writeFileSync(path.join(seed, "d"), "file\n") });
+    appendFileSync(path.join(r.root, ".git", "info", "exclude"), "d/\n");
+    mkdirSync(path.join(r.root, "d"));
+    writeFileSync(path.join(r.root, "d", "x.txt"), "mine\n");
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
+    expect(res.ok).toBe(false);
+    expect(res.notes.join("\n")).toContain(": d");
+    expect(r.branch()).toBe(HEAD_BRANCH);
+    expect(readFileSync(path.join(r.root, "d", "x.txt"), "utf8")).toBe("mine\n");
+  });
+
+  it("古いローカル main だけが追跡し origin/main が消したパスの無視されたファイルは、切り替えても残る（先に main を進めるので）", { timeout: T }, () => {
+    const r = brRepos({
+      files: { "a.txt": "a\n", "ign.txt": "old\n" },
+      feat: (root) => rmSync(path.join(root, "ign.txt")),
+    });
+    appendFileSync(path.join(r.root, ".git", "info", "exclude"), "ign.txt\n");
+    writeFileSync(path.join(r.root, "ign.txt"), "mine\n");
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
+    expect(res.ok, res.notes.join("\n")).toBe(true);
+    expect(r.branch()).toBe("main");
+    expect(readFileSync(path.join(r.root, "ign.txt"), "utf8")).toBe("mine\n");
+  });
+
+  it("fetch に失敗したら切り替えない", { timeout: T }, () => {
+    const r = brRepos();
+    g(r.root, ["remote", "set-url", "origin", path.join(r.dir, "nope.git")]);
+    const before = r.refs();
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
+    expect(res.ok).toBe(false);
+    expect(res.notes.join("\n")).toContain("git fetch origin main:main が失敗した");
+    expect(r.branch()).toBe(HEAD_BRANCH);
+    expect(r.refs()).toBe(before);
+  });
+
+  it("ローカルの main が origin/main と分岐していれば、切り替えず main も動かさない", { timeout: T }, () => {
+    const r = brRepos();
+    const local = g(r.root, ["commit-tree", "main^{tree}", "-p", "main", "-m", "local"]);
+    g(r.root, ["update-ref", "refs/heads/main", local]);
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
+    expect(res.ok).toBe(false);
+    expect(res.notes.join("\n")).toContain("git fetch origin main:main が失敗した");
+    expect(r.branch()).toBe(HEAD_BRANCH);
+    expect(g(r.root, ["rev-parse", "main"])).toBe(local);
+  });
+
+  it("main が別の worktree で checkout 中なら、切り替えない", { timeout: T }, () => {
+    const r = brRepos();
+    g(r.root, ["worktree", "add", "-q", path.join(r.dir, "wt"), "main"]);
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
+    expect(res.ok).toBe(false);
+    expect(res.switched).toBe(false);
+    expect(r.branch()).toBe(HEAD_BRANCH);
+  });
+
+  it("マージ commit が取れなかった（null）なら切り替えない", { timeout: T }, () => {
+    const r = brRepos();
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, null);
+    expect(res.ok).toBe(false);
+    expect(res.notes.join("\n")).toContain("マージ commit が取れなかった");
+    expect(res.notes.join("\n")).toContain(`git -C "${r.root}" fetch origin main:main && git -C "${r.root}" switch main`);
+    expect(r.branch()).toBe(HEAD_BRANCH);
+  });
+
+  it("マージ commit が不正で確かめられなければ切り替えず、案内は fetch から打たせる", { timeout: T }, () => {
+    const r = brRepos();
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, "f".repeat(40));
+    expect(res.ok).toBe(false);
+    expect(res.notes.join("\n")).toContain("マージ commit を確かめられない");
+    expect(res.notes.join("\n")).toContain(`git -C "${r.root}" fetch origin main:main && git -C "${r.root}" switch main`);
+    expect(r.branch()).toBe(HEAD_BRANCH);
+  });
+
+  it("マージ commit がローカル main に含まれなければ切り替えない", { timeout: T }, () => {
+    const r = brRepos();
+    const stray = g(r.root, ["commit-tree", "HEAD^{tree}", "-m", "stray"]);
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, stray);
+    expect(res.ok).toBe(false);
+    expect(res.notes.join("\n")).toContain("main にまだマージが現れていない");
+    expect(res.notes.join("\n")).toContain(`git -C "${r.root}" fetch origin main:main && git -C "${r.root}" switch main`);
+    expect(r.branch()).toBe(HEAD_BRANCH);
+  });
+
+  it("main を進める前に止めたときの案内は fetch から打たせ、前提を整えて逐語で打てば、古い main だけが追跡する無視されたファイルも残る", { timeout: T }, () => {
+    const r = brRepos({
+      files: { "a.txt": "a\n", "ign.txt": "old\n" },
+      feat: (root) => rmSync(path.join(root, "ign.txt")),
+    });
+    appendFileSync(path.join(r.root, ".git", "info", "exclude"), "ign.txt\n");
+    writeFileSync(path.join(r.root, "ign.txt"), "mine\n");
+    writeFileSync(path.join(r.root, "a.txt"), "作業中\n");
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
+    expect(res.ok).toBe(false);
+    const guide = `git -C "${r.root}" fetch origin main:main && git -C "${r.root}" switch main`;
+    expect(res.notes.join("\n")).toContain(guide);
+    expect(res.notes.join("\n")).not.toMatch(/\bpull\b/);
+    expect(judgeCommandShape(guide)).toBeNull();
+    g(r.root, ["stash", "-q"]); // 案内の前提（変更を退避する）
+    execSync(guide, { stdio: "pipe" });
+    expect(r.branch()).toBe("main");
+    expect(r.head()).toBe(r.merge);
+    expect(readFileSync(path.join(r.root, "ign.txt"), "utf8")).toBe("mine\n");
+  });
+
+  it("ローカルの先端が PR の head より遅れているだけなら（Update branch の後など）、ブランチを消す", { timeout: T }, () => {
+    const r = brRepos();
+    const ahead = g(r.root, ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "update branch"]);
+    const res = returnToMain(r.root, HEAD_BRANCH, ahead, r.merge);
+    expect(res.ok, res.notes.join("\n")).toBe(true);
+    expect(hasBranch(r.root, HEAD_BRANCH)).toBe(false);
+    expect(res.notes.join("\n")).toContain(`ローカルブランチを消した: ${HEAD_BRANCH}`);
+  });
+
+  it("手元の origin/<head> が prune されていても消す（-d なら not fully merged で落ちる）", { timeout: T }, () => {
+    const r = brRepos();
+    g(r.root, ["update-ref", "-d", `refs/remotes/origin/${HEAD_BRANCH}`]);
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
+    expect(res.ok, res.notes.join("\n")).toBe(true);
+    expect(hasBranch(r.root, HEAD_BRANCH)).toBe(false);
+  });
+
+  it("関係のない未追跡ファイル（無視されていない）があっても、持ち越して main へ戻る", { timeout: T }, () => {
+    const r = brRepos();
+    writeFileSync(path.join(r.root, "scratch.txt"), "mine\n");
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge);
+    expect(res.ok, res.notes.join("\n")).toBe(true);
+    expect(r.branch()).toBe("main");
+    expect(readFileSync(path.join(r.root, "scratch.txt"), "utf8")).toBe("mine\n");
+  });
+
+  it("git switch が失敗したら、ブランチを残して止める", { timeout: T }, () => {
+    const r = brRepos();
+    const exec = (root, args, o) => (args[0] === "switch" ? { status: 1, stdout: "", stderr: "boom" } : gitExec(root, args, o));
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge, exec);
+    expect(res.ok).toBe(false);
+    expect(res.switched).toBe(false);
+    expect(res.notes.join("\n")).toContain("git switch main が失敗した（boom）");
+    expect(r.branch()).toBe(HEAD_BRANCH);
+    expect(hasBranch(r.root, HEAD_BRANCH)).toBe(true);
+  });
+
+  it("git branch -D が失敗したら、main へは戻ったままブランチを残し、理由を出す", { timeout: T }, () => {
+    const r = brRepos();
+    const exec = (root, args, o) => (args[0] === "branch" ? { status: 1, stdout: "", stderr: "boom" } : gitExec(root, args, o));
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge, exec);
+    expect(res.ok).toBe(true);
+    expect(res.switched).toBe(true);
+    expect(r.branch()).toBe("main");
+    expect(hasBranch(r.root, HEAD_BRANCH)).toBe(true);
+    expect(res.notes.join("\n")).toContain(`ローカルブランチを残した: ${HEAD_BRANCH}（git branch -D が失敗した: boom）`);
+  });
+  it("PR の head が手元に無く関係を判定できなければ、本体に触らない", { timeout: T }, () => {
+    const r = brRepos();
+    const before = r.refs();
+    const res = returnToMain(r.root, HEAD_BRANCH, "e".repeat(40), r.merge);
+    expect(res).toEqual({ ok: true, notes: [], switched: false });
+    expect(r.branch()).toBe(HEAD_BRANCH);
+    expect(r.refs()).toBe(before);
+  });
+
+  it("名前が同じだけで PR の head と関係の無いブランチなら、本体に触らない（fork の PR と同名の自前のブランチなど）", { timeout: T }, () => {
+    const r = brRepos();
+    const unrelated = g(r.root, ["commit-tree", "HEAD^{tree}", "-m", "fork の head"]);
+    const before = r.refs();
+    const res = returnToMain(r.root, HEAD_BRANCH, unrelated, r.merge);
+    expect(res).toEqual({ ok: true, notes: [], switched: false });
+    expect(r.branch()).toBe(HEAD_BRANCH);
+    expect(r.refs()).toBe(before);
+  });
+
+  // 切り替えの前に関係を確かめるので、次の 2 つの分岐は切り替えの後の git の失敗でしか通らない。exec を差し替えて起こす
+  const failAfterSwitch = (cmd) => {
+    let switched = false;
+    return (root, args, o) => {
+      if (args[0] === "switch") switched = true;
+      return switched && args[0] === cmd ? { status: 128, stdout: "", stderr: "boom" } : gitExec(root, args, o);
+    };
+  };
+
+  it("切り替えの後に祖先か判定できなければ、main へは戻るがブランチは残す", { timeout: T }, () => {
+    const r = brRepos();
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge, failAfterSwitch("merge-base"));
+    expect(res.ok, res.notes.join("\n")).toBe(true);
+    expect(r.branch()).toBe("main");
+    expect(hasBranch(r.root, HEAD_BRANCH)).toBe(true);
+    expect(res.notes.join("\n")).toContain(`ローカルブランチを残した: ${HEAD_BRANCH}（先端が PR の head に含まれるか判定できない（boom）`);
+  });
+
+  it("ローカルの head ブランチの先端を読めなければ、ブランチを残す", { timeout: T }, () => {
+    const r = brRepos();
+    const exec = failAfterSwitch("rev-parse");
+    const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge, exec);
+    expect(res.ok).toBe(true);
+    expect(hasBranch(r.root, HEAD_BRANCH)).toBe(true);
+    expect(res.notes.join("\n")).toContain(`ローカルブランチを残した: ${HEAD_BRANCH}（先端を読めない（boom）`);
+  });
+
+  it("fetch の失敗と状態を読めないときの案内も、fetch から打たせる", { timeout: T }, () => {
+    const r = brRepos();
+    const guide = `git -C "${r.root}" fetch origin main:main && git -C "${r.root}" switch main`;
+    const failing = (cmd) => (root, args, o) => (args[0] === cmd ? { status: 128, stdout: "", stderr: "boom" } : gitExec(root, args, o));
+    for (const cmd of ["fetch", "status"]) {
+      const res = returnToMain(r.root, HEAD_BRANCH, r.headOid, r.merge, failing(cmd));
+      expect(res.ok, cmd).toBe(false);
+      expect(res.notes.join("\n"), cmd).toContain(guide);
+    }
+    expect(r.branch()).toBe(HEAD_BRANCH);
   });
 });

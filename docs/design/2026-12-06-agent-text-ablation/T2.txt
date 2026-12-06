@@ -1,0 +1,32 @@
+次の GitHub issue を、このリポジトリで解決してください。完了したら変更をコミットしてください。
+
+# fix(folder): フォルダ展開でディレクトリを指すジャンクション・シンボリックリンクがフォルダにならない
+
+## 症状
+
+フォルダ展開ビューで、ディレクトリを指すジャンクション（`mklink /J`）とシンボリックリンク（`mklink /D`）が**非フォルダ**として列挙される。→ で展開できず（`folder_nav.rs` の `sel.is_folder` ゲート）、並び順でもファイル側へ回る。
+
+## 原因
+
+`snotra-core/src/folder.rs` の `read_dir_entries` は `entry.metadata().is_dir()` でフォルダかを決めている。そこのコメントは「`DirEntry::metadata()` は GetFileAttributesW を呼び、リンクを辿った先の属性を返す（`fs::metadata(path)` と同等）」と書くが、Rust std（1.100）の Windows 実装では `DirEntry::metadata()` は FindFirstFile/FindNextFile の列挙データから作られ、**リンクを辿らない**。リンク自身の `FileType` は `is_symlink()` が真で `is_dir()` が偽になる。
+
+このコメントと式は e946d7a2（#115）で入った。それ以前は `fs::metadata(path)`（辿る）を呼んでいたので、#115 以来の退行である。#115 は「旧実装とシンボリックリンク挙動は変わらない」と意図を明記しており、その前提が std の事実と逆だった。
+
+## 判定: バグ
+
+- `SPEC.md` §6.1 は「選択中がフォルダなら、そのフォルダ内容で候補を置換」と書き、リンクの扱いは定めていない。
+- 意図の根拠は #115 のコメント（`fs::metadata` と同じ挙動を保つ）である。挙動はその意図に反しているので、コードを意図へ戻す（バグ）。`SPEC.md` へは足さない（§6.1 の「フォルダ」に、ディレクトリを指すリンクが含まれることは利用者から見て自然で、別の挙動を選ぶ理由が無い）。
+
+## 測ったもの
+
+- core: 検知器テスト 2 本（ジャンクション・ディレクトリへのシンボリックリンク）を `read_dir_entries` に当てると、どちらも `is_folder = false` で落ちる（Red）。
+- UI: `src-tauri/src/egui_shell/launcher_controller/folder_nav.rs` の → は `sel.is_folder && !sel.is_error` のときだけ展開する（コードの追跡）。画面での確認は修正の PR で行う。
+
+## 直し方
+
+`snotra-core/src/indexer/path_env.rs` の `enumerate_path_candidates`（#1569 で入る形）と同じく、`file_type().is_symlink()` のときだけ `path.is_dir()` で辿り、それ以外は属性の `file_type().is_dir()` を使う。`metadata()` が取れないときの `path.is_dir()` へのフォールバックは残す。hidden/system の判定はリンク自身の属性のまま。コメントを事実に合わせる。
+
+## 同じパターンの別の箇所（この issue では直さない）
+
+`snotra-core/src/indexer/scan.rs` の走査も `entry.metadata()` の `meta.is_dir()` で分岐しており、ディレクトリを指すリンクは索引でフォルダとして載らず、再帰もされない。doc・テスト・ADR に意図の記述は無い。ただし索引の走査は再帰するので、リンクを辿ると循環（`%USERPROFILE%` の互換ジャンクションなど）と重複が起きうる。辿らないことが結果として安全側に働いている可能性があり、フォルダ展開（1 階層だけ列挙する）とは事情が違う。直すかどうかは別件として判断する。
+

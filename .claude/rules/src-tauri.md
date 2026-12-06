@@ -9,9 +9,9 @@ paths:
 
 ## 読む正本（`src-tauri/CLAUDE.md` の該当節）
 
-- ランタイムでウィンドウを生成しない（メッセージポンプが進むことを要求するので、デッドロックする。生成は setup の中だけで行う）: 「ウィンドウ生成の制約」
+- ランタイムでウィンドウを生成しない: 「ウィンドウ生成の制約」
 - `ShellExecuteW` とシェル拡張には COM STA が要る（EXE には要らない）: `commands/launch.rs` の `launch_item_core`
-- engine のロックを、async と blocking の境界をまたいで持ち続けない（値を取り出したらすぐ解放し、それから処理する）: `snotra-core/CLAUDE.md`「engine.rs のロック最小化パターン」
+- engine のロックを、async と blocking の境界をまたいで持ち続けない: `snotra-core/CLAUDE.md`「engine.rs のロック最小化パターン」
 
 ## この rule が正本（CLAUDE.md に無い src-tauri 固有）
 
@@ -22,5 +22,4 @@ paths:
 
 ## トリガー → 検査
 
-- 並行境界（worker・channel・drain・listener・共有状態・live-read・async）を追加/変更したら: `/race-check`（述語の全文の SSOT は、常時ロードされる `AGENTS.md`「条件別チェック」表である。ここに写しは置かない。`.await` は `egui_shell/` の updater の経路に実際にある）
 - ホットキー・ウィンドウの生成/表示順・スラッシュコマンドの経路を変更したら: カテゴリ A に加えて、`docs/build-commands.md` カテゴリ C（`smoke:startup` / `smoke:egui`）も該当する。カテゴリ C の該当は、拡張子ではなく、変更が触れるコードパスの意味で決める（#558）。

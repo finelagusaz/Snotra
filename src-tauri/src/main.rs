@@ -32,7 +32,7 @@ use snotra_core::config::{Config, GeneralConfig, LoadOutcome};
 use snotra_core::engine::Engine;
 use snotra_core::history::HistoryStore;
 use snotra_core::indexer;
-use tauri::{AppHandle, Listener, Manager};
+use tauri::{AppHandle, Manager};
 
 use crate::commands::SettingsProcessState;
 use crate::icon::IconCacheState;
@@ -583,7 +583,7 @@ fn start_initial_build(app_handle: &AppHandle, initial: InitialIndex) {
 /// there is a receiver to handle it (`docs/architecture.md`「起動シーケンスと初期化順序」).
 fn setup_hotkey_listener(app_handle: &AppHandle) {
     let handle_for_hotkey = app_handle.clone();
-    app_handle.listen(crate::events::HOTKEY_PRESSED, move |_| {
+    crate::events::listen(app_handle, crate::events::HOTKEY_PRESSED, move |_| {
         trace_main("hotkey:listener_enter", json!({}));
         // **`t0` は trace の後に取る。** 前に取ると、trace 1 行の書き込みが
         // `egui_show:done` の `ms` に入る。この行は非表示のアイドルの後に最初に書く行で、stderr が
@@ -699,7 +699,7 @@ fn setup_hotkey_listener(app_handle: &AppHandle) {
 /// Listen for the `open-settings` event emitted by the tray menu.
 fn setup_open_settings_listener(app_handle: &AppHandle) {
     let handle_for_settings = app_handle.clone();
-    app_handle.listen(crate::events::OPEN_SETTINGS, move |_| {
+    crate::events::listen(app_handle, crate::events::OPEN_SETTINGS, move |_| {
         let _ = commands::open_settings(
             handle_for_settings.state::<AppState>(),
             handle_for_settings.clone(),
@@ -735,7 +735,7 @@ pub(crate) fn flush_persistent_state(app_handle: &AppHandle) {
 /// unsaved data, kill the snotra-settings child process if running, and exit.
 fn setup_exit_listener(app_handle: &AppHandle) {
     let handle_for_exit = app_handle.clone();
-    app_handle.listen(crate::events::EXIT_REQUESTED, move |_| {
+    crate::events::listen(app_handle, crate::events::EXIT_REQUESTED, move |_| {
         // Flush any unsaved data before exit
         flush_persistent_state(&handle_for_exit);
         // Kill snotra-settings child process if running.

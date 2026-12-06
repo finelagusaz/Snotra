@@ -46,11 +46,39 @@ impl LauncherController {
             .try_state::<crate::egui_shell::EguiShellState>()
             && sh.reset_pending.swap(false, Ordering::SeqCst)
         {
-            self.state.reset(); // hide を跨いだ in-flight もここで失効する（#1039）
-            self.folder_cache = None;
-            self.folder_error = None;
-            self.instant_rows_query = None; // §19.7: resetForShow で instant モード解除
-            self.search_debounce = Self::new_search_debounce();
+            // **`..` を書かない。** フィールドを足すと、ここで「show を跨いでクリアするか・
+            // 意図して保持するか」を決めるまでコンパイルが通らない——この網羅パターンが
+            // リセット漏れのガードである（`SearchState::reset` の中身は同関数の同じパターンが守る）。
+            let Self {
+                state,
+                folder_cache,
+                folder_error,
+                instant_rows_query,
+                search_debounce,
+                launching,
+                notice,
+                blur_grace,
+                // 以下は意図して保持する。
+                // 共有ハンドル（状態ではない）。
+                app_handle: _,
+                // 計時の材料にすぎない。武装は `search_debounce` の作り直しで消える。
+                last_input_at: _,
+                // チャンネルは保持する。hide 前の遅着は `state.reset()` が進める folder_gen /
+                // dispatch の失効で捨てられる。
+                folder_tx: _,
+                folder_rx: _,
+                search_tx: _,
+                search_rx: _,
+                // 索引の完了世代の控え。show を跨いでも比べる相手は同じ `AppState` である。
+                last_seen_index_generation: _,
+                // notice の単調時刻基準（生成時に固定）。
+                notice_base: _,
+            } = self;
+            state.reset(); // hide を跨いだ in-flight もここで失効する（#1039）
+            *folder_cache = None;
+            *folder_error = None;
+            *instant_rows_query = None; // §19.7: resetForShow で instant モード解除
+            *search_debounce = Self::new_search_debounce();
             // scroll gate（#632: 再表示後に確実に一度 scroll し直す）の実ゲートは results
             // ウィンドウの ResultsView::update() 側にあり、icon パイプライン
             // （icon_textures/icon_missing/icon_pending）も results ウィンドウが持つ——main は
@@ -60,13 +88,13 @@ impl LauncherController {
             // setLaunching(false) + clearLaunchNotice parity・#532）。rx ごと drop するため
             // hide 中に完了した遅着結果もここで自然消滅する（stale Ok が再 show ウィンドウを
             // hide で撃つ事故の backstop）。updater toast は触らない。
-            self.launching = None;
-            self.notice.clear();
+            *launching = None;
+            notice.clear();
             // #745: blur 猶予も hide を跨がない。**これを消すと、猶予 armed のまま別経路で
             // hide された後の再 show で、初フレームが `focused == false` なら自動 hide される**
             //（**この呼び出しの消失は `dead_code` が検出する**——適用範囲と脆さ、および残る欠落は
             // `BlurGrace::reset` の doc が正本）。
-            self.blur_grace.reset();
+            blur_grace.reset();
             true
         } else {
             false

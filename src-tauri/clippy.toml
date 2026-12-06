@@ -72,11 +72,21 @@
 # **egui のピンを動かしたら、この表を注入で測り直すこと。** 上流の API 変更でパスが解決しなく
 # なっても、上の 2 番の形で黙る（型エラーにも警告にもならない）。ピンはルート `Cargo.toml`。
 #
+# ## 群 3: イベント名を取る素の `tauri::Emitter` / `tauri::Listener` メソッド
+#
+# イベント名は `src/events.rs` の `EventName` 定数からしか来てはならない（両端が同じ path を参照して
+# 初めて意味を持つ・#673）。`EventName` はフィールド非公開で、ラッパー `events::emit` / `events::listen`
+# は `&str` を受けない。**この群はラッパーの迂回を塞ぐ**——素のメソッドは `&str` / `impl Into<String>` を
+# 取るので、ここを禁じないとリテラルがそのまま通る。**sanctioned な解消手段は `events.rs` にラッパーを
+# 足すことである**（その中だけ `#[allow(clippy::disallowed_methods)]`）。呼び出し点で `#[allow]` しない。
+# `unlisten` は名前を取らないので含めない。**tauri のピンを動かしたら、この群も注入で測り直すこと**
+# （パスが解決しなくなると上の 2 番の形で黙る）。
+#
 # **`Cargo.toml` へ移せるのはレベルだけで、内容は移せない**——`disallowed-methods`（禁止集合）は lint の
 # レベルではなく**設定値**であり、`clippy.toml`（または `CLIPPY_CONF_DIR`）が唯一の口である。
 # `[workspace.lints]` は全 member 共通ゆえ、禁止集合をそこへ置けば `snotra-settings` の正当な使用を
 # 巻き込む——crate ごとに分けたいという要件そのものが workspace lints と反対を向いている。
-# **一方でレベル（deny）は移した**（#950）: 禁止集合を持たない 3 crate では集合が空で無害であり
+# **一方でレベル（deny）は移した**（#950）: 禁止集合を持たない crate では集合が空で無害であり
 # （`-D warnings` 無しで exit 0・診断なしを実測）、上の経路 0 が消えるからである。
 # **この段は全群に掛かる**（群 2 固有の話ではない）。
 #
@@ -90,4 +100,15 @@ disallowed-methods = [
     { path = "egui::Context::all_styles_mut", reason = "root Ui が pass 冒頭で掴む Arc<Style> に間に合わない（#751）。run_ui の中では ui.visuals_mut() を使う" },
     # --- ここから下は #751 とは別の関心である（上の群は egui の global style・こちらは計測用の観測口） ---
     { path = "snotra_core::engine::Engine::sorted_by_path", reason = "計測ハーネス専用の観測口であり、製品はこれを読んで分岐してはならない（#1067）。索引が整列しているかで振る舞いを変えたいなら、分岐は PathStore::cmp_paths の内側に閉じる" },
+    # --- ここから下は群 3（イベント名を文字列で渡せる素の Tauri メソッド） ---
+    { path = "tauri::Emitter::emit", reason = "イベント名は EventName 定数に限る（#673）。crate::events::emit を使う" },
+    { path = "tauri::Emitter::emit_str", reason = "イベント名は EventName 定数に限る（#673）。crate::events にラッパーを足す" },
+    { path = "tauri::Emitter::emit_to", reason = "イベント名は EventName 定数に限る（#673）。crate::events にラッパーを足す" },
+    { path = "tauri::Emitter::emit_str_to", reason = "イベント名は EventName 定数に限る（#673）。crate::events にラッパーを足す" },
+    { path = "tauri::Emitter::emit_filter", reason = "イベント名は EventName 定数に限る（#673）。crate::events にラッパーを足す" },
+    { path = "tauri::Emitter::emit_str_filter", reason = "イベント名は EventName 定数に限る（#673）。crate::events にラッパーを足す" },
+    { path = "tauri::Listener::listen", reason = "イベント名は EventName 定数に限る（#673）。crate::events::listen を使う" },
+    { path = "tauri::Listener::once", reason = "イベント名は EventName 定数に限る（#673）。crate::events にラッパーを足す" },
+    { path = "tauri::Listener::listen_any", reason = "イベント名は EventName 定数に限る（#673）。crate::events にラッパーを足す" },
+    { path = "tauri::Listener::once_any", reason = "イベント名は EventName 定数に限る（#673）。crate::events にラッパーを足す" },
 ]

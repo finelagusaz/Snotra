@@ -9,7 +9,7 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 責務は各ファイルの `//!` が正本。ここはファイルの索引と、1 ファイルの `//!` に収まらない不変条件だけを置く。ユニットテストは対象モジュールの子（`tests.rs` / `tests/`、またはインラインの `mod tests`）に置き、親の private を直接読む（テストのために可視性を広げない）。
 
 - `lib.rs`（宣言のみ）・`engine.rs`・`error.rs`・`binfmt.rs`・`window_data.rs`・`instant.rs`・`ui_types.rs`・`folder.rs`・`history.rs`・`query.rs`・`str_arena.rs`・`index_tree.rs`・`win_registry.rs`
-- `columns.rs`（テスト `columns/tests.rs`）— 索引の列の記憶域（列ファイルを指す本体と所有の末尾）。本体の要素型は `Pod` に限る
+- `columns.rs`（テスト `columns/tests.rs`）
 - `font_file.rs`（テスト `font_file/tests.rs`）— フォントファイルを開いてバイト列にするときは、検索ウィンドウでも設定画面でもここを通す（下流でファイルを読んで写さない。設定画面の側には見張る検知器が無い）
 - `autostart.rs`（テスト `autostart/tests.rs` は純粋部のみ——OS I/O は開発機の実登録を書き換える）
 - `hotkey.rs` — 永続ホットキー文字列の parser はここだけに置き、設定検証・UI・Win32 platform は `ParsedHotkey` を消費する（下流へ複製しない）
@@ -19,8 +19,6 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 - `search.rs` と子 `search/build.rs`・`search/query_plan.rs`・`search/scoring.rs`（private の関数を読むテストは `search/scoring/tests.rs`）・`search/path_store.rs`・`search/footprint.rs`。テストは `search/tests/` に機能別（`mod.rs`・`common.rs`・`basic.rs`・`ranking.rs`・`incremental.rs`・`migemo.rs`・`path.rs`・`build.rs`・`performance.rs`）
   - **並列の列は添字で対応づけて持つ**: `entries` / `lower_names` / `lower_file_names` / `char_masks` / `file_name_char_masks` / `kana_lower_names` / `kana_char_masks`。すべてが `Vec` ではない（`lower_names` / `lower_file_names` は `str_arena`、表示名と `kana_lower_names` は `index_tree` の `NameArena`、マスクは `columns` の `SegVec`）。記憶域は列ファイルを指す本体と所有の末尾に分かれる（`columns.rs`）。列を足すときは下の「実装前チェック（必須）」
 - `indexer.rs` と子 `indexer/scan.rs`・`indexer/keys.rs`・`indexer/columns.rs`・`indexer/cache.rs`・`indexer/cache/breakdown.rs`（列ファイルのテストは `indexer/cache/tests/v11.rs`）・`indexer/colfile.rs`（テスト `indexer/colfile/tests.rs`）・`indexer/path_env.rs`。共有治具は `indexer/test_support.rs` の 1 つだけ（ガードを写すと相互排除が消える）
-- crate ルートの統合テスト（手元専用の計測コードか CI で走る検知器かは各 `//!`・計測値は `PERFORMANCE.md`）: `tests/search_frame_cost.rs`・`tests/memory_footprint.rs`・`tests/path_query_cost.rs`・`tests/match_cost.rs`・`tests/search_allocations.rs`
-
 ## 開発ルール
 
 - **UI 表示文字列を持たない。** エラーは `is_error: true` や専用の error 型で返し、文言は UI 層（`src-tauri/src/egui_shell/strings.rs`・`snotra-settings/src/i18n.rs`）が組み立てる。理由は UI 非依存であること（Win32 非依存ではない）
@@ -32,11 +30,10 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 
 - `Ord` / `Reverse` / `BinaryHeap` を扱う変更では、`BinaryHeap` の先頭が最良/最悪のどちらかを実装前に明記する。top-k 更新を変えたら入力順を変えても結果が不変なテストを足す/直す
 - `SearchEngine` にフィールドを足す前に、既存の列で代替できないか・導出できないかを検討する。導出の可否は「その読みが早期 return の前か後か」で決まる（`PERFORMANCE.md`「パスクエリ全走査のコスト — `normalized_keys` を保持するか導出するか」）
-- 並列の列を足すときは同時に触る: `EntryView`・`entry_view()`・`assemble()` の `debug_assert!` と `shrink_to_fit()`。Wave 1 の文字列正規化は `compute_wave1`、Wave 2 のマスクは `compute_wave2` に足す。**`new_with_cached_masks` は `compute_wave2` をどの分岐でも通らず（マスクはキャッシュから来る）、`compute_wave1` も派生文字列を持たない分岐でしか通らない**——キャッシュに載る列は下の「IndexCache バージョン変更チェックリスト」も当て、載らない列は `Collapsed` / `Raw` 分岐で別に建てる（`kana_for_cached` の形）。要素ごとの確保を持つ列（`Vec<String>` 等）にせず、`str_arena` / `NameArena` の表現で持つ
+- 並列の列を足すときは同時に触る: `EntryView`・`entry_view()`。Wave 1 の文字列正規化は `compute_wave1`、Wave 2 のマスクは `compute_wave2` に足す。**`new_with_cached_masks` は `compute_wave2` をどの分岐でも通らず（マスクはキャッシュから来る）、`compute_wave1` も派生文字列を持たない分岐でしか通らない**——キャッシュに載る列は下の「IndexCache バージョン変更チェックリスト」も当て、載らない列は `Collapsed` / `Raw` 分岐で別に建てる（`kana_for_cached` の形）。要素ごとの確保を持つ列（`Vec<String>` 等）にせず、`str_arena` / `NameArena` の表現で持つ
 - kana 2 列（`kana_lower_names` / `kana_char_masks`）は、製品の経路では migemo 有効時だけ建つ。アクセスは `is_empty()` ガードを通し、構築の分岐は `compute_wave1(.., migemo_enabled)` と `new_with_cached_masks` の `CachedLower` 両 variant へ**同時に**入れる（片方だけだと migemo ON でも空になる）。列ファイルから組む経路では `SearchEngine::set_kana` が kana を migemo に合わせ、PATH の末尾では `extend_with_path_entries` が kana も伸ばす。migemo の切り替えは `IndexInputs` の差分による再構築で反映される
-- 列ファイル（`indexer/colfile.rs`）に列を足す・並べ替えるときは、書き出し（`write`）・解析と全件検証（`parse`）・内訳（`byte_rows` の `LABELS`）を同時に直し、版を上げる（下の「IndexCache バージョン変更チェックリスト」）。検証は、ファイルから読む値をすべて確かめてから `&str` や添字として使う形を保つ
+- 列ファイル（`indexer/colfile.rs`）に列を足す・並べ替えるときは、解析と全件検証（`parse`）・内訳（`byte_rows` の `LABELS`）を同時に直し、版を上げる（下の「IndexCache バージョン変更チェックリスト」）。検証は、ファイルから読む値をすべて確かめてから `&str` や添字として使う形を保つ
 - 派生文字列の潰しは、ビットマスクを確定した**後**に行う（理由と検知器は `indexer/columns.rs` の `derive_entry_lowers` / `derive_entry_collapsed` の doc）
-- `query.rs` の正規化を変えたら、タブ・全角スペース・NBSP を `' '` に揃えるテストと、全コードポイントの検知器（`normalize_for_match_*_on_every_codepoint`）と 2 字の列の検知器（`normalize_for_match_is_idempotent_on_composing_pairs`）を通す
 
 ## クロスモジュール不変条件
 
@@ -79,17 +76,16 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 
 現行版は列ファイル（`indexer/colfile.rs`・v11 から）である。列を足す・形を変えるときは全部を揃える（1 つ欠けるとキャッシュヒット時とミス時で結果が違う）:
 
-1. `colfile.rs` の列の並び（`col`）・書き出し（`write`）・解析と全件検証（`parse`）・内訳（`LABELS`）へ足す。書く値は `SearchEngine::columns_ref` から取り、読んだ値は `SearchEngine::from_columns` へ渡す
+1. `colfile.rs` の列の並び（`col`）・書き出し（`write`）・解析と全件検証（`parse`）・内訳（`LABELS`）へ足す
 2. `INDEX_CACHE_VERSION` をバンプ
 3. 直前の版を読む分岐を残す（列ファイルの版なら、その版の `parse` を残す）
 4. `load_cache_in_with` のフォールバックチェーンへ分岐を足し、各分岐で `LoadCacheResult.version` に読めた版を入れる。直前の版は `Write` で現行版へ書き戻す（ツリーと派生列を直に読む版から作り直さない・下の「indexer.rs の索引更新の契機」）
 5. 検証に壊れた入力を与えるテスト（`indexer/colfile/tests.rs`）へ、足した列の壊れ方を 1 件ずつ足す
-6. 走査して建てる経路（`new_with_cached_masks` → `save_columns_in`）と PATH の末尾（`SearchEngine::extend_with_path_entries`）で、足した列も伸ばす
-7. 常駐の内訳（`SearchEngine::footprint_rows` と `column_file_bytes`）へ足す
-8. **直前の版を受け取る側を数え直す**（版を上げた瞬間、直前の版が全ユーザーの手元の版になる）: (a) `cache_byte_breakdown_in` のチェーン、(b) `load_cache_in_reports_the_version_it_actually_read` の分岐、(c) 直前の版の凍結バイト列を `load_cache_in` 経由で読むテスト（`try_deserialize_with_header` の直呼びでは分岐選択を通らない）。分岐の数を散文に書かない
-9. golden bytes（`indexer/cache/tests/v11.rs` の `v11_on_disk_format_is_stable`。kana の節の有無の 2 つ）を更新する。線上表現を変えない版上げでは、直前の版の凍結バイト列の版の欄だけを差し替えて比べる（`with_current_version`）
+6. 走査して建てる経路（`new_with_cached_masks` → `save_columns_in`）で、足した列も伸ばす
+7. **直前の版を受け取る側を数え直す**（版を上げた瞬間、直前の版が全ユーザーの手元の版になる）: (a) `cache_byte_breakdown_in` のチェーン、(b) `load_cache_in_reports_the_version_it_actually_read` の分岐、(c) 直前の版の凍結バイト列を `load_cache_in` 経由で読むテスト（`try_deserialize_with_header` の直呼びでは分岐選択を通らない）。分岐の数を散文に書かない
+8. golden bytes（`indexer/cache/tests/v11.rs` の `v11_on_disk_format_is_stable`。kana の節の有無の 2 つ）を更新する。線上表現を変えない版上げでは、直前の版の凍結バイト列の版の欄だけを差し替えて比べる（`with_current_version`）
 
-データの意味だけを変えて版を上げるときも、8 と 9 は要る。派生の列の意味を変えたときは 3 と 4 を当てず、直前の版を cache-miss にする（書き戻すと旧い意味のまま現行版になる・`load_cache_in_with` の旧版の分岐のコメント）。
+データの意味だけを変えて版を上げるときも、直前の版を受け取る側の数え直しと golden bytes の更新は要る。派生の列の意味を変えたときは 3 と 4 を当てず、直前の版を cache-miss にする（書き戻すと旧い意味のまま現行版になる・`load_cache_in_with` の旧版の分岐のコメント）。
 
 **postcard の旧版（v2〜v10）を読む型は残す。** `names`（`NameArena`）と派生文字列 2 列（`str_arena`）の serde の実装は、v10 の線上表現と 1 バイトも違わないことを `*_wire_format_is_identical_to_*` の検知器が守る（適用範囲は `index_tree.rs` / `str_arena.rs` の doc）。製品は v7〜v11 を読まない（派生の列の意味が違う）が、内訳の計測コード（`cache_byte_breakdown_in`）が v10 を読む。
 
@@ -129,8 +125,6 @@ config のフィールドには到達性の検出器が無い（`docs/developmen
 
 - **新しい config フィールドには、追加と同じ変更で消費者を与える。** 読まないなら、理由をフィールドの doc コメントに書く。機械検査は無い（#894）
 - **既定値のリテラルを写さない。** フォールバックの正本は、各セクションの `Default` 実装である（#680・#795）。ただし、読み元が違えば同じ数でも写しではない（#826）
-- **`Default` 実装も、既定関数を呼ぶ形にそろえる。** serde はセクションの欠落とキーの欠落を別の経路で埋めるので、食い違うと TOML の書き方で既定が変わる。一致は `snotra-core/src/config/tests.rs` の `empty_section_deserializes_to_default_*` が固定する
-
 ## Config のデシリアライズ経路
 
 - `Config` をデシリアライズする新しい経路（インポート・テスト用ファクトリ等）は `apply_migrations()` の要否を明示的に判断する（迂回すると旧版の移行が漏れる）

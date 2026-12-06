@@ -122,7 +122,7 @@ use std::time::Instant;
 
 use snotra_core::config::AppearanceConfig;
 use snotra_egui_runtime::EguiRuntime;
-use tauri::{Listener, Manager};
+use tauri::Manager;
 
 use crate::egui_shell::view::SearchWindowView;
 
@@ -507,7 +507,7 @@ pub(crate) fn read_visual(app: &tauri::AppHandle, applied_font_family: &str) -> 
 /// view（イベントループスレッド）→ emit → この listener で hide を 1 経路に集約する。
 pub(crate) fn register_hide_listener(app: &tauri::AppHandle) {
     let handle = app.clone();
-    app.listen(crate::events::EGUI_HIDE_REQUESTED, move |_| {
+    crate::events::listen(app, crate::events::EGUI_HIDE_REQUESTED, move |_| {
         // emit 元は view の `update()` の中（イベントループスレッド）ゆえ、
         // `on_event_loop` はインライン実行にフォールバックする——**フレーム内の順序は直接呼んだときと変わらない（#881）。**
         snotra_egui_runtime::on_event_loop(&handle, hide_egui_main);
@@ -525,7 +525,7 @@ pub(crate) fn register_config_wake_listeners(app: &tauri::AppHandle) {
         crate::events::INDEXING_COMPLETE,
     ] {
         let handle = app.clone();
-        app.listen(event, move |_| {
+        crate::events::listen(app, event, move |_| {
             wake_main(&handle);
         });
     }
@@ -534,13 +534,18 @@ pub(crate) fn register_config_wake_listeners(app: &tauri::AppHandle) {
 /// hotkey 登録失敗の payload 受け口（#532・wake は config-applied に委ねる）。
 pub(crate) fn register_hotkey_failure_listener(app: &tauri::AppHandle) {
     let handle = app.clone();
-    app.listen(crate::events::HOTKEY_REGISTRATION_FAILED, move |event| {
-        // emit 側は String を渡すため payload は JSON 文字列（引用符付き）。
-        let hotkey: String = serde_json::from_str(event.payload()).unwrap_or_default();
-        if let Some(sh) = handle.try_state::<EguiShellState>() {
-            *sh.pending_hotkey_failure.lock().unwrap() = Some((HotkeyFailureKind::Change, hotkey));
-        }
-    });
+    crate::events::listen(
+        app,
+        crate::events::HOTKEY_REGISTRATION_FAILED,
+        move |event| {
+            // emit 側は String を渡すため payload は JSON 文字列（引用符付き）。
+            let hotkey: String = serde_json::from_str(event.payload()).unwrap_or_default();
+            if let Some(sh) = handle.try_state::<EguiShellState>() {
+                *sh.pending_hotkey_failure.lock().unwrap() =
+                    Some((HotkeyFailureKind::Change, hotkey));
+            }
+        },
+    );
 }
 
 /// 起動時 hotkey 登録失敗の受け口（#652）。**格納 → show → wake** の順で処理する。
@@ -558,7 +563,7 @@ pub(crate) fn register_hotkey_failure_listener(app: &tauri::AppHandle) {
 ///   統合してはならない**（`/simplify` 対象外）。
 pub(crate) fn register_initial_hotkey_failure_listener(app: &tauri::AppHandle) {
     let handle = app.clone();
-    app.listen(crate::events::INITIAL_HOTKEY_FAILED, move |event| {
+    crate::events::listen(app, crate::events::INITIAL_HOTKEY_FAILED, move |event| {
         // emit 側は String を渡すため payload は JSON 文字列（引用符付き）。
         // `register_hotkey_failure_listener` と同じ流儀（#673）。
         let hotkey: String = serde_json::from_str(event.payload()).unwrap_or_default();

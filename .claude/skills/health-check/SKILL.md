@@ -14,7 +14,7 @@ allowed-tools:
 
 コードベースとドキュメントの状態を検証する。発見事項を報告し、修正はしない。
 
-決定的検査の正本は `npm run governance:check`（`scripts/governance-check.mjs`・#587）である。旧 Check 2・3・4・6・8・9 は、すべてそこで機械検査するようになった。対応表は `references/mechanized-checks.md` にある。Check 番号は振り直さない（序数で参照している箇所が古くならないようにするため）。下の欠番の理由はその表が説明する。Check 1・5・10 は一部だけが機械化されており、意味の判断が要る残りの部分を下に書く。このスキルで実行するのは次である。
+決定的検査の正本は `npm run governance:check`（`scripts/governance-check.mjs`・#587）である。旧 Check 2・3・4・6・8・9 は、すべてそこで機械検査するようになった。Check 番号は振り直さない（序数で参照している箇所が古くならないようにするため）。Check 1・5・10 は一部だけが機械化されており、意味の判断が要る残りの部分を下に書く。このスキルで実行するのは次である。
 
 1. `npm run governance:check` を実行する。赤なら、その全件を発見事項（Critical）として報告する
 2. 機械化できない検査を、従来どおり実施する。対象は Check 5 の残りの部分（コマンド直書き grep）、Check 7（メモリ整合）、Check 10 の残りの部分（CI 対応表のトリガーと網羅）である
@@ -22,12 +22,6 @@ allowed-tools:
 ## Check 1 — CLAUDE.md モジュール構成の乖離
 
 → `npm run governance:check`（G-module-index・#587）が機械検査する。ここでは実行しない。
-
-ただし、`governance:check` が照合するのは `MODULE_INDEX_CRATES` に載っている crate だけである。crate を新設して同表へ足し忘れると、その `CLAUDE.md` のモジュール構成はまったく照合されないまま緑になる（2026-08-09 実測・#1008）。
-
-足し忘れそのものは別の層が検出する。`scripts/governance-check.test.mjs` の母集団カナリア（#701）が、実 `Cargo.toml` の `[workspace] members` を読む。そして `CLAUDE.md` を持つ member が `MODULE_INDEX_CRATES` と `governanceDocs()` の両方に載ることを、`npm test` で固定する。
-
-テストファイルの除外（正本: `vitest.config.ts` の include）と basename 照合の意味は、スクリプト（`scripts/governance/checks/G-module-index.mjs`）とそのテスト（`G-module-index.test.mjs`）が固定する（検査ごとのファイル分割・#1088 でここへ移った）。facade（`scripts/governance-check.mjs`）は `checks/` から何も再輸出しない。そのため import 元は `checks/` 側である（#1094）。
 
 責務記述の内容が正しいか（索引があるかではなく、記述が実態と合っているか）は機械化できない。気づいた乖離があれば、発見事項として報告する。
 

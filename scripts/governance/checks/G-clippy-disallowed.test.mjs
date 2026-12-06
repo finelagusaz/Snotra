@@ -8,6 +8,7 @@ import {
   declaresEguiDependency,
   clippyMethodsDenied,
   REQUIRED_DISALLOWED_METHODS,
+  REQUIRED_SETTINGS_DISALLOWED_METHODS,
 } from "./G-clippy-disallowed.mjs";
 
 describe("G-clippy-disallowed checkClippyDisallowed（clippy.toml の空洞化・#950）", () => {
@@ -30,12 +31,48 @@ describe("G-clippy-disallowed checkClippyDisallowed（clippy.toml の空洞化�
     // 群 2（#1067）。**fixture は群を跨いで持つ**——実ファイルが 1 つの関心ではなくなった以上、
     // 1 群だけの入力で緑にすると「群を足したらカナリアへも足す」運用が検算されない。
     `    { path = "snotra_core::engine::Engine::sorted_by_path", reason = "計測専用の観測口（#1067）" },`,
+    // 群 3: イベント名を文字列で渡せる素の Tauri メソッド。
+    ...[
+      "tauri::Emitter::emit",
+      "tauri::Emitter::emit_str",
+      "tauri::Emitter::emit_to",
+      "tauri::Emitter::emit_str_to",
+      "tauri::Emitter::emit_filter",
+      "tauri::Emitter::emit_str_filter",
+      "tauri::Listener::listen",
+      "tauri::Listener::once",
+      "tauri::Listener::listen_any",
+      "tauri::Listener::once_any",
+    ].map((p) => `    { path = "${p}", reason = "イベント名は EventName 定数に限る" },`),
     "]",
     "",
   ].join("\n");
   const MANIFEST_OK = '[package]\nname = "snotra"\n\n[lints]\nworkspace = true\n\n[dependencies]\nsnotra-egui-runtime = { path = "../snotra-egui-runtime" }\negui.workspace = true\n';
   const ROOT_DENY = '[workspace]\nmembers = ["src-tauri"]\n\n[workspace.lints.clippy]\ndisallowed_methods = "deny"\n';
-  const base = { "src-tauri/clippy.toml": CLIPPY_OK, "src-tauri/Cargo.toml": MANIFEST_OK, "Cargo.toml": ROOT_DENY };
+  // snotra-settings 側。**リテラルで書く**理由は CLIPPY_OK と同じ（カナリアから生成すると緑が恒真になる）
+  const RS = 'reason = "style の色トークンを使う"';
+  const SETTINGS_CLIPPY_OK = [
+    "disallowed-methods = [",
+    `    { path = "egui::Color32::from_rgb", ${RS} },`,
+    `    { path = "egui::Color32::from_rgba_premultiplied", ${RS} },`,
+    `    { path = "egui::Color32::from_rgba_unmultiplied", ${RS} },`,
+    `    { path = "egui::Color32::from_rgba_unmultiplied_const", ${RS} },`,
+    `    { path = "egui::Color32::from_gray", ${RS} },`,
+    `    { path = "egui::ScrollArea::vertical", ${RS} },`,
+    `    { path = "egui::ScrollArea::horizontal", ${RS} },`,
+    `    { path = "egui::ScrollArea::both", ${RS} },`,
+    `    { path = "egui::ScrollArea::new", ${RS} },`,
+    "]",
+    "",
+  ].join("\n");
+  const SETTINGS_MANIFEST_OK = '[package]\nname = "snotra-settings"\n\n[lints]\nworkspace = true\n\n[dependencies]\nsnotra-core = { path = "../snotra-core" }\negui.workspace = true\n';
+  const base = {
+    "src-tauri/clippy.toml": CLIPPY_OK,
+    "src-tauri/Cargo.toml": MANIFEST_OK,
+    "snotra-settings/clippy.toml": SETTINGS_CLIPPY_OK,
+    "snotra-settings/Cargo.toml": SETTINGS_MANIFEST_OK,
+    "Cargo.toml": ROOT_DENY,
+  };
   const run = (over) => checkClippyDisallowed(snap({ ...base, ...over }));
   // 赤ケースは件数ではなく **file の並び** で主張する（G-workspace-lints と同じ理由——件数だけだと
   // 別クラスの退行で 1 件出た状態を満たしてしまう）
@@ -60,7 +97,7 @@ describe("G-clippy-disallowed checkClippyDisallowed（clippy.toml の空洞化�
   });
   it("緑: CRLF でも判定が変わらない（CI の Windows checkout は autocrlf=true）", () => {
     const crlf = (s) => s.replace(/\n/g, "\r\n");
-    expect(checkClippyDisallowed(snap({ "src-tauri/clippy.toml": crlf(CLIPPY_OK), "src-tauri/Cargo.toml": crlf(MANIFEST_OK), "Cargo.toml": crlf(ROOT_DENY) }))).toEqual([]);
+    expect(checkClippyDisallowed(snap(Object.fromEntries(Object.entries(base).map(([k, v]) => [k, crlf(v)]))))).toEqual([]);
   });
 
   // --- 赤クラス 1: 内容側（issue #950 が実測した 6 経路 + コメントアウト）---
@@ -150,8 +187,35 @@ describe("G-clippy-disallowed checkClippyDisallowed（clippy.toml の空洞化�
   });
 
   // --- 母集団の欠落 ---
-  it("赤: 母集団の欠落は 3 入力それぞれで鳴る（沈黙させない側を選ぶ）", () => {
-    expect(checkClippyDisallowed(snap({})).map((x) => x.file)).toEqual(["src-tauri/clippy.toml", "src-tauri/Cargo.toml", "Cargo.toml"]);
+  it("赤: 母集団の欠落は各入力それぞれで鳴る（沈黙させない側を選ぶ）", () => {
+    expect(checkClippyDisallowed(snap({})).map((x) => x.file)).toEqual([
+      "src-tauri/clippy.toml",
+      "src-tauri/Cargo.toml",
+      "snotra-settings/clippy.toml",
+      "snotra-settings/Cargo.toml",
+      "Cargo.toml",
+    ]);
+  });
+
+  // --- snotra-settings 側（crate ごとのファイルを同じ述語で見ていることの検算）---
+  it("赤: snotra-settings の clippy.toml ごと削除", () => {
+    const contents = { ...base };
+    delete contents["snotra-settings/clippy.toml"];
+    expect(checkClippyDisallowed(snap(contents)).map((x) => x.file)).toEqual(["snotra-settings/clippy.toml"]);
+  });
+  it("赤: snotra-settings でエントリが 1 行だけ消える（欠けたパスを名指す）", () => {
+    const f = run({ "snotra-settings/clippy.toml": SETTINGS_CLIPPY_OK.replace(/^.*ScrollArea::vertical.*$\n/m, "") });
+    expect(f.map((x) => x.file)).toEqual(["snotra-settings/clippy.toml"]);
+    expect(f[0].message).toContain("egui::ScrollArea::vertical");
+  });
+  it("赤: snotra-settings の書き損じ（clippy は warning だけ出して from_rgb の呼び出しを通す・実測）", () => {
+    red({ "snotra-settings/clippy.toml": SETTINGS_CLIPPY_OK.replace("Color32::from_rgb\"", "Color32::from_rgbb\"") }).toEqual(["snotra-settings/clippy.toml"]);
+  });
+  it("赤: snotra-settings の egui 依存の消滅", () => {
+    red({ "snotra-settings/Cargo.toml": '[package]\nname = "snotra-settings"\n\n[dev-dependencies]\negui = "0.37"\n' }).toEqual(["snotra-settings/Cargo.toml"]);
+  });
+  it("赤: crate の禁止集合を取り違えた形（src-tauri の集合を snotra-settings に置く）", () => {
+    red({ "snotra-settings/clippy.toml": CLIPPY_OK }).toEqual(["snotra-settings/clippy.toml"]);
   });
 
   // --- 述語の単体（境界）---
@@ -185,6 +249,10 @@ describe("G-clippy-disallowed checkClippyDisallowed（clippy.toml の空洞化�
     expect(real, "実 clippy.toml から disallowed-methods を導出できなかった").not.toBeNull();
     for (const p of REQUIRED_DISALLOWED_METHODS) expect(real, `${p} が実ファイルの入力に現れない`).toContain(p);
     expect(real, "判定対象外（除外したメソッド）が入力に混じっている").toHaveLength(REQUIRED_DISALLOWED_METHODS.length);
+    const settings = disallowedMethodPaths(s.read("snotra-settings/clippy.toml") ?? "");
+    expect(settings, "実 snotra-settings/clippy.toml から disallowed-methods を導出できなかった").not.toBeNull();
+    for (const p of REQUIRED_SETTINGS_DISALLOWED_METHODS) expect(settings, `${p} が実ファイルの入力に現れない`).toContain(p);
+    expect(settings, "判定対象外（除外したメソッド）が入力に混じっている").toHaveLength(REQUIRED_SETTINGS_DISALLOWED_METHODS.length);
     expect(checkClippyDisallowed(s)).toEqual([]);
   });
 });

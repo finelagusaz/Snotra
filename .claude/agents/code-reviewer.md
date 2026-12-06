@@ -67,7 +67,7 @@ model: inherit
 
 関数が行う主要な操作（ウィンドウの show/hide・フォーカス操作・状態フラグの更新・イベント emit など）を検索する。関数を使わずに同じ処理を複製している箇所を指摘する。
 
-イベントは `src-tauri/src/events.rs` の定数名で探す。文字列リテラルで emit / listen しないのが規範である（`src-tauri/src/events.rs` の `//!`）。そのため、リテラルで grep すると取りこぼす。
+イベントは `src-tauri/src/events.rs` の定数名で探す。文字列リテラルでは emit / listen できない（`events::EventName` と `src-tauri/clippy.toml` が止める。機構は `src-tauri/src/events.rs` の `//!`）。そのため、リテラルで grep すると取りこぼす。
 
 ### 2d. リソースライフサイクルチェック
 

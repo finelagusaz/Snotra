@@ -170,7 +170,7 @@ fn report(label: &str, before: Snap, after: Snap, n: usize) {
 }
 
 // ---------------------------------------------------------------------------
-// 内訳（`docs/superpowers/specs/2026-08-07-index-memory-footprint-design.md` §5）
+// 内訳（docs/superpowers/specs/2026-08-07-index-memory-footprint-design.md（docs/superpowers/ は削除済み。aa370a74 の版で読める） §5）
 // ---------------------------------------------------------------------------
 
 /// 構築**後**の `SearchEngine` の内訳を表にし、帰属できた（バイト, ブロック）を返す。
@@ -494,7 +494,7 @@ fn measure_real_index_footprint() {
 /// **受け入れゲートは「正規化キーの重複件数 0」である。** A/B で走査結果を突き合わせては
 /// ならない——A と B は別プロセス・別時刻の走査であり、間に temp・ログ・キャッシュの churn が
 /// 必ず挟まる。重複件数は 1 回の走査の中で閉じるので churn の影響を受けない
-/// （設計書 `docs/superpowers/specs/2026-08-09-scan-all-seen-conditional-design.md` §4）。
+/// （設計書 docs/superpowers/specs/2026-08-09-scan-all-seen-conditional-design.md（docs/superpowers/ は削除済み。aa370a74 の版で読める） §4）。
 ///
 /// **この区間は実走査そのものゆえ、Phase A の実行時間が大きく伸びる。** 所要はファイルシステムの
 /// キャッシュの状態で数倍にぶれるので、ここに秒数を書かない（書けば測り直すたびに古くなる）。

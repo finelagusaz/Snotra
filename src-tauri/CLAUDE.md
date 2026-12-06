@@ -7,43 +7,43 @@ Tauri v2 バイナリ crate。検索 UI（`egui_shell/`・egui + softbuffer）�
 各ファイルの責務は `//!`（module doc）が正本。本節はファイルの索引である（#562）。
 
 - `main.rs` — エントリポイント・Tauri セットアップ・イベントリスナー登録。業務ロジックを増やさない
-- `state.rs` — Tauri managed state `AppState`
-- `icon.rs` — アイコンのオンデマンド抽出とキャッシュ永続化
-- `indexing.rs` — バックグラウンドインデックス構築
-- `config_watcher.rs` — `config.toml` 監視と `apply_config_change()` による反映
-- `events.rs` — アプリ内 Tauri イベント名の定数
-- `ime.rs` — IME をオフにする Win32 IMM API の薄いラッパー
-- `trace.rs` — `SNOTRA_TRACE` 環境変数ゲートの構造化トレースログ
-- `heap_trace.rs` — Rust ヒープ常駐の計装（`heap-trace` feature でのみ有効）
-- `startup.rs` — 起動の端から端まで（プロセス作成 → ホットキー登録完了）を刻む計測コード
-- `scan_log.rs` — 索引の走査ごとの所要を `scan-log.jsonl` へ残す記録
-- `monitor.rs` — マルチモニター対応の Win32 ヘルパー
-- `working_set.rs` — 非表示アイドル時の working set 回収（自プロセス）
-- `commands/` — egui view・トレイが共有する core 関数群（`mod.rs` + `launch.rs` / `icon.rs` / `window.rs` / `system.rs` / `instant.rs`）
-- `platform/` — Win32 メッセージループスレッドとトレイ・ホットキー・ウィンドウプロシージャ（`mod.rs` + `hotkey.rs` / `tray.rs` / `wndproc.rs`）
-- `egui_shell/` — 製品メインウィンドウ（egui/softbuffer）の外枠と検索体験
-  - `mod.rs` — ウィンドウ生成（main/results）・共有状態・config の 1 フレーム読み・listener 登録
-  - `view.rs` — main ウィンドウの 1 フレーム
-  - `results_view.rs` — 結果リストウィンドウの従属 view
-  - `results_window.rs` — results ウィンドウの所有型
-  - `window_coordinator.rs` — ウィンドウの可視性・位置・サイズ・wake を駆動する
-  - `visual.rs` — テーマの 1 フレーム分の読み取り値と純粋な導出
-  - `font_stack.rs` — フォント解決と `set_fonts` 登録
-  - `layout.rs` — 高さ算出・results 可視性の導出・幾何・debounce の純粋核
-  - `lifecycle.rs` — hotkey と blur の純粋核
-  - `search_state.rs` — 検索状態の純粋核
-  - `search_dispatch.rs` — 検索 dispatch の同一性の純粋核
-  - `search_worker.rs` — 検索を実行する単一 worker
-  - `icon_textures.rs` — アイコン・テクスチャ層の純粋核
-  - `notify.rs` — 通知 primitive の純粋核
-  - `strings.rs` — UI 文言テーブル
-  - `launcher_controller.rs` — 検索セッション層の所有者。遷移は責務ごとの子モジュールが持つ
-    - `launcher_controller/activation.rs` — 起動の入口と dispatch
-    - `launcher_controller/search_flow.rs` — 検索の発行と採り込み、打鍵の処置
-    - `launcher_controller/folder_nav.rs` — folder の突入/深掘り/折り返しと列挙のロード
-    - `launcher_controller/hide_request.rs` — hide 要求の経路
-    - `launcher_controller/frame_stages.rs` — フレーム毎の消費と回収
-    - `launcher_controller/updater_toast.rs` — 更新 toast のボタン処置と install の spawn
+- `state.rs`
+- `icon.rs`
+- `indexing.rs`
+- `config_watcher.rs`
+- `events.rs` — イベント名の定数と emit / listen の入口
+- `ime.rs`
+- `trace.rs`
+- `heap_trace.rs`
+- `startup.rs`
+- `scan_log.rs`
+- `monitor.rs`
+- `working_set.rs`
+- `commands/`（`mod.rs` + `launch.rs` / `icon.rs` / `window.rs` / `system.rs` / `instant.rs`）
+- `platform/`（`mod.rs` + `hotkey.rs` / `tray.rs` / `wndproc.rs`）
+- `egui_shell/`
+  - `mod.rs`
+  - `view.rs`
+  - `results_view.rs`
+  - `results_window.rs`
+  - `window_coordinator.rs`
+  - `visual.rs`
+  - `font_stack.rs`
+  - `layout.rs`
+  - `lifecycle.rs`
+  - `search_state.rs`
+  - `search_dispatch.rs`
+  - `search_worker.rs`
+  - `icon_textures.rs`
+  - `notify.rs`
+  - `strings.rs`
+  - `launcher_controller.rs`
+    - `launcher_controller/activation.rs`
+    - `launcher_controller/search_flow.rs`
+    - `launcher_controller/folder_nav.rs`
+    - `launcher_controller/hide_request.rs`
+    - `launcher_controller/frame_stages.rs`
+    - `launcher_controller/updater_toast.rs`
     - `launcher_controller/activation/tests.rs` — `launcher_controller/` 直下の子を読むソーステキスト検査
 
 ## プラットフォーム固有の設定

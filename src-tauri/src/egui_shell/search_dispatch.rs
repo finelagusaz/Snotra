@@ -54,7 +54,7 @@ impl SearchDispatch {
     /// in-flight を失効させる。
     ///
     /// 「同期で行を差し替える出所は必ずここを通す」（spec §4.5・
-    /// `docs/superpowers/specs/2026-08-10-search-worker-design.md`）は、規約ではなく**機構**が守る
+    /// docs/superpowers/specs/2026-08-10-search-worker-design.md（docs/superpowers/ は削除済み。aa370a74 の版で読める））は、規約ではなく**機構**が守る
     /// （#1039）。呼び出しは [`crate::egui_shell::search_state::SearchState`] の**行の差し替えと同じ private
     /// メソッドの内側**にあり、`results` は private で、そこへ代入する経路が
     /// その 1 メソッドしか無いため、**差し替えを書いて失効を書き忘れる形が表現できない**。

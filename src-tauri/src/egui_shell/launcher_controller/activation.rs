@@ -29,7 +29,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 
 use snotra_core::config::{OpenerTool, find_matching_tools};
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 use super::LauncherController;
 use crate::egui_shell::{
@@ -328,7 +328,7 @@ impl LauncherController {
             SlashCmd::Quit => {
                 // exit-requested listener（main.rs）が history/icon flush → exit する
                 // 唯一の終了合流点。トレイの終了メニューと同じ経路。
-                let _ = app.emit(crate::events::EXIT_REQUESTED, ());
+                let _ = crate::events::emit(&app, crate::events::EXIT_REQUESTED, ());
             }
         }
     }

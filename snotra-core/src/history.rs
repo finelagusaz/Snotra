@@ -1168,4 +1168,164 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    // --- history.bin の線上表現の凍結 ---
+
+    /// golden の fixture（正規化済みのキー）。**どの写像も 1 件に留める**——`FxHashMap` の走査順は
+    /// ハッシュの実装で決まり、2 件あると `rustc-hash` の更新だけで golden が落ちる。値は欄ごとに変え
+    /// （並べ替えが見える）、`last_launched` は `u32::MAX` を超える（varint の幅が見える）。
+    fn golden_history_data() -> HistoryData {
+        let mut data = HistoryData::default();
+        data.global.insert(
+            "c:\\apps\\app.lnk".to_string(),
+            GlobalEntry {
+                launch_count: 7,
+                last_launched: 1_700_000_000_123,
+            },
+        );
+        data.query
+            .entry("app".to_string())
+            .or_default()
+            .insert("c:\\apps\\app.lnk".to_string(), 3);
+        data.folder_expansion.insert("c:\\work".to_string(), 5);
+        data
+    }
+
+    /// 版ごとの凍結バイト列と、読んだ後の `last_launched`（ms）。**既存の行を書き換えない**——
+    /// 書き換えると、その版で書かれた利用者のファイルが読めるかを誰も確かめなくなる。
+    const HISTORY_GOLDENS: &[(u32, &[u8], u64)] = &[
+        (3, GOLDEN_HISTORY_V3, 1_700_000_000_123),
+        (2, GOLDEN_HISTORY_V2, 1_700_000_000_000),
+    ];
+
+    /// 製品の書き手（`save_in`）の出力が、現行版の golden と 1 バイトも違わない。
+    #[test]
+    fn history_bin_encoding_is_stable() {
+        let dir = temp_dir("golden_encode");
+        let mut store = HistoryStore::from_loaded(golden_history_data(), HISTORY_VERSION);
+        store.save_in(usize::MAX, &dir);
+        let bytes = std::fs::read(dir.join("history.bin")).expect("read history.bin");
+        let golden = HISTORY_GOLDENS
+            .iter()
+            .find(|(version, ..)| *version == HISTORY_VERSION)
+            .map(|(_, bytes, _)| *bytes)
+            .unwrap_or_else(|| {
+                panic!(
+                    "HISTORY_VERSION = {HISTORY_VERSION} の golden が無い。版を上げたなら、\
+                     新しい版の golden を足し、旧版の golden は残して HISTORY_FALLBACKS へ足すこと"
+                )
+            });
+        assert_eq!(
+            bytes, golden,
+            "history.bin の線上表現が変わった。意図的なら HISTORY_VERSION を上げ、\
+             新しい版の golden を足すこと（既存の golden は書き換えない）"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// golden の版の集合が、`load_in` が読む版の集合（現行版と `HISTORY_FALLBACKS`）と一致する。
+    /// フォールバックを足して golden を足し忘れる・golden を残してフォールバックを外す、の両方を落とす。
+    #[test]
+    fn history_goldens_cover_exactly_the_versions_load_in_reads() {
+        let mut golden_versions: Vec<u32> = HISTORY_GOLDENS.iter().map(|(v, ..)| *v).collect();
+        let mut read_versions: Vec<u32> = std::iter::once(HISTORY_VERSION)
+            .chain(HISTORY_FALLBACKS.iter().copied())
+            .collect();
+        golden_versions.sort_unstable();
+        read_versions.sort_unstable();
+        assert_eq!(
+            golden_versions, read_versions,
+            "golden の版と、load_in が読む版がずれている"
+        );
+        for (version, bytes, _) in HISTORY_GOLDENS {
+            assert_eq!(
+                &bytes[0..4],
+                &HISTORY_MAGIC,
+                "v{version} の golden の magic"
+            );
+            assert_eq!(
+                &bytes[4..8],
+                &version.to_le_bytes(),
+                "v{version} の golden のヘッダーの版が表の版と違う"
+            );
+        }
+    }
+
+    /// **凍結した旧版のバイト列を、製品の読み手（`load_in`）で読む**（版の選択・時刻の単位の移行・
+    /// キーの正規化を通す）。読むだけでファイルを書き換えないことも確かめる。
+    #[test]
+    fn every_frozen_history_golden_loads_through_load_in() {
+        for (version, bytes, last_launched) in HISTORY_GOLDENS {
+            let dir = temp_dir("golden_decode");
+            let path = dir.join("history.bin");
+            std::fs::write(&path, bytes).expect("write history.bin");
+            let store = HistoryStore::load_in(&dir);
+            assert_eq!(store.data.global.len(), 1, "v{version}");
+            assert_eq!(
+                store.get_global_stats("c:\\apps\\app.lnk"),
+                (7, *last_launched),
+                "v{version} の起動回数と最終起動時刻（ms）"
+            );
+            assert_eq!(
+                store.query_count("app", "c:\\apps\\app.lnk"),
+                3,
+                "v{version} のクエリ別の回数"
+            );
+            assert_eq!(
+                store.folder_expansion_count("c:\\work"),
+                5,
+                "v{version} のフォルダ展開の回数"
+            );
+            assert_eq!(
+                std::fs::read(&path).expect("read back"),
+                *bytes,
+                "v{version} を読んだだけで history.bin を書き換えてはならない"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// 回帰テスト: 復号できない `history.bin` を読んでも空の履歴になるだけで、ファイルは残る
+    /// （空で上書きすると学習データを失う・#338）。
+    #[test]
+    fn undecodable_history_bin_loads_empty_and_is_not_rewritten() {
+        let mut unknown_version = GOLDEN_HISTORY_V3.to_vec();
+        unknown_version[4..8].copy_from_slice(&99u32.to_le_bytes());
+        let truncated = &GOLDEN_HISTORY_V3[..GOLDEN_HISTORY_V3.len() - 1];
+        for (what, bytes) in [
+            ("ヘッダーの無いバイト列", &b"not a history file"[..]),
+            ("知らない版", &unknown_version[..]),
+            ("途中で切れた本体", truncated),
+        ] {
+            let dir = temp_dir("golden_undecodable");
+            let path = dir.join("history.bin");
+            std::fs::write(&path, bytes).expect("write history.bin");
+            let store = HistoryStore::load_in(&dir);
+            assert!(store.recent_launches(usize::MAX).is_empty(), "{what}");
+            assert_eq!(
+                std::fs::read(&path).expect("read back"),
+                bytes,
+                "{what} を読んで history.bin を書き換えてはならない"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// v3 の golden。postcard の線上規則（varint・長さ前置の文字列と写像・宣言順の欄）から
+    /// `golden_history_data` を手で符号化した。
+    const GOLDEN_HISTORY_V3: &[u8] = &[
+        72, 73, 83, 84, 3, 0, 0, 0, 1, 15, 99, 58, 92, 97, 112, 112, 115, 92, 97, 112, 112, 46,
+        108, 110, 107, 7, 251, 208, 149, 255, 188, 49, 1, 3, 97, 112, 112, 1, 15, 99, 58, 92, 97,
+        112, 112, 115, 92, 97, 112, 112, 46, 108, 110, 107, 3, 1, 7, 99, 58, 92, 119, 111, 114,
+        107, 5,
+    ];
+
+    /// v2 の凍結バイト列（時刻は秒・キーは正規化前の大文字混じり）。v3 と同じく手で符号化した。
+    /// v2 を導入した aa08b729 と v3 を導入した b6ef1a0a の `HistoryData` / `GlobalEntry` は、
+    /// 欄の並びも型も現行と同じである。
+    const GOLDEN_HISTORY_V2: &[u8] = &[
+        72, 73, 83, 84, 2, 0, 0, 0, 1, 15, 67, 58, 92, 65, 112, 112, 115, 92, 65, 112, 112, 46,
+        108, 110, 107, 7, 128, 226, 207, 170, 6, 1, 3, 65, 112, 112, 1, 15, 67, 58, 92, 65, 112,
+        112, 115, 92, 65, 112, 112, 46, 108, 110, 107, 3, 1, 7, 67, 58, 92, 87, 111, 114, 107, 5,
+    ];
 }

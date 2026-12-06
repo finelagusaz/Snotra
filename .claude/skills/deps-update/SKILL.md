@@ -44,8 +44,6 @@ cargo / npm の依存関係を一括で更新する。ローカル検証 → PR 
 
 `docs/build-commands.md` を SSOT として、カテゴリ A（Rust ファイル）を回す。カテゴリ C（smoke を含む）は、ローカルでは回さない。
 
-カテゴリの中身の SSOT は `docs/build-commands.md`「変更後の検証チェックリスト」である。ここに写しを置かない（写しを持ったために SSOT と食い違った実例が #736 にある）。
-
 smoke はローカルで実行せず、`Smoke` workflow（`smoke.yml`）に任せる。自動で回るものは、ローカルで重ねて回さない。依存更新は `Cargo.lock` / `package-lock.json`（+ manifest）を変える。これらは `smoke.yml` の paths に当たるので、smoke が自動で起動する（#145 Phase 3。ラベルの付与は要らない）。通常の PR CI（`ci.yml`）では smoke は走らない。検証コマンドの文字列は `docs/build-commands.md` を参照する（二重にメンテしないため、この SKILL には書かない）。Step 2 の `cargo update` / `npm update` は検証ではなく、本スキル固有の操作である。そのため SSOT の対象外である。
 
 検証が失敗した場合:
@@ -86,7 +84,3 @@ smoke はローカルで実行せず、`Smoke` workflow（`smoke.yml`）に任�
 5. open な Dependabot PR の吸収状況（#1226）。`gh pr list --state open` で列挙する。各 PR が狙う版に `Cargo.lock` / `package-lock.json` が既に達しているかを見て、吸収された（＝この更新で不要になった）ものと、残るものに分ける。`cargo update` は semver 互換の範囲しか上げない。そのため `0.x` の x 更新や major bump は残る側であり、別途 `Cargo.toml` の変更が要る。残る側については、上流の変更がこちらの文書の前提を壊していないかまで見る。例として、2026-09-02 の `fontdb` 0.24 は `ttf-parser` への依存をやめていた。そのため、`src-tauri/Cargo.toml` に書かれていた直接依存の根拠が偽になった（#1225）
 
 吸収された PR を、このスキルで閉じない。Dependabot が自分で閉じることがある（2026-09-02 実測: #1225 のマージから約 2 分後に #1213 が自動でクローズされた）。閉じる主体を増やすと、どちらが閉じたのかが記録から読めなくなる。報告に留め、判断は人が行う。
-
-いずれの場合もマージはせずに停止する。マージはユーザーが判断する。
-
-Step 3 で検証が中止された場合（破壊的変更、または5サイクル超過）は、PR の代わりに診断サマリー（試みた内容・残存エラー・推定根本原因）を出力する。

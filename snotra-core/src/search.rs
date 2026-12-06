@@ -247,16 +247,24 @@ impl IncrementalCache {
     ///   `path_query_results_are_identical_to_a_fresh_engine` が落ちる（変異注入で実測）。
     ///   **正しさを担うのはこの read 側であり、write 側の停止は最適化である。**
     fn can_reuse(&self, plan: &QueryPlan, mode: SearchMode) -> bool {
-        let kana_monotonic = match (&plan.kana_query, &self.prev_kana_query) {
+        // **`..` を書かない。** 状態を足すと、ここで read の要否を決めるまでコンパイルが
+        // 通らない——[`Self::update`] の同じ網羅パターンと対で、read / write の片側漏れのガードである。
+        let Self {
+            prev_query,
+            prev_candidates,
+            prev_mode,
+            prev_kana_query,
+        } = self;
+        let kana_monotonic = match (&plan.kana_query, prev_kana_query) {
             (None, _) => true,
             (Some(curr), Some(prev)) => curr.starts_with(prev.as_str()),
             (Some(_), None) => false,
         };
-        self.prev_mode == Some(mode)
-            && !self.prev_candidates.is_empty()
-            && !self.prev_query.is_empty()
-            && plan.norm_query.starts_with(self.prev_query.as_str())
-            && (!plan.has_dot || self.prev_query.contains('.'))
+        *prev_mode == Some(mode)
+            && !prev_candidates.is_empty()
+            && !prev_query.is_empty()
+            && plan.norm_query.starts_with(prev_query.as_str())
+            && (!plan.has_dot || prev_query.contains('.'))
             && Self::caches_candidates(plan)
             && kana_monotonic
     }
@@ -281,10 +289,18 @@ impl IncrementalCache {
         mode: SearchMode,
         kana_query: Option<String>,
     ) {
-        self.prev_query = norm_query;
-        self.prev_candidates = candidates;
-        self.prev_mode = Some(mode);
-        self.prev_kana_query = kana_query;
+        // **`..` を書かない。** 状態を足すと、ここで書くまでコンパイルが通らない
+        // ——この網羅パターンが write 側の対称更新漏れのガードである。
+        let Self {
+            prev_query,
+            prev_candidates,
+            prev_mode,
+            prev_kana_query,
+        } = self;
+        *prev_query = norm_query;
+        *prev_candidates = candidates;
+        *prev_mode = Some(mode);
+        *prev_kana_query = kana_query;
     }
 }
 

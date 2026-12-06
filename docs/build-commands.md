@@ -54,7 +54,7 @@ cargo doc --workspace --no-deps --document-private-items                        
   - `cargo doc` が自動で走るのは、CI（rust-check）だけである
   - deny 化は 2 段で行う。各 crate の `[lints] workspace = true`（`Cargo.toml`）から root の `[workspace.lints.rustdoc]`（`broken_intra_doc_links` / `invalid_html_tags`）へつなぎ、既定の warn による見逃しを塞ぐ
   - この 2 段の崩れ（member 側の opt-in 漏れと、root 側の deny の降格・欠落）は、どちらも cargo が exit 0 のまま沈黙する。そのため `npm run governance:check`（G-workspace-lints）が検知する（#713）
-- **`src-tauri/clippy.toml` の `disallowed-methods` へ禁止を足したら、`scripts/governance/checks/G-clippy-disallowed.mjs` の `REQUIRED_DISALLOWED_METHODS` へも足す**（#900。禁止集合の正本は `src-tauri/clippy.toml` の冒頭）
+- **crate の `clippy.toml` の `disallowed-methods` へ禁止を足したら、`scripts/governance/checks/G-clippy-disallowed.mjs` の対応するカナリアへも足す**（#900）。対（`src-tauri/clippy.toml` ↔ `REQUIRED_DISALLOWED_METHODS`、`snotra-settings/clippy.toml` ↔ `REQUIRED_SETTINGS_DISALLOWED_METHODS` など）の正本は同ファイルの `TARGETS`、禁止集合の正本は各 `clippy.toml` の冒頭
   - カナリアへ登録していないパスの書き損じは、適用範囲の外である
   - この lint が赤くなるのは、`-D warnings` のおかげではない（#950）。既定は warn だが、root の `[workspace.lints.clippy]` の `disallowed_methods = "deny"` で昇格させてあるので、コマンドラインのフラグから独立している（`clippy.toml` を持たない crate は、禁止集合が空なので無害である）
   - 次の崩れは、どれも clippy が exit 0 のまま沈黙するので、`npm run governance:check`（G-clippy-disallowed）が検知する

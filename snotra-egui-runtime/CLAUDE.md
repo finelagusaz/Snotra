@@ -4,25 +4,25 @@ Tauri管理のネイティブWindowへeguiをsoftbuffer（CPUラスタ）で描�
 
 ## モジュール構成
 
-- `lib.rs`: 公開API
+- `lib.rs`
 - `env.rs`: trace ハッチ（`SNOTRA_EGUI_*_TRACE`）の env 述語。**空文字を「未設定」として扱う唯一の場所**（#872）
 - `input.rs`: Tao イベント（ポインタ・focus・修飾）と subclass の入力から egui 入力を組む
-- `keyboard.rs`: キーボードの Win32 メッセージを egui 入力へ写す純粋な変換核（subclass が使う）
+- `keyboard.rs`
 - `ime.rs`: IME未確定範囲とDPI座標の純粋変換
 - `windows_ime.rs`: subclass の所有/破棄（キーボードと IME のメッセージを読み `keyboard.rs` で変換して送る）、IMM32 の preedit と確定の取得、候補ウィンドウ位置
 - `renderer.rs`: softbuffer Surface初期化・`snotra-egui-raster`によるCPUラスタ・present
-- `monitor.rs`: ウィンドウが載っているモニターのリフレッシュレート取得（現在モード→OS既定→Noneのカスケード・#737。`runtime.rs`が消費）
+- `monitor.rs`
 - `proof.rs`: イベントループスレッド上にいることの証人型`EventLoopProof`と、フレームの外から**その証人を得る**唯一の口`on_event_loop`（イベントループスレッドへ入る手段自体は`AppHandle::run_on_main_thread`にもある——`on_event_loop`はその薄いラッパーで、唯一なのは証人が付くことのほう。責務詳細は`//!`）
-- `repaint.rs`: 即時／遅延repaintをTauriイベントループへ配送（配送規律は「不変条件」を参照）。ウィンドウを外部（別スレッド・別ウィンドウ・Tauriイベントリスナー）から起こす公開ハンドル`WindowWaker`（`EguiRuntime::attach`の戻り値）もここが所有する
+- `repaint.rs`
 - `runtime.rs`: Tauri wry pluginとWindowごとの状態管理（visibleガード・描画失敗リトライを含む）
-- `stderr_line.rs`: この crate が stderr へ書く行の出口`trace_line!`（1 行を 1 回の書き込みにする・#1542。lint が見張る範囲は`lib.rs`のコメント）
+- `stderr_line.rs`
 - `surface.rs`: `is_renderable_extent`（0×0 Surfaceの描画/configureを防ぐガード。renderer.rsが消費）
 
 ## 不変条件
 
 ### 配送の規律（フレームスケジューリング契約）
 
-この crate が消費側（`src-tauri/src/egui_shell/`）へ与える保証は**配送の下限間隔**と**予約の単一スロット化**で、**消費側の規範（armed の間は毎フレーム再要求する）はこの 2 つから導かれる**——`src-tauri/CLAUDE.md`「イベント駆動 wake の不変条件」。「要求しても永久に描かれないウィンドウがある」は保証ではなく**その適用範囲の否定**である。導出の経緯・却下案・errata は `docs/superpowers/specs/2026-07-26-frame-scheduling-contract-design.md`（**日付付き設計書ゆえ歴史記録であり、規範の正本はここ**）。
+この crate が消費側（`src-tauri/src/egui_shell/`）へ与える保証は**配送の下限間隔**と**予約の単一スロット化**で、**消費側の規範（armed の間は毎フレーム再要求する）はこの 2 つから導かれる**——`src-tauri/CLAUDE.md`「イベント駆動 wake の不変条件」。「要求しても永久に描かれないウィンドウがある」は保証ではなく**その適用範囲の否定**である。導出の経緯・却下案・errata は docs/superpowers/specs/2026-07-26-frame-scheduling-contract-design.md（docs/superpowers/ は削除済み。aa370a74 の版で読める）（**日付付き設計書ゆえ歴史記録であり、規範の正本はここ**）。
 
 - **`min_interval` の変更は次の dispatch から完全反映される**——リフレッシュレートが下がった直後の 1 回だけ旧値の下限で配送されうる（自己回復するため是正しない）。下限間隔はフレーム上限で、ウィンドウが載っているモニターのリフレッシュレートである（取得失敗時 60Hz・#737）
 - **予約は「フレームが来ること」を約束しない**（#711）。worker は最も早い deadline だけを**単一スロット**で保持し、dispatch 時に `pending.take()` で**予約全体を空にする**——より早い要求（入力・外部 wake・アニメーション）が 1 つ割り込むと、両者は 1 回の dispatch へ畳まれ、**後の deadline は黙って消える**。`request_repaint_after(d)` を「d 後に 1 枚は来る」と要約してはならない

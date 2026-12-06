@@ -9,7 +9,7 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 責務は各ファイルの `//!` が正本。ここはファイルの索引と、1 ファイルの `//!` に収まらない不変条件だけを置く。ユニットテストは対象モジュールの子（`tests.rs` / `tests/`、またはインラインの `mod tests`）に置き、親の private を直接読む（テストのために可視性を広げない）。
 
 - `lib.rs`（宣言のみ）・`engine.rs`・`error.rs`・`binfmt.rs`・`window_data.rs`・`instant.rs`・`ui_types.rs`・`folder.rs`・`history.rs`・`query.rs`・`str_arena.rs`・`index_tree.rs`・`win_registry.rs`
-- `columns.rs`（テスト `columns/tests.rs`）— 索引の列の記憶域（列ファイルを指す本体と所有の末尾）。本体の要素型は `Pod` に限る
+- `columns.rs`（テスト `columns/tests.rs`）
 - `font_file.rs`（テスト `font_file/tests.rs`）— フォントファイルを開いてバイト列にするときは、検索ウィンドウでも設定画面でもここを通す（下流でファイルを読んで写さない。設定画面の側には見張る検知器が無い）
 - `autostart.rs`（テスト `autostart/tests.rs` は純粋部のみ——OS I/O は開発機の実登録を書き換える）
 - `hotkey.rs` — 永続ホットキー文字列の parser はここだけに置き、設定検証・UI・Win32 platform は `ParsedHotkey` を消費する（下流へ複製しない）
@@ -19,8 +19,6 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 - `search.rs` と子 `search/build.rs`・`search/query_plan.rs`・`search/scoring.rs`（private の関数を読むテストは `search/scoring/tests.rs`）・`search/path_store.rs`・`search/footprint.rs`。テストは `search/tests/` に機能別（`mod.rs`・`common.rs`・`basic.rs`・`ranking.rs`・`incremental.rs`・`migemo.rs`・`path.rs`・`build.rs`・`performance.rs`）
   - **並列の列は添字で対応づけて持つ**: `entries` / `lower_names` / `lower_file_names` / `char_masks` / `file_name_char_masks` / `kana_lower_names` / `kana_char_masks`。すべてが `Vec` ではない（`lower_names` / `lower_file_names` は `str_arena`、表示名と `kana_lower_names` は `index_tree` の `NameArena`、マスクは `columns` の `SegVec`）。記憶域は列ファイルを指す本体と所有の末尾に分かれる（`columns.rs`）。列を足すときは下の「実装前チェック（必須）」
 - `indexer.rs` と子 `indexer/scan.rs`・`indexer/keys.rs`・`indexer/columns.rs`・`indexer/cache.rs`・`indexer/cache/breakdown.rs`（列ファイルのテストは `indexer/cache/tests/v11.rs`）・`indexer/colfile.rs`（テスト `indexer/colfile/tests.rs`）・`indexer/path_env.rs`。共有治具は `indexer/test_support.rs` の 1 つだけ（ガードを写すと相互排除が消える）
-- crate ルートの統合テスト（手元専用の計測コードか CI で走る検知器かは各 `//!`・計測値は `PERFORMANCE.md`）: `tests/search_frame_cost.rs`・`tests/memory_footprint.rs`・`tests/path_query_cost.rs`・`tests/match_cost.rs`・`tests/search_allocations.rs`
-
 ## 開発ルール
 
 - **UI 表示文字列を持たない。** エラーは `is_error: true` や専用の error 型で返し、文言は UI 層（`src-tauri/src/egui_shell/strings.rs`・`snotra-settings/src/i18n.rs`）が組み立てる。理由は UI 非依存であること（Win32 非依存ではない）
@@ -36,7 +34,6 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 - kana 2 列（`kana_lower_names` / `kana_char_masks`）は、製品の経路では migemo 有効時だけ建つ。アクセスは `is_empty()` ガードを通し、構築の分岐は `compute_wave1(.., migemo_enabled)` と `new_with_cached_masks` の `CachedLower` 両 variant へ**同時に**入れる（片方だけだと migemo ON でも空になる）。列ファイルから組む経路では `SearchEngine::set_kana` が kana を migemo に合わせ、PATH の末尾では `extend_with_path_entries` が kana も伸ばす。migemo の切り替えは `IndexInputs` の差分による再構築で反映される
 - 列ファイル（`indexer/colfile.rs`）に列を足す・並べ替えるときは、書き出し（`write`）・解析と全件検証（`parse`）・内訳（`byte_rows` の `LABELS`）を同時に直し、版を上げる（下の「IndexCache バージョン変更チェックリスト」）。検証は、ファイルから読む値をすべて確かめてから `&str` や添字として使う形を保つ
 - 派生文字列の潰しは、ビットマスクを確定した**後**に行う（理由と検知器は `indexer/columns.rs` の `derive_entry_lowers` / `derive_entry_collapsed` の doc）
-- `query.rs` の正規化を変えたら、タブ・全角スペース・NBSP を `' '` に揃えるテストと、全コードポイントの検知器（`normalize_for_match_*_on_every_codepoint`）と 2 字の列の検知器（`normalize_for_match_is_idempotent_on_composing_pairs`）を通す
 
 ## クロスモジュール不変条件
 
@@ -129,8 +126,6 @@ config のフィールドには到達性の検出器が無い（`docs/developmen
 
 - **新しい config フィールドには、追加と同じ変更で消費者を与える。** 読まないなら、理由をフィールドの doc コメントに書く。機械検査は無い（#894）
 - **既定値のリテラルを写さない。** フォールバックの正本は、各セクションの `Default` 実装である（#680・#795）。ただし、読み元が違えば同じ数でも写しではない（#826）
-- **`Default` 実装も、既定関数を呼ぶ形にそろえる。** serde はセクションの欠落とキーの欠落を別の経路で埋めるので、食い違うと TOML の書き方で既定が変わる。一致は `snotra-core/src/config/tests.rs` の `empty_section_deserializes_to_default_*` が固定する
-
 ## Config のデシリアライズ経路
 
 - `Config` をデシリアライズする新しい経路（インポート・テスト用ファクトリ等）は `apply_migrations()` の要否を明示的に判断する（迂回すると旧版の移行が漏れる）

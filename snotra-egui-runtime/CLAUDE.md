@@ -4,18 +4,18 @@ Tauri管理のネイティブWindowへeguiをsoftbuffer（CPUラスタ）で描�
 
 ## モジュール構成
 
-- `lib.rs`: 公開API
+- `lib.rs`
 - `env.rs`: trace ハッチ（`SNOTRA_EGUI_*_TRACE`）の env 述語。**空文字を「未設定」として扱う唯一の場所**（#872）
 - `input.rs`: Tao イベント（ポインタ・focus・修飾）と subclass の入力から egui 入力を組む
-- `keyboard.rs`: キーボードの Win32 メッセージを egui 入力へ写す純粋な変換核（subclass が使う）
+- `keyboard.rs`
 - `ime.rs`: IME未確定範囲とDPI座標の純粋変換
 - `windows_ime.rs`: subclass の所有/破棄（キーボードと IME のメッセージを読み `keyboard.rs` で変換して送る）、IMM32 の preedit と確定の取得、候補ウィンドウ位置
 - `renderer.rs`: softbuffer Surface初期化・`snotra-egui-raster`によるCPUラスタ・present
-- `monitor.rs`: ウィンドウが載っているモニターのリフレッシュレート取得（現在モード→OS既定→Noneのカスケード・#737。`runtime.rs`が消費）
+- `monitor.rs`
 - `proof.rs`: イベントループスレッド上にいることの証人型`EventLoopProof`と、フレームの外から**その証人を得る**唯一の口`on_event_loop`（イベントループスレッドへ入る手段自体は`AppHandle::run_on_main_thread`にもある——`on_event_loop`はその薄いラッパーで、唯一なのは証人が付くことのほう。責務詳細は`//!`）
-- `repaint.rs`: 即時／遅延repaintをTauriイベントループへ配送（配送規律は「不変条件」を参照）。ウィンドウを外部（別スレッド・別ウィンドウ・Tauriイベントリスナー）から起こす公開ハンドル`WindowWaker`（`EguiRuntime::attach`の戻り値）もここが所有する
+- `repaint.rs`
 - `runtime.rs`: Tauri wry pluginとWindowごとの状態管理（visibleガード・描画失敗リトライを含む）
-- `stderr_line.rs`: この crate が stderr へ書く行の出口`trace_line!`（1 行を 1 回の書き込みにする・#1542。lint が見張る範囲は`lib.rs`のコメント）
+- `stderr_line.rs`
 - `surface.rs`: `is_renderable_extent`（0×0 Surfaceの描画/configureを防ぐガード。renderer.rsが消費）
 
 ## 不変条件

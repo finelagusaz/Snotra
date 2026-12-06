@@ -15,15 +15,14 @@ egui ベースの設定・about バイナリ crate。本体（`src-tauri`）と�
 
 責務を持つ個別モジュールの責務宣言は各ファイルの `//!`（module doc）を正本とする（宣言のみの `tabs/mod.rs` は責務を持たず例外）。本節はファイル一覧と、`//!` に収まらない**横断不変条件・チェックリスト**を記す（#562）。
 
-- `main.rs` — エントリポイント・ホストの起動（責務は `//!`）
-- `host.rs` — ウィンドウ・イベントループ・再描画の段取り・CPU 描画と提示（eframe の代わり。責務は `//!`）
-- `app.rs` — `host::HostApp` 実装・タブ管理（About 含む）・保存/破棄/リセット（責務は `//!`）
-- `font.rs` — 日本語フォント読み込みとシステムフォント列挙（責務は `//!`）
-- `hotkey_input.rs` — ホットキーをキャプチャする egui ウィジェット（責務は `//!`）
-- `i18n.rs` — 設定 GUI の翻訳 `Tr(Language)` のテーブル駆動実装（責務は `//!`）。以下はタブとの結線:
-  - タブ UI 関数は `tr: &Tr` を引数に取り、保存時に `self.tr = Tr(new_language)` で即時反映
-- `style.rs` — デザイントークンと共有スタイルヘルパー（責務は `//!`）
-- `tabs/` — 7タブの UI 実装（`mod.rs` + `common.rs` / `general.rs` / `search.rs` / `index.rs` / `visual.rs` / `opener.rs` / `instant.rs` / `backup.rs`。各タブの責務は `//!`）
+- `main.rs`
+- `host.rs`
+- `app.rs`
+- `font.rs`
+- `hotkey_input.rs`
+- `i18n.rs`
+- `style.rs`
+- `tabs/`（`mod.rs` + `common.rs` / `general.rs` / `search.rs` / `index.rs` / `visual.rs` / `opener.rs` / `instant.rs` / `backup.rs`）
 
 ## スタイルシステム
 
@@ -37,10 +36,7 @@ egui ベースの設定・about バイナリ crate。本体（`src-tauri`）と�
 
 ### API の型に注意
 
-- `egui::Key::ALL` は `&[Key]`（`&&[Key]` ではない）。`for &key in egui::Key::ALL` が正しい
 - `color_edit_button_srgba` は `&mut Color32` を取る。一時変数に変換して渡すと変更が反映されない。`let mut color = Color32::from_hex(hex)` のように変数を作り、変更後に hex 文字列に書き戻す
-- `egui::Stroke::new(width, color)` は 2 引数で動作する（現行の固定版は `Cargo.toml`）。`StrokeKind` enum は 0.35 で追加されたが、`Stroke::new` と `Visuals` の stroke フィールドはこれを要求しない。egui をバージョンアップする際は `Stroke::new` が `StrokeKind` を取るようになっていないか確認する
-- `ThemePreset` は `Copy`。`.clone()` ではなく値コピーで渡す（clippy `clone_on_copy`）
 
 ### ウィジェット id のフレーム間安定性（`warn_if_rect_changes_id`）
 
@@ -206,16 +202,6 @@ wgpu スナップショット比較は評価の結果**採用しない**（フ�
 
 ## ステータスメッセージ
 
-### タイマー制御メッセージ
-`status_timer` で自動クリアされる。毎フレーム `stable_dt` で減算し、0 以下になったらメッセージをクリアする。
-
-| メッセージ種別 | 表示時間 |
-|-------------|---------|
-| バリデーションエラー | 5秒 |
-| 保存 I/O エラー | 5秒 |
-| 未保存警告（Escape / × ボタン時） | 3秒 |
-| 保存成功 | 2秒 |
-
 ### 常時表示メッセージ
 タイマーメッセージが無い状態で `has_changes()` が true の場合、「未保存の変更があります」をフッターに常時表示する。タイマーメッセージが優先される（保存成功 "Saved" 等が表示中は常時テキストは隠れる）。
 
@@ -224,7 +210,3 @@ wgpu スナップショット比較は評価の結果**採用しない**（フ�
 フッターの `status` / `status_timer` は draft/saved ワークフロー（保存成功・バリデーションエラー等）に適する。draft/saved に参加しないタブ（Backup、About 等）でフィードバックが必要な場合は、タブ固有の state にメッセージを持たせてタブ内にインライン表示する。フッターを流用すると、永続性の要件（エラーは消えてほしくない）や複数行エラーとの衝突が起きる。
 
 - **インライン表示の実装は `tabs/common.rs` の `InlineMessage` を使う**——状態（文言 + 成否）と色分けを持つ。周囲の余白・区切りは呼び出し側に残す（backup は結果領域の境界として `separator` を挟み、general の「スタートアップ」節は挟まない）。写しを各タブへ置くと、色やアイコンを変えたとき片方だけ古い見た目になる
-
-## ウィンドウ位置の永続化
-
-毎フレーム `ctx.input().viewport().outer_rect` からウィンドウ位置を `last_position` に記録し、`on_exit()` で `window_data::save_settings_placement()` に保存する。次回起動時に `load_settings_placement()` で復元する。

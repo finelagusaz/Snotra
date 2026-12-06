@@ -6,9 +6,9 @@
 
 ## モジュール構成
 
-- `Snotra.lean` — import だけを持つ。`Snotra/` の下の `.lean` はすべてここで import する（載せ忘れたファイルは組まれず、公理検査からも漏れる。G-formal-links が赤にする）
-- `CheckAxioms.lean` — `Snotra.*` のすべての定理が標準の公理（`propext`・`Classical.choice`・`Quot.sound`）だけに依存することを確かめる。母集団は環境から導き、主定理はカナリアとして名指す
-- `CheckModels.lean` — モデルを実行し、写した Rust 関数の出力の記録（`model-cases.txt`）と比べる。対象の関数の正本は `modeledFns`。記録は `snotra-core/src/search/scoring/tests.rs` が作り、今の関数と違えばそこのテストが赤になる
+- `Snotra.lean`
+- `CheckAxioms.lean`
+- `CheckModels.lean`
 - `Snotra/` — 定理。Rust のモジュールに対応させて置く。**定理のファイルの一覧の正本は `Snotra.lean` の import である**（ここへ写さない）。各ファイルが写した Rust 関数は、そのファイルの `-- 対応:` 行にある
 - `experiment/` — 導入を決めた実験の記録（`experiment/PREREGISTRATION.md`）。組まない
 
@@ -16,15 +16,12 @@
 
 - **Rust 関数の呼び出しの形をそのまま写し、その外にある関数はすべて中身の見えない変数として置く。** 外部の変換を「たぶん恒等だろう」と展開すると、仮定が要求されないまま証明が通る。#1588 の破れは、needle の変換を変数に置いたから見つかった
 - 仮定は `structure <名前>Premises`（または `Premises`）の field にまとめ、定理はそれを 1 つの引数として受け取る。定理の引数に生の仮定を足さない（G-formal-links は field しか見ない）
-- `axiom` と `sorry` を使わない（`CheckAxioms.lean` が赤にする）。`example` も使わない——環境に残らないので、中の `sorry` を `CheckAxioms.lean` が見られない
-- 各 `<名前>Premises` に、すべての仮定を同時に満たす具体例を、定理 `<名前の先頭を小文字にしたもの>_satisfiable : ∃ …, <名前>Premises …` で置く（G-formal-links が在否を見る）。仮定が満たせない定理は、空虚に真である
 - 自明でない仮定や定理の前提には、外す・弱めると結論が偽になる反例を定理で置く（`Snotra/Search/SkipName.lean` の `needle_sep_necessary` の形）
 - 新しいファイルの主定理は、`CheckAxioms.lean` の `canaryTheorems` へ足す
 - 写した関数が実行できる形（外部の関数を表で渡せば値が決まる形）なら、`CheckModels.lean` の照合と `model-cases.txt` の記録へ足す
 
 ## 注記の書式（G-formal-links が照合する）
 
-- **対応する Rust 関数:** ファイルの先頭に `-- 対応: <リポジトリ相対パス> <関数名> <指紋>` を 1 行ずつ書く。指紋は関数の字句から作る（コメントと空白は数えない）。モデルが写した関数をすべて挙げる
 - **仮定のラベル:** `Premises` の各 field の直前の行に `-- (<ラベル>) <説明>。` を書き、続けて次のどちらかを書く
   - `検知器: \`<Rust のテスト関数名>\`` — その仮定を Rust の実物で測るテスト。名前は `premise_` で始める。`premise_` で始まるテストは、どれかの注記から名指されていなければならない
   - `契約: <ライブラリ>の<API>（<何を約束するか>）` — 外部ライブラリの API の約束で、テストを置かないもの

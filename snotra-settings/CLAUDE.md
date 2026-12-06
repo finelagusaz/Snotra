@@ -28,7 +28,7 @@ egui ベースの設定・about バイナリ crate。本体（`src-tauri`）と�
 
 設定 UI のデザイン規約とトークンの SSOT は **`SETTINGS-DESIGN.md`**（クレート直下）。`src/style.rs` が実装（トークン + ヘルパー）。
 
-- **色 / 余白 / ScrollArea / フォントサイズは `style` のトークン・ヘルパーを通す**——各タブに直書きしない。**適用範囲**: `Color32::from_rgb` の直書きが許されるのは visual の色編集機能だけである。
+- **色 / 余白 / ScrollArea / フォントサイズは `style` のトークン・ヘルパーを通す**——各タブに直書きしない。色と ScrollArea の構築子の直書きは `clippy.toml` が error にする。
 - タイポグラフィは `style::apply_type_ramp(ctx, heading_semibold)` が Fluent タイプランプ（見出し18 / 本文14 / 副文12）と見出しの Semibold を一括登録する。見出し（`section_heading` / `modal_header`）は Semibold、本文・副文は Regular。`heading_semibold` は `configure_fonts` の戻り値で、Semibold フォント不在時は Regular にフォールバック。`run()` で `apply_win11_theme` の後に呼ぶ。
 - 新タブ・新パーツの追加時は `SETTINGS-DESIGN.md`「新タブ追加チェックリスト」に従い、逸脱が要る場合は先に同書を更新する。
 

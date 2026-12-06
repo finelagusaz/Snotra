@@ -50,7 +50,7 @@ fn path_entries() -> Vec<AppEntry> {
 }
 
 /// **v10 と v11 は cache-miss であり、ロードは書き戻さない**（#1593。`snotra-core/CLAUDE.md`
-/// 「IndexCache バージョン変更チェックリスト」の 8(b)(c)）。どちらの派生の列も、大文字小文字を
+/// 「IndexCache バージョン変更チェックリスト」の「直前の版を受け取る側を数え直す」(b)(c)）。どちらの派生の列も、大文字小文字を
 /// 畳まずに書かれている。v10 は以前は昇格の書き手を通っていたので、そこへ戻ると旧い意味の列が
 /// 現行版として書き戻される。v11 は線上表現が現行版と同じなので、版で落とさなければ読めてしまう。
 ///
@@ -302,7 +302,7 @@ fn with_current_version(v11: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// **列ファイルの線上表現の凍結**（`snotra-core/CLAUDE.md`「IndexCache バージョン変更チェックリスト」の 9）。
+/// **列ファイルの線上表現の凍結**（`snotra-core/CLAUDE.md`「IndexCache バージョン変更チェックリスト」の golden bytes の項）。
 ///
 /// kana の節を持つ版と持たない版の 2 つを固定する——省略できる節の符号化（長さ 0 の 3 列）が動いても、
 /// 片方しか凍結していなければ気づかない。golden は新コードの出力であり、forward-stability しか示さない
@@ -328,7 +328,7 @@ fn v11_on_disk_format_is_stable() {
     }
 }
 
-/// **内訳の計測コードは、製品が読まなくなった v11 も読む**（版上げのチェックリストの 8(a)）。
+/// **内訳の計測コードは、製品が読まなくなった v11 も読む**（版上げのチェックリストの「直前の版を受け取る側を数え直す」(a)）。
 #[test]
 fn breakdown_still_reads_the_frozen_v11() {
     let dir = temp_dir("breakdown_frozen_v11");
@@ -355,7 +355,7 @@ fn breakdown_reads_v11_with_zero_residual() {
     }
 }
 
-/// **内訳の計測コードは、旧版になった v10 も読む**（版上げのチェックリストの 8(a)）。
+/// **内訳の計測コードは、旧版になった v10 も読む**（版上げのチェックリストの「直前の版を受け取る側を数え直す」(a)）。
 #[test]
 fn breakdown_still_reads_the_frozen_v10() {
     let dir = temp_dir("breakdown_v10");

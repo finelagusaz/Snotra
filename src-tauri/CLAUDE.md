@@ -11,7 +11,7 @@ Tauri v2 バイナリ crate。検索 UI（`egui_shell/`・egui + softbuffer）�
 - `icon.rs`
 - `indexing.rs`
 - `config_watcher.rs`
-- `events.rs`
+- `events.rs` — イベント名の定数と emit / listen の入口
 - `ime.rs`
 - `trace.rs`
 - `heap_trace.rs`

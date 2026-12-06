@@ -44,14 +44,14 @@ Windows 11 Settings インスパイア（WinUI / Fluent Design）。サイドバ
 | `STATUS_WARNING` | (196,120,28) | 警告（legacy 移行 ⚠ 等） |
 | `BANNER_CAUTION_BG` / `BANNER_CAUTION_FG` | (255,244,206) / (140,90,0) | 注意バナー（read 失敗時） |
 
-`Color32::from_rgb(...)` をタブに直書きしない。意味色はこのトークンを使う。
+意味色はこのトークンを使う。
 
 ### フィールド幅
 `FIELD_NUMERIC` = 60.0（DragValue / プレフィックス）、`FIELD_HEX` = 80.0（hex 入力）。
 
 ## レイアウト規約
 
-- **タブ本体**は `style::tab_scroll_area(ui, |ui| { ... })` で開始する（標準 ScrollArea + `ROW_HEIGHT`）。`ScrollArea::vertical()` を直書きしない。
+- **タブ本体**は `style::tab_scroll_area(ui, |ui| { ... })` で開始する（標準 ScrollArea + `ROW_HEIGHT`）。
 - **セクション**は `section_heading(ui, 見出し)` → 内容 → `section_gap(ui)`。
 - **水平 `separator`** は (1) モーダル境界（`modal_header` のヘッダ下、アクション行の上）と (2) 結果メッセージ領域の境界（backup のインライン message）にのみ使う。**セクション間の区切りには使わない**（見出し + 余白で区切る）。
 - **2カラム設定**（ラベル/値）は `style::settings_grid("id").show(ui, |ui| { ... ui.end_row(); })`。
@@ -86,12 +86,12 @@ Windows 11 Settings インスパイア（WinUI / Fluent Design）。サイドバ
 ## 特殊パーツの例外
 
 - **theme_card**（visual のテーマプリセットカード）と**サイドバータブ描画**（app.rs の painter 直描画）は専用描画。トークンは使うが汎用ヘルパーには寄せない。
-- **visual の色編集**（`Color32::from_hex` / `Color32::GRAY` / `Color32::BLACK`）は色編集機能そのものであり、パレットリテラルではない（`from_rgb` 直書き禁止の対象外）。
+- **visual の色編集**（`Color32::from_hex` / `Color32::GRAY` / `Color32::BLACK`）は色編集機能そのものであり、パレットリテラルではない（`clippy.toml` の禁止の対象外）。
 
 ## 新タブ追加チェックリスト
 
 1. `style::tab_scroll_area` で本体を包む。
 2. 見出しは `section_heading`、セクション間は `section_gap`。
-3. 色・余白・ScrollArea・フォントサイズを直書きしない（トークン・ヘルパーを使う）。
+3. 余白・フォントサイズを直書きしない（トークン・ヘルパーを使う）。
 4. リスト行は `list_item`、並び替えは `reorder_controls`、モーダルは `modal_header` + `modal_buttons` + `danger_button`。
 5. 既存の規約で表現できない逸脱が要るときは、**先に本書を更新**してから実装する。

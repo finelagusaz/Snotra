@@ -1,5 +1,5 @@
-# この crate で禁じるメソッドの集合。正本の規約は `SETTINGS-DESIGN.md`（「カラートークン」と
-# 「レイアウト規約」）で、ここはそのうち「API X を直書きしない（Y を使う）」の形をした規則を機構にしたもの。
+# この crate で禁じるメソッドの集合。規約の意図（Y を使う）は `SETTINGS-DESIGN.md`（「カラートークン」と
+# 「レイアウト規約」）にあり、その裏の「API X を直書きしない」はここが正本である（同書は禁止を書かない）。
 # 群を足すときは `scripts/governance/checks/G-clippy-disallowed.mjs` の `REQUIRED_SETTINGS_DISALLOWED_METHODS`
 # へも登録すること（**登録しないパスの書き損じは沈黙する**——死ぬ経路と見張りの表は `src-tauri/clippy.toml`
 # 冒頭の「この設定が死ぬ経路」が正本で、この crate にもそのまま当てはまる）。
@@ -11,10 +11,10 @@
 #
 # ## 群 1: 色リテラルの構築子（`style` の色トークンを使う）
 #
-# 規約が名指すのは `from_rgb` だけだが、守っているのは「色をタブに直書きしない」であり、同じ値を
-# 別の構築子で書けば規約を素通りするので、RGB(A)・グレーを数値から作る構築子を並べる。
+# 守っているのは「色をタブに直書きしない」であり、同じ値はどの構築子でも書けるので、
+# RGB(A)・グレーを数値から作る構築子を並べる。
 # 含めなかったもの:
-#   - `from_hex` — visual タブの色編集機能が config の hex 文字列を解くのに使う（規約が明示する例外）。
+#   - `from_hex` — visual タブの色編集機能が config の hex 文字列を解くのに使う（`SETTINGS-DESIGN.md`「特殊パーツの例外」）。
 #   - `Color32::RED` などの関連定数 — メソッドではないので `disallowed-methods` では止められない。
 #     `app.rs` のテストが egui の警告枠の色（`Color32::RED`）を照合するのに正当に使っている。
 #   - `from_black_alpha` / `from_white_alpha` / `from_additive_luminance` / `from_rgb_additive` —
@@ -22,8 +22,7 @@
 #
 # ## 群 2: ScrollArea の構築子（`style::tab_scroll_area` を使う）
 #
-# 規約が名指すのは `vertical` だけだが、`CLAUDE.md`「スタイルシステム」は ScrollArea 全般を `style` に
-# 通すとしており、他の構築子で書けば `ROW_HEIGHT` とスクロール源の設定を落とすのは同じなので、4 つとも禁じる。
+# `CLAUDE.md`「スタイルシステム」は ScrollArea 全般を `style` に通すとしており、他の構築子で書けば `ROW_HEIGHT` とスクロール源の設定を落とすのは同じなので、4 つとも禁じる。
 #
 # **egui のピンを動かしたら、この表を注入で測り直すこと**（上流の改名でパスが解決しなくなると、
 # warning だけ出して exit 0 になる）。ピンはルート `Cargo.toml`。

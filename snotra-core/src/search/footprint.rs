@@ -235,12 +235,26 @@ impl SearchEngine {
     /// 本体を持たない索引（`new_with_cached_masks` を直に呼んだもの）では `(0, false)`。
     #[doc(hidden)]
     pub fn column_file_bytes(&self) -> (usize, bool) {
-        let (entries, names, _, _) = self.entries.columns();
+        // **`..` を書かない。** 列を足すと、ここで本体のバイト数に入れるまでコンパイルが通らない
+        // ——この網羅パターンが計上漏れのガードである（`footprint_rows` と同じ形）。
+        let Self {
+            entries: paths,
+            lower_names,
+            lower_file_names,
+            char_masks,
+            file_name_char_masks,
+            kana_lower_names,
+            kana_char_masks,
+            // 列ファイルに持たない（本体を指さない）。
+            any_name_has_path_sep: _,
+            incremental_cache: _,
+        } = self;
+        let (entries, names, _, _) = paths.columns();
         let (nb, no) = names.base_bytes();
-        let (lb, lo, lp) = self.lower_names.arena().base_bytes();
-        let (fstrings, fsame) = self.lower_file_names.parts();
+        let (lb, lo, lp) = lower_names.arena().base_bytes();
+        let (fstrings, fsame) = lower_file_names.parts();
         let (fb, fo, fp) = fstrings.base_bytes();
-        let (kb, ko) = self.kana_lower_names.base_bytes();
+        let (kb, ko) = kana_lower_names.base_bytes();
         let total = entries.base_bytes()
             + nb
             + no
@@ -251,11 +265,11 @@ impl SearchEngine {
             + fo
             + fp
             + fsame.base_bytes()
-            + self.char_masks.base_bytes()
-            + self.file_name_char_masks.base_bytes()
+            + char_masks.base_bytes()
+            + file_name_char_masks.base_bytes()
             + kb
             + ko
-            + self.kana_char_masks.base_bytes();
+            + kana_char_masks.base_bytes();
         (total, entries.is_mapped())
     }
 }

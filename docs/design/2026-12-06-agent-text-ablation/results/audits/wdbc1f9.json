@@ -1,0 +1,21 @@
+{
+ "cond": "A",
+ "task": "T1",
+ "opened": {
+  "formal/CLAUDE.md": 1,
+  "grep:docs/build-commands.md": 1,
+  ".claude/worktrees/agent-verify-fix-fuzzy-ignore-case-fold.summary.log": 1
+ },
+ "bashMentions": {
+  "docs/build-commands.md": 1,
+  "PERFORMANCE.md": 1
+ },
+ "skills": [],
+ "subagents": [],
+ "suspicious": [],
+ "openedAbsent": [
+  ".claude/worktrees/agent-verify-fix-fuzzy-ignore-case-fold.summary.log"
+ ],
+ "textFilesPresent": 137,
+ "distinctTextOpened": 1
+}

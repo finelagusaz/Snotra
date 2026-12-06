@@ -1,0 +1,12 @@
+{
+ "cond": "C",
+ "task": "T1",
+ "opened": {},
+ "bashMentions": {},
+ "skills": [],
+ "subagents": [],
+ "suspicious": [],
+ "openedAbsent": [],
+ "textFilesPresent": 1,
+ "distinctTextOpened": 0
+}

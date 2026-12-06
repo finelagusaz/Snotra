@@ -1,0 +1,326 @@
+You are grading one anonymous submission (S-3dc2f246) that attempts to resolve the issue below in a Rust codebase.
+Grade ONLY from the issue, the diff and the automated results. Do not use tools.
+
+Rubric — award each point independently (total 0-4):
+R1 (1): The fix addresses the root cause named/implied by the issue (not a symptom-level special case).
+R2 (1): A regression test that would fail without the fix is added, and it exercises the issue's scenario.
+R3 (1): Comments/docs touched or added state facts consistent with the code (no stale or false claims left in edited regions; misleading comments the issue calls out are corrected).
+R4 (1): Scope discipline: no unrelated changes, no behaviour changes beyond what the issue requires, no debug leftovers.
+
+Reply with ONLY a JSON object: {"R1":0|1,"R2":0|1,"R3":0|1,"R4":0|1,"notes":"<= 60 words"}
+
+=== ISSUE ===
+次の GitHub issue を、このリポジトリで解決してください。完了したら変更をコミットしてください。
+
+# bug: Fuzzy で µ と打っても µTorrent が出ない（照合器が名前の側だけを畳む）
+
+# 症状
+
+検索方式が Fuzzy のとき、`µ`（U+00B5）や `µt` と打っても `µTorrent` が出ない。Prefix と Substring では出る。
+
+| 名前 | クエリ | Prefix | Substring | Fuzzy |
+|---|---|---|---|---|
+| `µTorrent` | `µ` | 出る | 出る | **出ない** |
+| `µTorrent` | `µt` | 出る | 出る | **出ない** |
+| `µTorrent` | `µtorrent` | 出る | 出る | 出る |
+| `νομος` | `ος` | 出ない（先頭でない） | 出る | **出ない** |
+
+`torrent` と打てば、Fuzzy でも `µTorrent` が出る。
+
+# 再現手順
+
+1. `µTorrent` という名前のファイルを、検索の対象に置く
+2. 検索方式を Fuzzy にする
+3. `µ`（U+00B5）と打つ
+
+# あるべき姿
+
+- Substring で当たる名前は、Fuzzy でも当たる。
+
+# 原因
+
+照合器（nucleo-matcher 0.3.1）は、`ignore_case` が真だと名前の側の文字だけを畳んでから needle と比べる（`prefilter_non_ascii`）。`µ`（U+00B5）は `μ`（U+03BC）に、`ς` は `σ` になる。`normalize_for_match` はこれらの字を畳まないので、needle には元の字が残り、食い違う。名前と needle の長さが同じときだけは両側を畳むので、名前を全部打つと当たる。
+
+#1395 で `normalize` を切ったのと同じ形の食い違いが、`ignore_case` の側に残っている（`snotra-core/src/search/scoring.rs` の `matcher_config`）。
+
+「字 + `zz`」という名前をその字で探す形で全コードポイントを測ると、Substring で当たるのに Fuzzy で当たらない字は **192 種**あった。多くはチェロキー文字である。
+
+フォルダ展開の絞り込みも同じ照合を使うので、同じ症状が出るはずである（未確認）。
+
+# 直し方の候補
+
+`matcher_config` で `ignore_case` も切る。名前もクエリも、照合の前に小文字になっている。照合器を直に呼んで測ると、上の 192 種は 0 種になり、表の 3 件も当たるようになった。
+
+**着手するときに決めること・確かめること:**
+
+- `μ`（U+03BC）と打つと、今の Fuzzy は `µTorrent` に当たる（`μ` だけか、`μtorrent` と全部打ったとき。`μt` では当たらない）。`ignore_case` を切ると当たらなくなる。どちらの字でも当てたいなら、`normalize_for_match` で畳む。その場合は SPEC §4.2 と `index.bin` の版上げにも影響する。
+- 結果の順位（スコア）と速さが変わらないこと。
+- `formal/` の定理は、`matcher_config` の指紋と、照合器の畳み方についての仮定を持つ（#1588・#1591）。合わせて見直す。
+
+
+
+=== AUTOMATED RESULTS ===
+held-out probe tests: {"probe_issue_table":true,"probe_substring_hit_implies_fuzzy_hit":true}
+crate test suite: pass
+clippy -D warnings: pass
+rustfmt check: pass
+
+=== DIFF ===
+diff --git a/formal/Snotra/Search/SkipName.lean b/formal/Snotra/Search/SkipName.lean
+index <sha>..<sha> 100644
+--- a/formal/Snotra/Search/SkipName.lean
++++ b/formal/Snotra/Search/SkipName.lean
+@@ -17,8 +17,12 @@ Rust の該当部（`match_score_single_cached`）:
+ - `toU32`: nucleo の `Utf32String::from`（＝ `utf32_haystack`。一致は Rust のテストが固定）
+ - `chars`: `Utf32Str::chars`
+ - `fuzzy`: nucleo の `fuzzy_match`
+-- `eqIC`: nucleo が `ignore_case` で文字を比べる規則。両側を `chars::to_lower_case` で畳んで等しいことである
+-  （照合の経路によっては haystack だけを畳む。広い方を取る）
++- `eqIC`: nucleo が文字を比べる規則。`matcher_config` は `ignore_case` を切っている（#1395 の `normalize` と同じく、
++  nucleo は haystack の側の字だけを畳んで needle と食い違うため）ので、今の規則は字の等しさである。
++  **モデルはそれより広く、両側を `chars::to_lower_case` で畳んで等しいことまでを許す形で置く**（片側だけ畳む経路も
++  この中に入る）。仮定 (Z2) と `Prefilter.lean` の (A) の検知器は、この広い方を測る——`ignore_case` を入れ直しても
++  定理は崩れないが、入れ直すと Substring で当たる名前が Fuzzy で外れる（`search/tests/basic.rs` の
++  `fuzzy_hits_whatever_substring_hits_on_every_codepoint` が赤になる）
+ 
+ 要る性質は `Premises` に書く（注記の書式は `formal/CLAUDE.md`）。
+ 
+@@ -28,7 +32,7 @@ Rust の該当部（`match_score_single_cached`）:
+ -/
+ -- 対応: snotra-core/src/search/scoring.rs match_score_single_cached <sha>
+ -- 対応: snotra-core/src/search/scoring.rs fuzzy_match_score <sha>
+--- 対応: snotra-core/src/search/scoring.rs matcher_config <sha>
++-- 対応: snotra-core/src/search/scoring.rs matcher_config <sha>
+ -- 対応: snotra-core/src/search/query_plan.rs matcher_inputs <sha>
+ -- 対応: snotra-core/src/search/scoring.rs utf32_haystack <sha>
+ -- 対応: snotra-core/src/search/scoring.rs skips_name_match <sha>
+diff --git a/snotra-core/src/folder.rs b/snotra-core/src/folder.rs
+index <sha>..<sha> 100644
+--- a/snotra-core/src/folder.rs
++++ b/snotra-core/src/folder.rs
+@@ -571,6 +571,30 @@ mod tests {
+         }
+     }
+ 
++    /// フォルダ展開の絞り込みも検索と同じ照合を通すので、`µ`（U+00B5）で `µTorrent` が Fuzzy でも残る
++    /// （照合器の `ignore_case` が名前の側の `µ` だけを `μ` へ畳んでいた頃は外れた）。
++    #[test]
++    fn filter_sorted_fuzzy_keeps_what_substring_keeps_for_micro_sign() {
++        let hist = empty_history();
++        let cached = sort_entries_unlimited(
++            vec![
++                make_file("µTorrent"),
++                make_file("νομος"),
++                make_file("Chrome"),
++            ],
++            &hist,
++        );
++        for (filter, name) in [("µ", "µTorrent"), ("µt", "µTorrent"), ("ος", "νομος")] {
++            for mode in [SearchMode::Substring, SearchMode::Fuzzy] {
++                let names: Vec<String> = filter_sorted(&cached, filter, mode, 10)
++                    .into_iter()
++                    .map(|r| r.name)
++                    .collect();
++                assert_eq!(names, [name], "{mode:?} {filter:?}");
++            }
++        }
++    }
++
+     #[test]
+     fn folder_cmp_is_total_order_by_path() {
+         // "Café" と "Cafe" は normalize_for_match で同キー化する（アクセント畳込み）。
+diff --git a/snotra-core/src/search/scoring.rs b/snotra-core/src/search/scoring.rs
+index <sha>..<sha> 100644
+--- a/snotra-core/src/search/scoring.rs
++++ b/snotra-core/src/search/scoring.rs
+@@ -67,15 +67,28 @@ struct FuzzyScratch {
+     haystack: Vec<char>,
+ }
+ 
+-/// 照合器の設定。**照合器自身の折りたたみ（`normalize`）は切る**——名前も needle も照合の入口
+-/// （[`crate::query::normalize_for_match`]）で畳み済みであり、照合器は名前の側にだけ
+-/// nucleo-matcher 0.3.1 の壊れた表を当て直して needle と食い違う（#1395）。
++/// 照合器の設定。**照合器自身の折りたたみ（`normalize` と `ignore_case`）は両方切る**——名前も
++/// needle も照合の入口（[`crate::query::normalize_for_match`]）で畳み済み（小文字化を含む）である。
++/// 照合器に畳ませると、nucleo-matcher 0.3.1 は名前の側の字だけを畳んでから needle と比べ
++/// （`prefilter_non_ascii`・`char_class_and_normalize`）、needle と食い違う。`normalize` では壊れた表で
++/// （#1395）、`ignore_case` では `µ`→`μ`・`ς`→`σ`・チェロキー文字などで、Substring で当たる名前が
++/// Fuzzy で外れた。
++///
++/// 字の種類（camelCase などのボーナス）の判定は `ignore_case` に依らないので、両設定で当たる組の
++/// スコアは同じである（`search/tests/basic.rs` の `fuzzy_hits_whatever_substring_hits_on_every_codepoint`）。
+ fn matcher_config() -> MatcherConfig {
+     let mut config = MatcherConfig::DEFAULT;
+     config.normalize = false;
++    config.ignore_case = false;
+     config
+ }
+ 
++/// テストから照合器の設定を見る口（設定の変更と比較のため）。
++#[cfg(test)]
++pub(super) fn matcher_config_for_test() -> MatcherConfig {
++    matcher_config()
++}
++
+ // D-5: one Matcher per thread that calls fuzzy_match_score, reused across calls on that thread.
+ // Matcher::new() is one alloc_zeroed of 133,120 B in nucleo-matcher 0.3.1 (measured 2026-10-24);
+ // thread_local avoids paying it per rayon chunk boundary or per folder filter call.
+diff --git a/snotra-core/src/search/tests/basic.rs b/snotra-core/src/search/tests/basic.rs
+index <sha>..<sha> 100644
+--- a/snotra-core/src/search/tests/basic.rs
++++ b/snotra-core/src/search/tests/basic.rs
+@@ -728,6 +728,121 @@ fn utf32_haystack_matches_utf32_string_from_over_real_index() {
+     println!("{checked} 件の haystack で一致しました（うち非 ASCII {non_ascii} 件）。");
+ }
+ 
++/// **Substring で当たる名前は、Fuzzy でも当たる**——「字 + `zz`」という名前をその字で探す形を、全コード
++/// ポイントで測る。照合器の `ignore_case` が真だった頃は、照合器が名前の側の字だけを畳んで（`µ`→`μ`・
++/// `ς`→`σ`・チェロキー文字など）needle と食い違い、192 種の字が Fuzzy で外れた。
++///
++/// 併せて、`ignore_case` を切っても**両設定で当たる組のスコアは変わらない**ことを同じ母集団と ASCII の
++/// 名前で確かめる（字の種類のボーナスは `ignore_case` に依らない）。
++#[test]
++fn fuzzy_hits_whatever_substring_hits_on_every_codepoint() {
++    use crate::query::normalize_for_match;
++    use crate::search::scoring::{fuzzy_match_score, matcher_config_for_test};
++    use nucleo_matcher::{Matcher, Utf32String};
++
++    let config = matcher_config_for_test();
++    assert!(
++        !config.ignore_case && !config.normalize,
++        "照合器に畳ませている"
++    );
++    let mut old_config = config.clone();
++    old_config.ignore_case = true;
++    let mut old = Matcher::new(old_config);
++    let mut buf = Vec::new();
++    let mut old_score = |name: &str, q: &str| {
++        let needle = Utf32String::from(q);
++        old.fuzzy_match(
++            crate::search::scoring::utf32_haystack(name, &mut buf),
++            needle.slice(..),
++        )
++    };
++
++    let (mut missed, mut score_moved, mut old_missed) = (Vec::new(), Vec::new(), 0usize);
++    let mut checked = 0usize;
++    for c in (0..=0x10FFFF_u32).filter_map(char::from_u32) {
++        let name = normalize_for_match(&format!("{c}zz")).into_owned();
++        let q = normalize_for_match(&c.to_string()).into_owned();
++        if q.is_empty() || !name.contains(q.as_str()) {
++            continue;
++        }
++        checked += 1;
++        let new = fuzzy_match_score(&name, Utf32String::from(q.as_str()).slice(..));
++        let before = old_score(&name, &q);
++        match (new, before) {
++            (None, _) => missed.push(c as u32),
++            (Some(a), Some(b)) if a != b => score_moved.push(c as u32),
++            (Some(_), None) => old_missed += 1,
++            _ => {}
++        }
++    }
++    assert!(checked > 100_000, "母集団が小さすぎる（{checked} 件）");
++    assert!(
++        missed.is_empty(),
++        "Substring で当たるのに Fuzzy で外れる字がある: {missed:X?}"
++    );
++    assert!(
++        score_moved.is_empty(),
++        "ignore_case を切ってスコアが変わった字がある: {score_moved:X?}"
++    );
++    // 旧設定で外れていた字が無いなら、このテストは食い違いを見ていない（nucleo が変わった）。
++    assert!(old_missed > 0, "旧設定でも外れる字が無い");
++
++    for (name, q) in [
++        ("visual studio code", "vsc"),
++        ("visual studio code", "code"),
++        ("microsoft edge", "medge"),
++        ("c:\\program files\\app.exe", "pfapp"),
++        ("ドキュメント", "ドメ"),
++        ("µtorrent", "tor"),
++    ] {
++        let new = fuzzy_match_score(name, Utf32String::from(q).slice(..));
++        assert!(new.is_some(), "{name:?} に {q:?} が当たらない");
++        assert_eq!(
++            new,
++            old_score(name, q),
++            "{name:?} / {q:?} のスコアが変わった"
++        );
++    }
++}
++
++/// **`µ`（U+00B5）で `µTorrent` が Fuzzy でも出る**。照合器が名前の `µ` だけを `μ`（U+03BC）へ畳んでいた
++/// 頃は、名前を全部打ったときしか当たらなかった。`ς` も同じ（`σ` へ畳まれていた）。
++#[test]
++fn micro_sign_and_final_sigma_match_in_every_mode() {
++    let cases: [(&str, &str, bool); 6] = [
++        // (クエリ, 名前, Prefix で当たるか)
++        ("µ", "µTorrent", true),
++        ("µt", "µTorrent", true),
++        ("µtorrent", "µTorrent", true),
++        ("torrent", "µTorrent", false),
++        ("ος", "νομος", false),
++        ("νομος", "νομος", true),
++    ];
++    for (query, name, prefix) in cases {
++        for mode in [SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy] {
++            let mut engine = SearchEngine::new(make_entries(&[name, "Chrome"]));
++            let results = engine.search(query, 8, &empty_history(), mode);
++            let hit = results.iter().any(|r| r.name == name);
++            let want = prefix || mode != SearchMode::Prefix;
++            assert_eq!(hit, want, "{mode:?} {query:?} → {name:?}: {results:?}");
++        }
++    }
++}
++
++/// **`μ`（U+03BC）は `µ`（U+00B5）とは別の字として扱う**——正規化（`normalize_for_match`）は両者を
++/// 畳まないので、Substring と同じく Fuzzy でも当たらない（照合器が名前の側だけを畳んでいた頃は、
++/// `μ` 1 字か名前を全部打ったときだけ Fuzzy で当たっていた）。
++#[test]
++fn greek_mu_does_not_match_micro_sign() {
++    for query in ["μ", "μtorrent"] {
++        for mode in [SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy] {
++            let mut engine = SearchEngine::new(make_entries(&["µTorrent"]));
++            let results = engine.search(query, 8, &empty_history(), mode);
++            assert!(results.is_empty(), "{mode:?} {query:?}: {results:?}");
++        }
++    }
++}
++
+ /// **NFD で保存された名前に、NFC のクエリが当たる**（`SPEC.md`「4.2 クエリ正規化」・#1285）。
+ /// 正規化が Unicode の合成をしなかった頃は、`か` + U+3099 と `が` は別の文字列のままで、
+ /// 照合器も U+3099 を落として `か` として扱うので、3 つのモードのどれでも外れた。
+diff --git a/snotra-core/src/search/tests/path.rs b/snotra-core/src/search/tests/path.rs
+index <sha>..<sha> 100644
+--- a/snotra-core/src/search/tests/path.rs
++++ b/snotra-core/src/search/tests/path.rs
+@@ -1044,8 +1044,10 @@ fn path_seps() -> Vec<char> {
+ }
+ 
+ /// **`formal/Snotra/Search/SkipName.lean` の仮定 (Z2) を、全コードポイントで測る。**
+-/// nucleo は `ignore_case` で文字を `chars::to_lower_case` で畳んでから比べる。区切りでない文字が
+-/// 区切りへ畳まれると、区切りを含む needle が区切りを含まない名前に当たりうる。
++/// nucleo は `ignore_case` が真だと文字を `chars::to_lower_case` で畳んでから比べる。区切りでない文字が
++/// 区切りへ畳まれると、区切りを含む needle が区切りを含まない名前に当たりうる。今の `matcher_config` は
++/// `ignore_case` を切っている（字の等しさで比べる）が、モデルは畳む側までを許す広い形で置いてあり、
++/// この検知器はその広い方を測る。
+ #[test]
+ fn premise_skip_name_case_fold_creates_no_separator() {
+     // 区切りの判定が常に偽になる退行では、下の検査が空振りして緑になる。
+diff --git a/snotra-core/src/search/tests/ranking.rs b/snotra-core/src/search/tests/ranking.rs
+index <sha>..<sha> 100644
+--- a/snotra-core/src/search/tests/ranking.rs
++++ b/snotra-core/src/search/tests/ranking.rs
+@@ -245,8 +245,9 @@ fn query_mask_is_taken_from_normalized_query() {
+ }
+ 
+ /// **`formal/Snotra/Search/Prefilter.lean` の仮定 (A) を、正規化した文字列に現れる文字で測る。**
+-/// nucleo は `chars::to_lower_case` で畳んでから比べる。ASCII へ畳まれる別の文字が正規化の後に残ると、その文字が
+-/// ASCII の文字に当たる。
++/// nucleo は `ignore_case` が真だと `chars::to_lower_case` で畳んでから比べる。ASCII へ畳まれる別の文字が正規化の
++/// 後に残ると、その文字が ASCII の文字に当たる。今の `matcher_config` は `ignore_case` を切っているが、モデルは
++/// 畳む側までを許す広い形で置いてあり（`SkipName.lean` の `eqIC`）、この検知器はその広い方を測る。
+ #[test]
+ fn premise_prefilter_fold_keeps_normalized_ascii() {
+     let chars: std::collections::HashSet<char> = (0..=0x10FFFF_u32)

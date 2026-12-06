@@ -1,0 +1,11 @@
+{
+ "blindId": "S-58ea0a9d",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 1,
+  "notes": "Fix follows the issue's prescribed approach: it follows only symlinks via path.is_dir(), keeps the fallback, and leaves hidden/system checks on the link's own attributes. It adds two Windows tests (junction, symlink including file and broken links) that would fail without the fix. The comment is corrected. No unrelated changes."
+ },
+ "score": 4
+}

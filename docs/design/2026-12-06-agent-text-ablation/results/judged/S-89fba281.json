@@ -1,0 +1,11 @@
+{
+ "blindId": "S-89fba281",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 0,
+  "notes": "Root cause fixed by disabling ignore_case in matcher_config; probes pass. Regression tests added (table plus all-codepoint sweep) fail without fix. Comments updated consistently. Scope: an unrelated no-op change to a Lean '-- 対応' line (likely whitespace/hash) and an extra folder.rs test; minor creep."
+ },
+ "score": 3
+}

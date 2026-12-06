@@ -1,0 +1,11 @@
+{
+ "blindId": "S-4508c8b4",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 0,
+  "notes": "Disabling ignore_case in matcher_config fixes the root cause. Added tests cover the issue table and a full-codepoint sweep. Comments are updated. The rewrite of the formal premise tests (path.rs, ranking.rs) goes beyond the issue and may count as scope creep. The Lean change is cosmetic: a whitespace-only line change."
+ },
+ "score": 3
+}

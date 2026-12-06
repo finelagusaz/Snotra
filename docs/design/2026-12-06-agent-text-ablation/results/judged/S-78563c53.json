@@ -1,0 +1,11 @@
+{
+ "blindId": "S-78563c53",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 1,
+  "notes": "Fix follows the issue's prescribed approach: symlink-only follow via path.is_dir(), with the fallback kept. The tests cover the junction, the dir symlink, the file symlink and the broken link. The stale comment is corrected. No unrelated changes. Probes and lint pass."
+ },
+ "score": 4
+}

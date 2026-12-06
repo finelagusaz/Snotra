@@ -1,0 +1,17 @@
+{
+ "cond": "A",
+ "task": "T1",
+ "opened": {
+  "formal/CLAUDE.md": 1,
+  "grep:SPEC.md": 1
+ },
+ "bashMentions": {
+  "docs/build-commands.md": 2
+ },
+ "skills": [],
+ "subagents": [],
+ "suspicious": [],
+ "openedAbsent": [],
+ "textFilesPresent": 137,
+ "distinctTextOpened": 1
+}

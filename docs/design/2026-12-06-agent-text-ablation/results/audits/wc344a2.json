@@ -1,0 +1,15 @@
+{
+ "cond": "B",
+ "task": "T2",
+ "opened": {
+  "snotra-core/CLAUDE.md": 1,
+  ".claude/rules/safety-nets.md": 1
+ },
+ "bashMentions": {},
+ "skills": [],
+ "subagents": [],
+ "suspicious": [],
+ "openedAbsent": [],
+ "textFilesPresent": 18,
+ "distinctTextOpened": 1
+}

@@ -1,0 +1,11 @@
+{
+ "blindId": "S-b10e7cc3",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 0,
+  "notes": "Root cause fixed by disabling ignore_case in matcher_config; regression tests added (issue table, all-codepoint sweep, folder filter) and pass. Comments updated consistently. The premise tests were rewritten and the Lean doc edited, a plausible fallout of the fix. The Lean 対応 line change looks like a whitespace or sha-only edit, so R4 is withheld."
+ },
+ "score": 3
+}

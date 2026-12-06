@@ -1,0 +1,14 @@
+{
+ "cond": "A",
+ "task": "T2",
+ "opened": {
+  "grep:docs/build-commands.md": 1
+ },
+ "bashMentions": {},
+ "skills": [],
+ "subagents": [],
+ "suspicious": [],
+ "openedAbsent": [],
+ "textFilesPresent": 135,
+ "distinctTextOpened": 0
+}

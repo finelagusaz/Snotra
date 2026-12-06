@@ -1,0 +1,11 @@
+{
+ "blindId": "S-75f66492",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 1,
+  "notes": "Disables ignore_case in matcher_config, the root cause named in the issue. Probes pass. Tests cover the issue table and all codepoints, and would fail without the fix. Comments and the formal doc are updated consistently. The only noise is a whitespace-only change to a Lean comment line, which is trivial."
+ },
+ "score": 4
+}

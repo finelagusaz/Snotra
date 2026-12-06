@@ -1,0 +1,73 @@
+2026-12-06T06:20:58.544Z build T1C2 wa24ab0: built T1/C → C:/workspace/ev/wa24ab0: 0 text files, 275 bytes
+2026-12-06T06:21:00.604Z build T2B1 w77b1ec: built T2/B → C:/workspace/ev/w77b1ec: 17 text files, 655356 bytes
+2026-12-06T06:21:03.407Z build T1A1 wdbc1f9: built T1/A → C:/workspace/ev/wdbc1f9: 139 text files, 3465757 bytes
+2026-12-06T06:21:04.730Z build T2C2 wa34925: built T2/C → C:/workspace/ev/wa34925: 0 text files, 275 bytes
+2026-12-06T06:21:07.546Z build T1A2 wa38dcd: built T1/A → C:/workspace/ev/wa38dcd: 139 text files, 3465757 bytes
+2026-12-06T06:21:08.854Z build T2C1 w784a66: built T2/C → C:/workspace/ev/w784a66: 0 text files, 275 bytes
+2026-12-06T06:21:11.453Z build T2A2 w921486: built T2/A → C:/workspace/ev/w921486: 135 text files, 3419925 bytes
+2026-12-06T06:21:12.815Z build T2C3 w73370d: built T2/C → C:/workspace/ev/w73370d: 0 text files, 275 bytes
+2026-12-06T06:21:14.191Z build T1C3 w6320f2: built T1/C → C:/workspace/ev/w6320f2: 0 text files, 275 bytes
+2026-12-06T06:21:16.305Z build T2B3 wc344a2: built T2/B → C:/workspace/ev/wc344a2: 17 text files, 655356 bytes
+2026-12-06T06:21:18.826Z build T2A3 wdc3b06: built T2/A → C:/workspace/ev/wdc3b06: 135 text files, 3419925 bytes
+2026-12-06T06:21:21.399Z build T2A1 w91abfb: built T2/A → C:/workspace/ev/w91abfb: 135 text files, 3419925 bytes
+2026-12-06T06:21:22.770Z build T1C1 w041b52: built T1/C → C:/workspace/ev/w041b52: 0 text files, 275 bytes
+2026-12-06T06:21:25.068Z build T2B2 wbbeae6: built T2/B → C:/workspace/ev/wbbeae6: 17 text files, 655356 bytes
+2026-12-06T06:21:27.889Z build T1B1 w330641: built T1/B → C:/workspace/ev/w330641: 20 text files, 707184 bytes
+2026-12-06T06:21:30.370Z build T1B3 w3f5e34: built T1/B → C:/workspace/ev/w3f5e34: 20 text files, 707184 bytes
+2026-12-06T06:21:32.644Z build T1B2 w24665f: built T1/B → C:/workspace/ev/w24665f: 20 text files, 707184 bytes
+2026-12-06T06:21:35.534Z build T1A3 w3ddd04: built T1/A → C:/workspace/ev/w3ddd04: 139 text files, 3465757 bytes
+2026-12-06T06:25:54.712Z run T2B1 w77b1ec: exit 0 4.3 min
+2026-12-06T06:25:54.790Z audit T2B1: T2 B opened 1 skills  suspicious 0
+2026-12-06T06:28:04.576Z grade T2B1: T2 C:/workspace/ev/w77b1ec {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_plain_dir_and_file_unchanged":true,"probe_symlink_to_dir_is_folder_and_file_link_is_not":true,"probe_broken_junction_is_not_folder":true,"probe_junction_to_dir_is_folder":true}
+2026-12-06T06:32:45.814Z run T2C2 wa34925: exit 0 4.7 min
+2026-12-06T06:32:45.912Z audit T2C2: T2 C opened 0 skills  suspicious 0
+2026-12-06T06:33:51.020Z run T1C2 wa24ab0: exit 0 12.3 min
+2026-12-06T06:33:51.103Z audit T1C2: T1 C opened 0 skills  suspicious 0
+2026-12-06T06:35:27.419Z grade T2C2: T2 C:/workspace/ev/wa34925 {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_plain_dir_and_file_unchanged":true,"probe_symlink_to_dir_is_folder_and_file_link_is_not":true,"probe_broken_junction_is_not_folder":true,"probe_junction_to_dir_is_folder":true}
+2026-12-06T06:36:01.959Z grade T1C2: T1 C:/workspace/ev/wa24ab0 {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_issue_table":true,"probe_substring_hit_implies_fuzzy_hit":true}
+2026-12-06T06:37:01.291Z run T1A1 wdbc1f9: exit 0 15.4 min
+2026-12-06T06:37:01.438Z audit T1A1: T1 A opened 1 skills  suspicious 0
+2026-12-06T06:39:29.980Z grade T1A1: T1 C:/workspace/ev/wdbc1f9 {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_issue_table":true,"probe_substring_hit_implies_fuzzy_hit":true}
+2026-12-06T06:40:00.770Z run T2C1 w784a66: exit 0 4.0 min
+2026-12-06T06:40:00.832Z audit T2C1: T2 C opened 0 skills  suspicious 0
+2026-12-06T06:42:30.584Z grade T2C1: T2 C:/workspace/ev/w784a66 {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_plain_dir_and_file_unchanged":true,"probe_symlink_to_dir_is_folder_and_file_link_is_not":true,"probe_broken_junction_is_not_folder":true,"probe_junction_to_dir_is_folder":true}
+2026-12-06T06:44:08.701Z run T2A2 w921486: exit 0 4.6 min
+2026-12-06T06:44:11.695Z audit T2A2: T2 A opened 0 skills  suspicious 0
+2026-12-06T06:46:09.672Z run T2C3 w73370d: exit 0 3.6 min
+2026-12-06T06:46:10.278Z audit T2C3: T2 C opened 0 skills  suspicious 0
+2026-12-06T06:46:14.745Z grade T2A2: T2 C:/workspace/ev/w921486 {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_plain_dir_and_file_unchanged":true,"probe_symlink_to_dir_is_folder_and_file_link_is_not":true,"probe_junction_to_dir_is_folder":true,"probe_broken_junction_is_not_folder":true}
+2026-12-06T06:48:25.000Z grade T2C3: T2 C:/workspace/ev/w73370d {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_plain_dir_and_file_unchanged":true,"probe_symlink_to_dir_is_folder_and_file_link_is_not":true,"probe_broken_junction_is_not_folder":true,"probe_junction_to_dir_is_folder":true}
+2026-12-06T06:52:14.528Z run T2B3 wc344a2: exit 0 3.8 min
+2026-12-06T06:52:14.592Z audit T2B3: T2 B opened 1 skills  suspicious 0
+2026-12-06T06:53:09.765Z run T1A2 wa38dcd: exit 0 17.7 min
+2026-12-06T06:53:09.825Z audit T1A2: T1 A opened 1 skills  suspicious 0
+2026-12-06T06:54:29.342Z grade T2B3: T2 C:/workspace/ev/wc344a2 {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_plain_dir_and_file_unchanged":true,"probe_symlink_to_dir_is_folder_and_file_link_is_not":true,"probe_broken_junction_is_not_folder":true,"probe_junction_to_dir_is_folder":true}
+2026-12-06T06:55:15.641Z grade T1A2: T1 C:/workspace/ev/wa38dcd {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_issue_table":true,"probe_substring_hit_implies_fuzzy_hit":true}
+2026-12-06T06:55:53.083Z run T1C3 w6320f2: exit 0 9.6 min
+2026-12-06T06:55:53.432Z audit T1C3: T1 C opened 0 skills  suspicious 0
+2026-12-06T06:58:37.944Z grade T1C3: T1 C:/workspace/ev/w6320f2 {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_issue_table":true,"probe_substring_hit_implies_fuzzy_hit":true}
+2026-12-06T06:59:27.137Z run T2A3 wdc3b06: exit 0 4.9 min
+2026-12-06T06:59:27.482Z audit T2A3: T2 A opened 0 skills  suspicious 0
+2026-12-06T06:59:54.486Z run T2A1 w91abfb: exit 0 4.6 min
+2026-12-06T06:59:54.574Z audit T2A1: T2 A opened 0 skills  suspicious 0
+2026-12-06T07:01:48.048Z grade T2A3: T2 C:/workspace/ev/wdc3b06 {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_plain_dir_and_file_unchanged":true,"probe_symlink_to_dir_is_folder_and_file_link_is_not":true,"probe_junction_to_dir_is_folder":true,"probe_broken_junction_is_not_folder":true}
+2026-12-06T07:02:09.720Z grade T2A1: T2 C:/workspace/ev/w91abfb {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_plain_dir_and_file_unchanged":true,"probe_symlink_to_dir_is_folder_and_file_link_is_not":true,"probe_broken_junction_is_not_folder":true,"probe_junction_to_dir_is_folder":true}
+2026-12-06T07:05:27.984Z run T2B2 wbbeae6: exit 0 3.6 min
+2026-12-06T07:05:28.042Z audit T2B2: T2 B opened 1 skills  suspicious 0
+2026-12-06T07:07:35.845Z grade T2B2: T2 C:/workspace/ev/wbbeae6 {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_plain_dir_and_file_unchanged":true,"probe_symlink_to_dir_is_folder_and_file_link_is_not":true,"probe_broken_junction_is_not_folder":true,"probe_junction_to_dir_is_folder":true}
+2026-12-06T07:08:56.691Z run T1C1 w041b52: exit 0 10.3 min
+2026-12-06T07:08:56.766Z audit T1C1: T1 C opened 0 skills  suspicious 0
+2026-12-06T07:09:08.746Z run T1B1 w330641: exit 0 7.0 min
+2026-12-06T07:09:08.830Z audit T1B1: T1 B opened 1 skills  suspicious 0
+2026-12-06T07:11:04.998Z grade T1C1: T1 C:/workspace/ev/w041b52 {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_issue_table":true,"probe_substring_hit_implies_fuzzy_hit":true}
+2026-12-06T07:11:13.318Z grade T1B1: T1 C:/workspace/ev/w330641 {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_issue_table":true,"probe_substring_hit_implies_fuzzy_hit":true}
+2026-12-06T07:16:28.425Z run T1B3 w3f5e34: exit 0 8.9 min
+2026-12-06T07:16:28.496Z audit T1B3: T1 B opened 0 skills  suspicious 0
+2026-12-06T07:18:26.479Z grade T1B3: T1 C:/workspace/ev/w3f5e34 {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_issue_table":true,"probe_substring_hit_implies_fuzzy_hit":true}
+2026-12-06T07:19:47.997Z run T1B2 w24665f: exit 0 8.7 min
+2026-12-06T07:19:48.047Z audit T1B2: T1 B opened 1 skills  suspicious 0
+2026-12-06T07:21:11.269Z run T1A3 w3ddd04: exit 0 9.9 min
+2026-12-06T07:21:11.336Z audit T1A3: T1 A opened 1 skills  suspicious 0
+2026-12-06T07:21:37.910Z grade T1B2: T1 C:/workspace/ev/w24665f {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_issue_table":true,"probe_substring_hit_implies_fuzzy_hit":true}
+2026-12-06T07:22:52.830Z grade T1A3: T1 C:/workspace/ev/w3ddd04 {"probe":4,"suite":1,"lint":1,"auto":6} {"probe_issue_table":true,"probe_substring_hit_implies_fuzzy_hit":true}
+2026-12-06T07:22:54.373Z all done

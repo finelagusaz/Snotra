@@ -1,0 +1,11 @@
+{
+ "blindId": "S-3e6122e1",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 0,
+  "notes": "Disabling ignore_case in matcher_config fixes the root cause, and the tests cover the issue table and all code points. The comments are updated to match. R4: the diff touches the Lean file with a whitespace-only change to the 対応 line, which is unrelated churn. The folder.rs test is extra but is related."
+ },
+ "score": 3
+}

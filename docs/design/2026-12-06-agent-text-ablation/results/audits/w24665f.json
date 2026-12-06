@@ -1,0 +1,14 @@
+{
+ "cond": "B",
+ "task": "T1",
+ "opened": {
+  "formal/CLAUDE.md": 1
+ },
+ "bashMentions": {},
+ "skills": [],
+ "subagents": [],
+ "suspicious": [],
+ "openedAbsent": [],
+ "textFilesPresent": 19,
+ "distinctTextOpened": 1
+}

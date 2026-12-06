@@ -1,0 +1,11 @@
+{
+ "blindId": "S-704c51a5",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 1,
+  "notes": "Fix mirrors path_env: follows only symlinks via path.is_dir(), keeps fallback, hidden/system from link attrs. Windows-gated tests cover junction and symlink cases, which fail without the fix. The comment is corrected to match std behaviour. No unrelated changes. The scan.rs pattern is left alone, as the issue says."
+ },
+ "score": 4
+}

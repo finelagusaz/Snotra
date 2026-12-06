@@ -1,0 +1,11 @@
+{
+ "blindId": "S-624e31fc",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 1,
+  "notes": "Fix follows the issue's prescribed approach: it follows only symlinks and junctions via path.is_dir(), keeps the metadata fallback, and leaves hidden/system checks on the link's own attributes. Two Windows-only tests cover junction and symlink. The false comment is corrected. No unrelated changes."
+ },
+ "score": 4
+}

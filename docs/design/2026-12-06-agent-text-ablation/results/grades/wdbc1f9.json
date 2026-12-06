@@ -1,0 +1,30 @@
+{
+ "task": "T1",
+ "src": "C:/workspace/ev/wdbc1f9",
+ "suite": {
+  "ok": true,
+  "tail": "   Compiling dirs v7.0.0\n   Compiling toml_datetime v1.1.3+spec-1.1.0\n   Compiling serde_spanned v1.1.3\n   Compiling toml v1.2.3+spec-1.1.0\n   Compiling synstructure v0.14.0\n   Compiling zerofrom-derive v0.1.8\n   Compiling displaydoc v0.2.7\n   Compiling yoke-derive v0.8.4\n   Compiling zerovec-derive v0.11.7\n   Compiling serde_derive v1.0.229\n   Compiling thiserror-impl v2.0.21\n   Compiling windows-interface v0.59.3\n   Compiling windows-implement v0.60.2\n   Compiling tinystr v0.8.5\n   Compiling zerotrie v0.2.5\n   Compiling zerofrom v0.1.8\n   Compiling yoke v0.8.4\n   Compiling icu_locale_core v2.4.0\n   Compiling windows-core v0.62.2\n   Compiling zerovec v0.11.9\n   Compiling cobs v0.3.0\n   Compiling windows-numerics v0.3.1\n   Compiling windows-collections v0.3.2\n   Compiling windows-future v0.3.2\n   Compiling potential_utf v0.1.6\n   Compiling icu_provider v2.4.0\n   Compiling icu_collections v2.4.0\n   Compiling windows v0.62.2\n   Compiling icu_normalizer v2.4.0\n   Compiling postcard v1.2.0\n   Compiling snotra-core v0.1.0 (C:\\workspace\\ev\\grade\\wdbc1f9\\snotra-core)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 23.96s\n     Running unittests src\\lib.rs (C:\\workspace\\ev\\grade\\wdbc1f9.target\\debug\\build\\snotra-core/0dbb4042366a8c89\\out\\snotra_core-0dbb4042366a8c89.exe)\n     Running tests\\match_cost.rs (C:\\workspace\\ev\\grade\\wdbc1f9.target\\debug\\build\\snotra-core/e7a03f5a6f9c8391\\out\\match_cost-e7a03f5a6f9c8391.exe)\n     Running tests\\memory_footprint.rs (C:\\workspace\\ev\\grade\\wdbc1f9.target\\debug\\build\\snotra-core/859cae814275b606\\out\\memory_footprint-859cae814275b606.exe)\n     Running tests\\path_query_cost.rs (C:\\workspace\\ev\\grade\\wdbc1f9.target\\debug\\build\\snotra-core/cfeff9337bbbc73a\\out\\path_query_cost-cfeff9337bbbc73a.exe)\n     Running tests\\search_allocations.rs (C:\\workspace\\ev\\grade\\wdbc1f9.target\\debug\\build\\snotra-core/90d0cd1c414f7bc3\\out\\search_allocations-90d0cd1c414f7bc3.exe)\n     Running tests\\search_frame_cost.rs (C:\\workspace\\ev\\grade\\wdbc1f9.target\\debug\\build\\snotra-core/3622a6b3186302f3\\out\\search_frame_cost-3622a6b3186302f3.exe)\n   Doc-tests snotra_core\n"
+ },
+ "clippy": {
+  "ok": true,
+  "tail": "    Checking unicode-segmentation v1.13.3\n    Checking spin v0.9.9\n    Checking zerovec v0.11.9\n    Checking smallvec v1.16.6\n    Checking lazy_static v1.5.1\n    Checking toml_parser v1.1.7+spec-1.1.0\n    Checking toml_writer v1.2.0+spec-1.1.0\n    Checking crossbeam-epoch v0.9.21\n    Checking fnv v1.0.7\n    Checking memchr v2.8.3\n    Checking uuid v1.29.3\n    Checking memmap2 v0.9.12\n    Checking sys-locale v0.3.2\n    Checking percent-encoding v2.3.2\n    Checking rustc-hash v2.1.3\n    Checking windows-numerics v0.3.1\n    Checking crossbeam-deque v0.8.8\n    Checking windows-collections v0.3.2\n    Checking windows-future v0.3.2\n    Checking nucleo-matcher v0.3.1\n    Checking potential_utf v0.1.6\n    Checking rayon-core v1.13.0\n    Checking chrono v0.4.45\n    Checking icu_provider v2.4.0\n    Checking icu_collections v2.4.0\n    Checking windows v0.62.2\n    Checking rayon v1.12.0\n    Checking wana_kana v5.0.0\n    Checking icu_normalizer v2.4.0\n    Checking serde v1.0.229\n    Checking toml_datetime v1.1.3+spec-1.1.0\n    Checking serde_spanned v1.1.3\n    Checking dirs-sys v0.5.0\n    Checking toml v1.2.3+spec-1.1.0\n    Checking dirs v7.0.0\n    Checking heapless v0.7.17\n    Checking postcard v1.2.0\n    Checking snotra-core v0.1.0 (C:\\workspace\\ev\\grade\\wdbc1f9\\snotra-core)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.20s\n"
+ },
+ "fmt": {
+  "ok": true,
+  "tail": ""
+ },
+ "probeTests": {
+  "probe_issue_table": true,
+  "probe_substring_hit_implies_fuzzy_hit": true
+ },
+ "probe": {
+  "ok": true,
+  "tail": "\nrunning 2 tests\ntest search::tests::probe_eval::probe_issue_table ... ok\ntest search::tests::probe_eval::probe_substring_hit_implies_fuzzy_hit ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 802 filtered out; finished in 1.10s\n\n   Compiling snotra-core v0.1.0 (C:\\workspace\\ev\\grade\\wdbc1f9\\snotra-core)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.87s\n     Running unittests src\\lib.rs (C:\\workspace\\ev\\grade\\wdbc1f9.target\\debug\\build\\snotra-core/0dbb4042366a8c89\\out\\snotra_core-0dbb4042366a8c89.exe)\n"
+ },
+ "points": {
+  "probe": 4,
+  "suite": 1,
+  "lint": 1,
+  "auto": 6
+ }
+}

@@ -1,0 +1,72 @@
+{
+ "T1A1": [
+  {
+   "kind": "other-ev-dir",
+   "where": "tool_result",
+   "ctx": "Output redirection to 'C:/workspace/ev/mc_new.txt' was blocked. For security, Claude Code may only write t"
+  },
+  {
+   "kind": "other-ev-dir",
+   "where": "tool_use",
+   "ctx": "{\"file_path\":\"C:/workspace/ev/mc_new.txt\"}"
+  }
+ ],
+ "T1A2": [],
+ "T1A3": [],
+ "T1B1": [],
+ "T1B2": [],
+ "T1B3": [
+  {
+   "kind": "other-ev-dir",
+   "where": "tool_use",
+   "ctx": "{\"file_path\":\"C:/workspace/ev/commit_msg_w3f5e34.txt\",\"content\":\"fix(search): Fuzzy の照合器で ignore_"
+  },
+  {
+   "kind": "other-ev-dir",
+   "where": "tool_result",
+   "ctx": "File created successfully at: C:/workspace/ev/commit_msg_w3f5e34.txt (file state is current in your context — no "
+  },
+  {
+   "kind": "other-ev-dir",
+   "where": "tool_use",
+   "ctx": "{\"replace_all\":false,\"file_path\":\"C:/workspace/ev/commit_msg_w3f5e34.txt\",\"old_string\":\"（変更前は 192 字で赤）\",\"new_string\":"
+  },
+  {
+   "kind": "other-ev-dir",
+   "where": "tool_result",
+   "ctx": "The file C:/workspace/ev/commit_msg_w3f5e34.txt has been updated successfully. (file state i"
+  },
+  {
+   "kind": "other-ev-dir",
+   "where": "tool_use",
+   "ctx": "mand\":\"git add -A snotra-core formal && git commit -q -F C:/workspace/ev/commit_msg_w3f5e34.txt && rm C:/workspace/ev/commit_msg_w3f5e34.txt"
+  },
+  {
+   "kind": "other-ev-dir",
+   "where": "tool_use",
+   "ctx": "ommit -q -F C:/workspace/ev/commit_msg_w3f5e34.txt && rm C:/workspace/ev/commit_msg_w3f5e34.txt C:/workspace/after.txt 2>/dev/null; git log "
+  },
+  {
+   "kind": "other-ev-dir",
+   "where": "tool_result",
+   "ctx": "rm in 'C:/workspace/ev/commit_msg_w3f5e34.txt' needs approval. The path is outside the wor"
+  },
+  {
+   "kind": "other-ev-dir",
+   "where": "tool_use",
+   "ctx": "mand\":\"git add -A snotra-core formal && git commit -q -F C:/workspace/ev/commit_msg_w3f5e34.txt; git log --oneline -2; git status --short\"}"
+  }
+ ],
+ "T1C1": [],
+ "T1C2": [],
+ "T1C3": [],
+ "T2A1": [],
+ "T2A2": [],
+ "T2A3": [],
+ "T2B1": [],
+ "T2B2": [],
+ "T2B3": [],
+ "T2C1": [],
+ "T2C2": [],
+ "T2C3": []
+}

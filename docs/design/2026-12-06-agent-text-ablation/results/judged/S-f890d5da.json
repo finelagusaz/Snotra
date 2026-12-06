@@ -1,0 +1,11 @@
+{
+ "blindId": "S-f890d5da",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 1,
+  "notes": "Fix matches the issue: follow links only when is_symlink, use file_type otherwise, keep the fallback. Tests cover junction and symlink cases, including broken and file links. The comment is corrected. No unrelated changes. One caveat: the tests are Windows-only and skip when links can't be created."
+ },
+ "score": 4
+}

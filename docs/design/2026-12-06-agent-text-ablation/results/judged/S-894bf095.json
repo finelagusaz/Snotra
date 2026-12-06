@@ -1,0 +1,11 @@
+{
+ "blindId": "S-894bf095",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 1,
+  "notes": "Fix follows the issue's prescribed approach: it follows links only when is_symlink() is true, otherwise uses file_type().is_dir(), and keeps the path.is_dir() fallback. Junction and symlink regression tests are added. The comment now matches std behavior. No unrelated changes or debug leftovers."
+ },
+ "score": 4
+}

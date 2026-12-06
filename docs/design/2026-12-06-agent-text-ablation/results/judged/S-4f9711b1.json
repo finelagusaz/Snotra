@@ -1,0 +1,11 @@
+{
+ "blindId": "S-4f9711b1",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 1,
+  "notes": "Fix follows the issue: follows links only for symlink file types, keeps the path.is_dir() fallback, and judges hidden/system on the link's own attributes. Windows-only tests cover junction, dir symlink, file symlink and broken link. The comment is corrected. No unrelated changes."
+ },
+ "score": 4
+}

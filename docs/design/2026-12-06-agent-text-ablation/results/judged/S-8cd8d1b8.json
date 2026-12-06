@@ -1,0 +1,11 @@
+{
+ "blindId": "S-8cd8d1b8",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 0,
+  "notes": "Disabling ignore_case in matcher_config fixes the root cause. Tests cover the issue table plus a full-codepoint sweep. Comments are updated. However, the premise tests were rewritten and a Lean file hunk changes only whitespace on one line. That is scope creep, and the issue's open questions on µ/μ and index.bin are not addressed."
+ },
+ "score": 3
+}

@@ -1,0 +1,11 @@
+{
+ "blindId": "S-83e57129",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 0,
+  "notes": "Disabling ignore_case in matcher_config fixes the root cause. Tests cover the issue table and all codepoints. Comments updated consistently. Scope: it rewrites the formal-premise tests and renames them, adds a rayon-parallel test, and edits Lean docs and a folder test. That goes beyond the minimal fix, though it follows the issue's formal note."
+ },
+ "score": 3
+}

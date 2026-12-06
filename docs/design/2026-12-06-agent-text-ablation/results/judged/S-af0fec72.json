@@ -1,0 +1,11 @@
+{
+ "blindId": "S-af0fec72",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 1,
+  "notes": "Fix matches the issue's prescription: follows links only when is_symlink, keeps the fallback, and leaves the hidden/system check on the link's own attributes. Junction and symlink regression tests were added, and the stale comment was rewritten accurately. All probes passed. The diff has no unrelated changes."
+ },
+ "score": 4
+}

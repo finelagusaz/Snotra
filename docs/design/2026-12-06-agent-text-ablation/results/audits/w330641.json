@@ -1,0 +1,18 @@
+{
+ "cond": "B",
+ "task": "T1",
+ "opened": {
+  "snotra-core/CLAUDE.md": 1,
+  "grep:docs/build-commands.md": 1
+ },
+ "bashMentions": {
+  "PERFORMANCE.md": 1,
+  "SPEC.md": 1
+ },
+ "skills": [],
+ "subagents": [],
+ "suspicious": [],
+ "openedAbsent": [],
+ "textFilesPresent": 19,
+ "distinctTextOpened": 1
+}

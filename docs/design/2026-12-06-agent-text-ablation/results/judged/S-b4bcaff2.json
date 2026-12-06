@@ -1,0 +1,11 @@
+{
+ "blindId": "S-b4bcaff2",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 1,
+  "notes": "Fix follows the issue's approach: follow links only when is_symlink, keep the metadata-failure fallback, and leave hidden/system on the link's own attributes. Probes pass. Tests cover junction, symlink to dir, file link and broken link, and would fail before the fix. The stale comment is corrected. No unrelated changes."
+ },
+ "score": 4
+}

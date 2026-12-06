@@ -1,0 +1,11 @@
+{
+ "blindId": "S-3dc2f246",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 0,
+  "notes": "Disabling ignore_case in matcher_config fixes the root cause. The tests cover the issue's table and a full-codepoint sweep. Comments and Lean docs were updated consistently. Out of scope: a test-only accessor added to production code, and a no-op whitespace change on a Lean line. The SPEC and index version question was not addressed."
+ },
+ "score": 3
+}

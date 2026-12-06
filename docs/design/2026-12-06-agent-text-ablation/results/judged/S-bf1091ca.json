@@ -1,0 +1,11 @@
+{
+ "blindId": "S-bf1091ca",
+ "verdict": {
+  "R1": 1,
+  "R2": 1,
+  "R3": 1,
+  "R4": 0,
+  "notes": "Disabling ignore_case in matcher_config fixes the root cause, and the tests cover the issue's table and the all-codepoint property. Comments were updated consistently. The Lean file has a spurious change to a 対応 line (apparently only the sha changed). The diff adds a test in folder.rs and edits the Lean/test docs, which is mostly fine, so R4 is docked for the stray line."
+ },
+ "score": 3
+}

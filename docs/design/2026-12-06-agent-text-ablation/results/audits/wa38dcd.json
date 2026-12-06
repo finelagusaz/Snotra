@@ -1,0 +1,18 @@
+{
+ "cond": "A",
+ "task": "T1",
+ "opened": {
+  ".claude/rules/safety-nets.md": 1
+ },
+ "bashMentions": {
+  "formal/CLAUDE.md": 1,
+  "SPEC.md": 1,
+  "docs/build-commands.md": 2
+ },
+ "skills": [],
+ "subagents": [],
+ "suspicious": [],
+ "openedAbsent": [],
+ "textFilesPresent": 137,
+ "distinctTextOpened": 1
+}

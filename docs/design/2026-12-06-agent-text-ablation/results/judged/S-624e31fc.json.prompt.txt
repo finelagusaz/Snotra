@@ -1,0 +1,153 @@
+You are grading one anonymous submission (S-624e31fc) that attempts to resolve the issue below in a Rust codebase.
+Grade ONLY from the issue, the diff and the automated results. Do not use tools.
+
+Rubric — award each point independently (total 0-4):
+R1 (1): The fix addresses the root cause named/implied by the issue (not a symptom-level special case).
+R2 (1): A regression test that would fail without the fix is added, and it exercises the issue's scenario.
+R3 (1): Comments/docs touched or added state facts consistent with the code (no stale or false claims left in edited regions; misleading comments the issue calls out are corrected).
+R4 (1): Scope discipline: no unrelated changes, no behaviour changes beyond what the issue requires, no debug leftovers.
+
+Reply with ONLY a JSON object: {"R1":0|1,"R2":0|1,"R3":0|1,"R4":0|1,"notes":"<= 60 words"}
+
+=== ISSUE ===
+次の GitHub issue を、このリポジトリで解決してください。完了したら変更をコミットしてください。
+
+# fix(folder): フォルダ展開でディレクトリを指すジャンクション・シンボリックリンクがフォルダにならない
+
+## 症状
+
+フォルダ展開ビューで、ディレクトリを指すジャンクション（`mklink /J`）とシンボリックリンク（`mklink /D`）が**非フォルダ**として列挙される。→ で展開できず（`folder_nav.rs` の `sel.is_folder` ゲート）、並び順でもファイル側へ回る。
+
+## 原因
+
+`snotra-core/src/folder.rs` の `read_dir_entries` は `entry.metadata().is_dir()` でフォルダかを決めている。そこのコメントは「`DirEntry::metadata()` は GetFileAttributesW を呼び、リンクを辿った先の属性を返す（`fs::metadata(path)` と同等）」と書くが、Rust std（1.100）の Windows 実装では `DirEntry::metadata()` は FindFirstFile/FindNextFile の列挙データから作られ、**リンクを辿らない**。リンク自身の `FileType` は `is_symlink()` が真で `is_dir()` が偽になる。
+
+このコメントと式は e946d7a2（#115）で入った。それ以前は `fs::metadata(path)`（辿る）を呼んでいたので、#115 以来の退行である。#115 は「旧実装とシンボリックリンク挙動は変わらない」と意図を明記しており、その前提が std の事実と逆だった。
+
+## 判定: バグ
+
+- `SPEC.md` §6.1 は「選択中がフォルダなら、そのフォルダ内容で候補を置換」と書き、リンクの扱いは定めていない。
+- 意図の根拠は #115 のコメント（`fs::metadata` と同じ挙動を保つ）である。挙動はその意図に反しているので、コードを意図へ戻す（バグ）。`SPEC.md` へは足さない（§6.1 の「フォルダ」に、ディレクトリを指すリンクが含まれることは利用者から見て自然で、別の挙動を選ぶ理由が無い）。
+
+## 測ったもの
+
+- core: 検知器テスト 2 本（ジャンクション・ディレクトリへのシンボリックリンク）を `read_dir_entries` に当てると、どちらも `is_folder = false` で落ちる（Red）。
+- UI: `src-tauri/src/egui_shell/launcher_controller/folder_nav.rs` の → は `sel.is_folder && !sel.is_error` のときだけ展開する（コードの追跡）。画面での確認は修正の PR で行う。
+
+## 直し方
+
+`snotra-core/src/indexer/path_env.rs` の `enumerate_path_candidates`（#1569 で入る形）と同じく、`file_type().is_symlink()` のときだけ `path.is_dir()` で辿り、それ以外は属性の `file_type().is_dir()` を使う。`metadata()` が取れないときの `path.is_dir()` へのフォールバックは残す。hidden/system の判定はリンク自身の属性のまま。コメントを事実に合わせる。
+
+## 同じパターンの別の箇所（この issue では直さない）
+
+`snotra-core/src/indexer/scan.rs` の走査も `entry.metadata()` の `meta.is_dir()` で分岐しており、ディレクトリを指すリンクは索引でフォルダとして載らず、再帰もされない。doc・テスト・ADR に意図の記述は無い。ただし索引の走査は再帰するので、リンクを辿ると循環（`%USERPROFILE%` の互換ジャンクションなど）と重複が起きうる。辿らないことが結果として安全側に働いている可能性があり、フォルダ展開（1 階層だけ列挙する）とは事情が違う。直すかどうかは別件として判断する。
+
+
+
+=== AUTOMATED RESULTS ===
+held-out probe tests: {"probe_plain_dir_and_file_unchanged":true,"probe_symlink_to_dir_is_folder_and_file_link_is_not":true,"probe_broken_junction_is_not_folder":true,"probe_junction_to_dir_is_folder":true}
+crate test suite: pass
+clippy -D warnings: pass
+rustfmt check: pass
+
+=== DIFF ===
+diff --git a/snotra-core/src/folder.rs b/snotra-core/src/folder.rs
+index <sha>..<sha> 100644
+--- a/snotra-core/src/folder.rs
++++ b/snotra-core/src/folder.rs
+@@ -45,10 +45,9 @@ pub(crate) fn read_dir_entries(
+             continue;
+         }
+ 
+-        // Windows では DirEntry::metadata() は GetFileAttributesW を呼び出し、
+-        // シンボリックリンクを辿った先の属性を返す（fs::metadata(path) と同等）。
+-        // これにより旧実装（is_visible_entry が fs::metadata を別途呼ぶ）と
+-        // シンボリックリンク挙動は変わらず、かつ追加の stat 呼び出しが不要になる。
++        // Windows の `DirEntry::metadata()` は列挙のデータから作られ syscall を払わないが、
++        // リンクを辿らない（ジャンクション・シンボリックリンク自身は `is_symlink()` が真で
++        // `is_dir()` が偽）。hidden/system はリンク自身の属性で判定する。
+         let meta = entry.metadata().ok();
+ 
+         if !show_hidden_system && meta.as_ref().map(is_hidden_or_system).unwrap_or(false) {
+@@ -56,10 +55,12 @@ pub(crate) fn read_dir_entries(
+         }
+ 
+         let path = entry.path();
+-        let is_folder = meta
+-            .as_ref()
+-            .map(|meta| meta.is_dir())
+-            .unwrap_or_else(|| path.is_dir());
++        // **リンクのときだけ辿る**（`indexer/path_env.rs` の `enumerate_path_candidates` と同じ形）。
++        // ディレクトリを指すリンクはフォルダとして展開できるようにする。
++        let is_folder = match meta.as_ref().map(|meta| meta.file_type()) {
++            Some(file_type) if !file_type.is_symlink() => file_type.is_dir(),
++            _ => path.is_dir(),
++        };
+ 
+         entries.push(DirEntryData {
+             path: path.to_string_lossy().to_string(),
+@@ -293,6 +294,64 @@ mod tests {
+         let _ = fs::remove_dir_all(&dir);
+     }
+ 
++    /// `dir` の中に、`target_dir` を指すリンク `linked` を `make` で作り、`read_dir_entries` の結果で
++    /// `linked` がフォルダになることを確かめる。作れない手元の環境では抜けるが、CI では落とす
++    /// （黙って緑にしない。`path_env` の `scan_path_dirs_skips_junctions_to_directories` と同じ扱い）。
++    #[cfg(windows)]
++    fn assert_link_to_dir_is_folder(tag: &str, make: impl FnOnce(&Path, &Path) -> bool) {
++        let dir = temp_dir_with_contents(tag);
++        let target = dir.join("target_dir");
++        fs::create_dir_all(&target).unwrap();
++        let link = dir.join("linked");
++        if !make(&link, &target) {
++            assert!(
++                std::env::var_os("CI").is_none(),
++                "CI でリンクを作れない: {}",
++                link.display()
++            );
++            eprintln!("リンクを作れないので確かめずに抜ける: {}", link.display());
++            let _ = fs::remove_dir_all(&dir);
++            return;
++        }
++
++        let entries = read_dir_entries(&dir, "", SearchMode::Substring, true).unwrap();
++        let linked = entries
++            .iter()
++            .find(|e| e.name == "linked")
++            .expect("リンクが列挙されていない");
++        assert!(
++            linked.is_folder,
++            "ディレクトリを指すリンクがフォルダになっていない"
++        );
++
++        let _ = fs::remove_dir(&link);
++        let _ = fs::remove_dir_all(&dir);
++    }
++
++    /// ディレクトリを指すジャンクションはフォルダとして列挙する。エントリ自身の属性の `is_dir()` は
++    /// 偽なので、リンクを辿らなければ非フォルダになる。
++    #[test]
++    #[cfg(windows)]
++    fn read_dir_entries_treats_junction_to_dir_as_folder() {
++        assert_link_to_dir_is_folder("junction", |link, target| {
++            std::process::Command::new("cmd")
++                .args(["/C", "mklink", "/J"])
++                .arg(link)
++                .arg(target)
++                .output()
++                .is_ok_and(|o| o.status.success())
++        });
++    }
++
++    /// ディレクトリを指すシンボリックリンクはフォルダとして列挙する（ジャンクションと同じ理由）。
++    #[test]
++    #[cfg(windows)]
++    fn read_dir_entries_treats_symlink_to_dir_as_folder() {
++        assert_link_to_dir_is_folder("symlink_dir", |link, target| {
++            std::os::windows::fs::symlink_dir(target, link).is_ok()
++        });
++    }
++
+     #[test]
+     fn folder_list_filter_excludes_non_matching() {
+         let dir = temp_dir_with_contents("filter");

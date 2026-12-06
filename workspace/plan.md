@@ -159,6 +159,9 @@ Step 3 ラウンド 6: アンカー `11131eb1` / verify:tree green（A・E・F �
 - [x] R6-W1: `activation/tests.rs` に `on_input_changed_passes_the_elapsed_time_before_updating_it` を足す（経過の読み出し → `last_input_at` の更新 → `on_input(since_prev)` の順を固定）。N8（`Duration::ZERO` を渡す）と N7（更新の後に読む）を本体へ一時的に当て、どちらも assert で落ちることを確かめてから戻した。`//!` の先頭行を検査の範囲に合わせる
 - [x] 軸の違うレビュー 3 回目の nit: `input_idle` の doc の括弧書きに `cancel` を足す。`input_after_fire_interval_leads_even_while_armed` が起こりえない経過（`poll(20)` の後の `ZERO`）を渡すのを、20 ms・5 ms に直す
 - [x] `SnotraTraceInvariants.psm1` のコメントの「#1599 の測定では人工の遅延なしで 20 ms 間隔の打鍵が追い越しを起こした」は write-through の測定に基づく誤りだったので、パイプで受けた測定（20 巡で 0〜2 件）へ直す
+- [x] R7 の指摘を直す: R7-M1（「測っていないもの」の行が止まる帯を #1596 の層 1 の正味に合わせ、この機体では普通の打鍵が入らないと書き直す）、R7-L1（`SnotraTraceInvariants.psm1` の件数を節の値「10 巡で 0 件」に合わせる）、R7-L2（「打鍵の時刻で判定」を「前の打鍵からの経過で判定」に直し、経過がフレームの時刻であることと 60 Hz の見込みの前提を添える）、R7-L3（配線の検査の doc に、綴りの部分一致であって値の流れではない死角を書く）
+
+Step 3 ラウンド 7: アンカー `3c826112` / verify:tree green（A・E・F・`test:powershell` 全 exit 0） / 委譲レビュー Critical 0・High 0・Medium 1・Low 3・⚠️ 3（R7-W1: 「製品の欠陥ではなかった」は trace の待ちに限った話で、trace 以外で打鍵のフレームが遅れれば同じ形で trailing に落ちうる——PR 本文では範囲を付ける。R7-W2: 表・箇条・plan の数の内部整合は一致。R7-W3: 争点に新しい反証なし） / 変異注入 6 件: N7・N8・V1（別メソッドへ移す）・V2（改名・想定した偽陽性）は赤、V3（同名で覆い隠す）・V4（コメントに綴りを残して定数を渡す）は生存（綴りの検査の構造上の死角。R7-L3 で doc に書いた） / 実地の確かめ: 該当なし（新しい手順は測定の作法だけで、release と注入スクリプトが要り複製で打てない）
 - 残すもの（PR の「残したもの」へ）: M10（製品値の armed の窓 50 ms を守る検査は無い。計画の「定数のテストは置かない」）、M6（`armed_for.max(interval)` を外す変異が生き残る）、行が止まる帯（未測定。`PERFORMANCE.md` の「測っていないもの」）、Enter と `/r` が走っている検索の錠を待つ分（同）
 
 ### Phase 3 — 検証

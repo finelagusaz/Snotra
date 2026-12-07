@@ -1,7 +1,7 @@
 use snotra_core::instant::expand_instant_command;
 
 /// instant action の種別ディスパッチ核（egui 経路 = `egui_shell::launcher_controller::LauncherController::execute_instant_selected`
-/// が呼ぶ・#532 SU3 M3。IPC 経路は SU7 PR3 のフロント撤去で消滅）。
+/// が呼ぶ・#532 SU3 M3）。
 /// clipboard は呼び出し側がエンジンロック外で読んで渡す（Win32 がブロックしうるため）。
 ///
 /// 変数展開: URL テンプレートは自動エンコード、それ以外は生展開。

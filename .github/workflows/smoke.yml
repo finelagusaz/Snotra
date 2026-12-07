@@ -10,8 +10,6 @@ on:
     # （ウィンドウ生成・ホットキー・スラッシュコマンド）を含みうる変更、および依存 manifest/lockfile に
     # 触れた PR で自動起動する。手動実行は workflow_dispatch。
     # 拾いすぎ（配下 *.md 等）は過剰実行で安全側ゆえ negation を足さない。
-    # WebView2 e2e（Playwright + tauri-driver）は #532 SU7 flip で撤去済み——後継は smoke-egui job
-    # （egui 経路の自動回帰の最低線）+ 手動 GUI smoke 体制（docs/build-commands.md）。
     paths:
       - 'src-tauri/**'
       # 描画ループ・入力・IME・repaint を所有する接着層（#701）。src-tauri だけを列挙していた頃は、
@@ -57,8 +55,8 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # egui 経路の自動回帰 smoke（#532 SU7・e2e/ 撤去後の後継の最低線）。
-  # Node/npm は使わない——フロント資産は PR3 で撤去済みで、tauri codegen もフロント入力を
+  # egui 経路の自動回帰 smoke（自動回帰の最低線）。
+  # Node/npm は使わない——フロント資産は無く、tauri codegen もフロント入力を
   # 要求しない（frontendDist なし）。smoke は npm を経由せず `pwsh -File` で直接呼ぶ。npm 経由だと
   # npm.ps1 の経路によって `--` が消え、#1366 以後の入口は位置引数を拒んで止まる（#1296）。
   smoke-egui:
@@ -109,8 +107,6 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: cargo build --release -p snotra
 
-      # flip 済み（#532 SU7 PR2）: env なし＝「既定が egui であること」自体が検証対象（spec 決定 3）。
-      #
       # **順序は自由である**（#804）: 両 smoke が SNOTRA_CONFIG_DIR で自分の検証用プロファイルを
       # 持つようになったため、以前の「startup smoke より前に置く」制約（#686）は消えた。実 config の
       # 有無に依存する形そのものが無くなったので、`-SeedConfig` / `-RequireResults` も撤去してある。

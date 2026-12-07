@@ -66,7 +66,7 @@ cargo doc --workspace --no-deps --document-private-items                        
 
 ### B. TypeScript ファイル（`vitest.config.ts` 等）を変更した場合
 
-TS の型検査は、#532 SU7 のフロント撤去で無くなった（`tsconfig.json` ごと削除した）。残る `.ts` は `vitest.config.ts` だけで、その変更は `npm test` が検証する。
+TS の型検査は無い（フロントを撤去し、`tsconfig.json` も無い）。残る `.ts` は `vitest.config.ts` だけで、その変更は `npm test` が検証する。
 
 ### C. ウィンドウ生成／表示順・ホットキー・スラッシュコマンドに触れた場合（A／B に追加）
 
@@ -75,12 +75,12 @@ cargo build -p snotra       # 必須: 実バイナリを起動する検査の前
 npm test                    # 必須: ユニットテスト（Vitest: .claude/hooks + .githooks + scripts）
 npm run test:powershell     # 必須: Pester（共有 smoke 配管 + 実バイナリ統合）
 npm run smoke:startup       # 必須: 起動時スモーク（trace 出力・検証用プロファイル・非 first-run の検証）
-npm run smoke:egui          # 必須: egui show/hide スモーク（hotkey 注入 + trace 検証・#532 SU7）
+npm run smoke:egui          # 必須: egui show/hide スモーク（hotkey 注入 + trace 検証）
 ```
 
 - `test:powershell` は、Pester 6.0.1 を `target/pester/` へ固定の版で取得し、グローバル環境を変えない。統合テストが使う本体は `cargo metadata` の `target_directory` から導くので、`CARGO_TARGET_DIR` に追随する。未ビルドなら、先に `cargo build -p snotra` を実行する。別の本体を検査するときだけ、`npm run test:powershell '--' -ExePath <path>` と打つ
 - **実バイナリを起動する検査の前に、`cargo build -p snotra` を打つ。** `cargo test` がビルドするのはテストターゲットであって、`target/debug/snotra.exe` ではない。危ないのは「未ビルド」より「古いまま在る」ほうである。検査は成功したまま、変更前の挙動を測って赤や緑を出す（#835 では 2 時間前のバイナリを測り、直したはずの伸縮を FAIL として観測した）
-- WebView2 の E2E（Playwright + tauri-driver）は、#532 SU7 の flip で撤去した。後継は `smoke:egui`（自動回帰の最低線）と、手動の GUI smoke（カテゴリ D）である
+- E2E テストは無い。自動回帰の最低線は `smoke:egui` で、残りは手動の GUI smoke（カテゴリ D）が見る
 - **「通常の CI が緑」だけで、smoke 済みと読まない**
   - `npm test` は通常の PR CI（`ci.yml`）で自動実行されるが、`smoke:startup` / `smoke:egui` は通常の PR CI では走らない
   - `src-tauri`・`snotra-egui-runtime`（描画ループを所有する・#701 で追加）・`snotra-egui-raster`（その CPU ラスタ）・依存の manifest / lockfile などを含む変更では、`Smoke` workflow（`smoke.yml`）が paths によって自動起動し、両 smoke を実行する。paths の外の変更で回したいときは、`workflow_dispatch`（手動実行）を使う
@@ -109,7 +109,7 @@ npm run smoke:manual '--' -PostToPr # 記録を PR コメントへ投稿する
 - **新機能のために、先回りして `$items` へ項目を足さない。** 足す条件は「その表示が実際に一度回帰したとき」である
   - `scripts/manual-smoke.ps1` の `$items`（常設の項目）が SSOT であり、PR 本文の目視表とは別の母集団である（写しではない・#836）
   - `$items` に載るのは、どの変更でも壊れうる横断的な不変条件である。PR 本文の表は、その PR 限りの受け入れ確認である
-- **`cargo run` には必ず `-p snotra` を付ける**（既定は egui・#532 SU7 の flip 済み・env フラグは不要）。`-p` を欠くと、ルートでは bin を決められずにエラーになる（候補は `snotra` / `snotra-settings`。実測: `error: cargo run could not determine which binary to run`）。cwd が crate の配下なら、その crate の bin が起動する
+- **`cargo run` には必ず `-p snotra` を付ける**。`-p` を欠くと、ルートでは bin を決められずにエラーになる（候補は `snotra` / `snotra-settings`。実測: `error: cargo run could not determine which binary to run`）。cwd が crate の配下なら、その crate の bin が起動する
 
 #### `[visual]` の色を変える変更は、**非既定色で**目視する
 
@@ -282,13 +282,13 @@ cargo check --workspace          # Rust 全 crate 型チェック
 cargo clippy --workspace --all-targets -- -D warnings  # lint チェック（カテゴリ A と同じ）
 cargo fmt --all                  # 整形の**修復**（検査は カテゴリ A の `cargo fmt --all -- --check`・#858）
 cargo run -p snotra-settings     # snotra-settings（egui ネイティブ設定 GUI）の単独起動
-cargo run -p snotra              # 製品メインウィンドウ（egui 既定・#532 SU7 flip 済み。視覚スモークはこれ）
+cargo run -p snotra              # 製品メインウィンドウ（視覚スモークはこれ）
 npm run verify                   # Rust + node 一括検証（cargo check --workspace + npm test）
 npm run smoke:startup             # 起動時スモーク（trace 出力・検証用プロファイル・非 first-run の検証）
-npm run smoke:egui                # egui 経路の show/hide スモーク（keybd_event 注入 + trace検証・#532 SU7。既定は debug 本体を導く・CI は release を明示）
+npm run smoke:egui                # egui 経路の show/hide スモーク（keybd_event 注入 + trace検証・既定は debug 本体を導く・CI は release を明示）
 npm run bench:startup             # 起動の端から端までの内訳実測（区間ごとの min/p50/max・詳細: PERFORMANCE.md）
 pwsh -NoProfile -File scripts/occupy-hotkey.ps1 -DurationSeconds 120  # 検証用プロファイルの既定ホットキーを先に握り、本体の RegisterHotKey を実際に失敗させる（startup:failed の検算・#1009。用途の正本はスクリプトの .NOTES）
-npm run measure:memory            # メモリ実測（PrivWS 軸・snotra + 設定サイドカーを合算・#532 flip 基準 3）
+npm run measure:memory            # メモリ実測（PrivWS 軸・snotra + 設定サイドカーを合算）
 npm run measure:memory:stages     # メモリ実測（起動→表示→検索→hide の段階別・前景計測。実行中の snotra を kill する）
 npm run tauri build              # リリースビルド（NSIS バンドル。`prepare:sidecar` で binaries/ を用意してから）
 ```
@@ -331,7 +331,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
   - **trace 0 件は失敗にする**（#690 follow-up）。起動経路を何も観測できていないからである。CI runner のコールドスタートで実際に trace 0 行を観測しており、旧 smoke はその状態でも緑を返していた
   - **待ち方**: 最初の trace を待ってから、観測時間 `WaitMs` を始める（`-FirstTraceTimeoutMs`・既定 12s）。固定待機だけだと、遅い側に振れた起動が丸ごと無音になる（同じ runner・同じバイナリで、最初の trace までが 0.6s〜8s 超とばらつき、5 回中 3 回が無音だった）。固定待機を一律に伸ばさないのは、速い起動まで毎回待つことになるためである
   - **成功時にも出す値**: サマリ表の `event_count`（検査が実際に何かを見たことを示す肯定的な報告）と、`first_trace_ms`（分散の原因が未解明なので、予算に触れる前に悪化を読めるようにする。`n/a` は予算内に 1 行も出なかったことを表す）
-- `scripts/smoke-egui.ps1` は、egui 経路の自動回帰の最低線である（#532 SU7・e2e/ 撤去後の後継）
+- `scripts/smoke-egui.ps1` は、egui 経路の自動回帰の最低線である
   - **流れ**: `SNOTRA_TRACE=1` で起動し、keybd_event などで注入して、trace のイベントを観測する。起動は 2 回（既定のプロファイルと toast あり）である。検査の一覧と順序の正本は、同スクリプトの `# --- … ---` の見出し行である（ここに写すと、検査を足すたびに古くなる）
   - **注入する hotkey**: 起動時の `hotkey:registered` trace から導いた VK 列を、押下順に押し、解放まで含めて注入する（対応表の SSOT は `src-tauri/src/platform/hotkey.rs` の `injection_vks`）。`-HotkeyVks` を明示すると、trace より優先される（trace を出さない旧バイナリの検証など）
   - **プロファイル**: 検証用プロファイル（`SNOTRA_CONFIG_DIR` で `target/smoke-egui/profile` を指す・#804）へ、最小の有効な TOML を常に seed する。実ユーザーの `%APPDATA%\Snotra` は、読みも書きもしない。退避も復元も持たないことが、異常終了しても実 config が壊れない構造的な保証である。seed を置く理由は、`scripts/lib/SnotraSmoke.psm1` の `New-SnotraVerificationProfile` のコメントが正本である
@@ -377,7 +377,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 | `npm run governance:check`（#587・ガバナンス文書検査） | `ci.yml`（governance-check） | PR 自動（**`skip-ci` 非対象** — if ガードを持たず常時実行） |
 | `npm run formal:check`（Lean の定理・公理・モデルの照合） | `ci.yml`（formal-check） | PR 自動（**`skip-ci` 非対象** — if ガードを持たず常時実行） |
 | `npm run smoke:startup`（注） | `smoke.yml`（smoke-egui job） | 対象 paths を含む PR（自動）/ main への push（**全マージ**・rust-cache の warm が目的）/ 手動 dispatch |
-| `npm run smoke:egui`（#532 SU7・egui 経路の自動回帰・注） | `smoke.yml`（smoke-egui job） | 対象 paths を含む PR（自動）/ main への push（**全マージ**・rust-cache の warm が目的）/ 手動 dispatch |
+| `npm run smoke:egui`（egui 経路の自動回帰・注） | `smoke.yml`（smoke-egui job） | 対象 paths を含む PR（自動）/ main への push（**全マージ**・rust-cache の warm が目的）/ 手動 dispatch |
 | `npm run bench:startup`（起動内訳の観測・`continue-on-error: true`・`scripts/bench-startup.ps1` を直接実行） | `smoke.yml`（smoke-egui job） | 対象 paths を含む PR（自動）/ main への push（**全マージ**）/ 手動 dispatch |
 | `npm run smoke:startup`（**配布前の起動ゲート**） | `release.yml`（build-and-release job） | `create-release.yml` の手動 dispatch からの `workflow_call` |
 

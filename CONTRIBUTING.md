@@ -45,7 +45,7 @@
 最初のセットアップから開発実行までの最短経路は以下の通り（コマンドの詳細・補足は SSOT を参照）:
 
 1. `npm ci` で依存をインストール（githooks bootstrap・セーフティネット vitest 用）
-2. `cargo run -p snotra` で開発実行（egui 既定・#532 SU7 flip 済み）
+2. `cargo run -p snotra` で開発実行
 3. 設定 GUI のみ確認したい場合は `cargo run -p snotra-settings`
 
 ## アーキテクチャ
@@ -84,4 +84,4 @@ Visual Studio の「Desktop development with C++」ワークロードと Windows
 
 ### 自動回帰 smoke が失敗する
 
-`npm run smoke:egui`（egui show/hide + results ウィンドウ show/hide の trace 観測）と `npm run smoke:startup` が自動回帰の最低線です（WebView2 e2e は #532 SU7 で撤去済み）。**注入する hotkey は指定不要です**——起動時の `hotkey:registered` trace から、アプリが実際に登録した VK 列を読みます（対応表の SSOT は `src-tauri/src/platform/hotkey.rs` の `injection_vks`）。`-HotkeyVks` は明示指定の override として残っています（trace を出さない旧バイナリの検証など）。詳細は `docs/build-commands.md` スモーク運用メモ。
+`npm run smoke:egui`（egui show/hide + results ウィンドウ show/hide の trace 観測）と `npm run smoke:startup` が自動回帰の最低線です。**注入する hotkey は指定不要です**——起動時の `hotkey:registered` trace から、アプリが実際に登録した VK 列を読みます（対応表の SSOT は `src-tauri/src/platform/hotkey.rs` の `injection_vks`）。`-HotkeyVks` は明示指定の override として残っています（trace を出さない旧バイナリの検証など）。詳細は `docs/build-commands.md` スモーク運用メモ。

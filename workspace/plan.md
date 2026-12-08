@@ -81,12 +81,12 @@
 
 ### Phase 2 — 呼び出し点と実測
 - [x] `window_coordinator.rs` の 2 関数と `mod.rs` の re-export
-- [ ] `search_worker.rs` の差し替えと M1 の 60 Hz 実測
-- [ ] `view.rs` の差し替えと M2 の 60 Hz 実測
+- [x] `search_worker.rs` の差し替えと M1 の 60 Hz 実測
+- [x] `view.rs` の差し替えと M2 の 60 Hz 実測
 
 ### Phase 3 — 文書
-- [ ] `snotra-egui-runtime/CLAUDE.md`・`repaint.rs` の `//!` とループ内のコメント・`monitor.rs` の `//!`・`search_worker.rs` の `//!`・`wake_results` の doc・`docs/architecture.md`
-- [ ] `PERFORMANCE.md` の #1612 の節
+- [x] `snotra-egui-runtime/CLAUDE.md`・`repaint.rs` の `//!` とループ内のコメント・`monitor.rs` の `//!`・`search_worker.rs` の `//!`・`wake_results` の doc・`docs/architecture.md`
+- [x] `PERFORMANCE.md` の #1612 の節
 
 ### Phase 4 — 検証
 - [ ] カテゴリ A・C・E/F

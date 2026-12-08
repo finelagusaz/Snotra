@@ -14,9 +14,10 @@ min / p50 / max を出す（issue #1000）。
 規則・恒等式はすべて Rust 側の doc が正本である。
 
 .NOTES
-**最小値だけに畳まない。** このハーネスが答えるべき問いは「起動が何 ms か」ではなく
-「`smoke-startup.ps1` が記録した 0.6〜8s の分散がどの区間に住むか」であり、
-**分散そのものが観測対象**である。ゆえに min / p50 / max を並べて出す。
+**最小値だけに畳まない。** このハーネスは「`smoke-startup.ps1` が記録した 0.6〜8s の分散が
+どの区間に住むか」を問うために作った。その分散はどの区間でもなく trace の書き込みの裾だった
+（`PERFORMANCE.md`「runner の起動の外れ値は trace の書き込みに住んでいた — smoke の全実行の集計（#1007・2026-12-08 集計・CI 実測）」）。
+問いが答えられた今も、**分散そのものが観測対象**である。ゆえに min / p50 / max を並べて出す。
 #>
 # 位置引数を拒む（#1296）。理由と検査は `lib/SnotraSmoke.Tests.ps1` の PositionalBinding の Describe
 [CmdletBinding(PositionalBinding = $false)]

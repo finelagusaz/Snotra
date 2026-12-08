@@ -64,18 +64,18 @@ CI の smoke の過去の全実行（`workspace/research.md`「一次データ�
 
 ### Phase 1 — 記録
 
-- [ ] smoke-egui の「起動→hotkey:registered 観測」の外れ値を追う issue を起票する（中身は `workspace/research.md`「C.」の表と、smoke-startup の `first_trace_ms` との対比。機序は未測定と書く）
-- [ ] 集計の数値を最終確認する
-- [ ] `PERFORMANCE.md` の末尾に新しい H2 を書く
-- [ ] `PERFORMANCE.md` の既存 4 か所に、新しい H2 への一文を添える
+- [x] smoke-egui の「起動→hotkey:registered 観測」の外れ値を追う issue を起票する（中身は `workspace/research.md`「C.」の表と、smoke-startup の `first_trace_ms` との対比。機序は未測定と書く）
+- [x] 集計の数値を最終確認する
+- [x] `PERFORMANCE.md` の末尾に新しい H2 を書く
+- [x] `PERFORMANCE.md` の既存 4 か所に、新しい H2 への一文を添える
 
 ### Phase 2 — 偽になった記述
 
-- [ ] `src-tauri/src/main.rs` の `SetupRest` マーク直前のコメントを直す
-- [ ] `scripts/smoke-startup.ps1` の `first_trace_ms` のコメントを直す
-- [ ] `scripts/bench-startup.ps1` の `.NOTES` を直す
-- [ ] `docs/build-commands.md` の `first_trace_ms` の説明を直す
-- [ ] `.github/workflows/smoke.yml` の "Measure startup timeline" のコメントを直す
+- [x] `src-tauri/src/main.rs` の `SetupRest` マーク直前のコメントを直す
+- [x] `scripts/smoke-startup.ps1` の `first_trace_ms` のコメントを直す
+- [x] `scripts/bench-startup.ps1` の `.NOTES` を直す
+- [x] `docs/build-commands.md` の `first_trace_ms` の説明を直す
+- [x] `.github/workflows/smoke.yml` の "Measure startup timeline" のコメントを直す
 
 ### Phase 3 — 検証
 

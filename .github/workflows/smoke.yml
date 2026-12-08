@@ -122,14 +122,13 @@ jobs:
         run: pwsh -NoProfile -File scripts/smoke-startup.ps1 -ExePath target/release/snotra.exe
 
       # **runner での起動レイテンシの内訳を取る**（#1000）。`smoke-startup.ps1` が
-      # `first_trace_ms` として 0.6s / 5.2s / 8s超 の分散を記録しながら**原因未解明**の
-      # ままなのが、この計測コードを作った動機である——同じ runner・同じ release 本体で
-      # 区間ごとに刻めば、分散がどこに住むかが読める。
+      # `first_trace_ms` として記録していた 0.6s / 5.2s / 8s超 の分散がどこに住むかを読むために
+      # 作った。その分散は trace の書き込みの裾で、#1540 の後は消えた（`PERFORMANCE.md`
+      # 「runner の起動の外れ値は trace の書き込みに住んでいた — smoke の全実行の集計（#1007・2026-12-08 集計・CI 実測）」）。
       #
       # **`continue-on-error` を付ける。** これは回帰の検査ではなく観測であり、runner の
       # 遅い側に振れた 1 回で PR を止めるのは目的に合わない（内訳は失敗しても
-      # `startup:failed` の理由つきでログに残る）。**回帰の検査として使うなら、まず
-      # 分散の正体を掴んでから閾値を決めること**——今は基準そのものが無い。
+      # `startup:failed` の理由つきでログに残る）。閾値はまだ置いていない。
       - name: Measure startup timeline
         continue-on-error: true
         run: pwsh -NoProfile -File scripts/bench-startup.ps1 -ExePath target/release/snotra.exe -UseVerificationProfile -Iterations 7

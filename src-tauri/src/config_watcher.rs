@@ -98,8 +98,6 @@ fn apply_config_change(app: &AppHandle) {
 
     // Detect changes（egui は config-applied wake + 毎フレーム live-read で値を拾うため、
     // 検出が要るのは「副作用を伴う変更」だけ: index 再構築・hotkey 再登録・トレイ・言語）。
-    // 旧 WebView2 フロント向けの値運搬 emit 群（language-changed / visual-config-changed 等
-    // 7 本）は #532 SU7 PR3 のフロント撤去と同時に削除した。
     let index_changed =
         IndexInputs::from_config(&old_config) != IndexInputs::from_config(&new_config);
     let language_changed = new_config.general.language != old_config.general.language;

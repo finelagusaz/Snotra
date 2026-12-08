@@ -2,7 +2,7 @@
 
 ## プロジェクト概要
 
-Snotra は Windows 専用のキーボードランチャー。全層 Rust（Tauri v2 ランタイム + egui/softbuffer 検索 UI・#532 で WebView2/SolidJS フロントを撤去）。システムトレイ/グローバルホットキー/IME などの Windows 固有機能は `windows` クレートで直接実装。グローバルホットキー（既定: `Alt+Q`）で検索ウィンドウを表示し、検索と起動を行う。
+Snotra は Windows 専用のキーボードランチャー。全層 Rust（Tauri v2 ランタイム + egui/softbuffer 検索 UI）。システムトレイ/グローバルホットキー/IME などの Windows 固有機能は `windows` クレートで直接実装。グローバルホットキー（既定: `Alt+Q`）で検索ウィンドウを表示し、検索と起動を行う。
 
 ## ディレクトリ構成
 
@@ -17,7 +17,7 @@ Snotra/
   package.json            # node（セーフティネット vitest + @tauri-apps/cli）
 ```
 
-Cargo ワークスペース構成で、純ロジックライブラリ（`snotra-core`）、Tauri バイナリ（`src-tauri`）、設定 GUI（`snotra-settings`）を分離。検索 UI は `src-tauri/src/egui_shell/`（egui + `snotra-egui-runtime` の softbuffer 提示と `snotra-egui-raster` の CPU ラスタ）で、`Engine` を直接呼ぶ——IPC・TypeScript DTO は #532 SU7 で消滅した。設定は egui ベースの別プロセスで（版数・About 情報はサイドバーに表示）、`config.toml` ファイルを介して本体と連携する。
+Cargo ワークスペース構成で、純ロジックライブラリ（`snotra-core`）、Tauri バイナリ（`src-tauri`）、設定 GUI（`snotra-settings`）を分離。検索 UI は `src-tauri/src/egui_shell/`（egui + `snotra-egui-runtime` の softbuffer 提示と `snotra-egui-raster` の CPU ラスタ）で、`Engine` を直接呼ぶ（IPC は無い）。設定は egui ベースの別プロセスで（版数・About 情報はサイドバーに表示）、`config.toml` ファイルを介して本体と連携する。
 
 ## レイヤー構成
 
@@ -58,7 +58,7 @@ Win32 依存なし（`#[cfg(windows)]` ゲート以外）、完全にユニッ�
 
 ### src-tauri（Tauri v2 バイナリ層）
 
-Tauri v2 バイナリ crate（パッケージ名 `snotra`）。検索 UI（`egui_shell/`・egui + softbuffer）と Win32 API 統合（システムトレイ・グローバルホットキー・IME・マルチモニター）を担当。`commands/` は UI・トレイが共有する core 関数群（旧 IPC ハンドラは #532 SU7 で撤去・`LaunchResult` 契約等は残置）、`platform/` は Win32 メッセージループ・ホットキー・トレイのネイティブ統合。
+Tauri v2 バイナリ crate（パッケージ名 `snotra`）。検索 UI（`egui_shell/`・egui + softbuffer）と Win32 API 統合（システムトレイ・グローバルホットキー・IME・マルチモニター）を担当。`commands/` は UI・トレイが共有する core 関数群、`platform/` は Win32 メッセージループ・ホットキー・トレイのネイティブ統合。
 
 → モジュール構成は `src-tauri/CLAUDE.md`
 
@@ -70,7 +70,7 @@ Tauri v2 バイナリ crate（パッケージ名 `snotra`）。検索 UI（`egui
 
 ### snotra-egui-runtime（egui/softbuffer 接着層）
 
-Tauri wry plugin で Tao イベントを受け、egui 入力・Win32 IME composition・repaint（`RequestRedraw` 配送の下限間隔＝フレーム上限。モニターのリフレッシュレート・取得失敗時 60Hz・#737）・softbuffer Surface の描画失敗リトライ（指数バックオフ・上限 5 回）を Window 単位で管理する接着層。`src-tauri` が唯一の消費者で、製品バイナリ `snotra.exe` に組み込まれて配布される（Issue #532 の採用判断に使った独立検証バイナリ `snotra-egui-mvp` は #660 で撤去済み）。
+Tauri wry plugin で Tao イベントを受け、egui 入力・Win32 IME composition・repaint（`RequestRedraw` 配送の下限間隔＝フレーム上限。モニターのリフレッシュレート・取得失敗時 60Hz・#737）・softbuffer Surface の描画失敗リトライ（指数バックオフ・上限 5 回）を Window 単位で管理する接着層。`src-tauri` が唯一の消費者で、製品バイナリ `snotra.exe` に組み込まれて配布される。
 
 → モジュール構成と制約は `snotra-egui-runtime/CLAUDE.md`
 
@@ -96,7 +96,7 @@ egui の 1 フレームの出力（テクスチャの更新と三角形）を CP
 - `platform/mod.rs` の Win32 メッセージループスレッドはウィンドウ生成より前に spawn し、Win32 初期化とウィンドウ生成を並列実行（起動時間短縮）
 - トレイアイコンの表示はウィンドウ生成完了後に行う
 - ホットキー登録（`RegisterHotKey`）は `hotkey-pressed` イベントリスナーの登録完了後に行う（「有効化 ≥ リスナー登録」不変条件）
-- egui view は config を毎フレーム live-read するため bootstrap 一括取得は存在しない（#532 SU7 で IPC ごと撤去）
+- egui view は config を毎フレーム live-read するため bootstrap 一括取得は存在しない
 - 索引は `main()` で `index.bin` を読むだけで、起動の中では走査しない。読めなければ（初回起動を含む）空の索引で起動し、setup が背景の構築を起こす（`main.rs` の `InitialIndex`・#1448）
 - `index.bin` は `SearchEngine` の列をそのまま並べた列ファイルである。読むときはメモリマップして全件を検証し、索引の列はファイルを指す（ヒープへ写さない・`snotra-core` の `indexer/colfile.rs` と `columns.rs`・#1563）。所有で持つのは、PATH エントリなどロード後に足す要素だけである
 
@@ -133,7 +133,7 @@ egui の 1 フレームの出力（テクスチャの更新と三角形）を CP
 
 - 純ロジック: `snotra-core/src/instant.rs` — 変数展開 `{query}` / `{clip}` / `{date:書式}` / `{uuid}`（修飾子パイプ `{name | lower|upper|trim|default:x|raw}` 対応）+ `{{…}}` リテラルエスケープ + 前方一致フィルタと結果行の組み立て（`description` 優先・`display` 導出。#1124 で UI 層から移設）。date は strftime（不正書式は空文字でフォールバック＝panic 回避）、uuid は v4。`{{X}}` は literal `{X}`（変数名と衝突する literal の opt-out）。エンコードはシンク（種別）責務で URL 判定時に自動付与、`raw` で抑止。不明修飾子は `Config::validate` が保存時に拒否
 - 実行分岐: `src-tauri/src/commands/instant.rs` の `execute_instant_action_core` — 種別分岐で実行（URL/Legacy は `expand_instant_command` → `launch_item_core`（ShellExecuteW）、Exec は `launch_exec_core`（exe + args 起動））。clipboard は呼び出し側がエンジンロック外で読む
-- UI: `src-tauri/src/egui_shell/`（search_state.rs の `interpret` でモード判定・launcher_controller が直呼び実行・#532 SU7 で WebView2 UI 撤去）。indexing 中でも使用可能
+- UI: `src-tauri/src/egui_shell/`（search_state.rs の `interpret` でモード判定・launcher_controller が直呼び実行）。indexing 中でも使用可能
 - 設定 GUI: `snotra-settings/src/tabs/instant.rs` — プレフィックス設定 + コマンド CRUD + 展開プレビュー
 - プレフィックス変更は egui が `config-applied` wake 後の live-read で拾う
 

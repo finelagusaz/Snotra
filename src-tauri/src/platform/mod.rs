@@ -325,7 +325,7 @@ fn process_commands(
                 }
             }
             PlatformCommand::TurnOffIme(hwnd_raw) => {
-                // 送信元は egui_shell::show_egui_main（旧 show_main_and_emit は #532 SU7 で削除）。
+                // 送信元は egui_shell::show_egui_main。
                 // 呼び出し順は前面化（`bring_to_foreground`）→ 本コマンド送信であり、「focus より先に IME を切る」
                 // ことは意図的に避けている（前に置くと IME オフが対象ウィンドウに効かない）。
                 // **かつて両者の間に在った `SendMessageTimeoutW` のフォーカス同期待ちは、

@@ -345,7 +345,7 @@ fn main() {
 
     let app_state = AppState::new(engine, initial_indexing);
 
-    // 宣言ウィンドウなし（tauri.conf.json の windows は空・#532 SU7 flip）。メインウィンドウは
+    // 宣言ウィンドウなし（tauri.conf.json の windows は空）。メインウィンドウは
     // setup フェーズで egui_shell::create が生成する。
     let mut app_context = tauri::generate_context!();
     // 分離プロファイルでは、単一インスタンス制御を普段使いの Snotra と分ける（SPEC.md §13・#1306）。
@@ -371,7 +371,7 @@ fn main() {
         .manage(app_state)
         .manage(icon_cache_state)
         .manage(SettingsProcessState::default())
-        // invoke_handler は無い（#532 SU7 PR3・フロント撤去で IPC は消滅。egui は
+        // invoke_handler は無い（IPC は無く、egui は
         // commands/ の _core 関数・engine を直呼びする）
         .setup(move |app| {
             // **setup はイベントループより前ではない**（同じ 1 イベントの処理中）。ゆえに
@@ -386,7 +386,7 @@ fn main() {
                 PlatformBridge::begin(app_handle.clone(), hotkey_config, initial_language);
 
             // ウィンドウ生成（egui・platform thread spawn 後・SPEC §8.5 で Win32 初期化と並列化）。
-            // 幅の復元は create が window_width で行う（#532 SU7 flip で唯一の経路）。
+            // 幅の復元は create が window_width で行う。
             // **setup ブロック唯一の早期 return である。** ここで抜けると
             // `RegisterInitialHotkey` は送られないので、終端を出さないとハーネスには
             // 「タイムアウト」としか見えない。

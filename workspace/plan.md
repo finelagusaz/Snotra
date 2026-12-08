@@ -90,7 +90,10 @@
 
 ### Phase 4 — 検証
 - [ ] カテゴリ A・C・E/F
-- [ ] `/race-check` と `/dry-check`
+- [x] `/race-check` と `/dry-check`（race: 境界 3 つすべて安全。dry: 手書きの重複なし。symmetric: フラグの立て/落としと wake の 2 種は対称）
+
+### 検証のラウンド
+- ラウンド 1（`3d370f4e`）: verify:tree green（A・C・E・F）。委譲: 指摘 High 1・Low 3・⚠️ 3。変異 5 点（a〜e）はすべて assert で赤（生存 0）、範囲外の (f)（worker ループがフラグを常に false で渡す）は生存。実地: `WAKE_SEND` の行形式とコードが一致。High-1（「旗」→「フラグ」）・Low-1（`pending.take()` を名指す散文 2 か所）・Low-2（view.rs の「畳まれる」の条件）・Low-3（mod.rs の wake の列挙）を直した。⚠️-1（worker ループの配線はテストが無く (f) が生存）は、proxy が要るので単体では閉じず、60 Hz の実測で `bypass_gate=true` の `WAKE_SEND` を観測したことで代えた（PR の残したものへ）。⚠️-2（`*_bypassing_gate` の「だけが使う」）と ⚠️-3（PERFORMANCE の数値の再集計）は挙動を変えないので直さない
 
 ## 未確定（実装前に潰す）
 

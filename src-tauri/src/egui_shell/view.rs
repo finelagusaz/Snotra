@@ -1338,7 +1338,8 @@ impl EguiView for SearchWindowView {
                 input_idle,
             ) {
                 // 下限間隔を待たない（#1612）。この後の drive_results_window の毎フレームの
-                // wake は予約へ畳まれるが、迂回の旗は落ちない（DispatchSlot は旗を OR で保つ）。
+                // wake が dispatch より先に届けば予約へ畳まれ、迂回のフラグは落ちない（DispatchSlot は
+                // フラグを OR で保つ）。dispatch の後に届けば、gate を待つ別の予約になる。
                 crate::egui_shell::wake_results_bypassing_gate(&app);
             }
             // クリック逆流の消費（#646）: 起動ロジックは main の一箇所に保つ。

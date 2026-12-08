@@ -133,16 +133,16 @@ fn interval_from_hz(hz: u32) -> Option<Duration> {
 /// 再要求する」規範と両立する根拠がこれである（gate より遅い予約を早める機構でもない）。
 ///
 /// **契約③を「予約はフレーム 1 枚以上を約束する」と要約してはならない**——その表現は
-/// #711 で偽と判明して撤回された（`pending` は単一スロットで、より早い要求が割り込むと
-/// 後の deadline は `take()` ごと消える）。gate の性質と予約の消失は別の話である。
+/// #711 で偽と判明して撤回された（予約は単一スロット（`DispatchSlot`）で、より早い要求が
+/// 割り込むと後の deadline は消える）。gate の性質と予約の消失は別の話である。
 fn pace(deadline: Instant, gate: Instant) -> Instant {
     deadline.max(gate)
 }
 
 /// worker ループの予約と gate（proxy を持たない純粋な状態機械・#1612）。
 ///
-/// 予約は単一スロット（#711）で、deadline と「gate を迂回するか」の旗を 1 値で持つ。
-/// 旗は dispatch までに届いた gate を待つ要求と畳まれても保ち（OR）、dispatch で予約ごと落ちる。
+/// 予約は単一スロット（#711）で、deadline と「gate を迂回するか」のフラグを 1 値で持つ。
+/// フラグは dispatch までに届いた gate を待つ要求と畳まれても保ち（OR）、dispatch で予約ごと落ちる。
 struct DispatchSlot {
     pending: Option<(Instant, bool)>,
     /// 前回 dispatch + min_interval（契約②の gate）。迂回の dispatch でも進める。
@@ -158,7 +158,7 @@ impl DispatchSlot {
         }
     }
 
-    /// 要求を予約へ畳む。deadline は早い方（後の deadline は消える・#711）、旗は OR。
+    /// 要求を予約へ畳む。deadline は早い方（後の deadline は消える・#711）、フラグは OR。
     fn request(&mut self, deadline: Instant, bypass_gate: bool) {
         self.pending = Some(match self.pending {
             Some((current, current_bypass)) => {
@@ -179,12 +179,12 @@ impl DispatchSlot {
         })
     }
 
-    /// 予約の旗（予約が無ければ None）。
+    /// 予約のフラグ（予約が無ければ None）。
     fn pending_bypass_gate(&self) -> Option<bool> {
         self.pending.map(|(_, bypass_gate)| bypass_gate)
     }
 
-    /// dispatch した: 予約を旗ごと空にし、gate を `now + min_interval` へ進める。
+    /// dispatch した: 予約をフラグごと空にし、gate を `now + min_interval` へ進める。
     fn dispatched(&mut self, now: Instant, min_interval: Duration) {
         self.pending = None;
         self.next_allowed = now + min_interval;
@@ -395,7 +395,7 @@ mod tests {
         assert_eq!(slot.pending_bypass_gate(), None, "予約ごと空になる");
         assert_eq!(slot.target(), None);
         slot.request(base + 2 * MS, false);
-        assert_eq!(slot.pending_bypass_gate(), Some(false), "旗は残らない");
+        assert_eq!(slot.pending_bypass_gate(), Some(false), "フラグは残らない");
         assert_eq!(
             slot.target(),
             Some(base + 11 * MS),

@@ -89,7 +89,7 @@
 - [x] `PERFORMANCE.md` の #1612 の節
 
 ### Phase 4 — 検証
-- [ ] カテゴリ A・C・E/F
+- [x] カテゴリ A・C・E/F
 - [x] `/race-check` と `/dry-check`（race: 境界 3 つすべて安全。dry: 手書きの重複なし。symmetric: フラグの立て/落としと wake の 2 種は対称）
 
 ### 検証のラウンド
@@ -97,6 +97,7 @@
 - ラウンド 2（`3d254d37`）: verify:tree green（A・C・E・F）。委譲: 前の 4 指摘のうち 3 件解消・Low-3 は一部。新しい指摘 Low 2（Low-A: runtime の CLAUDE.md の既存の「旗」と語が混在、Low-B: mod.rs の doc の「外部からの wake は `wake_results` を通る」が re-export を消したことで偽）。変異注入は該当なし（差分はコメント・doc・assert の文字列だけで、実行される式は変わらない。repaint のテスト 13 passed）。実地は該当なし（手順を述べない）。2 件とも直した
 - ラウンド 3（`a9e37d0c`）: verify:tree green（A・C・E・F）。委譲: 指摘 0。変異注入・実地は該当なし（差分は Markdown の 1 語と doc 1 文）
 - 軸の違うレビュー（立った条件: (3) 契約②の前提を狭めた。対象 `perf/result-wake-bypass-gate`）: `/code-review high` で nit 3。直した 2: `src-tauri/CLAUDE.md` の「`wake_main` / `wake_results` を通す」（`wake_results` は re-export を外したので、re-export の一覧を指す形へ）・`monitor.rs` の、どこにも無い文言を「」で引いていた引用。残した 1: worker ループのフラグの配線にテストが無い（委譲の ⚠️-1 と同じ。proxy が要り単体では閉じず、60 Hz の実測の `bypass_gate=true` で代えた）
+- ラウンド 4（`107fa128`）: verify:tree green（A・C・E・F）。委譲: 指摘 0（直した 2 文はどちらも真、新しく偽になった文なし）。変異注入・実地は該当なし（差分は Markdown 1 文と `//!` 1 行）
 
 ## 未確定（実装前に潰す）
 

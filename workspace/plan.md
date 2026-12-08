@@ -94,6 +94,7 @@
 
 ### 検証のラウンド
 - ラウンド 1（`3d370f4e`）: verify:tree green（A・C・E・F）。委譲: 指摘 High 1・Low 3・⚠️ 3。変異 5 点（a〜e）はすべて assert で赤（生存 0）、範囲外の (f)（worker ループがフラグを常に false で渡す）は生存。実地: `WAKE_SEND` の行形式とコードが一致。High-1（「旗」→「フラグ」）・Low-1（`pending.take()` を名指す散文 2 か所）・Low-2（view.rs の「畳まれる」の条件）・Low-3（mod.rs の wake の列挙）を直した。⚠️-1（worker ループの配線はテストが無く (f) が生存）は、proxy が要るので単体では閉じず、60 Hz の実測で `bypass_gate=true` の `WAKE_SEND` を観測したことで代えた（PR の残したものへ）。⚠️-2（`*_bypassing_gate` の「だけが使う」）と ⚠️-3（PERFORMANCE の数値の再集計）は挙動を変えないので直さない
+- ラウンド 2（`3d254d37`）: verify:tree green（A・C・E・F）。委譲: 前の 4 指摘のうち 3 件解消・Low-3 は一部。新しい指摘 Low 2（Low-A: runtime の CLAUDE.md の既存の「旗」と語が混在、Low-B: mod.rs の doc の「外部からの wake は `wake_results` を通る」が re-export を消したことで偽）。変異注入は該当なし（差分はコメント・doc・assert の文字列だけで、実行される式は変わらない。repaint のテスト 13 passed）。実地は該当なし（手順を述べない）。2 件とも直した
 
 ## 未確定（実装前に潰す）
 

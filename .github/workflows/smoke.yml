@@ -122,9 +122,9 @@ jobs:
         run: pwsh -NoProfile -File scripts/smoke-startup.ps1 -ExePath target/release/snotra.exe
 
       # **runner での起動レイテンシの内訳を取る**（#1000）。`smoke-startup.ps1` が
-      # `first_trace_ms` として記録していた 0.6s / 5.2s / 8s超 の分散がどこに住むかを読むために
+      # `first_trace_ms` として記録していた 0.6s / 5.2s / 8s超 の分散がどこで生じているかを読むために
       # 作った。その分散は trace の書き込みの裾で、#1540 の後は消えた（`PERFORMANCE.md`
-      # 「runner の起動の外れ値は trace の書き込みに住んでいた — smoke の全実行の集計（#1007・2026-12-08 集計・CI 実測）」）。
+      # 「runner の起動の外れ値は trace の書き込みで生じていた — smoke の全実行の集計（#1007・2026-12-08 集計・CI 実測）」）。
       #
       # **`continue-on-error` を付ける。** これは回帰の検査ではなく観測であり、runner の
       # 遅い側に振れた 1 回で PR を止めるのは目的に合わない（内訳は失敗しても

@@ -15,8 +15,8 @@ min / p50 / max を出す（issue #1000）。
 
 .NOTES
 **最小値だけに畳まない。** このハーネスは「`smoke-startup.ps1` が記録した 0.6〜8s の分散が
-どの区間に住むか」を問うために作った。その分散はどの区間でもなく trace の書き込みの裾だった
-（`PERFORMANCE.md`「runner の起動の外れ値は trace の書き込みに住んでいた — smoke の全実行の集計（#1007・2026-12-08 集計・CI 実測）」）。
+どの区間で生じているか」を問うために作った。その分散はどの区間でもなく trace の書き込みの裾だった
+（`PERFORMANCE.md`「runner の起動の外れ値は trace の書き込みで生じていた — smoke の全実行の集計（#1007・2026-12-08 集計・CI 実測）」）。
 問いが答えられた今も、**分散そのものが観測対象**である。ゆえに min / p50 / max を並べて出す。
 #>
 # 位置引数を拒む（#1296）。理由と検査は `lib/SnotraSmoke.Tests.ps1` の PositionalBinding の Describe

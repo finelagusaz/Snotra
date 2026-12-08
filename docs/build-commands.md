@@ -330,7 +330,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
   - **保証しないもの**: 汎用的な「起動エラーが無いこと」。trace の失敗名には統一した分類がなく、正常系でも起こりうる best-effort の失敗も含むためである（#845）
   - **trace 0 件は失敗にする**（#690 follow-up）。起動経路を何も観測できていないからである。CI runner のコールドスタートで実際に trace 0 行を観測しており、旧 smoke はその状態でも緑を返していた
   - **待ち方**: 最初の trace を待ってから、観測時間 `WaitMs` を始める（`-FirstTraceTimeoutMs`・既定 12s）。固定待機だけだと、遅い側に振れた起動が丸ごと無音になる（同じ runner・同じバイナリで、最初の trace までが 0.6s〜8s 超とばらつき、5 回中 3 回が無音だった）。固定待機を一律に伸ばさないのは、速い起動まで毎回待つことになるためである
-  - **成功時にも出す値**: サマリ表の `event_count`（検査が実際に何かを見たことを示す肯定的な報告）と、`first_trace_ms`（予算に触れる前に悪化を読めるようにする。かつての秒単位の分散の正体は `PERFORMANCE.md`「runner の起動の外れ値は trace の書き込みに住んでいた — smoke の全実行の集計（#1007・2026-12-08 集計・CI 実測）」にある。`n/a` は予算内に 1 行も出なかったことを表す）
+  - **成功時にも出す値**: サマリ表の `event_count`（検査が実際に何かを見たことを示す肯定的な報告）と、`first_trace_ms`（予算に触れる前に悪化を読めるようにする。かつての秒単位の分散の正体は `PERFORMANCE.md`「runner の起動の外れ値は trace の書き込みで生じていた — smoke の全実行の集計（#1007・2026-12-08 集計・CI 実測）」にある。`n/a` は予算内に 1 行も出なかったことを表す）
 - `scripts/smoke-egui.ps1` は、egui 経路の自動回帰の最低線である
   - **流れ**: `SNOTRA_TRACE=1` で起動し、keybd_event などで注入して、trace のイベントを観測する。起動は 2 回（既定のプロファイルと toast あり）である。検査の一覧と順序の正本は、同スクリプトの `# --- … ---` の見出し行である（ここに写すと、検査を足すたびに古くなる）
   - **注入する hotkey**: 起動時の `hotkey:registered` trace から導いた VK 列を、押下順に押し、解放まで含めて注入する（対応表の SSOT は `src-tauri/src/platform/hotkey.rs` の `injection_vks`）。`-HotkeyVks` を明示すると、trace より優先される（trace を出さない旧バイナリの検証など）

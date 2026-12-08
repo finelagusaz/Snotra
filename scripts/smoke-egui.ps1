@@ -222,10 +222,18 @@ function ConvertTo-BreakdownNumber {
   return ($Value -as [double])
 }
 function Format-BreakdownMs {
-  param($Value)
+  param($Value, [string]$Unit = ' ms')
   $number = ConvertTo-BreakdownNumber $Value
   if ($null -eq $number) { return 'n/a' }
-  return ('{0:N0} ms' -f $number)
+  return ('{0:N0}{1}' -f $number, $Unit)
+}
+# 2 つの時刻の差を出す。どちらかが欠けていれば n/a にする。
+function Format-BreakdownDiffMs {
+  param($Later, $Earlier)
+  $laterNumber = ConvertTo-BreakdownNumber $Later
+  $earlierNumber = ConvertTo-BreakdownNumber $Earlier
+  if ($null -eq $laterNumber -or $null -eq $earlierNumber) { return 'n/a' }
+  return Format-BreakdownMs ($laterNumber - $earlierNumber)
 }
 
 # 失敗時の証拠出力（#693）。
@@ -376,7 +384,7 @@ try {
     $observedMonoMs = $launchStopwatch.ElapsedMilliseconds
     $observedEpochMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $harnessBreakdown = "固定待機 {0:N0} ms / 入口 {1:N0} ms / 入口の読み {2:N0} ms（見えていた: {3}）/ 待ち {4:N0} ms" -f `
-      $sleptMs, $waitEntryMs, $entryReadMs, $(if ($entryVisible) { 'yes' } else { 'no' }), $waitMs
+      $sleptMs, $waitEntryMs, $entryReadMs, ($entryVisible ? 'yes' : 'no'), $waitMs
     if ($null -eq $hkEvent) {
       Write-Host "起動→hotkey:registered 内訳（未観測）: $harnessBreakdown"
       throw "hotkey:registered trace not observed within ${StartupObserveTimeoutMs}ms — cannot determine which keys to inject"
@@ -404,33 +412,27 @@ try {
       -Description '内訳の行のための startup:ready（合否に使わない）' `
       -Predicate { (Get-SnotraTraceProperty -InputObject $_ -Name 'event') -eq 'startup:ready' }
     $readyData = Get-SnotraTraceProperty -InputObject $readyEvent -Name 'data'
-    $hkTs = ConvertTo-BreakdownNumber (Get-SnotraTraceProperty -InputObject $hkEvent -Name 'ts_ms')
-    $readyTs = ConvertTo-BreakdownNumber (Get-SnotraTraceProperty -InputObject $readyEvent -Name 'ts_ms')
-    $appMs = if ($null -ne $hkTs) { $hkTs - $launchedEpochMs } else { $null }
-    $writeUpperMs = if ($null -ne $hkTs -and $null -ne $readyTs) { $readyTs - $hkTs } else { $null }
-    $sinceEmitMs = if ($null -ne $hkTs) { $observedEpochMs - $hkTs } else { $null }
+    $hkTs = Get-SnotraTraceProperty -InputObject $hkEvent -Name 'ts_ms'
+    $readyTs = Get-SnotraTraceProperty -InputObject $readyEvent -Name 'ts_ms'
     # `main()` の中のどの区間が伸びたかを分けるため、`startup:ready` の区間別の値も載せる。欄名は
     # ここに並べず、`data` のうち `_ms` で終わる欄を回して出す（欄の正本は `src-tauri/src/startup.rs` の
     # `Timeline::to_json`。写すと区間を足したときにずれる）。`Phase` の各区間のほかに、`index_load` の
     # 内側の派生の欄（`index_load_unattributed`）も載るので、足し合わせて post_main と比べない。
     # pre_main / post_main は上の欄が出すので除く。
-    $phaseItems = @()
-    if ($null -ne $readyData) {
+    $phaseItems = @(if ($null -ne $readyData) {
       foreach ($property in $readyData.PSObject.Properties) {
         if ($property.Name -notlike '*_ms' -or $property.Name -in @('pre_main_ms', 'post_main_ms')) { continue }
-        $phaseValue = ConvertTo-BreakdownNumber $property.Value
-        $phaseText = if ($null -eq $phaseValue) { 'n/a' } else { '{0:N0}' -f $phaseValue }
-        $phaseItems += ('{0} {1}' -f ($property.Name -replace '_ms$', ''), $phaseText)
+        '{0} {1}' -f ($property.Name -replace '_ms$', ''), (Format-BreakdownMs $property.Value -Unit '')
       }
-    }
+    })
     $phaseSummary = if ($phaseItems.Count -gt 0) { ($phaseItems -join '・') + '（ms）' } else { 'n/a' }
     $breakdownFormat = '起動→hotkey:registered 内訳: {0} / 本体 hotkey:registered 起動から {1}（pre_main {2}・post_main {3}）' +
       ' / 書き込みの上限 {4} / 出てから観測まで {5} / 起動→観測（単調時計） {6:N0} ms / 区間 {7}'
-    Write-Host ($breakdownFormat -f $harnessBreakdown, (Format-BreakdownMs $appMs),
+    Write-Host ($breakdownFormat -f $harnessBreakdown, (Format-BreakdownDiffMs $hkTs $launchedEpochMs),
       (Format-BreakdownMs (Get-SnotraTraceProperty -InputObject $readyData -Name 'pre_main_ms')),
       (Format-BreakdownMs (Get-SnotraTraceProperty -InputObject $readyData -Name 'post_main_ms')),
-      (Format-BreakdownMs $writeUpperMs),
-      (Format-BreakdownMs $sinceEmitMs), $observedMonoMs, $phaseSummary)
+      (Format-BreakdownDiffMs $readyTs $hkTs),
+      (Format-BreakdownDiffMs $observedEpochMs $hkTs), $observedMonoMs, $phaseSummary)
   }
   $vksLabel = ($vks -join ',')
   if ($vks.Count -lt 1) {

@@ -662,7 +662,7 @@ pub(crate) fn wake_main(app: &tauri::AppHandle) {
 ///
 /// **`wake_main` と 1 関数に束ねない**——ウィンドウを引数で選ぶ形は、呼び出し側の「どちらのウィンドウを
 /// 起こすか」という判断を型から引数へ落とすだけで、配線の総量は減らない。
-pub(crate) fn wake_results(app: &tauri::AppHandle) {
+fn wake_results(app: &tauri::AppHandle) {
     if let Some(sh) = app.try_state::<EguiShellState>() {
         sh.results_waker.wake();
     }

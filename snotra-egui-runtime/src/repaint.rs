@@ -53,7 +53,7 @@ impl WindowWaker {
     /// 次フレームを要求する。ウィンドウが既に破棄されていれば無害な no-op
     /// （失敗を呼び出し側へ伝えないのが契約——呼び出し点は wake の成否を分岐しない）。
     pub fn wake(&self) {
-        self.request(Duration::ZERO);
+        self.request(Duration::ZERO, false);
     }
 
     /// 次フレームを、配送の下限間隔（gate）を待たずに要求する（#1612）。
@@ -62,16 +62,13 @@ impl WindowWaker {
     /// 比例しない**要求だけである（契約②の上限は、洪水を刻みで間引くためにある）。
     /// 配送した後は gate を進めるので、後続の gate を待つ要求はこの時刻から下限間隔をあける。
     pub fn wake_bypassing_gate(&self) {
-        let _ = self.sender.send(SchedulerMessage::Request {
-            deadline: Instant::now(),
-            bypass_gate: true,
-        });
+        self.request(Duration::ZERO, true);
     }
 
-    fn request(&self, delay: Duration) {
+    fn request(&self, delay: Duration, bypass_gate: bool) {
         let _ = self.sender.send(SchedulerMessage::Request {
             deadline: Instant::now() + delay,
-            bypass_gate: false,
+            bypass_gate,
         });
     }
 
@@ -299,7 +296,7 @@ impl RepaintScheduler {
     }
 
     pub(crate) fn request(&self, delay: Duration) {
-        self.inner.waker.request(delay);
+        self.inner.waker.request(delay, false);
     }
 
     /// 配送の下限間隔をリフレッシュレートで設定する（契約②・#737）。

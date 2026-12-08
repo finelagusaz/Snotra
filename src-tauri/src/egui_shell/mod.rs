@@ -174,8 +174,7 @@ pub(crate) struct EguiShellState {
     /// 扱う段を持たない（#671）。
     ///
     /// **private である**（`results_waker` も同じ）——`egui_shell` の外からは `.wake()` を綴れず、
-    /// 外部からの wake は `wake_main` と、下限間隔を迂回する版（`*_bypassing_gate`）を通る（`wake_results` は
-    /// `drive_results_window` の内側だけが使う）。ただし `EguiShellHandles` 側の waker は
+    /// 外部からの wake は `wake_main` と、下限間隔を迂回する版（`*_bypassing_gate`）を通る。ただし `EguiShellHandles` 側の waker は
     /// `pub(crate)` で、handles を握る `main.rs` の setup では直に書ける。
     main_waker: snotra_egui_runtime::WindowWaker,
     /// results ウィンドウを外部から起こすハンドル（main と同型・#646）。

@@ -15,12 +15,13 @@
 
 ## 変更するファイル
 
-- `snotra-core/src/indexer/cache.rs` — `IndexCacheV10`・`INDEX_V10`・`INDEX_WIRE_SINCE` を消す。`use std::borrow::Cow` と `NameArena` の import を消す。`INDEX_CACHE_VERSION`・`INDEX_V11`・`index_built_at_in`・`load_cache_in_with` の旧版の分岐のコメントの doc を直す。
+- `snotra-core/src/indexer/cache.rs` — `IndexCacheV10`・`INDEX_V10`・`INDEX_WIRE_SINCE` を消す。`use std::borrow::Cow` と `NameArena` の import を消す。`INDEX_CACHE_VERSION`・`INDEX_V11`・`index_built_at_in`・`load_cache_in_with` の旧版の分岐のコメントの doc を直す。`index_built_at_in` の doc は「`index_cache_on_disk_format_is_stable` の assertion 1 本が固定している」を、測れる事実だけに替える: 現行版は `colfile/tests.rs` の `built_at_sits_right_after_the_header_as_a_varint` が固定し、旧版は v4 を `index_built_at_in` で読む `load_cache_skip_does_not_upgrade_a_legacy_format` が通るだけで、v2・v3・v5・v6 の先頭を固定するテストは無い（構造体の先頭フィールドが `built_at` であることによる）。
 - `snotra-core/src/indexer/cache/breakdown.rs` — v7〜v10 の分岐を消す。`EntryRepr` を畳み、`&[AppEntry]` を直接受ける。`CacheByteBreakdown` の `rows`/`entry_rows` と `cache_byte_breakdown_in` の doc を直す（v6 と v11 の間に読めない版がある）。
-- `snotra-core/src/indexer/cache/tests.rs` — `index_cache_binary_roundtrip`・`index_cache_on_disk_format_is_stable` を消す。`golden_fixture` を `entries` だけ返す形へ縮め、doc を v11 の golden の入力として直す（`GoldenFixture` を消す）。`GOLDEN_V10` 定数を消し、版のバイトを差し替えて凍結 v9 から v10 のバイト列を作る補助（`v10_bytes()` など。`v11.rs` からも使えるよう `pub(super)`）を置く。`GOLDEN_V7/8/9`・`GOLDEN_V6` の doc を直す（`GOLDEN_V10` と消えるテスト名を名指さない。`LowerFileName` のタグの割り当ての正本は `GOLDEN_V6` の doc へ移す）。`breakdown_still_reads_the_frozen_v7/8/9` を「読めない」を固定するテスト（名前も `breakdown_does_not_read_*` へ）へ替える。v4/v2/v3 のテストの `IndexCacheV10` を使う assertion（版の不一致で落ちるだけの空虚な検査）を消し、v4 → v5 の偽のコメントも消す。`load_cache_in_reports_the_version_it_actually_read` の v10 を補助で作るバイト列へ替える。
+- `snotra-core/src/indexer/cache/tests.rs` — `index_cache_binary_roundtrip`・`index_cache_on_disk_format_is_stable` を消す。`golden_fixture` を `entries` だけ返す形へ縮め、doc を v11 の golden の入力として直す（`GoldenFixture` を消す）。`GOLDEN_V10` 定数を消す。v10 のバイト列は、版の欄を差し替える補助で凍結 v9 から作る。補助は新設せず、`v11.rs` の `with_current_version` を `tests.rs` の `with_version(bytes, from, to)`（`pub(super)`。前提の版を assert してから版の欄を差し替える）へ一般化して移し、`v11.rs` の 4 か所は `with_version(.., INDEX_V11, INDEX_CACHE_VERSION)` で呼ぶ（`/dry-check` の重複を作らない。`snotra-core/CLAUDE.md` の手順 8 の `with_current_version` の名指しも直す）。`GOLDEN_V7/8/9`・`GOLDEN_V6` の doc を直す（`GOLDEN_V10` と消えるテスト名を名指さない。`LowerFileName` のタグの割り当ての正本は `GOLDEN_V6` の doc へ移す）。`breakdown_still_reads_the_frozen_v7/8/9` を「読めない」を固定するテスト（名前も `breakdown_does_not_read_*` へ）へ替える。v4/v2/v3 のテストの `IndexCacheV10` を使う assertion（版の不一致で落ちるだけの空虚な検査）を消し、v4 → v5 の偽のコメントも消す。`load_cache_in_reports_the_version_it_actually_read` の v10 を補助で作るバイト列へ替える。
 - `snotra-core/src/indexer/cache/tests/v11.rs` — `frozen_v10_and_v11_are_cache_misses_and_are_not_rewritten` の v10 を補助で作るバイト列へ替える。`breakdown_still_reads_the_frozen_v10` を「読めない」を固定するテストへ替える。
 - `snotra-core/src/index_tree.rs` — `NameArena` の `Serialize`/`Deserialize`/`NameArenaVisitor` と、serde・`StrSink`・`capped_capacity` の import を消す。`NameArena` の doc から線上表現の節を消す。`TreeColumns`・`IndexTree::columns`・`IndexTree::from_parts` を消す。`from_parts` の doc が持つ「壊れた列の 4 つの帰結」を `tree_shape_valid` の doc へ移す。`IndexTree`・`OwnedTreeColumns`・`empty`・`into_columns`・`Default for NameArena`・`extend_with_roots` 内のコメント（`empty` / `build` / `from_parts`）の doc を直す。テスト `arena_wire_format_is_identical_to_vec_of_string`・`corrupt_length_prefix_fails_instead_of_preallocating`・`from_parts_accepts_healthy_columns_and_rebuilds_paths`・`from_parts_rejects_each_broken_invariant`・`Parts`/`healthy_parts` を消し、`empty_arena_roundtrips_and_reports_zero_len` から postcard の往復を外す（名前も直す）。
-- `snotra-core/src/str_arena.rs` — `//!` と検知器 2 本・`LowerFileNameRef`・`MAX_PREALLOC_BYTES` の doc を、v6 の読み込みを根拠に書き直す（`NameArena` の訪問子を指さない）。実装は変えない。
+- `snotra-core/src/binfmt.rs` — `peek_first_field_from_bytes` の doc「golden テストが保存せずに同じ復号を当てるための口」は呼び手（`index_cache_on_disk_format_is_stable`）が消えて偽になる。呼び手は `BinFile::peek_first_field` だけになるので、`pub` を外して private にし、doc を `BinFile::peek_first_field` の本体として直す（`git grep` で他 crate の呼び手が 0 件であることを確認済み）。
+- `snotra-core/src/str_arena.rs` — `//!` と検知器 2 本・`LowerFileNameRef`・`MAX_PREALLOC_BYTES`・`capped_capacity`（「表示名も派生文字列も」の導出の共有）の doc を、v6 の読み込みを根拠に書き直す（`NameArena` の訪問子を指さない）。実装は変えない。
 - `snotra-core/src/search/tests/path.rs` — `tree.columns().parent` を `TreeNodes::parent_of` へ替える。
 - `snotra-core/src/search/path_store.rs` — `adopt` の doc の `from_parts` への言及を直す。
 - `snotra-core/src/search.rs` — `kana_lower_names` の doc の「v10 の postcard には載らなかった」を消す。
@@ -35,11 +36,10 @@
 ## 実装の順序
 
 1. Red: 内訳のテスト 4 本（v7・v8・v9・v10）を「`cache_byte_breakdown_in` が `None` を返す」へ書き換え、落ちることを確かめる。
-2. 計測コードの v7〜v10 の分岐と `EntryRepr::Tree` を消す → Green。
-3. `IndexCacheV10`・版の定数・それを使うテストを消し、`GOLDEN_V10` を補助へ置き換える。
-4. `NameArena` の serde、`TreeColumns`・`columns`・`from_parts` とそのテストを消し、doc を移す。
-5. 散文を直す（`str_arena.rs`・`colfile.rs`・`path_store.rs`・`search.rs`・`snotra-core/CLAUDE.md`・`PERFORMANCE.md`）。
-6. 語彙の全数を数えて残りを直し、検証を回す。
+2. Green（1 単位）: 計測コードの v7〜v10 の分岐と `EntryRepr::Tree`、`IndexCacheV10`・`INDEX_V10`・`INDEX_WIRE_SINCE`、それらを使うテストを同時に消し、`GOLDEN_V10` を `with_version` へ置き換える。**分岐だけを先に消すと、`IndexCacheV10` と版の定数が非テストのターゲットで参照 0 になり、`-D warnings` の下で `dead_code` で落ちる**ので分けない。
+3. `NameArena` の serde、`TreeColumns`・`columns`・`from_parts` とそのテストを消し、doc を移す。
+4. 散文を直す。
+5. 語彙の全数を数えて残りを直し、検証を回す。
 
 ## 不変条件と異常系
 
@@ -51,7 +51,7 @@
 ## テスト方針と検証コマンド
 
 - 上の Red → Green。消すテストは、守っていた対象（v10 の線上表現・`from_parts`）ごと消える。
-- 変異注入（`/implement` の委譲先が行う）: (a) 計測コードに v7〜v10 を読む分岐を戻すと、書き換えた 4 本が落ちる。(b) `LowerNameColumn::serialize` に `trim_end` を挟むと、残した検知器が落ちる（v6 の読み込みの守りが残っている）。(c) `tree_shape_valid` の `pi >= i` を外すと `colfile/tests.rs` の `rejects_a_parent_that_is_not_earlier` が落ちる。
+- 変異注入（`/implement` の委譲先が行う）: (a) 計測コードに v7〜v10 を読む分岐を戻すと、書き換えた 4 本が落ちる。(b) 製品の v6 の読み込みが使う**読む側**を壊す——`OptionStrSink::visit_some` で読んだ文字列に `trim_end` を挟む変異と、`LowerFileTag` の添字の割り当て（`visit_u64` の 1 と 2）を入れ替える変異を 1 本ずつ当て、どのテストが落ちるか（少なくとも残した検知器 2 本の逆向きの読み戻しと `frozen_v6_bytes_load_as_collapsed_through_load_cache_in`）を記録する。(c) `tree_shape_valid` の `pi >= i` を外すと `colfile/tests.rs` の `rejects_a_parent_that_is_not_earlier` が落ちる。
 - 検証: `docs/build-commands.md`「変更後の検証チェックリスト」のカテゴリ A（fmt・clippy・テスト・`cargo doc`）と、文書を触るので governance のカテゴリ。
 - 語彙の数え直し: `git grep -n -E "IndexCacheV10|GOLDEN_V10|INDEX_V10|INDEX_WIRE_SINCE|TreeColumns|from_parts|\.columns\(\)|arena_wire_format|index_cache_on_disk_format_is_stable|NameArenaVisitor|index_cache_binary_roundtrip"` と、概念語 `git grep -n -E "v10|線上表現|postcard|凍結|golden" snotra-core/ PERFORMANCE.md docs/`。
 
@@ -63,25 +63,24 @@
 
 ## 作業項目
 
-### Phase 1 — 計測コード
+### Phase 1 — 計測コードと v10 の型・凍結バイト列（1 単位で Green にする）
 
 - [ ] `breakdown_still_reads_the_frozen_v7/8/9`（`tests.rs`）と `breakdown_still_reads_the_frozen_v10`（`v11.rs`）を「`None` を返す」テストへ書き換え、Red を確かめる
-- [ ] `breakdown.rs` の v7〜v10 の分岐を消し、`EntryRepr` を畳む。doc を直す → Green
-
-### Phase 2 — v10 の型と凍結バイト列
-
+- [ ] `breakdown.rs` の v7〜v10 の分岐を消し、`EntryRepr` を畳む。doc を直す
 - [ ] `cache.rs` の `IndexCacheV10`・`INDEX_V10`・`INDEX_WIRE_SINCE`・不要な import を消し、doc を直す
 - [ ] `tests.rs` の `index_cache_binary_roundtrip`・`index_cache_on_disk_format_is_stable` を消し、`golden_fixture` を縮める
-- [ ] `GOLDEN_V10` を補助（凍結 v9 の版のバイトを 10 にする）へ置き換え、`tests.rs`・`v11.rs` の利用箇所と `GOLDEN_V*` の doc を直す
+- [ ] `with_current_version` を `tests.rs` の `with_version` へ一般化し、`GOLDEN_V10` を `with_version(GOLDEN_V9, 9, 10)` へ置き換える。`tests.rs`・`v11.rs` の利用箇所と `GOLDEN_V*` の doc を直す
 - [ ] v4/v2/v3 のテストの空虚な assertion を消し、コメントを直す
+- [ ] `binfmt.rs` の `peek_first_field_from_bytes` を private にし、doc を直す
+- [ ] ここで Green（clippy `--all-targets -D warnings` とテスト）を確かめる
 
-### Phase 3 — `NameArena` の serde とテスト専用の口
+### Phase 2 — `NameArena` の serde とテスト専用の口
 
 - [ ] `index_tree.rs` の `NameArena` の serde 実装とテストを消し、doc を直す
 - [ ] `TreeColumns`・`IndexTree::columns`・`IndexTree::from_parts` とそのテストを消し、帰結の記述を `tree_shape_valid` の doc へ移す
 - [ ] `search/tests/path.rs` を `TreeNodes::parent_of` へ替える
 
-### Phase 4 — 散文
+### Phase 3 — 散文
 
 - [ ] `str_arena.rs` の doc を v6 の読み込みを根拠に書き直す
 - [ ] `colfile.rs`・`indexer.rs`・`path_store.rs`・`search.rs`・`search/build.rs` の言及を直す
@@ -127,7 +126,8 @@
 - リスク: 高
 - plan-review: 独立レビュー1体
 - エージェント数: 1（ほかに 3b の敵対的調査 1 体）
-- 要対処: 1 件（`search/build.rs` の doc を変更ファイルへ追加）
+- 要対処: 2 件（`search/build.rs` の doc と `binfmt.rs` の `peek_first_field_from_bytes` を変更ファイルへ追加）
 - 未検証: dead_code・clippy（実装時の検証で確かめる）
-- check スキル: なし（永続形式を変えない・対称ペア/状態/並行性に触らない。関数の新設は補助 1 つで `/dry-check` は `with_current_version` との重複を実装時に見る）
-- 散文の全件列挙: 語 10 / 総件数 147 行 / ★未掲載 5（計画へ足した 0。`history.rs`・`window_data.rs`・`ui_types.rs` は別の形式の「線上表現」、`search/build.rs:689` は `PathStore::from_parts`、`indexer/columns.rs:62` は v6 の読み込みで今も真） / ☆行未掲載 0
+- check スキル: なし（永続形式を変えない・対称ペア/状態/並行性に触らない。補助は新設せず `with_current_version` を一般化するので `/dry-check` の重複は生まれない）
+- 散文の全件列挙: 1 回目 語 10 / 総件数 147 行 / ★未掲載 5（計画へ足した 0。`history.rs`・`window_data.rs`・`ui_types.rs` は別の形式の「線上表現」、`search/build.rs:689` は `PathStore::from_parts`、`indexer/columns.rs:62` は v6 の読み込みで今も真） / ☆行未掲載 0。2 回目（概念語 `postcard`・`v10`・`凍結`・`golden`・`NameArena`）語 5 / 総件数 407 行 / ★未掲載 30（計画へ足した 1: `binfmt.rs` の `peek_first_field_from_bytes` の doc。残りは別の形式（history・window・config）の凍結、scripts・skills の一般語、`NameArena` の型としての利用で、偽にならない） / ☆行未掲載 16（`search/build.rs` の `NameArena` の型の利用。計画が名指す 520 行の doc 以外は偽にならない）。2 回目の追加は独立導出（`workspace/plan-review-independent-1597.md`）とも照合した（あちらは `binfmt.rs` を挙げていない）
+- advisor の指摘で直した点: Phase 1 と Phase 2 の境界（分岐だけ消すと `dead_code` で落ちる）を 1 単位へ併合、変異 (b) を読む側へ、`index_built_at_in` の doc の中身、補助は `with_current_version` の一般化、`capped_capacity` の doc

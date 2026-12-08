@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # 旧 frontend-check の縮退（#532 SU7 PR3・フロント撤去）。残る npm test は
+  # npm test は
   # セーフティネット（.claude/hooks・.githooks・scripts）の vitest で、ubuntu 側は
   # 実行ビット・POSIX sh 厳密性を rust-check（windows）と相補的に担保する（#509）。
   # ただし、変更が .md だけの PR では windows 側の npm test は走らない（#1508）。

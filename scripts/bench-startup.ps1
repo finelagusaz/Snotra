@@ -7,7 +7,7 @@ min / p50 / max を出す（issue #1000）。
 **時間の内訳が主、メモリは従である。** 旧版は `SNOTRA_TRACE=1` を立てて stderr を
 ファイルへ落としながら**そのファイルを一度も読まず**、プロセスツリーの WorkingSet だけを
 測っていた。加えて WebView2 期の子孫プロセス走査を抱えていた（現構成のプロセスツリーは
-1 件・#532 SU7）。
+1 件）。
 
 計測コードの本体は `src-tauri/src/startup.rs`（`startup:ready` / `startup:failed`）。
 **このスクリプトは判定規則を持たず、契約の検査だけを行う**——区間の意味・`null` の
@@ -68,7 +68,7 @@ $PhaseKeys = @(
 
 function Get-SnotraWorkingSetMB {
   param([int]$ProcessId)
-  # **子孫の走査は持たない**（現構成のプロセスツリーは 1 件・#532 SU7 で WebView2 は消滅）。
+  # **子孫の走査は持たない**（現構成のプロセスツリーは 1 件）。
   # **返すのは `WorkingSet64`（プロセス全体）であって private working set ではない。**
   # 旧名 `Get-SnotraPrivateWorkingSetMB` は在りもしない private を示していた（#1009 で改名）。
   $p = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue

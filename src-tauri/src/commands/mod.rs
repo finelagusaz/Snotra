@@ -1,4 +1,4 @@
-//! egui view・トレイが共有する core 関数群（旧 `#[tauri::command]` ラッパーは #532 SU7 のフロント撤去で消滅）。
+//! egui view・トレイが共有する core 関数群。
 //!
 //! # 共有 core 関数の返り値契約
 //!

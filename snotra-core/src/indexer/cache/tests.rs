@@ -1941,8 +1941,11 @@ fn cached_entries_miss_tells_older_from_newer_version() {
     );
     let _ = fs::remove_dir_all(&dir);
 
-    let mut newer = current_index_bytes("miss_newer_src");
-    newer[4..8].copy_from_slice(&(INDEX_CACHE_VERSION + 1).to_le_bytes());
+    let newer = with_version(
+        &current_index_bytes("miss_newer_src"),
+        INDEX_CACHE_VERSION,
+        INDEX_CACHE_VERSION + 1,
+    );
     assert_eq!(
         miss_of("miss_newer", Some(&newer), 42),
         Err(CachedEntriesMiss::Newer {

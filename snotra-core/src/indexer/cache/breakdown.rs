@@ -58,16 +58,7 @@ pub struct CacheByteBreakdown {
     pub entry_residual: i64,
 }
 
-/// `entries`（`AppEntry` の列を丸ごと持つ v6 以下の形）が占めるバイト数の 1 行。
-fn entries_top_row(entries: &[AppEntry]) -> Option<CacheByteRow> {
-    Some(CacheByteRow {
-        label: "entries",
-        bytes: serialized_len(&entries)?,
-        items: entries.len(),
-    })
-}
-
-/// 上の 1 行をさらに割った内訳。**算術で出すが、和が上の実測値と一致することで
+/// `entries`（`AppEntry` の列を丸ごと持つ v6 以下の形）の 1 行をさらに割った内訳。**算術で出すが、和が上の実測値と一致することで
 /// 裏打ちされる**（一致しなければ `entry_residual` に現れる）。
 fn entries_sub_rows(entries: &[AppEntry]) -> Vec<CacheByteRow> {
     let n = entries.len();
@@ -295,19 +286,18 @@ fn build_breakdown(
             },
         ),
     };
-    // **バイト数はここで読んでおく。** `rows` へ move した行を後からラベルの文字列照合で
-    // 探し直す形も書けるが、それは「行を作る側と探す側で版ごとのラベルが一致し続ける」という
-    // 不変条件を新設し、外したときは `?` の無言の `None` として出る。`usize` は `Copy` なので
-    // move の前に読めば、その不変条件ごと要らなくなる。
-    let top_row = entries_top_row(entries)?;
-    let entries_bytes = top_row.bytes;
+    let entries_bytes = serialized_len(&entries)?;
     let mut rows = vec![
         CacheByteRow {
             label: "built_at",
             bytes: serialized_len(&built_at)?,
             items: 1,
         },
-        top_row,
+        CacheByteRow {
+            label: "entries",
+            bytes: entries_bytes,
+            items: entries.len(),
+        },
         CacheByteRow {
             label: "config_hash",
             bytes: serialized_len(&config_hash)?,

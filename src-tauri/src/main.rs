@@ -669,11 +669,10 @@ fn setup_hotkey_listener(app_handle: &AppHandle) {
     // 「説明されない null」で落ちる（/code-review が指摘。**実際に一度そう書いた**
     // ——setup ブロックの末尾へ移した版がそれで、送信より 5 つの setup ぶん後ろだった）。
     //
-    // **代償は受け入れる。** この関数は setup ブロックの途中で呼ばれるので、以降の
-    // リスナー登録・config watcher・トレイ生成は `hotkey_register` の区間へ含まれる
-    // ——`hotkey_register` は「純粋な登録待ち」ではなく「送信後に main スレッドがやった
-    // 残り + 登録待ち」である。**並行に走るものを 1 本の時間軸で刻む以上、どちらかへ
-    // 寄せるしかない**（両方を正しく分けるには platform 側にも独立した anchor が要る）。
+    // この関数は setup ブロックの途中で呼ばれ、送信の後も main スレッドは setup の残りを
+    // 続ける。それは `hotkey_register` の時間に入らない——区間の終端は platform スレッドが
+    // `RegisterHotKey` から戻った時刻である（`startup::finish_at`）。並走する main 側の
+    // 残りは、どの区間でも測られない。
     startup::mark(startup::Phase::SetupRest);
 
     // **送信できなかった経路にも終端を置く。** bridge state 不在・`Mutex` の poison・

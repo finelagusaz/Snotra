@@ -147,9 +147,11 @@ for ($run = 1; $run -le $Iterations; $run++) {
 
   # event_count は成功時にも出す（**検査が実際に何かを見た**ことを読み手に示すため。
   # 無出力を合格と読ませないための肯定的報告）。
-  # first_trace_ms は成功時にも出す。**起動レイテンシの分散はまだ原因未解明**であり、
-  # 予算内に収まっていても数字が残れば、悪化の傾向を人が読める（予算に触れて初めて
-  # 気づく状態にしない）。null は「予算内に 1 行も出なかった」。
+  # first_trace_ms は成功時にも出す。予算内に収まっていても数字が残れば、悪化の傾向を
+  # 人が読める（予算に触れて初めて気づく状態にしない）。かつての秒単位の分散は trace の
+  # 書き込みの裾で、#1540 の後は消えた。正体は `PERFORMANCE.md` の次の節にある:
+  # 「runner の起動の外れ値は trace の書き込みで生じていた — smoke の全実行の集計（#1007・2026-12-08 集計・CI 実測）」
+  # null は「予算内に 1 行も出なかった」。
   $summaries += [pscustomobject]@{
     run = $run
     first_trace_ms = if ($null -eq $firstTraceMs) { "n/a" } else { $firstTraceMs }

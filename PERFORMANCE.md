@@ -4986,3 +4986,30 @@ Fuzzy の行と PATH マージなしの行も同じ形だった）
 - 正規化キーの組み立てのうち、非 ASCII のキーの合成（NFC）と照合の分
 - 変種ごとの独立した worktree と `CARGO_TARGET_DIR`（「計測と受け入れ基準」の #1479 の項）。同じ `target` で順にビルドした
 - 履歴照合・`cmp_paths`・ASCII の `find` の額（揺れより小さい）
+
+## CI の初回起動で `hotkey:registered` が遅れる区間（#1621・2026-12-08 計測・GitHub Actions `windows-latest`）
+
+`smoke.yml` の "Run egui smoke"（ジョブで最初に、ビルドしたばかりの release 本体を起動する）を `workflow_dispatch` で
+逐次に 51 回回し、`scripts/smoke-egui.ps1` の内訳の行を集めた。版は 1〜15 回目が f1a4c12、16〜51 回目が a467d66
+（`startup:ready` の区間別の値を内訳に足した版）。run は 47987274405〜48008171880。
+
+| 値 | 標本 | 最小 | p50 | p90 | 最大 |
+|---|---:|---:|---:|---:|---:|
+| `post_main`（`main()` → `hotkey:registered`） | 51 | 1,514 | 1,976 | 2,595 | 9,704 |
+| `windows_create` 区間 | 36 | 1,585 | 1,969 | 2,585 | 9,690 |
+| 固定待機（`Start-Sleep 4000`）の実所要 | 51 | 4,001 | — | — | 4,018 |
+
+（ms）
+
+- **`post_main` のほぼ全部が `windows_create` である。** 区間を取れた 36 回で、差は 14 ms 以下だった
+- **観測値の外れ値は、この分布の裾が固定待機の 4,000 ms を越えた回である。** 固定待機の後で 1,000 ms 以上遅れたのは 2 回
+  （13 回目の run 47991988090・観測 5,426 ms と、51 回目の run 48008171880・観測 10,075 ms）。どちらも固定待機は伸びておらず、
+  待ちに入った時点で本体はまだ行を書いていなかった（本体の `ts_ms` が待ちの入口より後）。行が出てから観測までは 271 ms と
+  160 ms。`post_main` は 5,023 ms と 9,704 ms で、後者は `windows_create` が 9,690 ms だった（前者は区間の値を出す前の版）
+- 開発機（HAL9000・debug・`smoke:egui`）では、`post_main` が 47・53・67・875 ms（875 ms はビルド直後の 1 回目）、
+  `windows_create` は 19・36 ms（区間の値を出す版で 2 回）だった。release は測っていない
+
+### 測っていないもの
+
+- `windows_create` が CI でなぜ 1.5 s 以上かかり、ときに 5〜10 s へ伸びるのか（区間の内側は分けていない）
+- smoke-startup・bench-startup（同じジョブで後に走る、2 回目以降の起動）の `windows_create`

@@ -25,9 +25,9 @@ param(
   [int]$PostMortemWaitMs = 30000
   ,
   # `hotkey:registered`（起動後**最初**の観測）専用の予算（#693）。ここだけ cold start を含む。
-  # 予算が吸収する遅れ（CI の初回起動で本体の `windows_create` 区間が伸びる裾・#1621 の実測）と、
-  # 壁時計から起動レイテンシを推定してはならない理由は、`docs/build-commands.md`「スモーク運用メモ」の
-  # `hotkey:registered` の予算の項と、その次の項にある。起動起点の計測（$launchedAt）だけがアプリの遅延を表す。
+  # 予算が吸収する遅れと、壁時計から起動レイテンシを推定してはならない理由は、`docs/build-commands.md`
+  # 「スモーク運用メモ」の「`hotkey:registered` だけは別の予算を持つ」と「壁時計から起動レイテンシを
+  # 推定してはならない」の項にある。
   # 以降の観測（show/hide/results）はアプリのウォームアップ後ゆえ `ObserveTimeoutMs` のまま。
   # 広げた分の盲目化は、成功時のレイテンシ表示（下）が補う。
   [int]$StartupObserveTimeoutMs = 25000
@@ -399,7 +399,10 @@ try {
     # **観測行の内訳**（#1621）。欄の読み方は `docs/build-commands.md`「スモーク運用メモ」の
     # 観測レイテンシの項にある。`startup:ready` は `hotkey:registered` の次に書かれる行で、最初の行の
     # 書き込みが遅れた回ほど遅れて出るので、1 度読むだけにせず短い予算で待つ（合否には使わない）。
-    $readyEvent = Wait-SnotraTraceEvent -Path $errPath -EventName "startup:ready" -TimeoutMs 1000
+    # 成立しないときの警告が smoke の失敗と読まれないよう、診断のための待ちだと文面に出す。
+    $readyEvent = Wait-SnotraTraceCondition -Path $errPath -TimeoutMs 1000 -PollMs 100 `
+      -Description '内訳の行のための startup:ready（合否に使わない）' `
+      -Predicate { (Get-SnotraTraceProperty -InputObject $_ -Name 'event') -eq 'startup:ready' }
     $readyData = Get-SnotraTraceProperty -InputObject $readyEvent -Name 'data'
     $hkTs = ConvertTo-BreakdownNumber (Get-SnotraTraceProperty -InputObject $hkEvent -Name 'ts_ms')
     $readyTs = ConvertTo-BreakdownNumber (Get-SnotraTraceProperty -InputObject $readyEvent -Name 'ts_ms')

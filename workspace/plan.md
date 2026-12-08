@@ -78,9 +78,9 @@
 
 ### Phase 1: 計装
 
-- [ ] `scripts/smoke-egui.ps1` に、起点（単調時計・epoch ms）・固定待機の実所要・入口と入口の読み（所要と可視）・待ちの所要を足す
-- [ ] 観測の後に `startup:ready` を予算 1,000 ms で待ち、本体側の欄（`hotkey:registered` の `ts_ms` − 起点・`pre_main_ms` / `post_main_ms`・書き込みの上限）と「出てから観測まで」「起動→観測（単調時計）」を足して、内訳の行を出す（待ちが成立しなかったときはハーネス側だけ出してから throw）
-- [ ] ローカルで `smoke:egui` を走らせ、内訳の行と既存の観測行が整合することを読む
+- [x] `scripts/smoke-egui.ps1` に、起点（単調時計・epoch ms）・固定待機の実所要・入口と入口の読み（所要と可視）・待ちの所要を足す
+- [x] 観測の後に `startup:ready` を予算 1,000 ms で待ち、本体側の欄（`hotkey:registered` の `ts_ms` − 起点・`pre_main_ms` / `post_main_ms`・書き込みの上限）と「出てから観測まで」「起動→観測（単調時計）」を足して、内訳の行を出す（待ちが成立しなかったときはハーネス側だけ出してから throw）
+- [x] ローカルで `smoke:egui` を走らせ、内訳の行と既存の観測行が整合することを読む（2026-12-08・debug: 観測 4,085 ms / 内訳 入口 4,005 + 読み 42 + 待ち 25 ≒ 単調時計 4,074・本体 +909〔pre_main 48・post_main 875〕・書き込みの上限 1。未観測の経路〔`-StartupWaitMs 0 -StartupObserveTimeoutMs 1`〕ではハーネス側の内訳を出してから throw）
 
 ### Phase 2: CI で集める
 

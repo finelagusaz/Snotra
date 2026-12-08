@@ -212,6 +212,26 @@ Remove-Item $errPath, $outPath -Force -ErrorAction SilentlyContinue
 $proc = Start-SnotraProcess -ConfigDir $profileFull -Trace -FilePath $ExePath `
   -StandardErrorPath $errPath -StandardOutputPath $outPath
 $launchedAt = Get-Date
+# 内訳の行（下の hotkey 観測・#1621）の起点。区間の長さは単調時計で、本体の `ts_ms`（UNIX epoch ms）
+# との比較は epoch ms で取る。`$launchedAt` は既存の観測行の定義なので変えない。
+$launchStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+$launchedEpochMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+
+# trace イベントの欄を、欠けていても例外にせずに読む（StrictMode は欠けたプロパティの参照で throw する）。
+# 内訳の行は合否に使わないので、欠けた値は `n/a` として出すだけにする。
+function Get-TraceField {
+  param($Object, [string]$Name)
+  if ($null -eq $Object) { return $null }
+  $property = $Object.PSObject.Properties[$Name]
+  if ($null -eq $property) { return $null }
+  return $property.Value
+}
+
+function Format-BreakdownMs {
+  param($Value)
+  if ($null -eq $Value) { return 'n/a' }
+  return ('{0:N0} ms' -f [double]$Value)
+}
 
 # 失敗時の証拠出力（#693）。
 #
@@ -321,7 +341,9 @@ trap {
 try {
   # --- hotkey を注入して show を観測する ---
   # 起動完了（hotkey 登録含む）待ち。既定は hidden 起動（show_on_startup=false）。
+  $sleepStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
   Start-Sleep -Milliseconds $StartupWaitMs
+  $sleptMs = $sleepStopwatch.ElapsedMilliseconds
   if ($proc.HasExited) {
     throw "Process exited during startup (exit code $($proc.ExitCode))"
   }
@@ -345,8 +367,23 @@ try {
     # **この 1 件だけ別予算を使う**（$StartupObserveTimeoutMs）。cold start を含むのはここだけで、
     # 以降の観測（show/hide/results）はアプリのウォームアップ後だから ObserveTimeoutMs のままでよい。
     # 一律に広げると、本来速いはずの検査の失敗検出まで鈍る。
+    #
+    # **待ちの前に 1 度読む**（#1621）。行が既にファイルに見えていたのに待ちが長いならハーネスの
+    # 待ち関数、見えていなかったなら本体の書き込みかファイルの可視化、と分けるためである。
+    $waitEntryMs = $launchStopwatch.ElapsedMilliseconds
+    $entryReadStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $entryVisible = @(@(Read-SnotraTraceEvents -Path $errPath) |
+        Where-Object { (Get-TraceField $_ 'event') -eq 'hotkey:registered' }).Count -gt 0
+    $entryReadMs = $entryReadStopwatch.ElapsedMilliseconds
+    $waitStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $hkEvent = Wait-SnotraTraceEvent -Path $errPath -EventName "hotkey:registered" -TimeoutMs $StartupObserveTimeoutMs
+    $waitMs = $waitStopwatch.ElapsedMilliseconds
+    $observedMonoMs = $launchStopwatch.ElapsedMilliseconds
+    $observedEpochMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $harnessBreakdown = "固定待機 {0:N0} ms / 入口 {1:N0} ms / 入口の読み {2:N0} ms（見えていた: {3}）/ 待ち {4:N0} ms" -f `
+      $sleptMs, $waitEntryMs, $entryReadMs, $(if ($entryVisible) { 'yes' } else { 'no' }), $waitMs
     if ($null -eq $hkEvent) {
+      Write-Host "起動→hotkey:registered 内訳（未観測）: $harnessBreakdown"
       throw "hotkey:registered trace not observed within ${StartupObserveTimeoutMs}ms — cannot determine which keys to inject"
     }
     $hk = $hkEvent.data
@@ -364,6 +401,22 @@ try {
     # 併記しないと 4,052ms を「起動に 4 秒かかった」と読まれる（実際の trace は 118ms）。
     Write-Host ("起動→hotkey:registered 観測: {0:N0} ms（うち固定待機 {1:N0} ms・予算 {2:N0} ms）" -f `
       $startupMs, $StartupWaitMs, $StartupObserveTimeoutMs)
+    # **観測行の内訳**（#1621）。欄の読み方は `docs/build-commands.md`「スモーク運用メモ」の
+    # 観測レイテンシの項にある。`startup:ready` は `hotkey:registered` の次に書かれる行で、最初の行の
+    # 書き込みが遅れた回ほど遅れて出るので、1 度読むだけにせず短い予算で待つ（合否には使わない）。
+    $readyEvent = Wait-SnotraTraceEvent -Path $errPath -EventName "startup:ready" -TimeoutMs 1000
+    $readyData = Get-TraceField $readyEvent 'data'
+    $hkTs = Get-TraceField $hkEvent 'ts_ms'
+    $readyTs = Get-TraceField $readyEvent 'ts_ms'
+    $appMs = if ($null -ne $hkTs) { [long]$hkTs - $launchedEpochMs } else { $null }
+    $writeUpperMs = if ($null -ne $hkTs -and $null -ne $readyTs) { [long]$readyTs - [long]$hkTs } else { $null }
+    $sinceEmitMs = if ($null -ne $hkTs) { $observedEpochMs - [long]$hkTs } else { $null }
+    $breakdownFormat = '起動→hotkey:registered 内訳: {0} / 本体 hotkey:registered 起動から {1}（pre_main {2}・post_main {3}）' +
+      ' / 書き込みの上限 {4} / 出てから観測まで {5} / 起動→観測（単調時計） {6:N0} ms'
+    Write-Host ($breakdownFormat -f $harnessBreakdown, (Format-BreakdownMs $appMs),
+      (Format-BreakdownMs (Get-TraceField $readyData 'pre_main_ms')),
+      (Format-BreakdownMs (Get-TraceField $readyData 'post_main_ms')), (Format-BreakdownMs $writeUpperMs),
+      (Format-BreakdownMs $sinceEmitMs), $observedMonoMs)
   }
   $vksLabel = ($vks -join ',')
   if ($vks.Count -lt 1) {

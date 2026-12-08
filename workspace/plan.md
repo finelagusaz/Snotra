@@ -65,29 +65,30 @@
 
 ### Phase 1 — 計測コードと v10 の型・凍結バイト列（1 単位で Green にする）
 
-- [ ] `breakdown_still_reads_the_frozen_v7/8/9`（`tests.rs`）と `breakdown_still_reads_the_frozen_v10`（`v11.rs`）を「`None` を返す」テストへ書き換え、Red を確かめる
-- [ ] `breakdown.rs` の v7〜v10 の分岐を消し、`EntryRepr` を畳む。doc を直す
-- [ ] `cache.rs` の `IndexCacheV10`・`INDEX_V10`・`INDEX_WIRE_SINCE`・不要な import を消し、doc を直す
-- [ ] `tests.rs` の `index_cache_binary_roundtrip`・`index_cache_on_disk_format_is_stable` を消し、`golden_fixture` を縮める
-- [ ] `with_current_version` を `tests.rs` の `with_version` へ一般化し、`GOLDEN_V10` を `with_version(GOLDEN_V9, 9, 10)` へ置き換える。`tests.rs`・`v11.rs` の利用箇所と `GOLDEN_V*` の doc を直す
-- [ ] v4/v2/v3 のテストの空虚な assertion を消し、コメントを直す
-- [ ] `binfmt.rs` の `peek_first_field_from_bytes` を private にし、doc を直す
-- [ ] ここで Green（clippy `--all-targets -D warnings` とテスト）を確かめる
+- [x] `breakdown_still_reads_the_frozen_v7/8/9`（`tests.rs`）と `breakdown_still_reads_the_frozen_v10`（`v11.rs`）を「`None` を返す」テストへ書き換え、Red を確かめる
+- [x] `breakdown.rs` の v7〜v10 の分岐を消し、`EntryRepr` を畳む。doc を直す
+- [x] `cache.rs` の `IndexCacheV10`・`INDEX_V10`・`INDEX_WIRE_SINCE`・不要な import を消し、doc を直す
+- [x] `tests.rs` の `index_cache_binary_roundtrip`・`index_cache_on_disk_format_is_stable` を消し、`golden_fixture` を縮める
+- [x] `with_current_version` を `tests.rs` の `with_version` へ一般化し、`GOLDEN_V10` を `with_version(GOLDEN_V9, 9, 10)` へ置き換える。`tests.rs`・`v11.rs` の利用箇所と `GOLDEN_V*` の doc を直す
+- [x] v4/v2/v3 のテストの空虚な assertion を消し、コメントを直す
+- [x] `binfmt.rs` の `peek_first_field_from_bytes` を private にし、doc を直す
+- [x] ここで Green（clippy `--all-targets -D warnings` とテスト）を確かめる
+- [x] （計画外）Phase 1 の終わりでは `TreeColumns` が `dead_code` になった（呼び手の `index_cache_on_disk_format_is_stable` が消えるため）。Phase 2 の `columns` 撤去まで進めてから Green を確かめた（clippy `--all-targets -D warnings` 無警告・`cargo test -p snotra-core` 795 通過）
 
 ### Phase 2 — `NameArena` の serde とテスト専用の口
 
-- [ ] `index_tree.rs` の `NameArena` の serde 実装とテストを消し、doc を直す
-- [ ] `TreeColumns`・`IndexTree::columns`・`IndexTree::from_parts` とそのテストを消し、帰結の記述を `tree_shape_valid` の doc へ移す
-- [ ] `search/tests/path.rs` を `TreeNodes::parent_of` へ替える
+- [x] `index_tree.rs` の `NameArena` の serde 実装とテストを消し、doc を直す
+- [x] `TreeColumns`・`IndexTree::columns`・`IndexTree::from_parts` とそのテストを消し、帰結の記述を `tree_shape_valid` の doc へ移す
+- [x] `search/tests/path.rs` を `TreeNodes::parent_of` へ替える
 
 ### Phase 3 — 散文
 
-- [ ] `str_arena.rs` の doc を v6 の読み込みを根拠に書き直す
-- [ ] `colfile.rs`・`indexer.rs`・`path_store.rs`・`search.rs`・`search/build.rs` の言及を直す
-- [ ] `snotra-core/CLAUDE.md` の「postcard の旧版を読む型は残す」を直す
-- [ ] `PERFORMANCE.md` の該当段落へ撤去の注記を添える
-- [ ] 語彙と概念語を `git grep` で数え直し、在る前提の記述を直す
-- [ ] 検証（カテゴリ A・governance）を回す
+- [x] `str_arena.rs` の doc を v6 の読み込みを根拠に書き直す
+- [x] `colfile.rs`・`indexer.rs`・`path_store.rs`・`search.rs`・`search/build.rs` の言及を直す
+- [x] `snotra-core/CLAUDE.md` の「postcard の旧版を読む型は残す」を直す
+- [x] `PERFORMANCE.md` の該当段落へ撤去の注記を添える
+- [x] 語彙と概念語を `git grep` で数え直し、在る前提の記述を直す
+- [x] 検証（カテゴリ A・governance）を回す
 
 ## 未確定（実装前に潰す）
 

@@ -18,7 +18,7 @@
 //!
 //! # 検証
 //!
-//! [`parse`] は列を使う前に全件を検証する（`crate::index_tree::IndexTree::from_parts` と同じ条件に、
+//! [`parse`] は列を使う前に全件を検証する（`crate::index_tree::tree_shape_valid` のツリーの形の条件に、
 //! オフセット・UTF-8・ビット列・kana を足したもの）。**落ちたら `None` を返し**、呼び出し側は
 //! cache-miss として扱う。`any_name_has_path_sep` はファイルに持たず、検証のついでに測り直す（ファイルの
 //! 値を信じると、壊れたファイルに偽が書かれていたときに照合を飛ばし、結果が黙って欠ける）。

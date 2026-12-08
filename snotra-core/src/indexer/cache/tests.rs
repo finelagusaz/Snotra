@@ -9,101 +9,22 @@ use crate::query::{file_char_mask, lower_file_name, name_char_mask, normalize_fo
 use crate::str_arena::LowerFileSlot;
 use std::fs;
 
-#[test]
-fn index_cache_binary_roundtrip() {
-    let entries = vec![
-        AppEntry {
-            name: "Firefox".to_string(),
-            target_path: "C:\\apps\\firefox.lnk".to_string(),
-            is_folder: false,
-        },
-        AppEntry {
-            name: "Projects".to_string(),
-            target_path: "C:\\Projects".to_string(),
-            is_folder: true,
-        },
-    ];
-
-    let tree = IndexTree::build(entries.clone());
-    let tree_cols = tree.columns();
-    let cache = IndexCacheV10 {
-        built_at: 1700000000,
-        names: Cow::Owned(tree_cols.names.clone()),
-        is_folder: Cow::Owned(tree_cols.is_folder.to_vec()),
-        parent: Cow::Owned(tree_cols.parent.to_vec()),
-        aux: Cow::Owned(tree_cols.aux.to_vec()),
-        table: Cow::Owned(tree_cols.table.to_vec()),
-        sorted_by_path: tree_cols.sorted_prefix_len == tree_cols.names.len(),
-        config_hash: 12345,
-        char_masks: Cow::Owned(vec![0xAB, 0xCD]),
-        file_name_char_masks: Cow::Owned(vec![0x12, 0x34]),
-        // v6: `None` = name と同一。ここでは 2 件目がそれに当たる形にしてある。
-        lower_names: Cow::Owned([Some("firefox"), None].into_iter().collect()),
-        lower_file_names: Cow::Owned(
-            [
-                LowerFileSlot::Text("firefox.lnk"),
-                LowerFileSlot::SameAsLowerName,
-            ]
-            .into_iter()
-            .collect(),
-        ),
-    };
-
-    let bytes = try_serialize_with_header(INDEX_MAGIC, INDEX_V10, &cache).expect("serialize");
-    let restored: IndexCacheV10<'static> =
-        try_deserialize_with_header(&bytes, INDEX_MAGIC, INDEX_V10).expect("deserialize");
-
-    assert_eq!(restored.built_at, 1700000000);
-    assert_eq!(restored.names.len(), 2);
-    assert_eq!(restored.names.get(0), "Firefox");
-    assert!(!restored.is_folder[0]);
-    assert_eq!(restored.names.get(1), "Projects");
-    assert!(restored.is_folder[1]);
-    assert_eq!(restored.config_hash, 12345);
-    // Cow フィールドは into_owned() で Vec に戻して比較（deserialize は Owned ゆえ move）。
-    assert_eq!(restored.char_masks.into_owned(), vec![0xABu64, 0xCD]);
-    assert_eq!(
-        restored.file_name_char_masks.into_owned(),
-        vec![0x12u64, 0x34]
-    );
-    assert_eq!(
-        restored.lower_names.iter().collect::<Vec<_>>(),
-        vec![Some("firefox"), None]
-    );
-    assert_eq!(
-        restored.lower_file_names.iter().collect::<Vec<_>>(),
-        vec![
-            LowerFileSlot::Text("firefox.lnk"),
-            LowerFileSlot::SameAsLowerName,
-        ]
-    );
-}
-
-/// `golden_fixture` の戻り値（entries / 2 本のマスク / 潰し済みの派生文字列 2 本）。
-type GoldenFixture = (
-    Vec<AppEntry>,
-    Vec<u64>,
-    Vec<u64>,
-    LowerNameColumn,
-    LowerFileColumn,
-);
-
-/// 現行 golden の fixture。**版を名前に持たない**——凍結バイト列は版ごとに増えるが、
-/// それを生む入力は常に「現行版が凍結している 1 つ」だからである（旧版の定数は当時の
-/// 入力ではなく**自分が何を含むか**を doc に持つ）。
+/// 現行 golden（`tests/v11.rs` の `golden_v11_bytes`）の入力の原文。**版を名前に持たない**——
+/// 凍結バイト列は版ごとに増えるが、それを生む入力は常に「現行版が凍結している 1 つ」だからである
+/// （旧版の定数は当時の入力ではなく**自分が何を含むか**を doc に持つ）。派生の列とマスクは、golden の
+/// 側が製品の導出で組む。
 ///
-/// 3 つの網羅をここで背負う。どれが欠けても、その表現のバイトが凍結されずに検出されない:
+/// 2 つの網羅をここで背負う。どれが欠けても、その表現のバイトが凍結されずに検出されない:
 ///
-/// - **`LowerFileName` の 3 状態すべて**（タグの値が変わっても golden が気づかない）
 /// - **ツリーの根と非根の両方**（1..2 件目が親子）。根の `aux` はフルパスの id、非根の `aux` は
 ///   拡張子の id という**同じ列の 2 つの意味**が、これで初めて両方バイトに現れる
-/// - **`sorted_by_path` が真になる並び**（`target_path` のバイト昇順）。偽だけを凍結すると、
-///   フラグの位置や極性が変わっても 1 バイトも動かない
-fn golden_fixture() -> GoldenFixture {
-    // **バイト昇順で並べる**（`C:\P` < `C:\a` < `C:\d`）。崩すと `sorted_by_path` が偽に
-    // なるうえ、`IndexTree::build` の親の二分探索が取りこぼして 2 件目が根になる
+/// - **整列済みの範囲が全件になる並び**（`target_path` のバイト昇順）。0 だけを凍結すると、
+///   その値の位置が変わっても 1 バイトも動かない
+fn golden_fixture() -> Vec<AppEntry> {
+    // **バイト昇順で並べる**（`C:\P` < `C:\a` < `C:\d`）。崩すと整列済みの範囲が縮む
+    // うえ、`IndexTree::build` の親の二分探索が取りこぼして 2 件目が根になる
     // ——どちらも「落ちない形での網羅の喪失」である。
-    let entries = vec![
+    vec![
         AppEntry {
             name: "Projects".to_string(),
             target_path: "C:\\Projects".to_string(),
@@ -125,110 +46,7 @@ fn golden_fixture() -> GoldenFixture {
             target_path: "C:\\docs".to_string(),
             is_folder: true,
         },
-    ];
-    (
-        entries,
-        vec![0xABu64, 0xCD, 0xEF, 0x21],
-        vec![0x12u64, 0x34, 0x56, 0x78],
-        // 2・4 件目は `name` と同一（＝落とせる）。
-        [Some("projects"), None, Some("firefox"), None]
-            .into_iter()
-            .collect(),
-        [
-            LowerFileSlot::Absent,
-            LowerFileSlot::Text("app.exe"),
-            LowerFileSlot::Text("firefox.lnk"),
-            LowerFileSlot::SameAsLowerName,
-        ]
-        .into_iter()
-        .collect(),
-    )
-}
-
-#[test]
-fn index_cache_on_disk_format_is_stable() {
-    // on-disk バイト形式の絶対安定を守る golden テスト。
-    // IndexCacheV10 のフィールド順・型を変えると（= 既存 index.bin を無言破損）バイト列が変化し
-    // このテストが落ちる。save/load が単一 struct を共有する統合後、フィールド reorder は
-    // roundtrip テストでは検出されないため、この golden が唯一の検出器（version 非バンプでも検出）。
-    // 意図的な形式変更（INDEX_CACHE_VERSION バンプ）時は golden を更新すること。
-    let (entries, char_masks, file_name_char_masks, lower_names, lower_file_names) =
-        golden_fixture();
-
-    // save 経路と同じ Cow::Borrowed で構築する。
-    let tree = IndexTree::build(entries.clone());
-    let tree_cols = tree.columns();
-    let cache = IndexCacheV10 {
-        built_at: 1_700_000_000,
-        names: Cow::Borrowed(tree_cols.names),
-        is_folder: Cow::Borrowed(tree_cols.is_folder),
-        parent: Cow::Borrowed(tree_cols.parent),
-        aux: Cow::Borrowed(tree_cols.aux),
-        table: Cow::Borrowed(tree_cols.table),
-        sorted_by_path: tree_cols.sorted_prefix_len == tree_cols.names.len(),
-        config_hash: 12345,
-        char_masks: Cow::Borrowed(&char_masks),
-        file_name_char_masks: Cow::Borrowed(&file_name_char_masks),
-        lower_names: Cow::Borrowed(&lower_names),
-        lower_file_names: Cow::Borrowed(&lower_file_names),
-    };
-    let bytes = try_serialize_with_header(INDEX_MAGIC, INDEX_V10, &cache).expect("serialize");
-
-    assert_eq!(
-        bytes, GOLDEN_V10,
-        "on-disk 形式が変化した。IndexCacheV10 のフィールド順/型変更は既存 index.bin を破損する。\
-         意図的なら INDEX_CACHE_VERSION をバンプし golden を更新すること"
-    );
-
-    // **`index_built_at_in` はヘッダー直後の最初のフィールドが `built_at` である
-    // ことに依存している。** フィールドを並べ替えると golden も落ちるが、落ちた側が
-    // 「並べ替えた」だけを報せて依存の所在を報せない。ここで名指ししておく。
-    assert_eq!(
-        crate::binfmt::peek_first_field_from_bytes::<u64>(&bytes, INDEX_MAGIC),
-        Some(1_700_000_000),
-        "ヘッダー直後の最初のフィールドが built_at でなくなった。index_built_at_in が\
-         黙って別の値を返すようになる（表示だけが壊れ、テストは他が全部通る）"
-    );
-
-    let restored: IndexCacheV10<'static> =
-        try_deserialize_with_header(GOLDEN_V10, INDEX_MAGIC, INDEX_V10)
-            .expect("凍結 v10 バイトがロードできること");
-    assert!(matches!(restored.names, Cow::Owned(_)));
-    assert_eq!(restored.names.len(), 4);
-    assert_eq!(restored.names.get(0), "Projects");
-    assert!(restored.is_folder[0]);
-    assert_eq!(restored.names.get(1), "app");
-    assert!(!restored.is_folder[1]);
-
-    // **ツリーの 3 列は、組み直したフルパスで検算する。** `names` / `is_folder` だけを見ると
-    // `parent` / `aux` / `table` は「新コードの出力を新コードで読み返した」だけになり、
-    // 親や拡張子の取り違えをそのまま凍結する。突き合わせる相手は fixture の
-    // `target_path` リテラル——ツリーを通っていない唯一の原文である。
-    let restored_tree = IndexTree::from_parts(
-        restored.names.into_owned(),
-        restored.is_folder.into_owned(),
-        restored.parent.into_owned(),
-        restored.aux.into_owned(),
-        restored.table.into_owned(),
-        restored.sorted_by_path,
-    )
-    .expect("凍結 v10 の列がツリーの不変条件を満たすこと");
-    assert!(
-        restored.sorted_by_path,
-        "fixture はバイト昇順ゆえ真である（偽だけを凍結するとフラグが動いても気づかない）"
-    );
-    let mut buf = String::new();
-    for (i, entry) in entries.iter().enumerate() {
-        restored_tree.path_into(&mut buf, i);
-        assert_eq!(
-            buf, entry.target_path,
-            "凍結 v10 から組み直したフルパスが原文とずれている（index {i}）"
-        );
-    }
-
-    assert_eq!(restored.char_masks.into_owned(), char_masks);
-    assert_eq!(restored.lower_names.into_owned(), lower_names);
-    assert_eq!(restored.lower_file_names.into_owned(), lower_file_names);
+    ]
 }
 
 /// **旧形式の凍結バイト列が、ツリーの組み直しの唯一の裏付けである。**
@@ -258,40 +76,36 @@ fn index_tree_raw_matches_frozen_v6_specimen() {
     assert!(!expected.is_empty(), "凍結 v6 が空では裏付けにならない");
 }
 
-/// 凍結 golden（`golden_fixture` の serialize 出力・INDX magic + version 10 ヘッダー込み）。
-///
-/// **この定数が持つのは forward-stability だけである。** 現行版ゆえ「その版として実際に
-/// 書かれていた旧バイト列」が存在せず、新コードの出力を凍結する以外に採りようがない
-/// （`snotra-core/CLAUDE.md`「データ永続化の注意」が禁じている向きは、**旧形式の後方互換を
-/// 新出力の golden で代用すること**である）。後方互換はここではなく `GOLDEN_V6` /
-/// `GOLDEN_V5` / `GOLDEN_V4` からの load テストが持ち、ツリーの組み直しの裏付けは
-/// `index_tree_raw_matches_frozen_v6_specimen` が持つ。
-///
-/// **末尾の `lower_file_names` は `LowerFileName` のタグである**: `Absent` = 0、
-/// `SameAsLowerName` = 1、`Text` = 2 + 文字列。`lower_names` 側は `Option` の
-/// `None` = 0 / `Some` = 1 + 文字列。タグの割り当てを変えると（＝ variant の宣言順を
-/// 入れ替えると）既存の `index.bin` を無言で誤読するので、ここが落ちる。
-const GOLDEN_V10: &[u8] = &[
-    73, 78, 68, 88, 10, 0, 0, 0, 128, 226, 207, 170, 6, 4, 8, 80, 114, 111, 106, 101, 99, 116, 115,
-    3, 97, 112, 112, 7, 70, 105, 114, 101, 102, 111, 120, 4, 100, 111, 99, 115, 4, 1, 0, 0, 1, 4,
-    255, 255, 255, 255, 15, 0, 255, 255, 255, 255, 15, 255, 255, 255, 255, 15, 4, 2, 1, 3, 4, 5, 0,
-    4, 46, 101, 120, 101, 11, 67, 58, 92, 80, 114, 111, 106, 101, 99, 116, 115, 19, 67, 58, 92, 97,
-    112, 112, 115, 92, 102, 105, 114, 101, 102, 111, 120, 46, 108, 110, 107, 7, 67, 58, 92, 100,
-    111, 99, 115, 1, 185, 96, 4, 171, 1, 205, 1, 239, 1, 33, 4, 18, 52, 86, 120, 4, 1, 8, 112, 114,
-    111, 106, 101, 99, 116, 115, 0, 1, 7, 102, 105, 114, 101, 102, 111, 120, 0, 4, 0, 2, 7, 97,
-    112, 112, 46, 101, 120, 101, 2, 11, 102, 105, 114, 101, 102, 111, 120, 46, 108, 110, 107, 1,
-];
+/// `bytes` の版の欄（ヘッダの 4..8）を `from` から `to` へ差し替える。線上表現を変えずに版だけを
+/// 上げた版どうしは、版の欄のほかは 1 バイトも違わない（それを前提に組む治具である）。
+pub(super) fn with_version(bytes: &[u8], from: u32, to: u32) -> Vec<u8> {
+    assert_eq!(
+        bytes.get(4..8),
+        Some(&from.to_le_bytes()[..]),
+        "前提: v{from} のバイト列"
+    );
+    let mut out = bytes.to_vec();
+    out[4..8].copy_from_slice(&to.to_le_bytes());
+    out
+}
+
+/// **v11 化の前に実際に書かれていた v10 バイト列**と同じもの（v0.20.0 まで製品が書いていた）。
+/// 線上表現は v9 と同じで、凍結 v9 の名前は ASCII だけなので派生の列も v9 と同じである。ゆえに
+/// 版の欄を差し替えて作る（#1597 で、それまでの凍結定数とバイト一致することを確かめてから置き換えた）。
+pub(super) fn v10_bytes() -> Vec<u8> {
+    with_version(GOLDEN_V9, 9, 10)
+}
 
 /// **v10 化の前に実際に書かれていた v9 バイト列**（線上表現は v10 と同じで、派生の列だけが
 /// ラテン文字を nucleo-matcher 0.3.1 の表で畳んだ意味を持つ・#1395）。`config_hash` は 12345。
 ///
 /// **この fixture の名前は ASCII だけなので、派生の列は新旧どちらの正規化でも同じであり、
-/// `GOLDEN_V10` との差は版のバイトだけである。** v9 を読まないことを守るのは版の判定であって、
-/// 列の中身ではない。
+/// v10 のバイト列との差は版のバイトだけである**（v10 は [`v10_bytes`] がこれから作る）。v9 を
+/// 読まないことを守るのは版の判定であって、列の中身ではない。
 ///
-/// 製品はこれを読まない（cache-miss）。読むのは内訳の計測コードだけである——検知器は
+/// 製品も内訳の計測コードもこれを読まない——検知器は
 /// `frozen_v9_is_a_cache_miss_and_is_not_rewritten` と
-/// `breakdown_still_reads_the_frozen_v9`。
+/// `breakdown_does_not_read_the_postcard_tree_versions`。
 const GOLDEN_V9: &[u8] = &[
     73, 78, 68, 88, 9, 0, 0, 0, 128, 226, 207, 170, 6, 4, 8, 80, 114, 111, 106, 101, 99, 116, 115,
     3, 97, 112, 112, 7, 70, 105, 114, 101, 102, 111, 120, 4, 100, 111, 99, 115, 4, 1, 0, 0, 1, 4,
@@ -307,12 +121,12 @@ const GOLDEN_V9: &[u8] = &[
 /// Unicode の合成（NFC）を含まない照合用の正規化の意味を持つ・#1285）。`config_hash` は 12345。
 ///
 /// **この fixture の名前は ASCII だけなので、派生の列は新旧どちらの正規化でも同じであり、
-/// `GOLDEN_V10` との差は版のバイトだけである。** v8 を読まないことを守るのは版の判定であって、
+/// `GOLDEN_V9` との差は版のバイトだけである。** v8 を読まないことを守るのは版の判定であって、
 /// 列の中身ではない。
 ///
-/// 製品はこれを読まない（cache-miss）。読むのは内訳の計測コードだけである——検知器は
+/// 製品も内訳の計測コードもこれを読まない——検知器は
 /// `frozen_v8_is_a_cache_miss_and_is_not_rewritten` と
-/// `breakdown_still_reads_the_frozen_v8`。
+/// `breakdown_does_not_read_the_postcard_tree_versions`。
 const GOLDEN_V8: &[u8] = &[
     73, 78, 68, 88, 8, 0, 0, 0, 128, 226, 207, 170, 6, 4, 8, 80, 114, 111, 106, 101, 99, 116, 115,
     3, 97, 112, 112, 7, 70, 105, 114, 101, 102, 111, 120, 4, 100, 111, 99, 115, 4, 1, 0, 0, 1, 4,
@@ -331,9 +145,9 @@ const GOLDEN_V8: &[u8] = &[
 /// `GOLDEN_V8` との差は版のバイトだけである。** v7 を読まないことを守るのは版の判定であって、
 /// 列の中身ではない。
 ///
-/// 製品はこれを読まない（cache-miss）。読むのは内訳の計測コードだけである——検知器は
+/// 製品も内訳の計測コードもこれを読まない——検知器は
 /// `frozen_v7_is_a_cache_miss_and_is_not_rewritten` と
-/// `breakdown_still_reads_the_frozen_v7`。
+/// `breakdown_does_not_read_the_postcard_tree_versions`。
 const GOLDEN_V7: &[u8] = &[
     73, 78, 68, 88, 7, 0, 0, 0, 128, 226, 207, 170, 6, 4, 8, 80, 114, 111, 106, 101, 99, 116, 115,
     3, 97, 112, 112, 7, 70, 105, 114, 101, 102, 111, 120, 4, 100, 111, 99, 115, 4, 1, 0, 0, 1, 4,
@@ -348,8 +162,10 @@ const GOLDEN_V7: &[u8] = &[
 /// **v7 化の前に実際に書かれていた v6 バイト列**（`target_path` を実体で全件持つ形式）。
 /// `config_hash` は 12345、entries は Firefox / Projects / docs の 3 件。
 ///
-/// 末尾 3 バイト `0, 1` の前後は `LowerFileName` のタグである（割り当ては `GOLDEN_V10` の
-/// doc が正本。版をまたいで同じであり、変えれば既存の `index.bin` を無言で誤読する）。
+/// 末尾 3 バイト `0, 1` の前後は `LowerFileName` のタグである: `Absent` = 0、
+/// `SameAsLowerName` = 1、`Text` = 2 + 文字列。`lower_names` 側は `Option` の `None` = 0 /
+/// `Some` = 1 + 文字列。タグの割り当てを変えると（＝ variant の宣言順を入れ替えると）既存の
+/// `index.bin` を無言で誤読する。
 const GOLDEN_V6: &[u8] = &[
     73, 78, 68, 88, 6, 0, 0, 0, 128, 226, 207, 170, 6, 3, 7, 70, 105, 114, 101, 102, 111, 120, 19,
     67, 58, 92, 97, 112, 112, 115, 92, 102, 105, 114, 101, 102, 111, 120, 46, 108, 110, 107, 0, 8,
@@ -500,12 +316,6 @@ const GOLDEN_V4: &[u8] = &[
 /// バイト列を **`load_cache_in` 経由で**読む（分岐の選択と戻り値まで含めて測る）。
 #[test]
 fn frozen_v4_bytes_still_load_with_lower_names() {
-    // v5 として読もうとすると失敗する（末尾に余分な normalized_keys が残るため）。
-    assert!(
-        try_deserialize_with_header::<IndexCacheV10>(GOLDEN_V4, INDEX_MAGIC, INDEX_V10).is_err(),
-        "v4 バイトが v5 として読めてはならない"
-    );
-
     let restored: IndexCacheV4 =
         try_deserialize_with_header(GOLDEN_V4, INDEX_MAGIC, 4).expect("v4 として読めること");
     assert_eq!(restored.entries.len(), 2);
@@ -1406,17 +1216,25 @@ fn frozen_v7_is_a_cache_miss_and_is_not_rewritten() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// **内訳の計測コードは、製品が読まなくなった v7 も読む。** 版を上げた直後の実運用点は v7 の
-/// まま置かれており、計測コードがそこで黙ると一番測りたい相手にだけ測れなくなる。
+/// **内訳の計測コードは、postcard のツリーの版（v7〜v10）を読まない**（#1597）。製品は v7〜v11 を
+/// 読まず、v10 を書いたのは v0.20.0 までである。読む型を消したので、計測コードは `None`（読めない版）を
+/// 返し、計測ハーネスはそれをスキップとして出す。読めない版で panic しないことも、ここで見る。
 #[test]
-fn breakdown_still_reads_the_frozen_v7() {
-    let dir = temp_dir("frozen_v7_breakdown");
-    fs::write(dir.join("index.bin"), GOLDEN_V7).expect("write v7 index.bin");
-
-    let breakdown = cache_byte_breakdown_in(&dir).expect("計測コードは v7 を読めること");
-    assert_eq!(breakdown.version, 7);
-
-    let _ = fs::remove_dir_all(&dir);
+fn breakdown_does_not_read_the_postcard_tree_versions() {
+    for (what, bytes) in [
+        ("v7", GOLDEN_V7.to_vec()),
+        ("v8", GOLDEN_V8.to_vec()),
+        ("v9", GOLDEN_V9.to_vec()),
+        ("v10", v10_bytes()),
+    ] {
+        let dir = temp_dir("postcard_tree_breakdown");
+        fs::write(dir.join("index.bin"), &bytes).expect("write index.bin");
+        assert!(
+            cache_byte_breakdown_in(&dir).is_none(),
+            "計測コードは {what} を読んではならない"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 /// **v8 は cache-miss であり、ロードは書き戻さない**（#1285）。v8 の派生の列は Unicode の合成を
@@ -1444,18 +1262,6 @@ fn frozen_v8_is_a_cache_miss_and_is_not_rewritten() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// **内訳の計測コードは、製品が読まなくなった v8 も読む**（理由は `breakdown_still_reads_the_frozen_v7`）。
-#[test]
-fn breakdown_still_reads_the_frozen_v8() {
-    let dir = temp_dir("frozen_v8_breakdown");
-    fs::write(dir.join("index.bin"), GOLDEN_V8).expect("write v8 index.bin");
-
-    let breakdown = cache_byte_breakdown_in(&dir).expect("計測コードは v8 を読めること");
-    assert_eq!(breakdown.version, 8);
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
 /// **v9 は cache-miss であり、ロードは書き戻さない**（#1395）。v9 の派生の列は、ラテン文字を
 /// nucleo-matcher 0.3.1 の壊れた表で畳んだ意味で書かれている。扱いは v7・v8 と同じである
 /// （理由は `load_cache_in` の注記）。
@@ -1478,18 +1284,6 @@ fn frozen_v9_is_a_cache_miss_and_is_not_rewritten() {
         GOLDEN_V9,
         "cache-miss のロードで index.bin を書き換えてはならない"
     );
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-/// **内訳の計測コードは、製品が読まなくなった v9 も読む**（理由は `breakdown_still_reads_the_frozen_v7`）。
-#[test]
-fn breakdown_still_reads_the_frozen_v9() {
-    let dir = temp_dir("frozen_v9_breakdown");
-    fs::write(dir.join("index.bin"), GOLDEN_V9).expect("write v9 index.bin");
-
-    let breakdown = cache_byte_breakdown_in(&dir).expect("計測コードは v9 を読めること");
-    assert_eq!(breakdown.version, 9);
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1618,10 +1412,6 @@ fn load_cache_v2_migrates_to_no_masks() {
         try_deserialize_with_header(&bytes, INDEX_MAGIC, 2).expect("deserialize v2");
     assert_eq!(restored.entries[0].name, "Firefox");
     assert_eq!(restored.config_hash, config_hash);
-
-    // v4 として読もうとすると失敗する（フィールドが足りない）
-    let v4_result = try_deserialize_with_header::<IndexCacheV10>(&bytes, INDEX_MAGIC, INDEX_V10);
-    assert!(v4_result.is_err(), "v2 bytes should not deserialize as v4");
 }
 
 #[test]
@@ -1647,10 +1437,6 @@ fn load_cache_v3_fallback_yields_masks_without_lower_names() {
     let restored: IndexCacheV3 =
         try_deserialize_with_header(&bytes, INDEX_MAGIC, 3).expect("deserialize v3");
     assert_eq!(restored.char_masks, vec![0xAB]);
-
-    // v4 として読もうとすると失敗する（lower_names フィールドがない）
-    let v4_result = try_deserialize_with_header::<IndexCacheV10>(&bytes, INDEX_MAGIC, INDEX_V10);
-    assert!(v4_result.is_err(), "v3 bytes should not deserialize as v4");
 }
 
 /// **`load_cache_in` が返す `version` は、実際に読めた分岐と一致しなければならない。**
@@ -1700,7 +1486,7 @@ fn load_cache_in_reports_the_version_it_actually_read() {
 
     // v11・v10: 読まない（cache-miss・#1593）。v11 は線上表現が現行版と同じで、**実運用点が
     // 今まさに置かれている版**である。版で落とさなければ、旧い意味の派生の列を使い続ける。
-    for (what, bytes) in [("v11", v11::GOLDEN_V11), ("v10", GOLDEN_V10)] {
+    for (what, bytes) in [("v11", v11::GOLDEN_V11.to_vec()), ("v10", v10_bytes())] {
         let dir = temp_dir("version_reported_v10_v11");
         fs::write(dir.join("index.bin"), bytes).expect("write index.bin");
         assert!(

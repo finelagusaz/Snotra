@@ -517,7 +517,7 @@ impl SearchEngine {
     /// 不変条件: **`kana_lower_names` をアリーナへの逐次 push で組み直してはならない**（#1056）——
     /// ここはキャッシュヒット起動が毎回通る経路であり、逐次化すると `to_kana` の全件適用が秒オーダーで
     /// 起動に乗る（額は `PERFORMANCE.md`「採用: `kana_lower_names` も文字列アリーナで持つ」が正本）。
-    /// kana 列は postcard を通らない `NameArena` の消費者である——v11 の列ファイルは、migemo が有効で
+    /// v11 の列ファイルは、migemo が有効で
     /// 建てたときだけ kana を連結バイト列のまま持つ（#1563）。ここ（ツリーとマスクの材料から建てる
     /// 経路）は毎回組む。塊併合の結線（順序保存と底上げ）を
     /// 守るのは `kana_column_survives_chunked_parallel_merge` である——A/B 突き合わせの fixture は

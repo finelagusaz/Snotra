@@ -148,7 +148,7 @@ pub struct SearchEngine {
     /// エントリ名をひらがな正規化したアリーナ（katakana→hiragana、ASCII はそのまま）。
     /// migemo 検索（ローマ字→かな変換マッチ）で使用。**`index.bin` の列ファイルは migemo が有効で
     /// 建てたときだけこの列を持つ**（#1563）。持たない列ファイルを読んだら、組み立てが表示名から建てる
-    /// （`Self::set_kana`）。v10 の postcard には載らなかった列なので、その線上表現の制約はかからない。
+    /// （`Self::set_kana`）。
     kana_lower_names: NameArena,
     /// kana_lower_names 用の損失あり文字存在マスク。migemo 有効時のみ構築し、kana
     /// pre-filter の false positive は許すが false negative は起こさない。

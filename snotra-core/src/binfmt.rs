@@ -164,9 +164,8 @@ pub fn peek_version(bytes: &[u8]) -> Option<u32> {
     Some(u32::from_le_bytes(raw))
 }
 
-/// バイト列に対する [`BinFile::peek_first_field`]。golden テストが**保存せずに**
-/// 同じ復号を当てるための口である。
-pub fn peek_first_field_from_bytes<T: DeserializeOwned>(bytes: &[u8], magic: [u8; 4]) -> Option<T> {
+/// [`BinFile::peek_first_field`] の本体（読んだ先頭のバイト列を復号する）。
+fn peek_first_field_from_bytes<T: DeserializeOwned>(bytes: &[u8], magic: [u8; 4]) -> Option<T> {
     if bytes.len() < HEADER_LEN || bytes[0..4] != magic {
         return None;
     }

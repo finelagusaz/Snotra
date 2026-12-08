@@ -62,13 +62,13 @@ fn frozen_v10_and_v11_are_cache_misses_and_are_not_rewritten() {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     for (what, bytes) in [
-        ("v10", GOLDEN_V10),
-        ("v11", GOLDEN_V11),
-        ("v11（kana あり）", GOLDEN_V11_KANA),
+        ("v10", v10_bytes()),
+        ("v11", GOLDEN_V11.to_vec()),
+        ("v11（kana あり）", GOLDEN_V11_KANA.to_vec()),
     ] {
         for upgrade in [LegacyUpgrade::Write, LegacyUpgrade::Skip] {
             let dir = temp_dir("frozen_v10_v11_cache_miss");
-            fs::write(dir.join("index.bin"), bytes).expect("write index.bin");
+            fs::write(dir.join("index.bin"), &bytes).expect("write index.bin");
             assert!(
                 load_cache_in_with(&dir, 12345, upgrade, true).is_none(),
                 "{what} を読めた扱いにしてはならない（{upgrade:?}）"
@@ -280,26 +280,13 @@ fn mapped_index_with_path_tail_matches_an_owned_build() {
 
 /// v11 の golden bytes を作る（golden の fixture の原文から製品の導出で組む）。
 fn golden_v11_bytes(kana: bool) -> Vec<u8> {
-    let (mut entries, ..) = golden_fixture();
+    let mut entries = golden_fixture();
     sort_entries_canonical(&mut entries);
     let (tree, masks) = derive_columns(entries).into_cached_masks();
     let engine = SearchEngine::new_with_cached_masks(tree, masks, kana);
     colfile::write(&engine.columns_ref(), 1_700_000_000, 12345)
         .bytes()
         .to_vec()
-}
-
-/// 凍結した v11 のバイト列の版を、現行版へ書き換える。v12 は派生の列の意味だけを変えた版で（#1593）、
-/// fixture の名前にはケースフォールディングで変わる字が無いので、線上表現は版のバイトだけが違う。
-fn with_current_version(v11: &[u8]) -> Vec<u8> {
-    assert_eq!(
-        v11.get(4..8),
-        Some(&INDEX_V11.to_le_bytes()[..]),
-        "前提: v11 のバイト列"
-    );
-    let mut bytes = v11.to_vec();
-    bytes[4..8].copy_from_slice(&INDEX_CACHE_VERSION.to_le_bytes());
-    bytes
 }
 
 /// **列ファイルの線上表現の凍結**（`snotra-core/CLAUDE.md`「IndexCache バージョン変更チェックリスト」の golden bytes の項）。
@@ -309,19 +296,25 @@ fn with_current_version(v11: &[u8]) -> Vec<u8> {
 /// ので、旧形式の扱いは `frozen_v10_and_v11_are_cache_misses_and_are_not_rewritten` が別に持つ。
 #[test]
 fn v11_on_disk_format_is_stable() {
+    // v12 は派生の列の意味だけを変えた版で（#1593）、fixture の名前にはケースフォールディングで
+    // 変わる字が無いので、凍結 v11 との差は版のバイトだけである。
     assert_eq!(
         golden_v11_bytes(false),
-        with_current_version(GOLDEN_V11),
+        with_version(GOLDEN_V11, INDEX_V11, INDEX_CACHE_VERSION),
         "列ファイルの線上表現が変わった。意図的なら INDEX_CACHE_VERSION を上げ、golden を更新すること"
     );
     assert_eq!(
         golden_v11_bytes(true),
-        with_current_version(GOLDEN_V11_KANA),
+        with_version(GOLDEN_V11_KANA, INDEX_V11, INDEX_CACHE_VERSION),
         "列ファイル（kana あり）の線上表現が変わった"
     );
     for (bytes, kana) in [(GOLDEN_V11, false), (GOLDEN_V11_KANA, true)] {
-        let parsed = colfile::parse(Arc::new(Backing::owned_from(&with_current_version(bytes))))
-            .expect("凍結した列ファイルが読める");
+        let parsed = colfile::parse(Arc::new(Backing::owned_from(&with_version(
+            bytes,
+            INDEX_V11,
+            INDEX_CACHE_VERSION,
+        ))))
+        .expect("凍結した列ファイルが読める");
         assert_eq!(parsed.columns.kana.is_some(), kana);
         assert_eq!(parsed.built_at, 1_700_000_000);
         assert_eq!(parsed.config_hash, 12345);
@@ -353,17 +346,6 @@ fn breakdown_reads_v11_with_zero_residual() {
         );
         let _ = fs::remove_dir_all(&dir);
     }
-}
-
-/// **内訳の計測コードは、旧版になった v10 も読む**（版上げのチェックリストの「直前の版を受け取る側を数え直す」(a)）。
-#[test]
-fn breakdown_still_reads_the_frozen_v10() {
-    let dir = temp_dir("breakdown_v10");
-    fs::write(dir.join("index.bin"), GOLDEN_V10).expect("write v10");
-    let b = cache_byte_breakdown_in(&dir).expect("計測コードは v10 を読めること");
-    assert_eq!(b.version, INDEX_V10);
-    assert_eq!(b.residual, 0);
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// v11 の golden（kana の節なし）。`golden_v11_bytes(false)` の出力を凍結した。

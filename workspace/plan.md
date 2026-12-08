@@ -82,6 +82,8 @@
 - [x] 観測の後に `startup:ready` を予算 1,000 ms で待ち、本体側の欄（`hotkey:registered` の `ts_ms` − 起点・`pre_main_ms` / `post_main_ms`・書き込みの上限）と「出てから観測まで」「起動→観測（単調時計）」を足して、内訳の行を出す（待ちが成立しなかったときはハーネス側だけ出してから throw）
 - [x] ローカルで `smoke:egui` を走らせ、内訳の行と既存の観測行が整合することを読む（2026-12-08・debug: 観測 4,085 ms / 内訳 入口 4,005 + 読み 42 + 待ち 25 ≒ 単調時計 4,074・本体 +909〔pre_main 48・post_main 875〕・書き込みの上限 1。未観測の経路〔`-StartupWaitMs 0 -StartupObserveTimeoutMs 1`〕ではハーネス側の内訳を出してから throw）
 
+- [x] 3c ラウンド 1（アンカー b348384）: verify:tree green（C・E・F）。/dry-check 1 件（Get-TraceField → Get-SnotraTraceProperty・b348384 で修正済み）。委譲レビュー: High 1 件（`$null -as [double]` が 0 を返し、欠けた欄が n/a でなく 0 ms・巨大な負値になる。pwsh 7.7.0 で主も再現）→ 委譲先の 01f75e01 を f134c4d として取り込み。⚠️ Medium 1（コメントが指す読み方は Phase 3 まで文書に無い）・Low 3（新語の glossary 要否・観測行に入口の読み分が乗る〔PR 本文へ〕・`$hk.ok` 偽の throw では内訳が出ない〔計画の範囲外〕）。変異注入 6 本すべて赤（scratchpad の切り出し再現。直接参照・裸のキャスト・`@()` 外し・未観測行の位置・修正の巻き戻し）。実地: 委譲先の実機 smoke 1 回合格・内訳が観測行と整合
+
 ### Phase 2: CI で集める
 
 - [ ] 計装のコミットを逐次の `workflow_dispatch` で回し、停止規則まで集める

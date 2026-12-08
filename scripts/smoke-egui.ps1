@@ -24,15 +24,10 @@ param(
   # 0 を渡すと事後観測を行わない。
   [int]$PostMortemWaitMs = 30000
   ,
-  # `hotkey:registered`（起動後**最初**の観測）専用の予算（#693）。
-  # ここだけ cold start を含む。CI で「起動後 12,000ms 経っても trace 0 行」を 3 回実測した
-  # （プロセスは生存＝クラッシュではない）一方、成功時は起動から 0.6s で出ている。
-  # **この二極の原因は未解明**であり、この予算は原因究明までの緩和にすぎない。
-  #
-  # **壁時計から起動レイテンシを推定してはならない**（一度誤った）: seed の print から
-  # hotkey 観測までの壁時計には、下の `Add-Type`（実行時 C# コンパイル・コールドスタート直後の runner で
-  # 7〜25s 変動）を含む**起動前**の時間が乗る。起動起点の計測（$launchedAt）だけが
-  # アプリの遅延を表す。
+  # `hotkey:registered`（起動後**最初**の観測）専用の予算（#693）。ここだけ cold start を含む。
+  # 予算が吸収する遅れと、壁時計から起動レイテンシを推定してはならない理由は、`docs/build-commands.md`
+  # 「スモーク運用メモ」の「`hotkey:registered` だけは別の予算を持つ」と「壁時計から起動レイテンシを
+  # 推定してはならない」の項にある。
   # 以降の観測（show/hide/results）はアプリのウォームアップ後ゆえ `ObserveTimeoutMs` のまま。
   # 広げた分の盲目化は、成功時のレイテンシ表示（下）が補う。
   [int]$StartupObserveTimeoutMs = 25000
@@ -212,6 +207,34 @@ Remove-Item $errPath, $outPath -Force -ErrorAction SilentlyContinue
 $proc = Start-SnotraProcess -ConfigDir $profileFull -Trace -FilePath $ExePath `
   -StandardErrorPath $errPath -StandardOutputPath $outPath
 $launchedAt = Get-Date
+# 内訳の行（下の hotkey 観測・#1621）の起点。区間の長さは単調時計で、本体の `ts_ms`（UNIX epoch ms）
+# との比較は epoch ms で取る。`$launchedAt` は既存の観測行の定義なので変えない。
+$launchStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+$launchedEpochMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+
+# 内訳の行の 1 欄を書く。内訳は合否に使わないので、欠けた値・数値でない値は例外にせず `n/a` と出す
+# （trace の欄は `Get-SnotraTraceProperty` で読み、数値へは `ConvertTo-BreakdownNumber` で変換する）。
+# **`-as` を値へ直接当てない。** `$null -as [double]` と `'' -as [double]` は `$null` ではなく 0 を返す
+# （pwsh 7.7 で実測）ので、欠けた欄が `0 ms` に化け、`ts_ms` の欠けは起点との差を巨大な負値にする。
+function ConvertTo-BreakdownNumber {
+  param($Value)
+  if ($null -eq $Value -or ($Value -is [string] -and [string]::IsNullOrWhiteSpace($Value))) { return $null }
+  return ($Value -as [double])
+}
+function Format-BreakdownMs {
+  param($Value, [string]$Unit = ' ms')
+  $number = ConvertTo-BreakdownNumber $Value
+  if ($null -eq $number) { return 'n/a' }
+  return ('{0:N0}{1}' -f $number, $Unit)
+}
+# 2 つの時刻の差を出す。どちらかが欠けていれば n/a にする。
+function Format-BreakdownDiffMs {
+  param($Later, $Earlier)
+  $laterNumber = ConvertTo-BreakdownNumber $Later
+  $earlierNumber = ConvertTo-BreakdownNumber $Earlier
+  if ($null -eq $laterNumber -or $null -eq $earlierNumber) { return 'n/a' }
+  return Format-BreakdownMs ($laterNumber - $earlierNumber)
+}
 
 # 失敗時の証拠出力（#693）。
 #
@@ -321,7 +344,9 @@ trap {
 try {
   # --- hotkey を注入して show を観測する ---
   # 起動完了（hotkey 登録含む）待ち。既定は hidden 起動（show_on_startup=false）。
+  $sleepStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
   Start-Sleep -Milliseconds $StartupWaitMs
+  $sleptMs = $sleepStopwatch.ElapsedMilliseconds
   if ($proc.HasExited) {
     throw "Process exited during startup (exit code $($proc.ExitCode))"
   }
@@ -345,8 +370,23 @@ try {
     # **この 1 件だけ別予算を使う**（$StartupObserveTimeoutMs）。cold start を含むのはここだけで、
     # 以降の観測（show/hide/results）はアプリのウォームアップ後だから ObserveTimeoutMs のままでよい。
     # 一律に広げると、本来速いはずの検査の失敗検出まで鈍る。
+    #
+    # **待ちの前に 1 度読む**（#1621）。行が既にファイルに見えていたのに待ちが長いならハーネスの
+    # 待ち関数、見えていなかったなら本体の書き込みかファイルの可視化、と分けるためである。
+    $waitEntryMs = $launchStopwatch.ElapsedMilliseconds
+    $entryReadStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $entryVisible = @(@(Read-SnotraTraceEvents -Path $errPath) |
+        Where-Object { (Get-SnotraTraceProperty -InputObject $_ -Name 'event') -eq 'hotkey:registered' }).Count -gt 0
+    $entryReadMs = $entryReadStopwatch.ElapsedMilliseconds
+    $waitStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $hkEvent = Wait-SnotraTraceEvent -Path $errPath -EventName "hotkey:registered" -TimeoutMs $StartupObserveTimeoutMs
+    $waitMs = $waitStopwatch.ElapsedMilliseconds
+    $observedMonoMs = $launchStopwatch.ElapsedMilliseconds
+    $observedEpochMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $harnessBreakdown = "固定待機 {0:N0} ms / 入口 {1:N0} ms / 入口の読み {2:N0} ms（見えていた: {3}）/ 待ち {4:N0} ms" -f `
+      $sleptMs, $waitEntryMs, $entryReadMs, ($entryVisible ? 'yes' : 'no'), $waitMs
     if ($null -eq $hkEvent) {
+      Write-Host "起動→hotkey:registered 内訳（未観測）: $harnessBreakdown"
       throw "hotkey:registered trace not observed within ${StartupObserveTimeoutMs}ms — cannot determine which keys to inject"
     }
     $hk = $hkEvent.data
@@ -364,6 +404,35 @@ try {
     # 併記しないと 4,052ms を「起動に 4 秒かかった」と読まれる（実際の trace は 118ms）。
     Write-Host ("起動→hotkey:registered 観測: {0:N0} ms（うち固定待機 {1:N0} ms・予算 {2:N0} ms）" -f `
       $startupMs, $StartupWaitMs, $StartupObserveTimeoutMs)
+    # **観測行の内訳**（#1621）。欄の読み方は `docs/build-commands.md`「スモーク運用メモ」の
+    # 観測レイテンシの項にある。`startup:ready` は `hotkey:registered` の次に書かれる行で、最初の行の
+    # 書き込みが遅れた回ほど遅れて出るので、1 度読むだけにせず短い予算で待つ（合否には使わない）。
+    # 成立しないときの警告が smoke の失敗と読まれないよう、診断のための待ちだと文面に出す。
+    $readyEvent = Wait-SnotraTraceCondition -Path $errPath -TimeoutMs 1000 -PollMs 100 `
+      -Description '内訳の行のための startup:ready（合否に使わない）' `
+      -Predicate { (Get-SnotraTraceProperty -InputObject $_ -Name 'event') -eq 'startup:ready' }
+    $readyData = Get-SnotraTraceProperty -InputObject $readyEvent -Name 'data'
+    $hkTs = Get-SnotraTraceProperty -InputObject $hkEvent -Name 'ts_ms'
+    $readyTs = Get-SnotraTraceProperty -InputObject $readyEvent -Name 'ts_ms'
+    # `main()` の中のどの区間が伸びたかを分けるため、`startup:ready` の区間別の値も載せる。欄名は
+    # ここに並べず、`data` のうち `_ms` で終わる欄を回して出す（欄の正本は `src-tauri/src/startup.rs` の
+    # `Timeline::to_json`。写すと区間を足したときにずれる）。`Phase` の各区間のほかに、`index_load` の
+    # 内側の派生の欄（`index_load_unattributed`）も載るので、足し合わせて post_main と比べない。
+    # pre_main / post_main は上の欄が出すので除く。
+    $phaseItems = @(if ($null -ne $readyData) {
+      foreach ($property in $readyData.PSObject.Properties) {
+        if ($property.Name -notlike '*_ms' -or $property.Name -in @('pre_main_ms', 'post_main_ms')) { continue }
+        '{0} {1}' -f ($property.Name -replace '_ms$', ''), (Format-BreakdownMs $property.Value -Unit '')
+      }
+    })
+    $phaseSummary = if ($phaseItems.Count -gt 0) { ($phaseItems -join '・') + '（ms）' } else { 'n/a' }
+    $breakdownFormat = '起動→hotkey:registered 内訳: {0} / 本体 hotkey:registered 起動から {1}（pre_main {2}・post_main {3}）' +
+      ' / 書き込みの上限 {4} / 出てから観測まで {5} / 起動→観測（単調時計） {6:N0} ms / 区間 {7}'
+    Write-Host ($breakdownFormat -f $harnessBreakdown, (Format-BreakdownDiffMs $hkTs $launchedEpochMs),
+      (Format-BreakdownMs (Get-SnotraTraceProperty -InputObject $readyData -Name 'pre_main_ms')),
+      (Format-BreakdownMs (Get-SnotraTraceProperty -InputObject $readyData -Name 'post_main_ms')),
+      (Format-BreakdownDiffMs $readyTs $hkTs),
+      (Format-BreakdownDiffMs $observedEpochMs $hkTs), $observedMonoMs, $phaseSummary)
   }
   $vksLabel = ($vks -join ',')
   if ($vks.Count -lt 1) {

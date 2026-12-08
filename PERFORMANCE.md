@@ -5057,4 +5057,32 @@ Fuzzy の行と PATH マージなしの行も同じ形だった）
 - #1540 の後も `first_trace_ms` に残る、最大 511 ms の裾の正体
 - `post_main` と `first_trace_ms` の約 4 倍の差の内訳
 - 起票時の 2,171 ms の 1 標本そのもの（ログは保持期限で取れない）
-- **smoke-egui の「起動→hotkey:registered 観測」の外れ値は、#1540 の後も残る**（固定待機の 4,000 ms を引いた値が 1,000 ms 以上だった実行は、#1540 の前が 78 実行のうち 8、後が 102 実行のうち 5。後の max は 15,399 ms）。同じ版の `first_trace_ms` は max 511 ms なので、この記録では説明できない。#1621 で追う
+- **smoke-egui の「起動→hotkey:registered 観測」の外れ値は、#1540 の後も残る**（固定待機の 4,000 ms を引いた値が 1,000 ms 以上だった実行は、#1540 の前が 78 実行のうち 8、後が 102 実行のうち 5。後の max は 15,399 ms）。同じ版の `first_trace_ms` は max 511 ms なので、この記録では説明できない。#1621 で追う（所在は「CI の初回起動で `hotkey:registered` が遅れる区間（#1621・2026-12-08 計測・GitHub Actions `windows-latest`）」）
+
+## CI の初回起動で `hotkey:registered` が遅れる区間（#1621・2026-12-08 計測・GitHub Actions `windows-latest`）
+
+`smoke.yml` の "Run egui smoke"（ジョブで最初に、ビルドしたばかりの release 本体を起動する）を `workflow_dispatch` で
+逐次に 51 回回し、`scripts/smoke-egui.ps1` の内訳の行を集めた。版は 1〜15 回目が f1a4c12、16〜51 回目が a467d66
+（`startup:ready` の区間別の値を内訳に足した版）。run は 47987274405〜48008171880。
+
+| 値 | 標本 | 最小 | p50 | p90 | 最大 |
+|---|---:|---:|---:|---:|---:|
+| `post_main`（`main()` → `hotkey:registered`） | 51 | 1,514 | 1,976 | 2,595 | 9,704 |
+| `windows_create` 区間 | 36 | 1,585 | 1,969 | 2,585 | 9,690 |
+| 固定待機（`Start-Sleep 4000`）の実所要 | 51 | 4,001 | — | — | 4,018 |
+
+（ms）
+
+- **`post_main` のほぼ全部が `windows_create` である。** 区間を取れた 36 回で、差は 14 ms 以下だった
+- **観測値の外れ値は、この分布の裾が固定待機の 4,000 ms を越えた回である。** 固定待機の後で 1,000 ms 以上遅れたのは 2 回である。
+  どちらも、待ちに入った時点で本体はまだ行を書いていなかった（本体の `ts_ms` が待ちの入口より後）
+  - 13 回目（run 47991988090）: 観測 5,426 ms、`post_main` 5,023 ms、行が出てから観測まで 271 ms
+  - 51 回目（run 48008171880）: 観測 10,075 ms、`post_main` 9,704 ms（`windows_create` 9,690 ms）、行が出てから観測まで 160 ms
+- 開発機（HAL9000・debug・`smoke:egui`）では、`post_main` が 47・53・67・875 ms（875 ms はビルド直後の 1 回目）、
+  `windows_create` は 19・36 ms（区間の値を出す版で 2 回）だった。release は測っていない
+- 同じジョブで後に走る bench-startup の起動では、`windows_create` の max は数十 ms 以内だった（「runner の起動の外れ値は
+  trace の書き込みで生じていた — smoke の全実行の集計（#1007・2026-12-08 集計・CI 実測）」）。秒単位に伸びるのは、ジョブの最初の起動である
+
+### 測っていないもの
+
+- `windows_create` が CI でなぜ 1.5 s 以上かかり、ときに 5〜10 s へ伸びるのか（区間の内側は分けていない）

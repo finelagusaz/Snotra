@@ -91,6 +91,7 @@
 - [x] 検証（カテゴリ A・governance）を回す
 - [x] ラウンド 1（アンカー 604d910e）: ツール green（A/E/F 全 exit 0・warnings なし）。委譲の指摘 High 1・Medium 3・Low 2（⚠️ 含む）。直した 5（H1 CLAUDE.md の v11 の記述・M1 `index_built_at_in` の doc・M2 `golden_fixture` の並びの主張・M3 PERFORMANCE.md 2075 行の注記・L1 `v10_bytes` の版の assert）。残した 1（L2: 注記の置き場所。挙動を変えない）。変異 13 件中 生き残り 2（d3・d5。L1 の修正後に d5 を主が再注入し、`v10_bytes` の assert で赤を確認）。実地の確かめ: 手順 8 の `with_version` を `v11_on_disk_format_is_stable` で確認
 - [x] ラウンド 2（アンカー 8048d479）: ツール green（A/E/F 全 exit 0・warnings なし）。前ラウンドの 5 件の解消を委譲先が確認。新しい指摘 Medium 1・Low 2。直した 2（N2: `sorted_prefix_len` を検証しない理由と帰結を、撤去した `from_parts` の doc から `colfile.rs` の `parse` と `//!` へ移した・N1: PERFORMANCE.md の注記の「postcard を通らず」を狭めた）。残した 1（N3: assert のメッセージ。挙動を変えない）。d3・d5 の当て直しで生き残り 0。実地の確かめ: 該当なし（手順・コマンドの記述を足していない）
+- [x] ラウンド 3（アンカー fbfe89e6）: ツール green（A/E/F 全 exit 0・warnings なし）。N1・N2 の解消を委譲先が確認。新しい指摘 Low 1・⚠️ 2、直した 0、残した 3（⚠️A: PATH の末尾があると「順序は安定」は言い切れない——帰結の範囲は同点の並びに閉じる・⚠️B: kana の書き戻しが読んだ `sorted_prefix_len` を持ち越す——帰結の範囲は同じ・L1: field doc から `parse` のコメントへの導線。いずれも挙動を変えない）。変異注入: 該当なし（コメントと文書だけで検知器を変えていない）。軸の違うレビュー: 該当なし（(1) 退けた所見は挙動を変えない区分によるもの (2) 安全機構・回復機構を足していない (3) 規範・ADR の前提を変えていない）
 
 ## 未確定（実装前に潰す）
 

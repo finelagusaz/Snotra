@@ -411,13 +411,26 @@ try {
     $appMs = if ($null -ne $hkTs) { $hkTs - $launchedEpochMs } else { $null }
     $writeUpperMs = if ($null -ne $hkTs -and $null -ne $readyTs) { $readyTs - $hkTs } else { $null }
     $sinceEmitMs = if ($null -ne $hkTs) { $observedEpochMs - $hkTs } else { $null }
+    # `main()` の中のどの区間が伸びたかを分けるため、`startup:ready` の区間別の値も載せる。区間名は
+    # ここに並べず、`data` のうち `_ms` で終わる欄を回して出す（区間の正本は `src-tauri/src/startup.rs` の
+    # `Phase`。写すと区間を足したときにずれる）。pre_main / post_main は上の欄が出すので除く。
+    $phaseItems = @()
+    if ($null -ne $readyData) {
+      foreach ($property in $readyData.PSObject.Properties) {
+        if ($property.Name -notlike '*_ms' -or $property.Name -in @('pre_main_ms', 'post_main_ms')) { continue }
+        $phaseValue = ConvertTo-BreakdownNumber $property.Value
+        $phaseText = if ($null -eq $phaseValue) { 'n/a' } else { '{0:N0}' -f $phaseValue }
+        $phaseItems += ('{0} {1}' -f ($property.Name -replace '_ms$', ''), $phaseText)
+      }
+    }
+    $phaseSummary = if ($phaseItems.Count -gt 0) { ($phaseItems -join '・') + '（ms）' } else { 'n/a' }
     $breakdownFormat = '起動→hotkey:registered 内訳: {0} / 本体 hotkey:registered 起動から {1}（pre_main {2}・post_main {3}）' +
-      ' / 書き込みの上限 {4} / 出てから観測まで {5} / 起動→観測（単調時計） {6:N0} ms'
+      ' / 書き込みの上限 {4} / 出てから観測まで {5} / 起動→観測（単調時計） {6:N0} ms / 区間 {7}'
     Write-Host ($breakdownFormat -f $harnessBreakdown, (Format-BreakdownMs $appMs),
       (Format-BreakdownMs (Get-SnotraTraceProperty -InputObject $readyData -Name 'pre_main_ms')),
       (Format-BreakdownMs (Get-SnotraTraceProperty -InputObject $readyData -Name 'post_main_ms')),
       (Format-BreakdownMs $writeUpperMs),
-      (Format-BreakdownMs $sinceEmitMs), $observedMonoMs)
+      (Format-BreakdownMs $sinceEmitMs), $observedMonoMs, $phaseSummary)
   }
   $vksLabel = ($vks -join ',')
   if ($vks.Count -lt 1) {

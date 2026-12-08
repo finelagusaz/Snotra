@@ -69,7 +69,7 @@ Tauri v2 バイナリ crate。検索 UI（`egui_shell/`・egui + softbuffer）�
 
 ## イベント駆動 wake の不変条件（#532 SU5） — フレームの paint より後や worker で UI 状態を変えたら `ctx.request_repaint()` を撃つ
 
-runtime はイベント駆動（`RedrawRequested` 待ち）であり、誰かが起こさない限り次のフレームは来ない。**フレームの paint より後（遅延 dispatch・クリックハンドラ）や worker スレッドで UI 状態を変えたら、必ず `ctx.request_repaint()` で次フレームを起こす**——欠くと次の無関係な入力まで stale 表示が残る（toast dismiss で実測・PR #647）。別ウィンドウや外部スレッドからは `wake_main` / `wake_results` を通す。
+runtime はイベント駆動（`RedrawRequested` 待ち）であり、誰かが起こさない限り次のフレームは来ない。**フレームの paint より後（遅延 dispatch・クリックハンドラ）や worker スレッドで UI 状態を変えたら、必ず `ctx.request_repaint()` で次フレームを起こす**——欠くと次の無関係な入力まで stale 表示が残る（toast dismiss で実測・PR #647）。別ウィンドウや外部スレッドからは、`egui_shell` が re-export する wake の関数（`wake_main` など。一覧は `egui_shell/mod.rs` の `window_coordinator` の re-export）を通す。
 
 - **hidden 中は `update()` が走らない**（機序は `wake_main` の doc）。時限処理の `request_repaint_after` は可視中しか効かないので、hide を跨ぐ in-flight 状態は reset-on-show の backstop（クリア）とセットで設計する
 - **期限を待つ状態（armed）は、条件が成立するか解除されるまで毎フレーム残余を再要求する**（#711）——`request_repaint_after(d)` はフレームの到来を約束しない（`snotra-egui-runtime/CLAUDE.md`「不変条件」）。1 回きりの予約に頼ると、hide や再検索が次の無関係な入力まで止まったままになる

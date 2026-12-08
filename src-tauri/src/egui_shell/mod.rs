@@ -42,7 +42,8 @@ mod window_coordinator;
 // `window_coordinator::` で直に呼ぶ。
 pub(crate) use window_coordinator::{
     DriveResultsInputs, check_show_bar_rect, clamp_main_into_work_area, drive_results_window,
-    hide_egui_main, read_main_visible, show_egui_main, wake_main, wake_results,
+    hide_egui_main, read_main_visible, show_egui_main, wake_main, wake_main_bypassing_gate,
+    wake_results_bypassing_gate,
 };
 
 // mod.rs（ウィンドウ生成・managed state）が消費する。snapshot の発行は view.rs が
@@ -173,7 +174,7 @@ pub(crate) struct EguiShellState {
     /// 扱う段を持たない（#671）。
     ///
     /// **private である**（`results_waker` も同じ）——`egui_shell` の外からは `.wake()` を綴れず、
-    /// 外部からの wake は `wake_main` / `wake_results` を通る。ただし `EguiShellHandles` 側の waker は
+    /// 外部からの wake は `wake_main` と、下限間隔を迂回する版（`*_bypassing_gate`）を通る。ただし `EguiShellHandles` 側の waker は
     /// `pub(crate)` で、handles を握る `main.rs` の setup では直に書ける。
     main_waker: snotra_egui_runtime::WindowWaker,
     /// results ウィンドウを外部から起こすハンドル（main と同型・#646）。

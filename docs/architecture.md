@@ -70,7 +70,7 @@ Tauri v2 バイナリ crate（パッケージ名 `snotra`）。検索 UI（`egui
 
 ### snotra-egui-runtime（egui/softbuffer 接着層）
 
-Tauri wry plugin で Tao イベントを受け、egui 入力・Win32 IME composition・repaint（`RequestRedraw` 配送の下限間隔＝フレーム上限。モニターのリフレッシュレート・取得失敗時 60Hz・#737）・softbuffer Surface の描画失敗リトライ（指数バックオフ・上限 5 回）を Window 単位で管理する接着層。`src-tauri` が唯一の消費者で、製品バイナリ `snotra.exe` に組み込まれて配布される。
+Tauri wry plugin で Tao イベントを受け、egui 入力・Win32 IME composition・repaint（`RequestRedraw` 配送の下限間隔＝フレーム上限。モニターのリフレッシュレート・取得失敗時 60Hz・#737。検索の完了と snapshot の発行の wake は下限間隔を迂回する・#1612）・softbuffer Surface の描画失敗リトライ（指数バックオフ・上限 5 回）を Window 単位で管理する接着層。`src-tauri` が唯一の消費者で、製品バイナリ `snotra.exe` に組み込まれて配布される。
 
 → モジュール構成と制約は `snotra-egui-runtime/CLAUDE.md`
 
@@ -202,7 +202,7 @@ sequenceDiagram
     W->>Eng: engine.search(&query)（entry_count と合わせ lock はこの区間だけ）
     Note over Eng: rayon 並列スコアリング（bitmask プレフィルタ・match_score・<br/>履歴ブースト・TopK。正本は search.rs / search/scoring.rs）
     Eng-->>W: Vec<SearchResult>
-    W->>View: SearchMsg::Done{seq} + wake_main（worker は Context を持たない・#671 PR D）
+    W->>View: SearchMsg::Done{seq} + wake_main_bypassing_gate（worker は Context を持たない・#671 PR D。下限間隔を待たない・#1612）
 
     Note over User,Results: ── 採り込み（同じ update の後半。worker の結果が届くのは次フレーム以降）──
     View->>View: drain_search()
@@ -223,7 +223,7 @@ sequenceDiagram
         View->>State: set_results（最終クエリの結果へ置換してから起動する）
     end
     View->>View: Enter の起動（activate_or_execute）→ 可視性判定
-    View->>Results: RowsSnapshot 発行（Arc<Mutex>）+ wake_results（変化したフレームだけ）
+    View->>Results: RowsSnapshot 発行（Arc<Mutex>）+ wake_results_bypassing_gate（変化したフレームだけ・#1612）
     View->>View: クリック逆流を消費（publish より後・#699）
     View->>View: 高さ算出 → drive_results_window（位置・サイズ・表示）
     Results->>Results: スナップショット描画 + icon worker spawn（load_icon_pngs → ColorImage → load_texture、#646 PR2 で view.rs から移管）

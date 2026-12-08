@@ -653,18 +653,40 @@ pub(crate) fn wake_main(app: &tauri::AppHandle) {
     }
 }
 
-/// results ウィンドウを起こす(#646)。snapshot 更新・config 変更を反映させる wake。呼び出しは
-/// main の update() 内 2 箇所: snapshot 差分検知時（edge-triggered・変化フレームのみ）
-/// と `drive_results_window`（可視時・毎フレーム・level-triggered。**削ると壊れる理由は
-/// 呼び出し点のコメントを参照**——#673・#697）。hidden 中の results は
+/// results ウィンドウを起こす(#646)。config 変更などを反映させる wake。main の update() からの
+/// 呼び出しは `drive_results_window`（可視時・毎フレーム・level-triggered。**削ると壊れる理由は
+/// 呼び出し点のコメントを参照**——#673・#697）。snapshot 差分検知時（edge-triggered・変化
+/// フレームのみ）の wake は `wake_results_bypassing_gate` を使う（#1612）。hidden 中の results は
 /// 描かれないため事前 wake は無意味。クリック逆流の results→main は
 /// `wake_main` を使う。
 ///
 /// **`wake_main` と 1 関数に束ねない**——ウィンドウを引数で選ぶ形は、呼び出し側の「どちらのウィンドウを
 /// 起こすか」という判断を型から引数へ落とすだけで、配線の総量は減らない。
-pub(crate) fn wake_results(app: &tauri::AppHandle) {
+fn wake_results(app: &tauri::AppHandle) {
     if let Some(sh) = app.try_state::<EguiShellState>() {
         sh.results_waker.wake();
+    }
+}
+
+/// `wake_main` の、配送の下限間隔（gate）を待たない版（#1612）。検索の完了（`search_worker`）だけが使う。
+///
+/// 迂回してよいのは、呼ばれる数が打鍵の速さに比例し、ポインタ移動などの入力の洪水に比例しない
+/// wake だけである（条件の正本は `snotra-egui-runtime/CLAUDE.md`「配送の規律（フレームスケジューリング契約）」）。
+/// 検索の完了は 1 回の検索につき 1 回である。hidden 中の性質は `wake_main` と同じ。
+pub(crate) fn wake_main_bypassing_gate(app: &tauri::AppHandle) {
+    if let Some(sh) = app.try_state::<EguiShellState>() {
+        sh.main_waker.wake_bypassing_gate();
+    }
+}
+
+/// `wake_results` の、配送の下限間隔（gate）を待たない版（#1612）。snapshot を発行したフレーム
+/// （`ResultsShared::publish` が真を返したとき）だけが使う。
+///
+/// snapshot は行・選択・世代・`input_idle` が変わったときだけ発行され、ポインタ移動・ホバー・
+/// スクロール・キャレットの点滅では変わらない。迂回してよい条件は `wake_main_bypassing_gate` と同じ。
+pub(crate) fn wake_results_bypassing_gate(app: &tauri::AppHandle) {
+    if let Some(sh) = app.try_state::<EguiShellState>() {
+        sh.results_waker.wake_bypassing_gate();
     }
 }
 

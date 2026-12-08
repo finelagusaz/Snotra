@@ -76,11 +76,11 @@
 ## 作業項目
 
 ### Phase 1 — runtime
-- [ ] `repaint.rs` の `DispatchSlot` の切り出しと worker ループの差し替え（挙動は gated のみで今と同じ）
-- [ ] `SchedulerMessage` の旗・`WindowWaker::wake_bypassing_gate`・`WAKE_SEND` の `bypass_gate` とテスト 1〜5
+- [x] `repaint.rs` の `DispatchSlot` の切り出しと worker ループの差し替え（挙動は gated のみで今と同じ）
+- [x] `SchedulerMessage` の旗・`WindowWaker::wake_bypassing_gate`・`WAKE_SEND` の `bypass_gate` とテスト 1〜5
 
 ### Phase 2 — 呼び出し点と実測
-- [ ] `window_coordinator.rs` の 2 関数と `mod.rs` の re-export
+- [x] `window_coordinator.rs` の 2 関数と `mod.rs` の re-export
 - [ ] `search_worker.rs` の差し替えと M1 の 60 Hz 実測
 - [ ] `view.rs` の差し替えと M2 の 60 Hz 実測
 

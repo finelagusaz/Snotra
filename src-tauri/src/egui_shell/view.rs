@@ -1337,7 +1337,9 @@ impl EguiView for SearchWindowView {
                 self.controller.state().rows_generation(),
                 input_idle,
             ) {
-                crate::egui_shell::wake_results(&app);
+                // 下限間隔を待たない（#1612）。この後の drive_results_window の毎フレームの
+                // wake は予約へ畳まれるが、迂回の旗は落ちない（DispatchSlot は旗を OR で保つ）。
+                crate::egui_shell::wake_results_bypassing_gate(&app);
             }
             // クリック逆流の消費（#646）: 起動ロジックは main の一箇所に保つ。
             // **この消費が snapshot publish の後にある順序は不変条件である**（#699）。

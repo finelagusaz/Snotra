@@ -1,6 +1,8 @@
 //! 即時／遅延 repaint を Tauri イベントループへ配送する worker（ウィンドウごと 1 スレッド）。
-//! 配送には下限間隔がある（フレーム上限＝モニターのリフレッシュレート・取得失敗時 60Hz・
-//! contract-design spec 契約②・#737）——gate は要求 deadline を**早めも取りこぼしもしない**。
+//! gate を迂回しない要求の配送には下限間隔がある（フレーム上限＝モニターのリフレッシュレート・
+//! 取得失敗時 60Hz・contract-design spec 契約②・#737）——gate は要求 deadline を
+//! **早めも取りこぼしもしない**。gate を迂回する要求（`WindowWaker::wake_bypassing_gate`・#1612）は
+//! deadline で配送し、その後も gate を進める。
 //! 外部からウィンドウを起こす公開ハンドル `WindowWaker`（`EguiRuntime::attach` の戻り値）もここが所有する。
 
 use std::{
@@ -19,7 +21,12 @@ use tauri_runtime_wry::{Message, WindowMessage, tao::event_loop::EventLoopProxy}
 use crate::stderr_line::trace_line;
 
 enum SchedulerMessage {
-    Request { deadline: Instant },
+    /// `bypass_gate` が真の要求は、下限間隔（gate）を待たずに deadline で配送する
+    /// （`WindowWaker::wake_bypassing_gate`・#1612）。
+    Request {
+        deadline: Instant,
+        bypass_gate: bool,
+    },
     Stop,
 }
 
@@ -49,9 +56,22 @@ impl WindowWaker {
         self.request(Duration::ZERO);
     }
 
+    /// 次フレームを、配送の下限間隔（gate）を待たずに要求する（#1612）。
+    ///
+    /// 使ってよいのは、**呼ばれる数が打鍵の速さに比例し、ポインタ移動などの入力の洪水に
+    /// 比例しない**要求だけである（契約②の上限は、洪水を刻みで間引くためにある）。
+    /// 配送した後は gate を進めるので、後続の gate を待つ要求はこの時刻から下限間隔をあける。
+    pub fn wake_bypassing_gate(&self) {
+        let _ = self.sender.send(SchedulerMessage::Request {
+            deadline: Instant::now(),
+            bypass_gate: true,
+        });
+    }
+
     fn request(&self, delay: Duration) {
         let _ = self.sender.send(SchedulerMessage::Request {
             deadline: Instant::now() + delay,
+            bypass_gate: false,
         });
     }
 
@@ -119,6 +139,58 @@ fn pace(deadline: Instant, gate: Instant) -> Instant {
     deadline.max(gate)
 }
 
+/// worker ループの予約と gate（proxy を持たない純粋な状態機械・#1612）。
+///
+/// 予約は単一スロット（#711）で、deadline と「gate を迂回するか」の旗を 1 値で持つ。
+/// 旗は dispatch までに届いた gate を待つ要求と畳まれても保ち（OR）、dispatch で予約ごと落ちる。
+struct DispatchSlot {
+    pending: Option<(Instant, bool)>,
+    /// 前回 dispatch + min_interval（契約②の gate）。迂回の dispatch でも進める。
+    next_allowed: Instant,
+}
+
+impl DispatchSlot {
+    /// 初期の gate は起動時刻——活性化直後の初回フレーム（ウォームアップ）は遅らせない。
+    fn new(now: Instant) -> Self {
+        Self {
+            pending: None,
+            next_allowed: now,
+        }
+    }
+
+    /// 要求を予約へ畳む。deadline は早い方（後の deadline は消える・#711）、旗は OR。
+    fn request(&mut self, deadline: Instant, bypass_gate: bool) {
+        self.pending = Some(match self.pending {
+            Some((current, current_bypass)) => {
+                (current.min(deadline), current_bypass || bypass_gate)
+            }
+            None => (deadline, bypass_gate),
+        });
+    }
+
+    /// 次の dispatch 予定時刻。迂回の予約なら deadline、そうでなければ `pace`。予約が無ければ None。
+    fn target(&self) -> Option<Instant> {
+        self.pending.map(|(deadline, bypass_gate)| {
+            if bypass_gate {
+                deadline
+            } else {
+                pace(deadline, self.next_allowed)
+            }
+        })
+    }
+
+    /// 予約の旗（予約が無ければ None）。
+    fn pending_bypass_gate(&self) -> Option<bool> {
+        self.pending.map(|(_, bypass_gate)| bypass_gate)
+    }
+
+    /// dispatch した: 予約を旗ごと空にし、gate を `now + min_interval` へ進める。
+    fn dispatched(&mut self, now: Instant, min_interval: Duration) {
+        self.pending = None;
+        self.next_allowed = now + min_interval;
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct RepaintScheduler {
     inner: Arc<SchedulerInner>,
@@ -148,22 +220,19 @@ impl RepaintScheduler {
         let worker = thread::Builder::new()
             .name("snotra-egui-repaint".to_owned())
             .spawn(move || {
-                let mut pending: Option<Instant> = None;
-                // 前回 dispatch + min_interval（契約②の gate）。初期値は起動時刻——活性化直後の
-                // 初回フレーム（ウォームアップ）は遅らせない。
-                let mut next_allowed: Instant = Instant::now();
+                let mut slot = DispatchSlot::new(Instant::now());
 
                 loop {
-                    let message = match pending {
-                        Some(deadline) => {
-                            // 待ち先は pace(deadline, gate)。pending の意味論（最も早い要求
+                    let message = match slot.target() {
+                        Some(target) => {
+                            // 待ち先は DispatchSlot::target。予約の意味論（最も早い要求
                             // deadline）は変えない——gate へ書き戻すと、後着の早い Request が
-                            // pending を引き戻すたび早発 wake が生じる。Timeout 到達 = gate 通過。
+                            // 予約を引き戻すたび早発 wake が生じる。Timeout 到達 = 待ち先の通過
+                            // （gate を迂回しない予約では gate の通過）。
                             //
                             // Request 洪水（マウス移動 ≤~1kHz）でも満期 arm は飢餓しない:
                             // メッセージ処理は ns 級で queue は生産より速く枯れ、空 queue の
                             // recv_timeout が Timeout を返してここへ戻る（/race-check #737）。
-                            let target = pace(deadline, next_allowed);
                             let timeout = target.saturating_duration_since(Instant::now());
                             match receiver.recv_timeout(timeout) {
                                 Ok(message) => Some(message),
@@ -179,16 +248,12 @@ impl RepaintScheduler {
 
                     match message {
                         Some(SchedulerMessage::Stop) => break,
-                        Some(SchedulerMessage::Request { deadline }) => {
-                            pending = match pending {
-                                Some(current_deadline) if current_deadline <= deadline => {
-                                    Some(current_deadline)
-                                }
-                                _ => Some(deadline),
-                            };
-                        }
+                        Some(SchedulerMessage::Request {
+                            deadline,
+                            bypass_gate,
+                        }) => slot.request(deadline, bypass_gate),
                         None => {
-                            let Some(_) = pending.take() else {
+                            let Some(bypass_gate) = slot.pending_bypass_gate() else {
                                 continue;
                             };
                             // hidden 中の抑止点の切り分け計測コード（#697）。受信側は runtime.rs の
@@ -197,7 +262,9 @@ impl RepaintScheduler {
                             // すれば request_redraw() へ渡すだけで、hidden でも非破棄なら
                             // 特定は成功する——ゆえに実体は tao/OS 層）。
                             if crate::env::trace_hatch_enabled("SNOTRA_EGUI_WAKE_TRACE") {
-                                trace_line!("SNOTRA_EGUI_WAKE_SEND window_id={window_id:?}");
+                                trace_line!(
+                                    "SNOTRA_EGUI_WAKE_SEND window_id={window_id:?} bypass_gate={bypass_gate}"
+                                );
                             }
                             if proxy
                                 .send_event(Message::Window(
@@ -208,11 +275,14 @@ impl RepaintScheduler {
                             {
                                 break;
                             }
-                            // 契約②: 次の dispatch は min_interval 以上あける（gate 更新）。
-                            next_allowed = Instant::now()
-                                + Duration::from_nanos(
+                            // 契約②: gate を迂回しない次の dispatch は min_interval 以上あける
+                            // （gate 更新。迂回の dispatch でも進める・#1612）。
+                            slot.dispatched(
+                                Instant::now(),
+                                Duration::from_nanos(
                                     min_interval_for_worker.load(Ordering::Relaxed),
-                                );
+                                ),
+                            );
                         }
                     }
                 }
@@ -258,9 +328,115 @@ impl Drop for SchedulerInner {
 
 #[cfg(test)]
 mod tests {
+    use super::{DispatchSlot, interval_from_hz, pace};
     use super::{SchedulerMessage, format_repaint_causes, wake_channel};
-    use super::{interval_from_hz, pace};
     use std::time::{Duration, Instant};
+
+    const MS: Duration = Duration::from_millis(1);
+
+    /// gate が `base + 10ms` にある予約空のスロット（前回 dispatch が `base`・下限 10ms）。
+    fn slot_with_gate_ahead(base: Instant) -> DispatchSlot {
+        let mut slot = DispatchSlot::new(base);
+        slot.request(base, false);
+        slot.dispatched(base, 10 * MS);
+        slot
+    }
+
+    #[test]
+    fn gated_request_waits_for_the_later_of_deadline_and_gate() {
+        let base = Instant::now();
+        let mut slot = slot_with_gate_ahead(base);
+        assert_eq!(slot.target(), None, "予約が無ければ待ち先も無い");
+        slot.request(base + MS, false);
+        assert_eq!(slot.target(), Some(base + 10 * MS), "gate まで待つ");
+        slot.request(base + 20 * MS, false);
+        assert_eq!(
+            slot.target(),
+            Some(base + 10 * MS),
+            "後の deadline は早い予約に畳まれる"
+        );
+    }
+
+    #[test]
+    fn bypassing_request_ignores_the_gate() {
+        let base = Instant::now();
+        let mut slot = slot_with_gate_ahead(base);
+        slot.request(base + MS, true);
+        assert_eq!(
+            slot.target(),
+            Some(base + MS),
+            "gate より前の deadline で配送する"
+        );
+    }
+
+    #[test]
+    fn bypass_flag_survives_merging_in_either_order() {
+        let base = Instant::now();
+        // 迂回の後に gate を待つ要求（drive_results_window の毎フレームの wake の形）。
+        let mut slot = slot_with_gate_ahead(base);
+        slot.request(base + MS, true);
+        slot.request(base + 2 * MS, false);
+        assert_eq!(slot.target(), Some(base + MS));
+        assert_eq!(slot.pending_bypass_gate(), Some(true));
+        // gate を待つ要求の後に迂回。
+        let mut slot = slot_with_gate_ahead(base);
+        slot.request(base + MS, false);
+        slot.request(base + 2 * MS, true);
+        assert_eq!(slot.target(), Some(base + MS));
+        assert_eq!(slot.pending_bypass_gate(), Some(true));
+    }
+
+    #[test]
+    fn dispatch_clears_the_reservation_and_the_flag() {
+        let base = Instant::now();
+        let mut slot = slot_with_gate_ahead(base);
+        slot.request(base + MS, true);
+        slot.dispatched(base + MS, 10 * MS);
+        assert_eq!(slot.pending_bypass_gate(), None, "予約ごと空になる");
+        assert_eq!(slot.target(), None);
+        slot.request(base + 2 * MS, false);
+        assert_eq!(slot.pending_bypass_gate(), Some(false), "旗は残らない");
+        assert_eq!(
+            slot.target(),
+            Some(base + 11 * MS),
+            "次の要求は gate を待つ"
+        );
+    }
+
+    #[test]
+    fn bypassing_dispatch_still_advances_the_gate() {
+        let base = Instant::now();
+        let mut slot = slot_with_gate_ahead(base);
+        slot.request(base + 3 * MS, true);
+        slot.dispatched(base + 3 * MS, 10 * MS);
+        slot.request(base + 4 * MS, false);
+        assert_eq!(
+            slot.target(),
+            Some(base + 13 * MS),
+            "迂回の時刻から下限間隔をあける"
+        );
+    }
+
+    #[test]
+    fn wake_flavours_send_their_bypass_flag() {
+        let (waker, wake_rx) = wake_channel();
+        waker.wake();
+        waker.wake_bypassing_gate();
+        assert!(matches!(
+            wake_rx.receiver.try_recv(),
+            Ok(SchedulerMessage::Request {
+                bypass_gate: false,
+                ..
+            })
+        ));
+        assert!(matches!(
+            wake_rx.receiver.try_recv(),
+            Ok(SchedulerMessage::Request {
+                bypass_gate: true,
+                ..
+            })
+        ));
+    }
 
     #[test]
     fn interval_from_hz_rejects_sentinel_and_converts() {

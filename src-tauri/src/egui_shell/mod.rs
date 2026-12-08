@@ -42,7 +42,8 @@ mod window_coordinator;
 // `window_coordinator::` で直に呼ぶ。
 pub(crate) use window_coordinator::{
     DriveResultsInputs, check_show_bar_rect, clamp_main_into_work_area, drive_results_window,
-    hide_egui_main, read_main_visible, show_egui_main, wake_main, wake_results,
+    hide_egui_main, read_main_visible, show_egui_main, wake_main, wake_main_bypassing_gate,
+    wake_results_bypassing_gate,
 };
 
 // mod.rs（ウィンドウ生成・managed state）が消費する。snapshot の発行は view.rs が

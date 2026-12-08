@@ -218,10 +218,17 @@ $launchStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 $launchedEpochMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 
 # 内訳の行の 1 欄を書く。内訳は合否に使わないので、欠けた値・数値でない値は例外にせず `n/a` と出す
-# （trace の欄は `Get-SnotraTraceProperty` で読み、数値へは `-as` で変換する）。
+# （trace の欄は `Get-SnotraTraceProperty` で読み、数値へは `ConvertTo-BreakdownNumber` で変換する）。
+# **`-as` を値へ直接当てない。** `$null -as [double]` と `'' -as [double]` は `$null` ではなく 0 を返す
+# （pwsh 7.7 で実測）ので、欠けた欄が `0 ms` に化け、`ts_ms` の欠けは起点との差を巨大な負値にする。
+function ConvertTo-BreakdownNumber {
+  param($Value)
+  if ($null -eq $Value -or ($Value -is [string] -and [string]::IsNullOrWhiteSpace($Value))) { return $null }
+  return ($Value -as [double])
+}
 function Format-BreakdownMs {
   param($Value)
-  $number = $Value -as [double]
+  $number = ConvertTo-BreakdownNumber $Value
   if ($null -eq $number) { return 'n/a' }
   return ('{0:N0} ms' -f $number)
 }
@@ -399,8 +406,8 @@ try {
     # 書き込みが遅れた回ほど遅れて出るので、1 度読むだけにせず短い予算で待つ（合否には使わない）。
     $readyEvent = Wait-SnotraTraceEvent -Path $errPath -EventName "startup:ready" -TimeoutMs 1000
     $readyData = Get-SnotraTraceProperty -InputObject $readyEvent -Name 'data'
-    $hkTs = (Get-SnotraTraceProperty -InputObject $hkEvent -Name 'ts_ms') -as [long]
-    $readyTs = (Get-SnotraTraceProperty -InputObject $readyEvent -Name 'ts_ms') -as [long]
+    $hkTs = ConvertTo-BreakdownNumber (Get-SnotraTraceProperty -InputObject $hkEvent -Name 'ts_ms')
+    $readyTs = ConvertTo-BreakdownNumber (Get-SnotraTraceProperty -InputObject $readyEvent -Name 'ts_ms')
     $appMs = if ($null -ne $hkTs) { $hkTs - $launchedEpochMs } else { $null }
     $writeUpperMs = if ($null -ne $hkTs -and $null -ne $readyTs) { $readyTs - $hkTs } else { $null }
     $sinceEmitMs = if ($null -ne $hkTs) { $observedEpochMs - $hkTs } else { $null }

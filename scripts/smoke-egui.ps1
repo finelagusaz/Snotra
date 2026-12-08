@@ -217,20 +217,13 @@ $launchedAt = Get-Date
 $launchStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 $launchedEpochMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 
-# trace イベントの欄を、欠けていても例外にせずに読む（StrictMode は欠けたプロパティの参照で throw する）。
-# 内訳の行は合否に使わないので、欠けた値は `n/a` として出すだけにする。
-function Get-TraceField {
-  param($Object, [string]$Name)
-  if ($null -eq $Object) { return $null }
-  $property = $Object.PSObject.Properties[$Name]
-  if ($null -eq $property) { return $null }
-  return $property.Value
-}
-
+# 内訳の行の 1 欄を書く。内訳は合否に使わないので、欠けた値・数値でない値は例外にせず `n/a` と出す
+# （trace の欄は `Get-SnotraTraceProperty` で読み、数値へは `-as` で変換する）。
 function Format-BreakdownMs {
   param($Value)
-  if ($null -eq $Value) { return 'n/a' }
-  return ('{0:N0} ms' -f [double]$Value)
+  $number = $Value -as [double]
+  if ($null -eq $number) { return 'n/a' }
+  return ('{0:N0} ms' -f $number)
 }
 
 # 失敗時の証拠出力（#693）。
@@ -373,7 +366,7 @@ try {
     $waitEntryMs = $launchStopwatch.ElapsedMilliseconds
     $entryReadStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $entryVisible = @(@(Read-SnotraTraceEvents -Path $errPath) |
-        Where-Object { (Get-TraceField $_ 'event') -eq 'hotkey:registered' }).Count -gt 0
+        Where-Object { (Get-SnotraTraceProperty -InputObject $_ -Name 'event') -eq 'hotkey:registered' }).Count -gt 0
     $entryReadMs = $entryReadStopwatch.ElapsedMilliseconds
     $waitStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $hkEvent = Wait-SnotraTraceEvent -Path $errPath -EventName "hotkey:registered" -TimeoutMs $StartupObserveTimeoutMs
@@ -405,17 +398,18 @@ try {
     # 観測レイテンシの項にある。`startup:ready` は `hotkey:registered` の次に書かれる行で、最初の行の
     # 書き込みが遅れた回ほど遅れて出るので、1 度読むだけにせず短い予算で待つ（合否には使わない）。
     $readyEvent = Wait-SnotraTraceEvent -Path $errPath -EventName "startup:ready" -TimeoutMs 1000
-    $readyData = Get-TraceField $readyEvent 'data'
-    $hkTs = Get-TraceField $hkEvent 'ts_ms'
-    $readyTs = Get-TraceField $readyEvent 'ts_ms'
-    $appMs = if ($null -ne $hkTs) { [long]$hkTs - $launchedEpochMs } else { $null }
-    $writeUpperMs = if ($null -ne $hkTs -and $null -ne $readyTs) { [long]$readyTs - [long]$hkTs } else { $null }
-    $sinceEmitMs = if ($null -ne $hkTs) { $observedEpochMs - [long]$hkTs } else { $null }
+    $readyData = Get-SnotraTraceProperty -InputObject $readyEvent -Name 'data'
+    $hkTs = (Get-SnotraTraceProperty -InputObject $hkEvent -Name 'ts_ms') -as [long]
+    $readyTs = (Get-SnotraTraceProperty -InputObject $readyEvent -Name 'ts_ms') -as [long]
+    $appMs = if ($null -ne $hkTs) { $hkTs - $launchedEpochMs } else { $null }
+    $writeUpperMs = if ($null -ne $hkTs -and $null -ne $readyTs) { $readyTs - $hkTs } else { $null }
+    $sinceEmitMs = if ($null -ne $hkTs) { $observedEpochMs - $hkTs } else { $null }
     $breakdownFormat = '起動→hotkey:registered 内訳: {0} / 本体 hotkey:registered 起動から {1}（pre_main {2}・post_main {3}）' +
       ' / 書き込みの上限 {4} / 出てから観測まで {5} / 起動→観測（単調時計） {6:N0} ms'
     Write-Host ($breakdownFormat -f $harnessBreakdown, (Format-BreakdownMs $appMs),
-      (Format-BreakdownMs (Get-TraceField $readyData 'pre_main_ms')),
-      (Format-BreakdownMs (Get-TraceField $readyData 'post_main_ms')), (Format-BreakdownMs $writeUpperMs),
+      (Format-BreakdownMs (Get-SnotraTraceProperty -InputObject $readyData -Name 'pre_main_ms')),
+      (Format-BreakdownMs (Get-SnotraTraceProperty -InputObject $readyData -Name 'post_main_ms')),
+      (Format-BreakdownMs $writeUpperMs),
       (Format-BreakdownMs $sinceEmitMs), $observedMonoMs)
   }
   $vksLabel = ($vks -join ',')

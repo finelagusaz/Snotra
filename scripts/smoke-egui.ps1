@@ -24,15 +24,10 @@ param(
   # 0 を渡すと事後観測を行わない。
   [int]$PostMortemWaitMs = 30000
   ,
-  # `hotkey:registered`（起動後**最初**の観測）専用の予算（#693）。
-  # ここだけ cold start を含む。CI で「起動後 12,000ms 経っても trace 0 行」を 3 回実測した
-  # （プロセスは生存＝クラッシュではない）一方、成功時は起動から 0.6s で出ている。
-  # **この二極の原因は未解明**であり、この予算は原因究明までの緩和にすぎない。
-  #
-  # **壁時計から起動レイテンシを推定してはならない**（一度誤った）: seed の print から
-  # hotkey 観測までの壁時計には、下の `Add-Type`（実行時 C# コンパイル・コールドスタート直後の runner で
-  # 7〜25s 変動）を含む**起動前**の時間が乗る。起動起点の計測（$launchedAt）だけが
-  # アプリの遅延を表す。
+  # `hotkey:registered`（起動後**最初**の観測）専用の予算（#693）。ここだけ cold start を含む。
+  # 予算が吸収する遅れ（CI の初回起動で本体の `windows_create` 区間が伸びる裾・#1621 の実測）と、
+  # 壁時計から起動レイテンシを推定してはならない理由は、`docs/build-commands.md`「スモーク運用メモ」の
+  # `hotkey:registered` の予算の項と、その次の項にある。起動起点の計測（$launchedAt）だけがアプリの遅延を表す。
   # 以降の観測（show/hide/results）はアプリのウォームアップ後ゆえ `ObserveTimeoutMs` のまま。
   # 広げた分の盲目化は、成功時のレイテンシ表示（下）が補う。
   [int]$StartupObserveTimeoutMs = 25000
@@ -411,9 +406,11 @@ try {
     $appMs = if ($null -ne $hkTs) { $hkTs - $launchedEpochMs } else { $null }
     $writeUpperMs = if ($null -ne $hkTs -and $null -ne $readyTs) { $readyTs - $hkTs } else { $null }
     $sinceEmitMs = if ($null -ne $hkTs) { $observedEpochMs - $hkTs } else { $null }
-    # `main()` の中のどの区間が伸びたかを分けるため、`startup:ready` の区間別の値も載せる。区間名は
-    # ここに並べず、`data` のうち `_ms` で終わる欄を回して出す（区間の正本は `src-tauri/src/startup.rs` の
-    # `Phase`。写すと区間を足したときにずれる）。pre_main / post_main は上の欄が出すので除く。
+    # `main()` の中のどの区間が伸びたかを分けるため、`startup:ready` の区間別の値も載せる。欄名は
+    # ここに並べず、`data` のうち `_ms` で終わる欄を回して出す（欄の正本は `src-tauri/src/startup.rs` の
+    # `Timeline::to_json`。写すと区間を足したときにずれる）。`Phase` の各区間のほかに、`index_load` の
+    # 内側の派生の欄（`index_load_unattributed`）も載るので、足し合わせて post_main と比べない。
+    # pre_main / post_main は上の欄が出すので除く。
     $phaseItems = @()
     if ($null -ne $readyData) {
       foreach ($property in $readyData.PSObject.Properties) {

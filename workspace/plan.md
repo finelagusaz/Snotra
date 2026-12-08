@@ -88,13 +88,15 @@
 
 ### Phase 2: CI で集める
 
-- [ ] 計装のコミットを逐次の `workflow_dispatch` で回し、停止規則まで集める
-- [ ] 集めた全実行（dispatch と PR の自動実行）の既存の観測行と内訳の行を、run id・event 付きの表にまとめる（PR 本文へ載せる）。書き終えたら scratchpad のループを消す
+- [x] 計装のコミットを逐次の `workflow_dispatch` で回し、停止規則まで集める（51 回目で外れ値 2 回に達して停止。run 47987274405〜48008171880・1〜15 回は f1a4c12、16〜51 回は a467d66〔区間あり〕）
+- [x] 集めた全実行の既存の観測行と内訳の行を、run id・headSha 付きの表にまとめる（PR 本文へ載せる。PR はまだ無いので PR の自動実行の標本は 0 件）。書き終えたので scratchpad のループと生の TSV を消した。要点: 固定待機の実所要 4,001〜4,018 ms（全 51 回）／待ちが長いのは入口で未着（no）の 3 回だけ／post_main 1,514〜9,704 ms（ローカル約 50 ms）／区間のある 36 回で windows_create ≒ post_main − 10 ms／外れ値 2 回（観測 5,426・10,075）はどちらも本体側（post_main 5,023・9,704。後者は windows_create 9,690）
+- [x] 3c ラウンド 3（アンカー a467d66）: verify:tree green（C・E・F）。委譲レビュー Critical/High 0・⚠️ Low 1（`index_load_unattributed` は `Phase` でない派生の欄なのにコメントが「区間の正本は `Phase`」と書いていた → Phase 3 でコメントを直した）。変異注入 4 本すべて赤（変換を外す 2 本は出力の差・裸のキャストと null 判定外しは例外）
 
 ### Phase 3: 文書
 
-- [ ] `$StartupObserveTimeoutMs` のコメントの「原因は未解明」と、同じ段落の `Add-Type` の記述を書き直す
-- [ ] `docs/build-commands.md` の 3 項（`hotkey:registered だけは別の予算を持つ`・`壁時計から起動レイテンシを推定してはならない`・`成功時にも観測レイテンシを出す。`）を直す
+- [x] `$StartupObserveTimeoutMs` のコメントの「原因は未解明」と、同じ段落の `Add-Type` の記述を書き直す（事実の写しを 2 か所に置かないよう、ps1 は `docs/build-commands.md` の項を指す形に縮めた）
+- [x] `docs/build-commands.md` の 3 項（`hotkey:registered だけは別の予算を持つ`・`壁時計から起動レイテンシを推定してはならない`・`成功時にも観測レイテンシを出す。`）を直す
+- 新しい語（内訳の行の欄名「入口の読み」「書き込みの上限」など）は glossary に足さない。ログの欄名を引用しているだけで、仕組みに付けた名前として他の文脈で使う語ではないため
 
 ## 未確定（実装前に潰す）
 

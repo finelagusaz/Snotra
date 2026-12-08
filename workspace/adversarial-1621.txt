@@ -1,0 +1,77 @@
+adversarial-1621: research.md (issue #1621) の反証
+測定: gh run view --log で smoke.yml の成功 119 実行のログから、seed 行・Hotkey VKs 行の時刻、「起動→hotkey:registered 観測」の値、smoke-startup 1 回目の first_trace_ms を抜いた（117 実行を解析。母集団は gh run list --limit 120 の success）。スクリプトは scratchpad の fetch.sh / an.sh。research.md は編集していない。
+
+===== 先に分かっていた分（一次資料の読み） =====
+- workflow の egui smoke は `-ExePath target/release/snotra.exe` のみ。-HotkeyVks なし -> "from trace" 分岐 -> 集計行は出る。測定分岐は変更の対象と一致する。release で trace は出る（CI ログに行が出る）。SNOTRA_TRACE は Start-SnotraProcess -Trace が '1' を入れる。
+- 時計の解像度: 手元の pwsh 7.7 で [DateTime]::UtcNow は 1.5 us 刻み（精密時計）。Rust の SystemTime と同系。ms 差の比較は成り立つ（CI の pwsh 版は未測定 ⚠️）。
+
+===== 所見（各所見に「偽にする手順」を付す） =====
+
+F1【壊せた・research.md の事実誤り】「smoke-startup の first_trace_ms は最初の trace 行まで。hotkey:registered はその後の行なので、最初の行が早くても hotkey:registered が遅れる経路は除けない」は偽。
+  根拠: smoke-startup.ps1 の待ちは `Wait-SnotraTraceCondition -Predicate { $true }`（最初にパースできた [trace] イベント）。本体の stderr は `[index-load]`（非 trace）の次の行が `hotkey:registered` で seq=1（手元の snotra_smoke_startup_1.err・snotra_smoke_egui.err、CI 失敗ログの trace tail でも seq=1）。ゆえに first_trace_ms は現行コードでは hotkey:registered の観測そのものを測っており、smoke-egui の「観測 − 4,000」と同じ量を別のハーネス（PollMs 100・固定待機なし・2 回目以降の起動）で測っている。#1007 の本文も「first_trace_ms が待っている最初の trace は hotkey:registered」と書く。
+  含意: 「経路は除けない」を #1007 の 298〜2,171 ms で補強している箇所は、#1540 前の trace 書き込みの話であり、現行には当たらない（#1007 の本文は原因を trace の書き込みとする）。issue の「同じ量が smoke-startup では 511 ms で頭打ち」という対比は research.md が弱めたより強い。
+  偽にする手順（F1 を覆す条件）: CI の smoke-startup の stderr に、hotkey:registered より前の [trace] 行が出ていることを示す。たとえば release の startup で seq=1 が hotkey:registered 以外になる run のログ・失敗時の trace tail を探す。私が見た範囲（手元 5 起動＋CI 失敗ログ 4 件の seq=1）では 0 件。
+
+F2【壊せた・欠落】research.md の分割案（ts_ms − 起動時刻 = アプリ側）は粗い。本体は startup:ready（seq=2）を 1 行で出し、その中に pre_main（プロセス作成 → main()）と各区間・hotkey 登録完了までを持つ（PERFORMANCE.md 「起動の端から端まで」・src-tauri/src/startup.rs）。ハーネスが hotkey:registered の次の startup:ready を成功時にも出せば、「ローダ/AV で main に入るのが遅い」（pre_main）と「main の中が遅い」を ts_ms 引き算なしで分けられる。ts_ms − $launchedAt はこの 2 つと OS のロード遅延をまとめて「アプリ側」と呼んでしまう。
+  偽にする手順: startup:ready が SNOTRA_TRACE=1 の release で出ないことを示す（手元の snotra_smoke_startup_1.err の 3 行目に startup 系 1 行が出ている。bench-startup の出力が同じ行を読んでいる）。
+
+F3【壊せた・注意点】trace.rs は ts_ms を write の前に取る。stderr が write-through のファイルだと最初の書き込みが WriteFile の中で待つことがある（PERFORMANCE.md #1541）。その待ちは「観測時刻 − ts_ms」（research.md が「ハーネス側の遅れ」と呼ぶ区間）へ入り、アプリ側の遅れが誤ってハーネス側に付く。hotkey:registered は stderr の最初の trace 書き込みでもある。seq=2 の ts_ms と seq=1 の差、または startup:ready の値と突き合わせないと、この誤帰属は見分けられない。
+  偽にする手順: 失敗でなく成功の回で hotkey:registered の ts_ms と startup:ready の ts_ms の差が常に数 ms 以内であることを多数の標本で示す（私は CI の trace を持っていないので未測定 ⚠️）。
+
+F4【壊せなかった・ただし結論は弱まる】命題 1「成功時のログだけでは固定待機・待ち関数・アプリを分けられない」。
+  実測: run 47624871424（19,399 ms）では seed 行 07:53:23.916 → VKs 行 07:53:43.563（19.647 s）で、観測値 19.399 s を引くと、seed → $launchedAt の前置きは約 248 ms。同じ run の後続は正常（smoke-startup 1 回目 181 ms、bench の hotkey_register 0 ms、egui smoke の残り＋シナリオ 2 は約 14 s）。つまりログだけで分かるのは「前置き（Start-Process を含む）と job 全体の停止ではない」までで、固定待機／待ち関数／アプリの 3 分割はできない。research.md の結論はそのまま立つ。
+  偽にする手順: 3 区間のどれかを一意に指すログ行を示す。成功時のログにはこの区間に行が 1 行も無い（07:53:23.9 → 43.6 の間の行は 0）。
+
+F5【壊せなかった】命題 2 の「ts_ms は epoch ms（SystemTime）でハーネスの UtcNow.ToUnixTimeMilliseconds() と同じ壁時計で比べられる」。解像度は上の測定で問題なし。ただし次の 3 点が付く（F3・F7・⚠️1）。
+  偽にする手順: ConvertFrom-Json が ts_ms（約 1.8e12）を丸めることを示す（[long] 化する側で潰れる）。私は丸めを確認していない。
+
+F6【壊せなかった】命題 3 の前半「smoke-egui は新しくビルドした exe を最初に起動し、smoke-startup はその後」。smoke.yml は Build → egui → startup → bench の順。ゆえに smoke-startup の裾の消失は smoke-egui の初回起動の速さの根拠にならない、は論理として成り立つ。
+  ただし経験的に、これを「初回起動が遅い」へ読むのは未裏付け: 初回起動はどの run でも 1 回で、その 90% 超は 75 ms 付近（p50 +75, p90 +101）。初回だけが原因ならこの比率が立たない（偽にする手順: 初回に限らず 2 回目以降の smoke-egui 起動でも外れ値が出ることを示す。シナリオ 2 は 2 回目だが所要を出していない ⚠️）。
+  補足の実測: 外れ値 7 件（≥1,000 ms）のうち 3 件は同じ run の smoke-startup 1 回目の first_trace_ms も高い（394・688・1,816 ms。全 117 実行の p50 は 168・p90 は 223・>300 は 11 実行）。残り 4 件（15,399・3,793・2,597・1,552）では正常（181・172・162・152）。ゆえに「runner 側の共通の遅さ」と「egui 起動だけの遅れ」が混在しうる。
+
+F7【壊せた】命題 3 の後半の言い回し。「hotkey:registered は後の行」は F1 で偽。
+  ⚠️（半端）: smoke-startup は 5 回の最初の 1 回を含めて測るので、「1 回目が速い run のとき 4 回も速い」で裾が消えたかは、その 510 標本の全数で見るべきで、私は 1 回目（117 標本）だけを見た。
+
+F8【壊せなかった】命題 4「固定待機 4,000 ms と hotkey の待ちの間に重い処理は走らない」。smoke-egui.ps1 の try 冒頭は Start-Sleep → $proc.HasExited → Wait-SnotraTraceEvent の順で、Initialize-SnotraNativeInterop は Send-SnotraKey 系（最初の打鍵）、Initialize-SnotraDpiAwareness はキャプチャ系からしか呼ばれず、smoke-egui の hotkey 観測より前に呼び出しは無い（grep 済み）。param コメント（「seed の print から hotkey 観測までの壁時計に Add-Type が乗る」）は現行コードと合わない古い記述（今は前置きが約 140〜330 ms で、Add-Type の 7〜25 s は乗らない）。
+  偽にする手順: 現行ツリーで hotkey 観測より前に Add-Type/Initialize-* の呼び出しが 1 つでも入ることを示す。
+  ⚠️2: pwsh の外（Defender のリアルタイム検査が trace ファイルや新 exe を走査する・runner の別プロセス）は命題 4 の範囲外で、除外できていない。
+
+F9【壊せなかった・ただし無関係と実測できた】命題 5「$launchedAt は Start-SnotraProcess が戻った後なので Start-Process の所要は区間に入らない」。真。さらに、seed 行 → VKs 行 − 観測値 =（Resolve-SnotraExistingProcess + Get-Process + Start-Process の合計）は 117 実行で最大 334 ms（最大 3 件: 334/248/246）。外れ値の run でも 141〜248 ms。ゆえに research.md の未解決の疑問「呼び出しの前後も取るか」は、Start-Process が外れ値を隠している疑いに対しては不要と実測で言える（ただしログ時刻は runner の受信時刻で、数十 ms の誤差を含む）。
+  偽にする手順: 前置きが 1 s を超える run を 1 件示す（私の 117 実行では 0 件）。
+
+F10【壊せた・軽微】research.md「他の上位: 7,793 / 6,746 / 4,321 ms（60 実行中 3 実行が固定待機の後で 1,000 ms 以上）」。4,321 は固定待機の後で 321 ms なので、括弧の「3 実行」に含まれない。列挙と件数が読み取りにくい（件数 3 は 19,399/7,793/6,746 で一致する）。全 117 実行では ≥1,000 ms が 7 件（15,399・3,793・2,746・2,597・1,641・1,552・1,468）、max の次は 3,793。「5 実行/102」と整合する。
+  偽にする手順: 直近 60 実行の ≥1,000 ms が 3 でないことを示す（私の数えは 3）。
+
+F11【壊せた・欠落】シナリオ 2 の記述。research.md は「シナリオ 2 も同じ待ちを持つ」とするが、シナリオ 2 の hotkey 待ちには固定の Start-Sleep が無く、起動の直後から 200 ms 周期で待つ（smoke-egui.ps1 の `$hk2 = Wait-SnotraTraceEvent` の直前）。かつ 2 回目の起動で exe はウォーム。「比較の対照」に使えるが、固定待機の有無と初回/2 回目の 2 変数が同時に違うので、固定待機側の疑いを単独では分けられない。
+  偽にする手順: シナリオ 2 の前に Start-Sleep があることを示す（私の読みでは無い）。
+
+F12【壊せなかった】「Wait-SnotraTraceCondition は待ちループの唯一の実装」「返り値の形を変えると全呼び出し元へ波及」。smoke-startup・smoke-egui・Wait-SnotraTraceEvent の 3 経路とも同関数へ集約（読み済み）。Wait-SnotraTraceEvent の PollMs 200 も正。
+
+F13【壊せなかった】「起動→hotkey:registered 観測: N ms の行は変えない・集計が読む」。書式は smoke-egui.ps1 の Write-Host と、私の grep が同じ正規表現で 117/117 取れたことから、集計の入力として機能している。
+
+===== ⚠️（確信が持てない所見） =====
+⚠️1 （時計）命題 2 の分割は、runner の壁時計が測定の最中に飛ばない（NTP/VM 一時停止の後の補正）ことを前提にする。$launchedAt と観測の差は Get-Date（壁時計）で、Wait の期限も UtcNow。壁時計が飛べば 15 s の「遅れ」を作りうるが、ts_ms 同士の比較でも同じ壁時計なので区別できない。単調な Stopwatch を並べないと見分けられない。research.md は「NTP がまたぐと狂う」とだけ書いており、外れ値の説明候補としては挙げていない。私は runner の時計の飛びを測っていない。
+⚠️2 （pwsh 外の遅れ）Defender の初回検査が新しい exe の読み込みを数秒止める可能性（pre_main の増加として見える）。#1007 の cold/warm 仮説と同種。未測定。startup:ready の pre_main が大きければここへ当たる（F2）。
+⚠️3 （Start-Process のリダイレクト）Start-Process -RedirectStandardError が子へファイルハンドルを直接渡すのか、親が中継するのかは確認していない。中継なら、親 pwsh の停止が trace の出現を遅らせる（「ハーネス側の遅れ」）。ただし #1541 の記述は子が write-through のファイルへ直接書く前提で書かれている。
+⚠️4 「受け入れの 2 項目め（原因は未解明を直す）を閉じるには外れ値の観測が要る」: 外れ値は 117 実行中 7（約 6%）。1 実行で当たる確率は低い。research.md の判断と一致するが、この確率の根拠（私の数え）は 2026-11-22〜12-08 の 117 実行で、#1540 の前後が混ざる（≥1,000 の 3 件は 11-22〜11-28、4 件は 12-04 以降）。
+⚠️5 「3 件/7 件の外れ値で smoke-startup の 1 回目も遅い」は 7 標本で、偶然を除けない（基準率 9%・3/7 = 43%）。
+⚠️6 research.md の Send-SnotraKey の ts_ms は SNOTRA_EGUI_INPUT_TRACE を立てた実行だけ出る（psm1 の if）。「既存の例」としては使えるが、既定では出ない。「本体の ts_ms と比べられると doc にある」の doc 側は未確認。
+
+===== 分類（research.md の全主張） =====
+壊せた:
+  - F1/F7: 「hotkey:registered は first_trace_ms より後の行」（技術的な制約の 4 項目目）と、それに連なる「#1007 を根拠にした除外できない経路」。
+  - F2: 「ts_ms − 起動時刻でアプリ側を分けられる」（再利用パターン 1 項目目）の粗さ。startup:ready の pre_main という既存の内訳を見落としている。
+  - F3: 「観測時刻 − ts_ms = ハーネス側の遅れ」は、write 前の ts_ms と write-through のため、アプリ側の遅れが混ざる。
+  - F10: 上位の列挙と件数の読み取り（軽微）。
+  - F11: 「シナリオ 2 も同じ待ちを持つ」（固定待機が無い・2 回目の起動）。
+壊せなかった:
+  - issue の要約（数字の再現: ≥1,000 ms は 117 実行中 7・max 19,399）。
+  - 関連ファイル/シンボルの記述（launchedAt の位置・待ちの連鎖・PollMs・Read snapshot・trace.rs・hotkey.rs・smoke.yml の順序・build-commands の語）。
+  - 既存ログの実測（run 47624871424 の seed/VKs 時刻と 19,399 ms。命題 1。F4）。
+  - 命題 2 のうち「同じ壁時計で比べられる」部分（F5・精度含む）。
+  - 命題 3 の前半（順序・smoke-startup の裾は初回起動の根拠にならない。F6）。
+  - 命題 4（F8）。
+  - 命題 5（F9。さらに前置きが ≤334 ms と実測）。
+  - 技術的な制約: 集計行の書式を変えない・Wait-SnotraTraceCondition を変えない（F12/F13）・外れ値は 100 実行に 5 回程度（⚠️4）・「原因の確定は蓄積を要する」。
+  - 未解決の疑問 1・3（範囲の裁定・シナリオ 2 の内訳は F11 の注付きで成立）。未解決の疑問 2 は F9 で「必要性が実測で薄い」と答えが付くが、疑問そのものは壊れていない。
+測定環境の疑い（名指し）: 集計行の分岐は -HotkeyVks 非指定の CI 引数で出る（OK）・release の trace は有効（OK）・SNOTRA_TRACE=1（OK）・時計の解像度は問題なし（OK）・見ていない分岐は pwsh 外の遅れ（⚠️2）と壁時計の飛び（⚠️1）。

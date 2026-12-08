@@ -2075,6 +2075,8 @@ variant を入れ替える変異は golden を含む 5 本が落ちた——3 �
 なお `index_cache_on_disk_format_is_stable` が**無変更で通り続けること**は版を上げないことの
 必要条件であり、実際に通っている（**更新してはならない**——更新した時点で証拠が消える）。
 
+（#1597 で `index_cache_on_disk_format_is_stable` を撤去した。v11 からの列ファイルは postcard を通らず、旧版 v6 の読み込みは `str_arena.rs` の `*_wire_format_is_identical_to_*` と凍結 v6 のロードが守る。）
+
 #### 対価: レイテンシは 2 つの計測コードとも退行なし
 
 **パスクエリだけでは足りない。** 変えた列の主な読み手は fuzzy スコアリングの `entry_view`

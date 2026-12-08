@@ -87,7 +87,7 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 
 データの意味だけを変えて版を上げるときも、直前の版を受け取る側の数え直しと golden bytes の更新は要る。派生の列の意味を変えたときは 3 と 4 を当てず、直前の版を cache-miss にする（書き戻すと旧い意味のまま現行版になる・`load_cache_in_with` の旧版の分岐のコメント）。
 
-**postcard の旧版（v2〜v6）を読む型は残す。** 派生文字列 2 列（`str_arena`）の serde の実装は、v6 の線上表現と 1 バイトも違わないことを `*_wire_format_is_identical_to_*` の検知器が守る（適用範囲は `str_arena.rs` の `//!`）。v7〜v11 は製品も内訳の計測コード（`cache_byte_breakdown_in`）も読まない（#1597）。
+**postcard の旧版（v2〜v6）を読む型は残す。** 派生文字列 2 列（`str_arena`）の serde の実装は、v6 の線上表現と 1 バイトも違わないことを `*_wire_format_is_identical_to_*` の検知器が守る（適用範囲は `str_arena.rs` の `//!`）。製品は v7〜v11 を読まない。内訳の計測コード（`cache_byte_breakdown_in`）は v7〜v10 を読まない（v11 は列ファイルとして読む・#1597）。
 
 ## engine.rs のロック最小化パターン
 

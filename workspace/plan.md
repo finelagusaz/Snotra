@@ -89,6 +89,7 @@
 - [x] `PERFORMANCE.md` の該当段落へ撤去の注記を添える
 - [x] 語彙と概念語を `git grep` で数え直し、在る前提の記述を直す
 - [x] 検証（カテゴリ A・governance）を回す
+- [x] ラウンド 1（アンカー 604d910e）: ツール green（A/E/F 全 exit 0・warnings なし）。委譲の指摘 High 1・Medium 3・Low 2（⚠️ 含む）。直した 5（H1 CLAUDE.md の v11 の記述・M1 `index_built_at_in` の doc・M2 `golden_fixture` の並びの主張・M3 PERFORMANCE.md 2075 行の注記・L1 `v10_bytes` の版の assert）。残した 1（L2: 注記の置き場所。挙動を変えない）。変異 13 件中 生き残り 2（d3・d5。L1 の修正後に d5 を主が再注入し、`v10_bytes` の assert で赤を確認）。実地の確かめ: 手順 8 の `with_version` を `v11_on_disk_format_is_stable` で確認
 
 ## 未確定（実装前に潰す）
 

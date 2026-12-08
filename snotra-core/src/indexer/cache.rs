@@ -290,9 +290,9 @@ fn cache_bin_file_in(dir: &Path) -> BinFile {
 ///
 /// **`built_at` が全版で先頭フィールドであることは、観測された性質であって契約ではない**
 /// （v2 から現行版まで確認した）。新しい版を足すときも先頭へ置くこと。この依存を固定するのは、
-/// 現行版では `colfile` のテスト `built_at_sits_right_after_the_header_as_a_varint` である。旧版では
-/// v4 をこの関数で読むテスト `load_cache_skip_does_not_upgrade_a_legacy_format` が通るだけで、
-/// v2・v3・v5・v6 の先頭を固定するテストは無い（構造体の先頭フィールドが `built_at` であることによる）。
+/// 現行版では `colfile` のテスト `built_at_sits_right_after_the_header_as_a_varint`、v4 では
+/// `index_built_at_reads_a_legacy_version_too` である。v5・v6 は、凍結バイト列からのロードが構造体の
+/// フィールドの並びを固定する。
 pub fn index_built_at_in(dir: &Path) -> Option<u64> {
     // u64 の postcard varint は最大 10 バイト。
     cache_bin_file_in(dir).peek_first_field::<u64>(10)

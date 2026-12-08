@@ -17,7 +17,6 @@
 //! オンディスク内訳の計測は子モジュール [`breakdown`] が担う。
 
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
@@ -29,7 +28,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::binfmt::{BinFile, peek_version, try_deserialize_with_header};
 use crate::columns::Backing;
 use crate::config::{Config, ScanPath};
-use crate::index_tree::{IndexTree, NameArena};
+use crate::index_tree::IndexTree;
 use crate::search::SearchEngine;
 use crate::str_arena::{LowerFileColumn, LowerNameColumn};
 
@@ -52,25 +51,14 @@ pub(crate) const INDEX_MAGIC: [u8; 4] = *b"INDX";
 /// が `5` のまま取り残され、「現行は v5。実運用点は v6 のまま」という**それ自体が矛盾した**
 /// 文を出し続けた（現行が v5 なら v6 は存在しえない）。
 ///
-/// **列ファイルである**（`super::colfile`・v11 から・#1563）。v10 までの postcard の線上表現は
-/// [`IndexCacheV10`] で読む旧版になった。v12 は派生の列の意味だけを変えた（#1593）。
+/// **列ファイルである**（`super::colfile`・v11 から・#1563）。v10 までは postcard で書いていた。
+/// v12 は派生の列の意味だけを変えた（#1593）。
 #[doc(hidden)]
 pub const INDEX_CACHE_VERSION: u32 = 12;
 
 /// 列ファイルで書かれた最初の版。線上表現は現行版と同じだが、派生の列はケースフォールディング
 /// （#1593）を通さずに書かれている。製品は読まない（`load_cache_in_with` の旧版の分岐のコメント）。内訳の計測コードは読む。
 const INDEX_V11: u32 = 11;
-
-/// postcard の線上表現（[`IndexCacheV10`]）で書かれた最後の版。製品は読まない（`load_cache_in_with` の旧版の分岐のコメント）。
-const INDEX_V10: u32 = 10;
-
-/// postcard の線上表現（[`IndexCacheV10`]）で書かれた最初の版。
-///
-/// これより後の postcard の版上げは派生の列の意味だけを変えた（v8・#1309、v9・#1285、v10・#1395）。
-/// **製品は v7〜v10 を読まない**が、内訳の計測コード（`cache_byte_breakdown_in`）は同じ構造体で
-/// `INDEX_WIRE_SINCE..=INDEX_V10` を読む——数えるのはバイトであって意味ではないからである。
-/// v11 からは線上表現が列ファイルに替わったので、計測コードは目次から数える。
-const INDEX_WIRE_SINCE: u32 = 7;
 
 /// 索引の読み込み（`load_cache_with_stats`・`load_or_scan_with_stats`）の各フェーズ所要時間。
 ///
@@ -165,62 +153,6 @@ pub struct LoadOrScanResult {
     pub cache_in_sync: bool,
     /// 各フェーズの所要時間。
     pub stats: LoadOrScanStats,
-}
-
-/// v5 フォーマット: ビットマスクに加えて lower_names / lower_file_names を保存。
-/// 起動時に SearchEngine の Wave 1（normalize_for_match）を完全スキップできる。
-///
-/// **v4 との差は `normalized_keys` を持たないことだけである**（実測 35.56 MiB / 312,377 件）。
-/// `target_path` から `normalize_entry_key_into` で導出できる純粋な派生であり、検索時に
-/// 必要な候補についてだけ詰め直す形へ移した（`PERFORMANCE.md`「パスクエリ全走査のコスト — `normalized_keys` を保持するか導出するか」）。
-///
-/// **owned/borrowed を単一 struct に統合する（`Cow<'a, [T]>`）**。save は `Cow::Borrowed` で
-/// `entries` の全件 clone を避けてシリアライズし、load は `Cow::Owned` で deserialize する
-/// （`IndexCacheV10<'static>`）。単一 struct ゆえ「owned 版と borrowed 版でフィールド順がズレて
-/// `index.bin` を無言破損する」footgun は型として起こり得ない。`Cow<[T]>` は Borrowed/Owned とも
-/// 内側スライスの `serialize_seq` に委譲し `Vec<T>`/`&[T]` とバイト列が一致するため、
-/// Cow 化そのものはバイト形式を変えない。形式の絶対安定は
-/// `index_cache_on_disk_format_is_stable`（golden bytes）でガードする。
-#[derive(Serialize, Deserialize)]
-struct IndexCacheV10<'a> {
-    built_at: u64,
-    /// 表示名（`AppEntry.name`）。
-    ///
-    /// **型は `Vec<String>` ではなく [`NameArena`] だが、線上のバイト列は変わっていない**
-    /// ——アリーナは `seq of str` として読み書きし、要素ごとの `String` を作らずに 1 本の
-    /// バッファへ流し込む（正本は [`NameArena`] の doc）。ゆえにこの変更は
-    /// `INDEX_CACHE_VERSION` のバンプを伴わず、旧版フォールバックも増えない。
-    /// **検知器は `index_tree` 側の `arena_wire_format_is_identical_to_vec_of_string` である**
-    /// ——下の golden は名前の形を混ぜて持たないので、この一致だけを守る役には立たない
-    /// （適用範囲は [`NameArena`] の doc）。
-    names: Cow<'a, NameArena>,
-    is_folder: Cow<'a, [bool]>,
-    /// ツリーの親（`crate::index_tree::TreeNodes::parent_of`）。
-    parent: Cow<'a, [u32]>,
-    /// ツリーの `table` 添字（`crate::index_tree::TreeNodes::aux_of`）。
-    aux: Cow<'a, [u32]>,
-    /// 拡張子と、親を持たないエントリのフルパスの intern 表。
-    table: Cow<'a, [String]>,
-    /// 保存時に測った整列済みフラグ。**5 列と違い、読む側は検証せずそのまま信じる**——
-    /// 理由と被害範囲は `crate::index_tree::IndexTree::from_parts` の doc に書いてある
-    /// （壊れた値の帰結は同スコアの tie-break の順序に閉じる）。
-    sorted_by_path: bool,
-    config_hash: u64,
-    char_masks: Cow<'a, [u64]>,
-    file_name_char_masks: Cow<'a, [u64]>,
-    /// `None` = `names[i]` とバイト一致（実データで 86.6%）。
-    ///
-    /// **型は `[Option<String>]` ではなく [`LowerNameColumn`] だが、線上のバイト列は
-    /// 変わっていない**——`names` が [`NameArena`] へ移ったのと同じ理屈で、要素ごとの
-    /// `String` を作らずに 1 本のバッファへ流し込む（正本は `crate::str_arena` の doc）。
-    /// **検知器は `str_arena` 側の `lower_name_column_wire_format_is_identical_to_vec_of_option_string`
-    /// である**——下の golden は名前の形を混ぜて持たないので、この一致を守る役には立たない。
-    lower_names: Cow<'a, LowerNameColumn>,
-    /// 3 状態（`LowerFileName`）。「無い」と「`lower_name` と同一」を別の値で表す。
-    ///
-    /// 線上表現は `Vec<LowerFileName>` のままである（`lower_names` と同じ理屈。検知器は
-    /// `lower_file_column_wire_format_is_identical_to_vec_of_lower_file_name`）。
-    lower_file_names: Cow<'a, LowerFileColumn>,
 }
 
 /// v6 フォールバック用スキーマ（`target_path` を全件そのまま持つ旧形式）。
@@ -357,8 +289,10 @@ fn cache_bin_file_in(dir: &Path) -> BinFile {
 /// **索引本体を読まない。** 設定アプリがこれを呼ぶので、17 MiB の確保を持ち込まない。
 ///
 /// **`built_at` が全版で先頭フィールドであることは、観測された性質であって契約ではない**
-/// （v2 から現行版まで確認した）。新しい版を足すときも先頭へ置くこと——この依存は
-/// `index_cache_on_disk_format_is_stable` の assertion 1 本が固定している。
+/// （v2 から現行版まで確認した）。新しい版を足すときも先頭へ置くこと。この依存を固定するのは、
+/// 現行版では `colfile` のテスト `built_at_sits_right_after_the_header_as_a_varint`、v4 では
+/// `index_built_at_reads_a_legacy_version_too` である。v5・v6 は、凍結バイト列からのロードが構造体の
+/// フィールドの並びを固定する。
 pub fn index_built_at_in(dir: &Path) -> Option<u64> {
     // u64 の postcard varint は最大 10 バイト。
     cache_bin_file_in(dir).peek_first_field::<u64>(10)

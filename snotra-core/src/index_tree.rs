@@ -28,13 +28,9 @@
 use std::fmt;
 
 use rayon::prelude::*;
-use serde::de::{SeqAccess, Visitor};
-use serde::ser::SerializeSeq;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::columns::{Col, ColStr, SegStr, SegVec};
 use crate::indexer::AppEntry;
-use crate::str_arena::{StrSink, capped_capacity};
 
 /// 親を持たないことを表す番兵。このとき `aux` は [`IndexTree::table`] のフルパスを指す。
 pub(crate) const NO_PARENT: u32 = u32::MAX;
@@ -52,8 +48,19 @@ pub(crate) const CHAIN_CAP: usize = 64;
 ///
 /// 確かめる条件は、`table` が空でない・`aux` が `table` の範囲内・親が自分より前・深さ < [`CHAIN_CAP`]
 /// である。これらが、祖先をたどる処理が止まり、添字が範囲内に収まる根拠になる。**v11 からの
-/// `crate::indexer::colfile` がここを通る**（テストでは `IndexTree::from_parts` も）——緩めると、
-/// 列ファイルの読み込みが停止しないか panic する。
+/// `crate::indexer::colfile` がここを通る**。
+///
+/// **確かめずに組んではならない。** 壊れたファイルは範囲外の添字や長さの揃わない列を与えうる。
+/// それぞれの帰結は:
+///
+/// - 列の長さが揃わない → 組み替えの `zip` が短い側で黙って止まり、**索引が静かに短くなる**
+///   （列の長さは呼び出し側が確かめる）
+/// - `aux` が `table` の外 → 組み立てが範囲外で panic（release は `panic="abort"`）
+/// - `parent >= i` → [`walk_to_root`] の停止性が崩れる（`parent < i` が唯一の根拠である）
+/// - 深さが [`CHAIN_CAP`] 以上 → `chain` 配列の範囲外
+///
+/// どれも「読めたが壊れている」形なので、偽を返して呼び出し側を cache-miss（再走査）へ落とす。
+/// 深さの検算は `parent < i` のおかげで 1 パスで済む（親の深さは必ず先に確定している）。
 pub(crate) fn tree_shape_valid(
     n: usize,
     table_len: usize,
@@ -95,33 +102,18 @@ pub(crate) fn tree_shape_valid(
 /// 解放の回数に比例していた。
 ///
 /// **表示名だけは並べ方が 1 通りである**——連結バイト列 + オフセットの同じ物体を、ディスクも
-/// 索引も持つ（`PathStore::adopt` は写さずに move する）。**ただし [`Serialize`] / [`Deserialize`] を
-/// 通らない消費者が 1 つある**——`SearchEngine::kana_lower_names`（migemo 有効時のみ）は v10 の
-/// postcard に載らなかったので、その線上表現の制約がかからない（v11 の列ファイルは
-/// `crate::indexer::colfile` が連結バイト列とオフセットのまま書く・#1563）。
-/// **共有しているのは表現の核だけである。**
+/// 索引も持つ（`PathStore::adopt` は写さずに move する。v11 の列ファイルは `crate::indexer::colfile` が
+/// 連結バイト列とオフセットのまま書く・#1563）。`SearchEngine::kana_lower_names`（migemo 有効時のみ）も
+/// 同じ表現を使う。
 ///
 /// **記憶域は本体と末尾に分かれる**（`crate::columns`）。v11 を読んだアリーナは本体が列ファイルを
 /// 指し、PATH エントリなど後から足した要素は末尾に積む。走査して建てるアリーナは末尾だけを持つ。
 ///
-/// # 線上表現は `Vec<String>` と 1 バイトも違わない
-///
-/// [`Serialize`] は `seq of str` を書き、[`Deserialize`] は同じ列を**要素ごとの `String` を
-/// 作らずに** `blob` へ流し込む（[`StrSink`]）。ゆえに `index.bin` の形式は変わっておらず、
-/// **`INDEX_CACHE_VERSION` のバンプも旧版フォールバックも要らない**。
-///
-/// **この不変を固定するのは `arena_wire_format_is_identical_to_vec_of_string` である。**
-/// `indexer` の `index_cache_on_disk_format_is_stable`（golden bytes）**では足りない**——
-/// あちらの fixture が持つ名前の形しか通らないので、その形に現れないずれは検出されない
-/// （実測: `serialize` に `trim_end` を挟む変異は golden を通り、上のテストだけが落ちた）。
-/// ゆえに**名前の形を混ぜて持つのは上のテストの責務**であり、fixture を痩せさせてはならない。
-///
 /// # 不変条件は検査ではなく構成から従う
 ///
 /// `offsets[0] == 0` / 単調非減少 / `offsets.last() == blob.len()` / 各オフセットが UTF-8 の
-/// 文字境界であること——どれも「`&str` を丸ごと押し込む」形からしか作れないので、
-/// **壊れた `index.bin` でも表現できない**（postcard が str の UTF-8 を検証する）。
-/// `IndexTree::from_parts`（凍結した v10 を検算するテストが使う）が確かめるのは列の**長さ**の一致だけで足りる。
+/// 文字境界であること——末尾はどれも「`&str` を丸ごと押し込む」形からしか作れない。列ファイルの
+/// 本体（[`Self::from_base`]）は、`crate::indexer::colfile` の `parse` が同じ条件を確かめてから渡す。
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct NameArena {
     /// 全要素を連結したバイト列。**記憶域は本体（列ファイル）と末尾（後から足した要素）に
@@ -139,7 +131,7 @@ pub(crate) struct NameArena {
 
 /// **手書きである。** `#[derive(Default)]` は `offsets` を空にするので [`NameArena::len`] が
 /// `0 - 1` で溢れる——番兵を持つ表現では「空」は `[0]` であって `[]` ではない。呼び出し点は
-/// 今のところ無い（構築は `new` / `with_capacity` / [`Deserialize`] を通る）が、**derive のまま
+/// 今のところ無い（構築は `new` / `with_capacity` / `from_base` / `from_chunks` を通る）が、**derive のまま
 /// 残すと「空のアリーナが欲しい」と思った次の書き手が黙って踏む**。
 impl Default for NameArena {
     fn default() -> Self {
@@ -304,66 +296,11 @@ impl fmt::Debug for NameArena {
     }
 }
 
-impl Serialize for NameArena {
-    fn serialize<S: Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
-        let mut seq = ser.serialize_seq(Some(self.len()))?;
-        for i in 0..self.len() {
-            seq.serialize_element(self.get(i))?;
-        }
-        seq.end()
-    }
-}
-
-struct NameArenaVisitor;
-
-impl<'de> Visitor<'de> for NameArenaVisitor {
-    type Value = NameArena;
-    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("a sequence of strings")
-    }
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<NameArena, A::Error> {
-        // **`size_hint` を素で信じてはならない。** これは壊れた `index.bin` が示す長さで
-        // あり、4 バイトの化けた varint が 40 億件を示しうる。頭打ちの理屈と額は
-        // [`capped_capacity`] が持つ（派生文字列の列と同じ導出であり、写しを置かない）。
-        //
-        // 実データは 312,108 件で上限を超えるが、超過分は `Vec` の伸長が拾う（1 回の再確保）。
-        // 合計バイト数は事前に分からないので `blob` は伸長に任せる（列そのものは
-        // 一度きりのロードであり、`build` のように毎回払う区間ではない）。
-        let mut arena = NameArena::with_capacity(capped_capacity(&seq), 0);
-        while seq
-            .next_element_seed(StrSink(&mut arena.blob.tail))?
-            .is_some()
-        {
-            arena.offsets.push(arena.blob.len() as u32);
-        }
-        Ok(arena)
-    }
-}
-
-impl<'de> Deserialize<'de> for NameArena {
-    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
-        de.deserialize_seq(NameArenaVisitor)
-    }
-}
-
-/// [`IndexTree`] の列を借りて見る口（保存側が使う）。
+/// [`IndexTree`] を列へほどいた形（索引側が組み替えるときに使う）。
 ///
 /// **フィールドに名前を付ける。** `parent` と `aux` はどちらも `Vec<u32>` なので、タプルで
 /// 返すと**取り違えてもコンパイルが通る**——そして取り違えたツリーは panic せず、パスの組み立てが
 /// 静かに壊れる（`CachedMasks` を組で束ねているのと同じ理屈）。
-#[cfg(test)]
-pub(crate) struct TreeColumns<'a> {
-    pub(crate) names: &'a NameArena,
-    pub(crate) is_folder: &'a [bool],
-    pub(crate) parent: &'a [u32],
-    pub(crate) aux: &'a [u32],
-    pub(crate) table: &'a [String],
-    pub(crate) sorted_prefix_len: usize,
-}
-
-/// [`IndexTree`] を列へほどいた形（索引側が組み替えるときに使う）。
-///
-/// **名前を付ける理由は `TreeColumns`（テスト専用の借りる形）と同じである。**
 pub(crate) struct OwnedTreeColumns {
     pub(crate) names: NameArena,
     pub(crate) is_folder: Vec<bool>,
@@ -492,21 +429,19 @@ pub(crate) fn raw_path_into<N: TreeNodes + ?Sized>(nodes: &N, buf: &mut String, 
     }
 }
 
-/// ツリーの並列 Vec 表現。`index.bin` が持つ形であり、索引側はこれを受け取って組み替える。
+/// ツリーの並列 Vec 表現。走査して建てる側の形であり、索引側はこれを受け取って組み替える
+/// （v11 の列ファイルは、組み替えた後の索引側の形を書く・`crate::indexer::colfile`）。
 ///
 /// **並べ方が索引側と違うのは意図的である。** ここは並列 Vec（SoA）、索引側の `PathStore` は
 /// 1 件 12 B の構造体の列（AoS）で持つ——索引はツリーを辿る段で `parent` と `aux` を同じ段で読むため
-/// 同じキャッシュラインに載るほうがミスが少なく、ディスクの形は並列 Vec のほうが小さい
-/// （`Vec<u32>` は postcard の varint で詰まる）。辿る規則を 1 つに保つ仕掛けは [`TreeNodes`]。
+/// 同じキャッシュラインに載るほうがミスが少ない。辿る規則を 1 つに保つ仕掛けは [`TreeNodes`]。
 ///
-/// **フィールドは private である。** 列を外から見る口は `Self::columns`（借用・v10 の golden を書くテストが
-/// `Cow::Borrowed` で全件 clone を避けるため）と [`Self::into_columns`]（所有・`PathStore` が
-/// 組み替えるため）の 2 つだけで、**組む口は `Self::from_parts`（テストだけ）/ [`Self::build`] /
-/// [`Self::empty`] しかない**。
+/// **フィールドは private である。** 列を外から見る口は [`Self::into_columns`]（所有・`PathStore` が
+/// 組み替えるため）だけで、**組む口は [`Self::build`] / [`Self::empty`] しかない**。
 ///
 /// **これは額ではなく構造の変更である。** 以前は `pub(crate)` ゆえ、crate 内から構造体
-/// リテラルでツリーを組めた——つまり `from_parts` の検証（列の長さ・`aux` の範囲・`parent < i`・
-/// 深さの上限）を**迂回したツリーが表現できた**。迂回したツリーの帰結は `from_parts` の doc が
+/// リテラルでツリーを組めた——つまり形の検証（列の長さ・`aux` の範囲・`parent < i`・
+/// 深さの上限）を**迂回したツリーが表現できた**。迂回したツリーの帰結は [`tree_shape_valid`] の doc が
 /// 4 つ挙げているが、どれも「索引が黙って短くなる」「組み立てが止まらない」の側で、
 /// 検索結果は正しく見える。**表現できなくすればチェックリストが要らなくなる。**
 pub struct IndexTree {
@@ -560,63 +495,10 @@ impl TreeNodes for IndexTree {
 }
 
 impl IndexTree {
-    /// ディスクから読んだ 5 本の列を、不変条件を**確かめてから**ツリーにする。
-    ///
-    /// **確かめずに組んではならない。** 列は `index.bin` から独立に読まれるので、壊れた
-    /// ファイルは長さの揃わない列や範囲外の添字を与えうる。それぞれの帰結は:
-    ///
-    /// - 長さが揃わない → 組み替えの `zip` が短い側で黙って止まり、**索引が静かに短くなる**
-    /// - `aux` が `table` の外 → 組み立てが範囲外で panic（release は `panic="abort"`）
-    /// - `parent >= i` → [`walk_to_root`] の停止性が崩れる（`parent < i` が唯一の根拠である）
-    /// - 深さが [`CHAIN_CAP`] 以上 → `chain` 配列の範囲外
-    ///
-    /// どれも「読めたが壊れている」形なので、`None` を返して呼び出し側を**再走査へ落とす**。
-    /// 深さの検算は `parent < i` のおかげで 1 パスで済む（親の深さは必ず先に確定している）。
-    ///
-    /// **`sorted_by_path` だけは検証しない。意図的な非対称であり、被害範囲はここに書く。**
-    /// 確かめるにはフルパスを全件組み直して比べるしかなく（実測 並列 4.9 ms / 逐次 24.9 ms）、
-    /// それは**このフラグが存在する理由そのもの**——組み立てずに済ませること——を打ち消す。
-    /// 誤って `true` が入ったときの帰結は他の 4 つと違って局所的である: `cmp_paths` が
-    /// index 比較の高速路へ入り、**同スコアのエントリどうしの tie-break だけ**がパス順でなく
-    /// 格納順になる。エントリは消えず、panic も起きず、順序は安定している。
-    /// 上の 4 つ（索引が短くなる・添字 panic・停止しない）とは桁が違うので、全件の組み直しを
-    /// 毎起動払う側は選ばない。
-    ///
-    /// **製品は呼ばない**——列からツリーを組んでいた v10 の読み込みは、#1593 で cache-miss になった。
-    /// 凍結した v10 のバイト列を検算するテストと、検証そのもののテストが使う。
-    #[cfg(test)]
-    pub(crate) fn from_parts(
-        names: NameArena,
-        is_folder: Vec<bool>,
-        parent: Vec<u32>,
-        aux: Vec<u32>,
-        table: Vec<String>,
-        sorted_by_path: bool,
-    ) -> Option<Self> {
-        let n = names.len();
-        if is_folder.len() != n
-            || parent.len() != n
-            || aux.len() != n
-            || !tree_shape_valid(n, table.len(), |i| (parent[i], aux[i]))
-        {
-            return None;
-        }
-        Some(Self {
-            names,
-            is_folder,
-            parent,
-            aux,
-            table,
-            // **ディスクは「全体が整列か」しか持たない**（形式を変えずに済ませるため）。
-            // 読み戻したツリーはまだマージを受けていないので、真なら全件が範囲である。
-            sorted_prefix_len: if sorted_by_path { n } else { 0 },
-        })
-    }
-
     /// エントリを 1 件も持たないツリー（初回起動）。
     ///
     /// `table` は空にしない——0 番の空文字は `aux` の既定値が指す先であり、
-    /// `Self::from_parts` もそれを不変条件として検査する。
+    /// [`tree_shape_valid`] もそれを不変条件として検査する。
     pub fn empty() -> Self {
         Self {
             names: NameArena::new(),
@@ -637,32 +519,9 @@ impl IndexTree {
         raw_path_into(self, buf, i);
     }
 
-    /// 列を借りて見る（v10 の golden を書くテストが `Cow::Borrowed` で全件 clone を避けるための口）。
-    #[cfg(test)]
-    pub(crate) fn columns(&self) -> TreeColumns<'_> {
-        // **`..` を書かない。** 列を足したらここが compile error になるのが要点である
-        // （`SearchEngine::footprint_rows` と同じ規律）。
-        let Self {
-            names,
-            is_folder,
-            parent,
-            aux,
-            table,
-            sorted_prefix_len,
-        } = self;
-        TreeColumns {
-            names,
-            is_folder,
-            parent,
-            aux,
-            table,
-            sorted_prefix_len: *sorted_prefix_len,
-        }
-    }
-
     /// 列へほどく（索引側が並べ方を組み替えるための口）。
     ///
-    /// **返した列からツリーへ戻る道は無い**——`Self::from_parts`（テストだけ）は検証を通すので、ほどいた列を
+    /// **返した列からツリーへ戻る道は無い**——組む口は `build` / `empty` だけなので、ほどいた列を
     /// そのまま構造体リテラルへ流し込む形は書けない。
     pub(crate) fn into_columns(self) -> OwnedTreeColumns {
         let Self {
@@ -833,7 +692,7 @@ impl IndexTree {
             return;
         }
         // **`self` を網羅的に分解してから積む。** 手で 5 本を push する形は、列を 1 本足した
-        // ときにここだけ触り忘れてもコンパイルが通る——`empty` / `build` / `from_parts` は
+        // ときにここだけ触り忘れてもコンパイルが通る——`empty` / `build` は
         // 構造体リテラルゆえコンパイラが検出するのに、この関数だけが漏れる。積み損ねた列は
         // `PathStore::adopt` の連鎖 `zip` が最短で黙って切り、`debug_assert` は release で
         // 消えるので、**PATH 経由でしか届かないプログラムが検索から静かに消える**。
@@ -1000,9 +859,6 @@ fn resolve_one<'a>(
 mod tests {
     use super::*;
 
-    /// `from_parts` が取る 5 列（names / is_folder / parent / aux / table）。
-    type Parts = (NameArena, Vec<bool>, Vec<u32>, Vec<u32>, Vec<String>);
-
     /// 名前の列をアリーナへ詰める（テストの読みやすさのためだけの補助）。
     fn arena(names: &[&str]) -> NameArena {
         let mut a = NameArena::new();
@@ -1010,58 +866,6 @@ mod tests {
             a.push(n);
         }
         a
-    }
-
-    /// 3 件（根 → 子 → 孫）の健全な列。各テストが 1 か所だけ壊して使う。
-    fn healthy_parts() -> Parts {
-        (
-            arena(&["Projects", "sub", "app"]),
-            vec![true, true, false],
-            vec![NO_PARENT, 0, 1],
-            vec![2, 0, 1],
-            vec![String::new(), ".exe".into(), "C:\\Projects".into()],
-        )
-    }
-
-    /// **アリーナの線上表現は `Vec<String>` と 1 バイトも違わない。**
-    ///
-    /// これが `INDEX_CACHE_VERSION` を上げずに `IndexCache.names` の型を替えられた根拠であり、
-    /// 破れると**全ユーザーの `index.bin` が黙って読めなくなる**（版が同じまま形式だけ変わる
-    /// ので、フォールバックのチェーンはどの分岐も拾わず cache-miss ＝ 全走査へ落ちる）。
-    ///
-    /// **`index_cache_on_disk_format_is_stable`（golden bytes）と役割が違う。** あちらは
-    /// `IndexCache` 全体の凍結バイト列を守り、こちらは**なぜそれが凍結されたままでいられるか**
-    /// ——アリーナ単体が seq of str であること——を名指しで固定する。両向きを見る:
-    /// 書いた側が `Vec<String>` と一致することと、`Vec<String>` として書かれた旧バイト列を
-    /// 読み戻せることは別の主張である。
-    #[test]
-    fn arena_wire_format_is_identical_to_vec_of_string() {
-        // 非 ASCII・空文字・区切りを含む名前を混ぜる（**オフセットが UTF-8 の文字境界に
-        // 載ることは、要素を丸ごと押し込む形からしか従わない**）。
-        let names = [
-            "Projects",
-            "",
-            "Ünïcode 名前",
-            "sub",
-            "アプリ",
-            "x",
-            "trailing space ",
-        ];
-        let owned: Vec<String> = names.iter().map(|s| (*s).to_string()).collect();
-
-        let via_vec = postcard::to_allocvec(&owned).expect("Vec<String> を書ける");
-        let via_arena = postcard::to_allocvec(&arena(&names)).expect("NameArena を書ける");
-        assert_eq!(
-            via_vec, via_arena,
-            "アリーナの線上表現が `Vec<String>` とずれた（版を上げずに型を替えた前提が崩れる）"
-        );
-
-        // 逆向き: `Vec<String>` として書かれたバイト列をアリーナで読み戻す。
-        let back: NameArena = postcard::from_bytes(&via_vec).expect("旧バイト列を読める");
-        assert_eq!(back.len(), names.len());
-        for (i, want) in names.iter().enumerate() {
-            assert_eq!(back.get(i), *want, "{i} 番の切り出しがずれた");
-        }
     }
 
     /// 塊ごとに組んだアリーナを併合しても、1 本で組んだものと同じ切り出しになる。
@@ -1107,39 +911,18 @@ mod tests {
         );
     }
 
-    /// **壊れた長さプレフィックスは、巨大確保ではなく `Err` で落ちる。**
-    ///
-    /// `index.bin` は自分が書いたファイルだが、化けた 5 バイトの varint は 40 億件を示せる。
-    /// `Vec<String>` のときは serde の訪問子が事前確保を頭打ちにしていたので、この入力は
-    /// 「読めなかった」＝ cache-miss ＝再走査へ穏やかに落ちていた。**自前の訪問子は同じ上限を
-    /// 自分で持たない限りそれを迂回する**——迂回すると確保失敗になり、release は
-    /// `panic="abort"` ゆえ**起動そのものが落ちる**（検索結果が変わる形ではないので挙動
-    /// テストでは検出されない）。
-    #[test]
-    fn corrupt_length_prefix_fails_instead_of_preallocating() {
-        // 要素数だけを示し、中身を 1 バイトも持たないバイト列（postcard の varint で
-        // 約 40 億）。**上限を外すと 16 GiB の確保を試みる。**
-        let hostile = [0xFF, 0xFF, 0xFF, 0xFF, 0x0F];
-        let got: Result<NameArena, _> = postcard::from_bytes(&hostile);
-        assert!(got.is_err(), "中身の無い巨大な列を受理してはならない");
-    }
-
-    /// 空のアリーナ（初回起動の [`IndexTree::empty`]）も往復する。
+    /// 空のアリーナ（初回起動の [`IndexTree::empty`]）は件数 0 を返す。
     ///
     /// **番兵を持つ表現ゆえ「空」は `offsets == [0]` である。** `Vec::new()` にすると
     /// `len()` が `0 - 1` で溢れるので、空の形を別に固定しておく。
     #[test]
-    fn empty_arena_roundtrips_and_reports_zero_len() {
+    fn empty_arena_reports_zero_len() {
         let empty = NameArena::new();
         assert_eq!(empty.len(), 0);
         // **`Default` も番兵を持つ形でなければならない。** `derive` へ戻すと `offsets` が空に
         // なり、ここが `0 - 1` の溢れで落ちる（release では黙って巨大な `len()` を返す）。
         assert_eq!(NameArena::default().len(), 0);
         assert_eq!(NameArena::default(), empty);
-        let bytes = postcard::to_allocvec(&empty).expect("空を書ける");
-        assert_eq!(bytes, postcard::to_allocvec(&Vec::<String>::new()).unwrap());
-        let back: NameArena = postcard::from_bytes(&bytes).expect("空を読める");
-        assert_eq!(back.len(), 0);
         assert_eq!(IndexTree::empty().len(), 0);
     }
 
@@ -1167,106 +950,6 @@ mod tests {
         let mut buf = String::new();
         tree.path_into(&mut buf, 1);
         assert_eq!(buf, "C:\\Windows\\System32\\curl.exe");
-    }
-
-    /// 土台。**これが通らないと下の「壊したら弾く」は空虚になる**——`None` はどんな理由でも
-    /// 返るので、健全な入力が `Some` になることを先に固定しないと「検査が効いている」証拠に
-    /// ならない（何でも弾く実装でも赤にならない）。
-    #[test]
-    fn from_parts_accepts_healthy_columns_and_rebuilds_paths() {
-        let (names, is_folder, parent, aux, table) = healthy_parts();
-        let tree = IndexTree::from_parts(names, is_folder, parent, aux, table, false)
-            .expect("健全な列は受理される");
-
-        let mut buf = String::new();
-        let want = [
-            "C:\\Projects",
-            "C:\\Projects\\sub",
-            "C:\\Projects\\sub\\app.exe",
-        ];
-        for (i, expected) in want.iter().enumerate() {
-            tree.path_into(&mut buf, i);
-            assert_eq!(&buf, expected, "index {i}");
-        }
-    }
-
-    /// **`index.bin` の 5 列は独立に読まれる**ので、壊れたファイルは長さの揃わない列や
-    /// 範囲外の添字を与えうる。弾かなかったときの帰結は静かで、しかも条件ごとに違う:
-    ///
-    /// - 列の長さ不一致 → 組み替えの `zip` が短い側で止まり、**索引が黙って短くなる**
-    /// - `aux` が範囲外 → 組み立てが添字 panic（release は `panic="abort"` ＝ 起動不能）
-    /// - `parent >= i` → `walk_to_root` の停止性が崩れる（**止まらない**）
-    /// - 深さが `CHAIN_CAP` 以上 → `chain` 配列の範囲外
-    ///
-    /// （素のバッククォートで書いてあるのは `#[cfg(test)]` の中だからである——リンク形にしても
-    /// 着地は誰も確かめない。面ごとに何が確かめられるかは
-    /// `docs/comment-guidelines.md`「名指しと正本の指名」）
-    ///
-    /// **版が読めたことは中身が健全であることを意味しない。** 5 条件を 1 本ずつ潰すのは、
-    /// 1 つ消しても残りが通るせいで**検査の欠落が緑のまま残る**ためである。
-    #[test]
-    fn from_parts_rejects_each_broken_invariant() {
-        // 1. 列の長さが揃わない（`is_folder` だけ 1 件短い）。
-        let (names, mut is_folder, parent, aux, table) = healthy_parts();
-        is_folder.pop();
-        assert!(
-            IndexTree::from_parts(names, is_folder, parent, aux, table, false).is_none(),
-            "列の長さ不一致を受理してはならない"
-        );
-
-        // 2. `aux` が `table` の外を指す。
-        let (names, is_folder, parent, mut aux, table) = healthy_parts();
-        aux[1] = table.len() as u32;
-        assert!(
-            IndexTree::from_parts(names, is_folder, parent, aux, table, false).is_none(),
-            "table 範囲外の aux を受理してはならない"
-        );
-
-        // 3. `table` が空。0 番の空文字は `aux` の既定値が指す先であり、必ず居る
-        //    （`IndexTree::empty` も空にしない）。**n = 0 の形で見る**——エントリがあると
-        //    `aux[i] >= table.len()` の検査が先に弾いてしまい、`table.is_empty()` を消しても
-        //    このケースは緑のままになる（列が空なら aux のループは 1 度も回らない）。
-        assert!(
-            IndexTree::from_parts(
-                NameArena::new(),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                true
-            )
-            .is_none(),
-            "空の table を受理してはならない（0 件でも 0 番の空文字は要る）"
-        );
-
-        // 4. `parent >= i`（ここでは自己参照）。**停止性の唯一の根拠がこれである。**
-        let (names, is_folder, mut parent, aux, table) = healthy_parts();
-        parent[1] = 1;
-        assert!(
-            IndexTree::from_parts(names, is_folder, parent, aux, table, false).is_none(),
-            "parent >= i を受理してはならない"
-        );
-
-        // 5. 深さが CHAIN_CAP 以上。**チェーンを実際に伸ばして測る**——上限の値を書き写すと、
-        //    定数を変えたときにこのテストだけが古い前提のまま緑になる。
-        let n = CHAIN_CAP + 1;
-        let deep: Vec<String> = (0..n).map(|i| format!("d{i}")).collect();
-        let names = arena(&deep.iter().map(String::as_str).collect::<Vec<_>>());
-        let parent: Vec<u32> = std::iter::once(NO_PARENT)
-            .chain((0..n - 1).map(|i| i as u32))
-            .collect();
-        assert!(
-            IndexTree::from_parts(
-                names,
-                vec![true; n],
-                parent,
-                vec![0; n],
-                vec![String::new(), "C:\\d0".into()],
-                false,
-            )
-            .is_none(),
-            "CHAIN_CAP 以上の深さを受理してはならない"
-        );
     }
 
     /// **PATH のプレフィルタのキーは、両方の分岐とも `normalize_file_name_key_into` と一致しなければならない。**

@@ -109,7 +109,7 @@ impl IndexMaterial {
 
     /// **ディスクから読んだ組を検証してから受け取る。** 列長がツリーと揃わなければ `None` を返し、呼び出し側は全走査へ落ちる。
     ///
-    /// **見るのは列の長さだけである。** マスクの中身が正しいかは検証できない（正しさの定義が「そのツリーから導出した値と一致する」であり、それを確かめるには導出し直すことになる——検証のために削減を捨てる形になる）。検証をここに置くのは、`load_cache_in` が `IndexTree::from_parts` で**ツリーの整合しか**見ていなかったためである——切り詰められた `index.bin` は「ツリーより短いマスク」として起動経路へ入り、`SearchEngine` の長さ検証は `debug_assert` ゆえ release で消えて初回検索の添字外 panic になっていた。**版が読めたことは中身が健全であることを意味しない**（`from_parts` の doc と同じ理屈）。
+    /// **見るのは列の長さだけである。** マスクの中身が正しいかは検証できない（正しさの定義が「そのツリーから導出した値と一致する」であり、それを確かめるには導出し直すことになる——検証のために削減を捨てる形になる）。検証をここに置くのは、当時の `load_cache_in` がツリーを組む検証（v11 からは `crate::index_tree::tree_shape_valid`）で**ツリーの整合しか**見ていなかったためである——切り詰められた `index.bin` は「ツリーより短いマスク」として起動経路へ入り、`SearchEngine` の長さ検証は `debug_assert` ゆえ release で消えて初回検索の添字外 panic になっていた。**版が読めたことは中身が健全であることを意味しない**（`crate::index_tree::tree_shape_valid` の doc と同じ理屈）。
     pub(crate) fn from_untrusted(tree: IndexTree, masks: CachedMasks) -> Option<Self> {
         let n = tree.len();
         if masks.char_masks.len() != n || masks.file_name_char_masks.len() != n {

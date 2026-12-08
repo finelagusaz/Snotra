@@ -120,7 +120,15 @@ impl BinFile {
         f.take((HEADER_LEN + max_payload) as u64)
             .read_to_end(&mut head)
             .ok()?;
-        peek_first_field_from_bytes(&head, self.magic)
+        if head.len() < HEADER_LEN || head[0..4] != self.magic {
+            return None;
+        }
+        // **版は照合しない。** 先頭フィールドが全版で同じ意味を持つことに賭ける口であり
+        // （[`crate::indexer::index_built_at_in`] が旧版の `index.bin` からも読む）、
+        // ここで現行版を要求すると読めるはずのものが読めなくなる。
+        postcard::take_from_bytes::<T>(&head[HEADER_LEN..])
+            .ok()
+            .map(|(value, _rest)| value)
     }
 
     /// Delete the file.
@@ -162,20 +170,6 @@ pub fn try_serialize_with_header<T: Serialize>(
 pub fn peek_version(bytes: &[u8]) -> Option<u32> {
     let raw: [u8; 4] = bytes.get(4..8)?.try_into().ok()?;
     Some(u32::from_le_bytes(raw))
-}
-
-/// バイト列に対する [`BinFile::peek_first_field`]。golden テストが**保存せずに**
-/// 同じ復号を当てるための口である。
-pub fn peek_first_field_from_bytes<T: DeserializeOwned>(bytes: &[u8], magic: [u8; 4]) -> Option<T> {
-    if bytes.len() < HEADER_LEN || bytes[0..4] != magic {
-        return None;
-    }
-    // **版は照合しない。** 先頭フィールドが全版で同じ意味を持つことに賭ける口であり
-    // （[`crate::indexer::index_built_at_in`] が旧版の `index.bin` からも読む）、
-    // ここで現行版を要求すると読めるはずのものが読めなくなる。
-    postcard::take_from_bytes::<T>(&bytes[HEADER_LEN..])
-        .ok()
-        .map(|(value, _rest)| value)
 }
 
 /// Result-based deserialization.

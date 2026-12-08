@@ -18,10 +18,13 @@
 //!
 //! # 検証
 //!
-//! [`parse`] は列を使う前に全件を検証する（`crate::index_tree::IndexTree::from_parts` と同じ条件に、
+//! [`parse`] は列を使う前に全件を検証する（`crate::index_tree::tree_shape_valid` のツリーの形の条件に、
 //! オフセット・UTF-8・ビット列・kana を足したもの）。**落ちたら `None` を返し**、呼び出し側は
 //! cache-miss として扱う。`any_name_has_path_sep` はファイルに持たず、検証のついでに測り直す（ファイルの
 //! 値を信じると、壊れたファイルに偽が書かれていたときに照合を飛ばし、結果が黙って欠ける）。
+//!
+//! **ただし、整列済みの範囲（`sorted_prefix_len`）は長さの上限だけを確かめ、本当にパス順かは
+//! 確かめない**（理由と帰結は [`parse`] の該当行のコメント）。
 
 use std::sync::Arc;
 
@@ -389,6 +392,12 @@ pub(crate) fn parse(backing: Arc<Backing>) -> Option<Parsed> {
     let (toc, n) = header_layout(bytes)?;
     let meta: Meta =
         postcard::from_bytes(bytes.get(toc[col::META].0..)?.get(..toc[col::META].1)?).ok()?;
+    // **整列済みの範囲は、長さの上限だけを確かめ、中身（本当にパス順か）は検証しない。** 意図的な
+    // 非対称である。確かめるにはフルパスを全件組み直して比べるしかなく（v10 当時の実測 並列 4.9 ms /
+    // 逐次 24.9 ms）、それはこの値が存在する理由——組み立てずに済ませること——を打ち消す。偽の値が
+    // 入ったときの帰結は局所的である: 同スコアのエントリどうしの tie-break だけがパス順でなく格納順に
+    // なる。エントリは消えず、panic も起きず、順序は安定している。壊れた形（`tree_shape_valid` の
+    // 帰結）とは桁が違うので、全件の組み直しを毎起動払う側は選ばない。
     if usize::try_from(meta.sorted_prefix_len).ok()? > n {
         return None;
     }

@@ -10,22 +10,22 @@
 //!    3 variant の `seq of LowerFileName` である。記憶域を共有し、種（`DeserializeSeed`）だけを
 //!    分ける
 //!
-//! # 線上表現は変わっていない（v10 の postcard）
+//! # serde の実装は v6 を読むために残す
 //!
 //! v11 からの `index.bin` は列ファイル（`crate::indexer::colfile`）である。この 2 列は連結バイト列・
 //! オフセット・ビット列のまま書かれ、読むときは本体がファイルを指す（`crate::columns`）。下の
-//! serde の実装は、内訳の計測コードが旧版の v10 を読むために残す（製品は v10 を読まない・#1593）。
+//! serde の実装は、製品が postcard の旧版 v6 を読むために残す（`IndexCacheV6` が列の型で読み、
+//! `upgrade_legacy_cache_in` が現行版へ書き戻す。内訳の計測コードの v6 分岐も数える）。
 //!
 //! どちらの列も、`Vec<Option<String>>` / `Vec<LowerFileName>` として書かれたバイト列と 1 バイトも
-//! 違わない。ゆえに `INDEX_CACHE_VERSION` のバンプも旧版フォールバックも要らない。
-//! **この不変を固定するのは下の `*_wire_format_is_identical_to_*` の 2 本であって
-//! golden bytes ではない。** `indexer` の `index_cache_on_disk_format_is_stable` は fixture が
-//! 持つ形しか通らないので、その形に現れないずれは検出されない——**2 列とも変異注入で実測した**
-//! （2026-08-12。`serialize` に `trim_end` を挟むと、どちらの列でも新設テストだけが落ち、
-//! golden を含む他の 569 本は緑のまま通った）。
+//! 違わない。v6 はその形で書かれていたので、列の型でそのまま読める。
+//! **この不変を固定するのは下の `*_wire_format_is_identical_to_*` の 2 本である。** 凍結した v6 の
+//! バイト列は fixture が持つ形しか通らないので、その形に現れないずれは検出されない——**2 列とも
+//! 変異注入で実測した**（2026-08-12。`serialize` に `trim_end` を挟むと、どちらの列でも新設テスト
+//! だけが落ち、当時の golden を含む他の 569 本は緑のまま通った）。
 //!
-//! **タグの並べ替えは別である**——`LowerFileNameRef` の variant を入れ替える変異は golden を
-//! 含む 5 本が落ちた。「golden では足りない」の適用範囲は**文字列の中身の形**であって、
+//! **タグの並べ替えは別である**——`LowerFileNameRef` の variant を入れ替える変異は、当時の golden を
+//! 含む 5 本が落ちた。「凍結バイト列では足りない」の適用範囲は**文字列の中身の形**であって、
 //! 3 状態の網羅ではない。
 
 use std::fmt;
@@ -353,9 +353,9 @@ impl fmt::Debug for OptionalStrArena {
 /// アリーナという表現が存在する理由がなくなる。postcard は借用した `&str` を渡すので
 /// 写しは 1 回の `push_str` で済む。
 ///
-/// **表示名（[`crate::index_tree::NameArena`]）とここが同じものを使う。** 責務は
-/// 「`String` を作らずに `&str` を押し込む」ただ 1 つで、列ごとに分岐する理由が無い。
-pub(crate) struct StrSink<'a>(pub(crate) &'a mut String);
+/// **2 列が同じものを使う。** 責務は「`String` を作らずに `&str` を押し込む」ただ 1 つで、
+/// 列ごとに分岐する理由が無い。
+struct StrSink<'a>(&'a mut String);
 
 impl<'de> DeserializeSeed<'de> for StrSink<'_> {
     type Value = ();
@@ -381,18 +381,16 @@ impl<'de> Visitor<'de> for StrSink<'_> {
 
 /// 壊れた長さプレフィックスで巨大確保しないための上限。
 ///
-/// **理由も額も [`crate::index_tree::NameArena`] と同じである**（serde の `Vec` 訪問子が
-/// 1 MiB 相当で頭打ちにするのに倣う）。自前の訪問子はその保護を自分で持たない限り迂回し、
+/// **serde の `Vec` 訪問子が 1 MiB 相当で頭打ちにするのに倣う。** 自前の訪問子はその保護を自分で持たない限り迂回し、
 /// 迂回すると「読めなかった → cache-miss → 再走査」へ穏やかに落ちていた壊れ方が、
 /// 確保失敗 ＝ release では `panic="abort"` になる。
 const MAX_PREALLOC_BYTES: usize = 1024 * 1024;
 
 /// 列の長さプレフィックスから、事前確保してよい要素数を出す。
 ///
-/// **オフセット列の要素幅（`u32`）で割るのは、どのアリーナでも同じ導出である**——表示名も
-/// 派生文字列も、事前に確保するのは番兵付きのオフセット列だけで、連結バイト列は伸長に任せる
-/// （合計バイト数は読み終わるまで分からない）。
-pub(crate) fn capped_capacity<'de, A: SeqAccess<'de>>(seq: &A) -> usize {
+/// **オフセット列の要素幅（`u32`）で割る**——事前に確保するのは番兵付きのオフセット列だけで、
+/// 連結バイト列は伸長に任せる（合計バイト数は読み終わるまで分からない）。
+fn capped_capacity<'de, A: SeqAccess<'de>>(seq: &A) -> usize {
     seq.size_hint()
         .unwrap_or(0)
         .min(MAX_PREALLOC_BYTES / std::mem::size_of::<u32>())
@@ -814,7 +812,7 @@ mod tests {
     use crate::indexer::LowerFileName;
 
     /// 名前の形を混ぜた fixture。**痩せさせてはならない**——空文字・非 ASCII・末尾空白・
-    /// 区切りのどれが欠けても、そこに現れるずれだけが検出されない（golden bytes が
+    /// 区切りのどれが欠けても、そこに現れるずれだけが検出されない（凍結バイト列が
     /// 役に立たないのと同じ理由）。
     const NAMES: [Option<&str>; 8] = [
         Some("projects"),
@@ -837,9 +835,8 @@ mod tests {
 
     /// **線上表現が `Vec<Option<String>>` と 1 バイトも違わない。**
     ///
-    /// これが `INDEX_CACHE_VERSION` を上げずに `IndexCache.lower_names` の型を替えられた
-    /// 根拠であり、破れると**全ユーザーの `index.bin` が黙って読めなくなる**（版が同じまま
-    /// 形式だけ変わるので、フォールバックのチェーンはどの分岐も拾わず cache-miss ＝ 全走査へ落ちる）。
+    /// これが v6 の `lower_names` を列の型で読める根拠であり、破れると**v6 の `index.bin` が黙って
+    /// 読めなくなる**（フォールバックのチェーンはどの分岐も拾わず cache-miss ＝ 全走査へ落ちる）。
     ///
     /// **両向きを見る。** 書いた側が一致することと、`Vec<Option<String>>` として書かれた
     /// 旧バイト列を読み戻せることは別の主張である。

@@ -8,14 +8,13 @@ use serde::Serialize;
 use std::path::Path;
 
 use crate::binfmt::{peek_version, try_deserialize_with_header};
-use crate::index_tree::NameArena;
 use crate::str_arena::{LowerFileColumn, LowerNameColumn};
 
 use super::super::AppEntry;
 
 use super::{
-    INDEX_CACHE_VERSION, INDEX_MAGIC, INDEX_V10, INDEX_V11, INDEX_WIRE_SINCE, IndexCacheV4,
-    IndexCacheV5, IndexCacheV6, IndexCacheV10, cache_bin_file_in,
+    INDEX_CACHE_VERSION, INDEX_MAGIC, INDEX_V11, IndexCacheV4, IndexCacheV5, IndexCacheV6,
+    cache_bin_file_in,
 };
 
 /// `index.bin` の 1 項目が占めるオンディスクのバイト数。
@@ -49,7 +48,7 @@ pub struct CacheByteBreakdown {
     pub file_len: usize,
     /// postcard payload の長さ（`file_len` − ヘッダ）。
     pub payload_len: usize,
-    /// `IndexCacheV10` のフィールド別バイト数。
+    /// 項目別のバイト数（列ファイルなら列ごと、postcard の版ならフィールドごと）。
     pub rows: Vec<CacheByteRow>,
     /// `payload_len` − Σ`rows`。**0 でなければ帰属が誤っている。**
     pub residual: i64,
@@ -59,156 +58,35 @@ pub struct CacheByteBreakdown {
     pub entry_residual: i64,
 }
 
-/// 内訳の計測コードから見た「エントリの持ち方」。版によって形が違うので、両方を数えられる形にする。
-///
-/// **v7 が来た瞬間に `None` を返す作りにしてはならない。** この計測コードは形式を変える判断の一次
-/// 証拠であり、新形式で黙れば**削減した直後にだけ測れなくなる**（同じ形の失敗が
-/// `PERFORMANCE.md` に記録されている）。
-enum EntryRepr<'a> {
-    /// v6 以下: `AppEntry` の列を丸ごと持つ（`target_path` が実体で入っている）。
-    Flat(&'a [AppEntry]),
-    /// v7: ツリーの列。`target_path` は親と拡張子 id に置き換わり、実体は根のぶんだけ `table` に残る。
-    ///
-    /// **`sorted_by_path` も持つ。** 1 バイトしか無いが、`IndexCacheV10` に居る以上
-    /// 帰属しなければ残余が 0 にならない——そして残余の検算は、列を 1 本落とした誤りと
-    /// フラグを落とした誤りを区別しない（実際に 5 列だけを数えて +1 B で落ちた）。
-    Tree {
-        /// **アリーナだが、線上のバイト列は `seq of str` のままである**（[`NameArena`]）。
-        /// ゆえに `serialized_len` の勘定も帰属の割り方も v7 の頃と変わらない。
-        names: &'a NameArena,
-        is_folder: &'a [bool],
-        parent: &'a [u32],
-        aux: &'a [u32],
-        table: &'a [String],
-        sorted_by_path: bool,
-    },
-}
-
-impl EntryRepr<'_> {
-    fn count(&self) -> usize {
-        match self {
-            Self::Flat(e) => e.len(),
-            Self::Tree { names, .. } => names.len(),
-        }
-    }
-
-    fn top_row(&self) -> Option<CacheByteRow> {
-        // 版ごとに違うラベル。**リテラルを他所へ書き写さない**——照合に使うと、片方の版でだけ
-        // 一致しなくなる形の不変条件が生まれる（呼び出し側はバイト数を move の前に読むので、
-        // ラベルで探し直す必要は無い）。
-        let label = match self {
-            Self::Flat(_) => "entries",
-            Self::Tree { .. } => "ツリー（5 列 + 整列済みフラグ）",
-        };
-        let bytes = match self {
-            Self::Flat(e) => serialized_len(e)?,
-            Self::Tree {
-                names,
-                is_folder,
-                parent,
-                aux,
-                table,
-                sorted_by_path,
-            } => {
-                serialized_len(names)?
-                    + serialized_len(is_folder)?
-                    + serialized_len(parent)?
-                    + serialized_len(aux)?
-                    + serialized_len(table)?
-                    + serialized_len(sorted_by_path)?
-            }
-        };
-        Some(CacheByteRow {
-            label,
-            bytes,
-            items: self.count(),
-        })
-    }
-
-    /// 上の 1 行をさらに割った内訳。**算術で出すが、和が上の実測値と一致することで
-    /// 裏打ちされる**（一致しなければ `entry_residual` に現れる）。
-    fn sub_rows(&self) -> Vec<CacheByteRow> {
-        let n = self.count();
-        let strs = |v: &[String]| -> usize { v.iter().map(|s| postcard_str_len(s)).sum() };
-        match self {
-            Self::Flat(entries) => vec![
-                CacheByteRow {
-                    label: "entries: 長さプレフィックス",
-                    bytes: varint_len(n),
-                    items: 1,
-                },
-                CacheByteRow {
-                    label: "entries[].name",
-                    bytes: entries.iter().map(|e| postcard_str_len(&e.name)).sum(),
-                    items: n,
-                },
-                CacheByteRow {
-                    label: "entries[].target_path",
-                    bytes: entries
-                        .iter()
-                        .map(|e| postcard_str_len(&e.target_path))
-                        .sum(),
-                    items: n,
-                },
-                CacheByteRow {
-                    label: "entries[].is_folder",
-                    bytes: n,
-                    items: n,
-                },
-            ],
-            Self::Tree {
-                names,
-                is_folder,
-                parent,
-                aux,
-                table,
-                // **`..` を書かない。** 値は読まない（フラグは真偽によらず 1 バイト）が、列を
-                // 足したときにここを触り忘れたらコンパイルを止めるのが網羅的分解の役目
-                // である——`footprint_rows` と同じ規律（`search/footprint.rs` の `//!`）。
-                // 残余の検算は `#[ignore]` の計測コードでしか走らないので、
-                // 落とすとコンパイラの検出が手作業へ格下げされる。
-                sorted_by_path: _,
-            } => vec![
-                CacheByteRow {
-                    label: "ツリー: 長さプレフィックス（5 列）",
-                    bytes: varint_len(n) * 4 + varint_len(table.len()),
-                    items: 5,
-                },
-                CacheByteRow {
-                    label: "sorted_by_path（整列済みフラグ）",
-                    bytes: 1,
-                    items: 1,
-                },
-                CacheByteRow {
-                    label: "is_folder",
-                    bytes: is_folder.len(),
-                    items: n,
-                },
-                CacheByteRow {
-                    label: "names",
-                    bytes: (0..names.len())
-                        .map(|i| postcard_str_len(names.get(i)))
-                        .sum(),
-                    items: n,
-                },
-                CacheByteRow {
-                    label: "parent",
-                    bytes: parent.iter().map(|v| varint_len(*v as usize)).sum(),
-                    items: n,
-                },
-                CacheByteRow {
-                    label: "aux",
-                    bytes: aux.iter().map(|v| varint_len(*v as usize)).sum(),
-                    items: n,
-                },
-                CacheByteRow {
-                    label: "table（拡張子 + 根のフルパス）",
-                    bytes: strs(table),
-                    items: table.len(),
-                },
-            ],
-        }
-    }
+/// `entries`（`AppEntry` の列を丸ごと持つ v6 以下の形）の 1 行をさらに割った内訳。**算術で出すが、和が上の実測値と一致することで
+/// 裏打ちされる**（一致しなければ `entry_residual` に現れる）。
+fn entries_sub_rows(entries: &[AppEntry]) -> Vec<CacheByteRow> {
+    let n = entries.len();
+    vec![
+        CacheByteRow {
+            label: "entries: 長さプレフィックス",
+            bytes: varint_len(n),
+            items: 1,
+        },
+        CacheByteRow {
+            label: "entries[].name",
+            bytes: entries.iter().map(|e| postcard_str_len(&e.name)).sum(),
+            items: n,
+        },
+        CacheByteRow {
+            label: "entries[].target_path",
+            bytes: entries
+                .iter()
+                .map(|e| postcard_str_len(&e.target_path))
+                .sum(),
+            items: n,
+        },
+        CacheByteRow {
+            label: "entries[].is_folder",
+            bytes: n,
+            items: n,
+        },
+    ]
 }
 
 /// postcard の LEB128 varint が `v` を表すのに使うバイト数。
@@ -222,9 +100,6 @@ fn varint_len(mut v: usize) -> usize {
 }
 
 /// 文字列 1 件を postcard へ書いたときの長さ（長さの varint + 本体）。
-///
-/// 括り出してあるのは、`sub_rows` の中だけで同じ 2 項式が 3 回書かれていたためである
-/// ——新しい表現を足すたびに 4 回目・5 回目と増える形だった。
 #[inline]
 fn postcard_str_len(s: &str) -> usize {
     varint_len(s.len()) + s.len()
@@ -252,6 +127,9 @@ fn serialized_len<T: Serialize>(value: &T) -> Option<usize> {
 /// 幅がその盲点であり、`None` は「壊れている」ではなく「この計測コードの適用範囲の外」を意味する。
 /// 読める版を増やすときは `load_cache_in` のチェーンと揃えること。読めた版は
 /// [`CacheByteBreakdown::version`] が返す。
+///
+/// **postcard のツリーの版（v7〜v10）も読まない**（#1597）。製品も読まない版で、書いたのは v0.20.0
+/// までである。読む型ごと消したので、旧版の側の範囲と列ファイルの側の範囲の間に、この穴がある。
 ///
 /// **撤去条件**: オンディスク形式の削減を打ち切ったとき（＝`INDEX_CACHE_VERSION` をこれ以上
 /// 形式縮小のために上げないと決めたとき）。それまでは各反復の前後で天井と実績を突き合わせる。
@@ -288,39 +166,6 @@ pub fn cache_byte_breakdown_in(dir: &Path) -> Option<CacheByteBreakdown> {
         });
     }
 
-    // **postcard の線上表現で書かれた版は同じ構造体で読む**（範囲の理由は `INDEX_WIRE_SINCE` の
-    // doc）。製品は v10 を読まないが、版の比較のために内訳では測れるようにしておく（#1563 で v11 へ
-    // 昇格させるまでは、実運用点に置かれていた版である）。
-    let current = (INDEX_WIRE_SINCE..=INDEX_V10).rev().find_map(|v| {
-        try_deserialize_with_header::<IndexCacheV10<'static>>(&bytes, INDEX_MAGIC, v)
-            .ok()
-            .map(|c| (v, c))
-    });
-    if let Some((version, c)) = current {
-        drop(bytes);
-        return build_breakdown(
-            version,
-            file_len,
-            c.built_at,
-            c.config_hash,
-            EntryRepr::Tree {
-                names: &c.names,
-                is_folder: &c.is_folder,
-                parent: &c.parent,
-                aux: &c.aux,
-                table: &c.table,
-                sorted_by_path: c.sorted_by_path,
-            },
-            &c.char_masks,
-            &c.file_name_char_masks,
-            LowerRepr::Collapsed {
-                names: &c.lower_names,
-                files: &c.lower_file_names,
-            },
-            None,
-        );
-    }
-
     // **v6 を落とさない。** v7 が現行になったとき、v6 は「実運用点に実際に置かれている版」に
     // なった——旧版を飛ばすと、置き換えようとしている当の形式でだけ計測コードが黙る
     // （実測で踏んだ: 実 `index.bin` が v6 のとき「読めなかったためスキップ」と出た）。
@@ -331,7 +176,7 @@ pub fn cache_byte_breakdown_in(dir: &Path) -> Option<CacheByteBreakdown> {
             file_len,
             c.built_at,
             c.config_hash,
-            EntryRepr::Flat(&c.entries),
+            &c.entries,
             &c.char_masks,
             &c.file_name_char_masks,
             LowerRepr::Collapsed {
@@ -349,7 +194,7 @@ pub fn cache_byte_breakdown_in(dir: &Path) -> Option<CacheByteBreakdown> {
             file_len,
             c.built_at,
             c.config_hash,
-            EntryRepr::Flat(&c.entries),
+            &c.entries,
             &c.char_masks,
             &c.file_name_char_masks,
             LowerRepr::Raw {
@@ -367,7 +212,7 @@ pub fn cache_byte_breakdown_in(dir: &Path) -> Option<CacheByteBreakdown> {
             file_len,
             c.built_at,
             c.config_hash,
-            EntryRepr::Flat(&c.entries),
+            &c.entries,
             &c.char_masks,
             &c.file_name_char_masks,
             LowerRepr::Raw {
@@ -386,7 +231,7 @@ pub fn cache_byte_breakdown_in(dir: &Path) -> Option<CacheByteBreakdown> {
 /// 枠を持たないので、**2 行を入れ替えても長さの和は変わり**、残余 0 の検算はその誤りを
 /// 検出しない（検出するのは項目の欠落と重複だけである）。
 enum LowerRepr<'a> {
-    /// v6 以降: 潰し済み。**列の型で受ける**（線上表現は `Vec<Option<String>>` /
+    /// v6: 潰し済み。**列の型で受ける**（線上表現は `Vec<Option<String>>` /
     /// `Vec<LowerFileName>` のままだが、手に持っている物体は列である）。
     Collapsed {
         names: &'a LowerNameColumn,
@@ -400,16 +245,14 @@ enum LowerRepr<'a> {
     },
 }
 
-/// 読めた版によらず同じ帰属を組む。**スライスで受ける**ので、現行の `Cow<[T]>` も旧版の
-/// `Vec<T>` も同じ経路を通る（postcard はどちらも `serialize_seq` へ委譲し、バイト列は
-/// 一致する）。
+/// postcard の版（v4〜v6）を、読めた版によらず同じ帰属で組む。
 #[allow(clippy::too_many_arguments)]
 fn build_breakdown(
     version: u32,
     file_len: usize,
     built_at: u64,
     config_hash: u64,
-    entries: EntryRepr<'_>,
+    entries: &[AppEntry],
     char_masks: &[u64],
     file_name_char_masks: &[u64],
     lower: LowerRepr<'_>,
@@ -443,19 +286,18 @@ fn build_breakdown(
             },
         ),
     };
-    // **バイト数はここで読んでおく。** `rows` へ move した行を後からラベルの文字列照合で
-    // 探し直す形も書けるが、それは「行を作る側と探す側で版ごとのラベルが一致し続ける」という
-    // 不変条件を新設し、外したときは `?` の無言の `None` として出る。`usize` は `Copy` なので
-    // move の前に読めば、その不変条件ごと要らなくなる。
-    let top_row = entries.top_row()?;
-    let entries_bytes = top_row.bytes;
+    let entries_bytes = serialized_len(&entries)?;
     let mut rows = vec![
         CacheByteRow {
             label: "built_at",
             bytes: serialized_len(&built_at)?,
             items: 1,
         },
-        top_row,
+        CacheByteRow {
+            label: "entries",
+            bytes: entries_bytes,
+            items: entries.len(),
+        },
         CacheByteRow {
             label: "config_hash",
             bytes: serialized_len(&config_hash)?,
@@ -486,7 +328,7 @@ fn build_breakdown(
     let attributed: usize = rows.iter().map(|r| r.bytes).sum();
     let residual = payload_len as i64 - attributed as i64;
 
-    let entry_rows = entries.sub_rows();
+    let entry_rows = entries_sub_rows(entries);
     let entry_attributed: usize = entry_rows.iter().map(|r| r.bytes).sum();
     let entry_residual = entries_bytes as i64 - entry_attributed as i64;
 

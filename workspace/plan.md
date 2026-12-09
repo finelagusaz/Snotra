@@ -52,9 +52,9 @@
 
 ### フェーズ 1 — 追記
 
-- [ ] `.claude/skills/implement/SKILL.md` 3b の rule の項の直後に、新しい項を挿入する（受け入れ条件 1〜3）
-- [ ] 書く約束の照合（`git grep -n "1501"`・`git grep -n "指示ファイル"`、近くの主張の読み直し）
-- [ ] `npm run governance:check` が通る
+- [x] `.claude/skills/implement/SKILL.md` 3b の rule の項の直後に、新しい項を挿入する（受け入れ条件 1〜3）
+- [x] 書く約束の照合（`git grep -n "1501"`・`git grep -n "指示ファイル"`、近くの主張の読み直し）
+- [x] `npm run governance:check` が通る
 
 ## 未確定（実装前に潰す）
 

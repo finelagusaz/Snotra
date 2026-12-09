@@ -72,9 +72,11 @@
 
 ### フェーズ 1: debounce を打鍵の時刻で判定する
 
-- [ ] `counts_as_keystroke` と、打鍵の時刻の消費（`runtime.rs`）の単体テストを先に書き、空の実装に当てて落とす（Red）
-- [ ] subclass の受信時刻を添えて送り（`windows_ime.rs`）、`RuntimeFrame::keystroke_at` を足す（Green）
-- [ ] `view.rs` → `on_input_changed` へ渡し、`debounce_input_at` で debounce を駆動する。`egui_input:changed` に `since_keystroke_us` を足す。ソーステキストの検査を直す
+- [x] `counts_as_keystroke` と、打鍵の時刻の消費（`runtime.rs`）の単体テストを先に書き、空の実装に当てて落とす（Red）
+  - 結果: 3 本のうち 2 本が空の実装で落ちた。「離しだけなら残さない」の 1 本は空の実装でも通るが、これが捕まえるのは「何でも記録する」実装である。egui 0.37 の `ImeEvent::DeleteSurrounding` も、入力欄を書き換えるので数えることにした
+- [x] subclass の受信時刻を添えて送り（`windows_ime.rs`）、`RuntimeFrame::keystroke_at` を足す（Green）
+- [x] `view.rs` → `on_input_changed` へ渡し、`debounce_input_at` で debounce を駆動する。`egui_input:changed` に `since_keystroke_us` を足す。ソーステキストの検査を直す
+  - 呼び出し側のテストは、ソーステキストの検査（打鍵の時刻の取り出し → 経過の読み出し → 更新 → 渡しの順）で縛った。controller は `AppHandle` を要し、単体テストの席が無い。`search_state.rs` の doc の、`poll` の起点の名指しも直した
 - [ ] `cargo fmt` / `clippy` / `test`（変更した crate）を手で通し、コミットする。release を建て、`C:/tmp/snotra-1617/bin/snotra-B-debounce.exe` へ写す
 
 ### フェーズ 2: gate を容量 2 の GCRA にする

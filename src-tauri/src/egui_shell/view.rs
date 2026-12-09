@@ -1032,7 +1032,8 @@ impl EguiView for SearchWindowView {
             hint
         });
         if response.changed() {
-            self.controller.on_input_changed(buf, in_folder, &ctx);
+            self.controller
+                .on_input_changed(buf, in_folder, frame.keystroke_at(), &ctx);
         }
         // **「ウィンドウに focus があるのに入力欄が持たないなら移す」はここに置かない**
         // （`search_input_ui` の中・TextEdit の構築前にある・#872/#936）。ここに置くと、そのフレームに

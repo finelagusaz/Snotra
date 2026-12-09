@@ -3,6 +3,7 @@ use std::{
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::mpsc::{self, Receiver, Sender},
+    time::Instant,
 };
 
 use windows::Win32::{
@@ -36,7 +37,8 @@ use crate::stderr_line::trace_line;
 const IME_SUBCLASS_ID: usize = 0x534E_4F54_5241_494D;
 
 struct CallbackState {
-    sender: Sender<NativeInput>,
+    /// 入力と、subclass がそのメッセージを受けた時刻（#1617・`RuntimeFrame::keystroke_at`）。
+    sender: Sender<(Instant, NativeInput)>,
     /// subclass proc（イベントループのスレッド）だけが触る。**借用は変換の 1 呼び出しの間だけ持ち、
     /// 送信・`InvalidateRect`・`DefSubclassProc` の前に手放す**——`DefSubclassProc` の中で同じ proc が
     /// 再入しうるため、持ったまま進むと二重借用になる（`catch_unwind` が飲み込み、打鍵が黙って消える）。
@@ -48,7 +50,7 @@ pub(crate) struct PlatformIme {
     // to be Send even though Tauri invokes it on the main thread, so retain the
     // stable handle value and reconstruct the typed wrapper only at API calls.
     hwnd_value: isize,
-    receiver: Receiver<NativeInput>,
+    receiver: Receiver<(Instant, NativeInput)>,
     // SetWindowSubclass stores this allocation's address in dwRefData. It must
     // outlive the subclass and is released only after RemoveWindowSubclass.
     _callback_state: Box<CallbackState>,
@@ -93,7 +95,7 @@ impl PlatformIme {
         })
     }
 
-    pub(crate) fn drain(&self) -> Vec<NativeInput> {
+    pub(crate) fn drain(&self) -> Vec<(Instant, NativeInput)> {
         self.receiver.try_iter().collect()
     }
 
@@ -282,6 +284,8 @@ unsafe extern "system" fn ime_subclass_proc(
         if events.is_empty() {
             return;
         }
+        // 受けた時刻はメッセージ 1 つにつき 1 回取る（同じメッセージから出た入力は同じ打鍵である）。
+        let received_at = Instant::now();
         let ime_trace = crate::env::trace_hatch_enabled("SNOTRA_EGUI_IME_TRACE");
         for event in events {
             match &event {
@@ -289,7 +293,7 @@ unsafe extern "system" fn ime_subclass_proc(
                 NativeInput::Ime(_) => {}
                 keyboard_event => trace_keyboard_event(keyboard_event),
             }
-            let _ = state.sender.send(event);
+            let _ = state.sender.send((received_at, event));
         }
         // tao は preedit・確定・打鍵のどれも egui へ渡さない（ここが送る）。後続のウィンドウイベントが
         // あればその処理前に `drain_native_ime` が回収し、無ければこの再描画要求が

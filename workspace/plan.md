@@ -77,7 +77,7 @@
 - [x] subclass の受信時刻を添えて送り（`windows_ime.rs`）、`RuntimeFrame::keystroke_at` を足す（Green）
 - [x] `view.rs` → `on_input_changed` へ渡し、`debounce_input_at` で debounce を駆動する。`egui_input:changed` に `since_keystroke_us` を足す。ソーステキストの検査を直す
   - 呼び出し側のテストは、ソーステキストの検査（打鍵の時刻の取り出し → 経過の読み出し → 更新 → 渡しの順）で縛った。controller は `AppHandle` を要し、単体テストの席が無い。`search_state.rs` の doc の、`poll` の起点の名指しも直した
-- [ ] `cargo fmt` / `clippy` / `test`（変更した crate）を手で通し、コミットする。release を建て、`C:/tmp/snotra-1617/bin/snotra-B-debounce.exe` へ写す
+- [x] `cargo fmt` / `clippy` / `test`（変更した crate）を手で通し、コミットする。release を建て、`C:/tmp/snotra-1617/bin/snotra-B-debounce.exe` へ写す
 
 ### フェーズ 2: gate を容量 2 の GCRA にする
 

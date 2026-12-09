@@ -106,31 +106,34 @@
 
 ### フェーズ 1: 境界の判定と証明
 
-- [ ] 境界の判定の純関数を `scoring.rs` に書く（入力: 親の照合状態と子の 1 段。出力: 位置か不一致）
-- [ ] 全数テストを `search/tests/path.rs` に書き、現行の `find` と一致させる
-- [ ] `formal/Snotra/Search/PathBoundary.lean` に定理を書く（`find` は中身の見えない変数とし、「最初の出現を返す」を `契約: memchr の Finder::find（最初の出現の位置を返す）` の仮定に置く。`s` が区切りを含まない仮定には、外すと偽になる反例を置く）
-- [ ] `formal/Snotra.lean` と `formal/CheckAxioms.lean` に足す
+- [x] 境界の判定の純関数を `scoring.rs` に書く（入力: 親の照合状態と子の 1 段。出力: 位置か不一致）
+- [x] 全数テストを `search/tests/path.rs` に書き、現行の `find` と一致させる
+- [x] `formal/Snotra/Search/PathBoundary.lean` に定理を書く（`find` は中身の見えない変数とし、「最初の出現を返す」を `契約: memchr の Finder::find（最初の出現の位置を返す）` の仮定に置く。`s` が区切りを含まない仮定には、外すと偽になる反例を置く）
+- [x] `formal/Snotra.lean` と `formal/CheckAxioms.lean` に足す
 
 ### フェーズ 2: 状態と配線
 
-- [ ] `QueryPlan` に `h`・`t`・検索の通し番号を足す
-- [ ] `PathCursor` から「親までチェーンを載せる」処理を切り出し（最も深い祖先から書き足す形）、`normalized` がそれを使う
-- [ ] `PathCursor` に段ごとの親の照合状態と通し番号を足し、近道の入口を足す
-- [ ] `score_one_entry` のパスマッチの段に近道と、一致した候補への `may_hit` の早期 return を入れる
+- [x] `QueryPlan` に `h`・`t`・検索の通し番号を足す
+- [x] `PathCursor` から「親までチェーンを載せる」処理を切り出し（最も深い祖先から書き足す形）、`normalized` がそれを使う
+- [x] `PathCursor` に段ごとの親の照合状態と通し番号を足し、近道の入口を足す
+- [x] `score_one_entry` のパスマッチの段に近道と、一致した候補への `may_hit` の早期 return を入れる
 
 ### フェーズ 3: 同値と寿命のテスト
 
-- [ ] 合成 fixture の検索の同値テスト（3 モード）
-- [ ] 並びのテスト（親と子の間に兄弟が挟まる fixture）
-- [ ] 寿命のテスト（needle を替えた連続検索・索引の差し替え）
-- [ ] 履歴のブーストのテスト（パスマッチの兄弟）
-- [ ] 実 `index.bin` の全件の同値テスト
+- [x] 合成 fixture の検索の同値テスト（3 モード）
+- [x] 並びのテスト（親と子の間に兄弟が挟まる fixture）
+- [x] 寿命のテスト（needle を替えた連続検索・索引の差し替え）
+- [x] 履歴のブーストのテスト（パスマッチの兄弟）
+- [x] 実 `index.bin` の全件の同値テスト
 
 ### フェーズ 4: 計測と記録
 
-- [ ] `measure_path_query_frame_cost_at_operating_point` を基準と変更後で交互に測る
-- [ ] `PERFORMANCE.md` に節を足す
-- [ ] `docs/glossary.md` に「親の照合状態」を足す
+- [x] `docs/architecture.md`・`snotra-core/CLAUDE.md`・`path_store.rs` の `//!` を直す（計画の「変更するファイル」）
+- [x] `formal/CheckModels.lean` と `model-cases.txt` に `path_boundary` の照合を足す（`formal/CLAUDE.md`「定理を書くとき」の実行できる形の項・計画外で判明）
+
+- [x] `measure_path_query_frame_cost_at_operating_point` を基準と変更後で交互に測る（基準 2 ビルド・順逆 2 巡。0 件 −1.3 ms・`c:` は区別できない）
+- [x] `PERFORMANCE.md` に節を足す
+- [x] `docs/glossary.md` に「親の照合状態」を足す
 - [ ] `docs/build-commands.md`「変更後の検証チェックリスト」の該当カテゴリをすべて実行する
 
 ## 未確定（実装前に潰す）

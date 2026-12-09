@@ -193,6 +193,72 @@ thread_local! {
     static PATH_MATCH_BUF: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
+/// 親の照合状態（パスクエリの needle に対する、親の正規化キーの照合の結果）。親 1 件につき 1 度だけ
+/// 求め、兄弟で共有する（[`super::path_store::with_parent_match`]）。
+///
+/// needle `n` を最後の `\` で `h \ t` に割る。親のキー `K` に子の 1 段 `s`（`\` も `/` も含まない）を
+/// 区切りの規則（[`crate::index_tree::push_separator`]）で継いだキーでの `find(n)` は、`K` での
+/// `find(n)` と、境界の照合（needle の最後の区切りを、親と子の間の区切りに重ねること）だけで決まる。
+/// 論証の正本は `formal/Snotra/Search/PathBoundary.lean` の `child_find_eq`、実物の `find` との照合は
+/// `search/tests/path.rs` の `path_boundary_matches_find_exhaustively` である。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ParentMatch {
+    /// 親のキー自身が needle を含む（値は最初の出現の位置）。子のどれでも同じ位置で一致する。
+    Found(usize),
+    /// 親のキーは needle を含まず、境界の手前が `h` で終わる（値は一致したときの位置）。子の 1 段が
+    /// `t` で始まるときだけ、この位置で一致する。
+    Boundary(usize),
+    /// 子のどれも一致しない。
+    Miss,
+}
+
+/// 親のキー `key` と、その `find(n)` の結果 `found` から、[`ParentMatch`] を求める。`head` は
+/// needle の最後の `\` より前（`h`）。
+///
+/// 境界の区切りの位置 `b` は、`key` が `\` で終わるなら `|key| - 1`、そうでなければ `|key|` である
+/// （ドライブ直下の `c:\` の子には区切りを足さない）。
+pub(super) fn parent_match_state(key: &[u8], found: Option<usize>, head: &[u8]) -> ParentMatch {
+    if let Some(pos) = found {
+        return ParentMatch::Found(pos);
+    }
+    let b = key.len() - usize::from(key.last() == Some(&b'\\'));
+    if key[..b].ends_with(head) {
+        ParentMatch::Boundary(b - head.len())
+    } else {
+        ParentMatch::Miss
+    }
+}
+
+/// 親の照合状態 `state` から、子の 1 段（`name` の後に `ext` を継いだもの。大文字を含みうる）での
+/// 一致の位置を求める。`tail` は needle の最後の `\` より後（`t`・小文字化済み）。
+///
+/// **子の 1 段が `\` も `/` も含まないことは呼び出し側が確かめる**（含めば区切りの位置が変わる）。
+/// 1 段は ASCII 小文字化して比べる（正規化キーの組み立てと同じ規則・[`super::path_store`] の
+/// `push_segment`）。
+pub(super) fn child_match(
+    state: ParentMatch,
+    name: &[u8],
+    ext: &[u8],
+    tail: &[u8],
+) -> Option<usize> {
+    match state {
+        ParentMatch::Found(pos) => Some(pos),
+        ParentMatch::Boundary(pos) => {
+            let (t_name, t_ext) = tail.split_at(tail.len().min(name.len()));
+            let starts = name[..t_name.len()].eq_ignore_ascii_case(t_name)
+                && ext.len() >= t_ext.len()
+                && ext[..t_ext.len()].eq_ignore_ascii_case(t_ext);
+            starts.then_some(pos)
+        }
+        ParentMatch::Miss => None,
+    }
+}
+
+/// パスマッチの一致の位置から、基準スコアを求める。
+pub(super) fn path_match_score(pos: usize) -> i64 {
+    (score_tier::PATH_BASE - (pos as i64).min(score_tier::PATH_POS_CAP)).max(1)
+}
+
 /// Lightweight view over per-entry fields for index `i` that are used in the scoring loop.
 /// Bundles 3 references (entry / lower_name / lower_file_name) without
 /// changing the underlying SoA layout, so all cache-locality properties are preserved.
@@ -564,7 +630,17 @@ impl SearchEngine {
             None
         };
 
-        let score = primary_score.or(kana_score);
+        let mut score = primary_score.or(kana_score);
+
+        // **パスクエリは、まずキーを組み立てずに親の照合状態から決める**（#1631・
+        // [`super::path_store::with_parent_match`]）。決まらなければ（近道の条件を満たさない候補）、
+        // 下の `with_normalized_key` の中で、キーを組み立てて照合する。
+        if score.is_none()
+            && let Some(needle) = plan.boundary_needle()
+            && let Some(found) = super::path_store::with_parent_match(&self.entries, i, &needle)
+        {
+            score = Some(path_match_score(found?));
+        }
 
         // **正規化キーが要る候補だけを先に切り分ける。** 索引は `normalized_keys` を持たず
         // `target_path` から導出するため、ここを見逃させると bitmask を通っただけの
@@ -575,7 +651,8 @@ impl SearchEngine {
             return None;
         }
 
-        // **名前で一致した候補のうち、履歴に当たりえないものはキーを組み立てない**（#1450）。
+        // **一致した候補（名前でも、上の近道のパスマッチでも）のうち、履歴に当たりえないものは
+        // キーを組み立てない**（#1450・#1631）。
         // 以降でキーを読むのは、パスマッチ（`score` が `None` のときだけ）と履歴照合だけである。
         // 末尾セグメントが履歴のどのキーとも違えば、3 つの照合はすべて 0 を返すので、
         // 統計 0 で組み立てた結果と 1 バイトも変わらない（論証は [`HistoryLookup`] の doc）。
@@ -615,9 +692,7 @@ impl SearchEngine {
                             pq.find(compose_for_path_match(&mut buf, key).as_bytes())
                         })
                     }?;
-                    Some(
-                        (score_tier::PATH_BASE - (pos as i64).min(score_tier::PATH_POS_CAP)).max(1),
-                    )
+                    Some(path_match_score(pos))
                 })
             });
 

@@ -11,7 +11,7 @@ open Snotra
 /-- 照合する関数。どれか 1 つでも記録に現れなければ赤にする（記録が欠けて空振りするのを防ぐ）。 -/
 def modeledFns : List String :=
   ["normalize_entry_key_into", "normalize_file_name_key_into", "char_bitmask", "name_char_mask",
-    "file_char_mask", "latin_mask_passes", "is_path_sep"]
+    "file_char_mask", "latin_mask_passes", "is_path_sep", "path_boundary"]
 
 /-- 1 文字についての Rust の `char::is_whitespace` と `char::to_lowercase` の値。 -/
 structure CharRow where
@@ -39,6 +39,16 @@ def lower (find : Char → Option CharRow) (c : Char) : List Char := ((find c).m
 def parsePath (find : Char → Option CharRow) (s : String) : Option (List Char) :=
   (parseChars s).filter (·.all fun c => (find c).isSome)
 
+/-- needle を最後の区切りで `h` と `t` に割る（Rust の `rsplit_once`）。 -/
+def splitLast (sep : Char) : List Char → Option (List Char × List Char)
+  | [] => none
+  | c :: r => match splitLast sep r with
+    | some (h, t) => some (c :: h, t)
+    | none => if c == sep then some ([], r) else none
+
+def parseOpt (s : String) : Option (Option Nat) :=
+  if s == "none" then some none else s.toNat?.map some
+
 /-- 1 行をモデルで計算し、記録と一致するかを返す。読めない行は `none`。 -/
 def checkRow (find : Char → Option CharRow) : List String → Option Bool
   | ["normalize_entry_key_into", s, out] => do
@@ -55,6 +65,13 @@ def checkRow (find : Char → Option CharRow) : List String → Option Bool
     return Prefilter.fileMask (some (← parseChars s)) == (← out.toNat?)
   | ["is_path_sep", seps] => do
     return ((List.range 0x110000).map Char.ofNat).filter SkipName.isSep == (← parseChars seps)
+  | ["path_boundary", k, name, ext, n, out] => do
+    let k ← parseChars k
+    let n ← parseChars n
+    let (h, t) ← splitLast (Char.ofNat 92) n
+    let s := ((← parseChars name) ++ (← parseChars ext)).map Char.toLower
+    let st := PathBoundary.state (Char.ofNat 92) PathBoundary.firstOcc n h k
+    return PathBoundary.child st t s == (← parseOpt out)
   | ["latin_mask_passes", dot, qm, nm, fm, out] => do
     return Prefilter.passes (← parseBool dot) (← qm.toNat?) (← nm.toNat?) (← fm.toNat?) == (← parseBool out)
   | _ => none

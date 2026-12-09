@@ -26,6 +26,9 @@
 //! - [`PathCursor::normalized`] — 小文字化 + `/` → `\`。履歴照合とパスマッチが使う（パスマッチは
 //!   照合の直前に合成〈NFC〉を当てる。ここの出力は識別用のキーのまま変えない）
 //!
+//! パスマッチの大半は、キーを組み立てずに [`with_parent_match`] が親の照合状態から決める。
+//! [`PathCursor::normalized`] を使うのは、そこで決まらない候補だけである。
+//!
 //! 正規化側は「組み立ててから正規化する」二段払いにせず、正規化バッファへ直接書き出す。
 //!
 //! # 全件走査は 1 件ずつ独立に組み立てない
@@ -56,6 +59,9 @@ use crate::index_tree::{
     walk_to_root,
 };
 use crate::indexer::AppEntry;
+use memchr::memmem::Finder;
+
+use super::scoring::{ParentMatch, child_match, parent_match_state};
 
 /// 索引 1 件ぶんの圧縮表現（12 B）。`AppEntry`（56 B）から `target_path` の `String` を
 /// 落として親の index と `table` の id に置き換え、表示名は [`PathStore::names`] のアリーナ
@@ -450,18 +456,59 @@ impl TreeNodes for PathStore {
 /// 大半のエントリは**バッファを巻き戻して 1 段だけ書き足す**だけで済む。
 ///
 /// 親がチェーンに載っているかの判定は `u32` の線形走査（高々 [`crate::index_tree::CHAIN_CAP`] 個・実測の深さは平均
-/// 6.05 段）であり、メモリを追いかけない。外れたときは根まで辿って作り直すので、
-/// **順序が乱れた入力でも、索引をまたいでも、結果は変わらない**（速さだけが落ちる）。
+/// 6.05 段）であり、メモリを追いかけない。外れたときは、チェーンに載っている最も深い祖先から
+/// 書き足す（載っていなければ根から作り直す）。ソート順では `a\b c`・`a\b.txt` が `a\b` とその子の
+/// 間に挟まるので、子の番で親が外れていることは多い。**順序が乱れた入力でも、索引をまたいでも、
+/// 結果は変わらない**（速さだけが落ちる）。
+///
+/// チェーンの各段は、パスクエリの**親の照合状態**（[`ParentMatch`]）も持つ（#1631・
+/// [`with_parent_match`]）。状態は needle ごとの値なので、求めた検索の通し番号を添え、番号が
+/// 違えば求め直す。
 ///
 /// 効く根拠は構築側と同じ性質である——`PathStore::build` で親解決の照合表を「直前の親の
 /// 使い回し」に替えたとき 152 → 23 ms になった。
 pub(super) struct PathCursor {
     buf: String,
-    /// いま `buf` に載っているチェーン: `(index, その段まで書いた時点の buf の長さ)`。
-    /// 先頭が根で、末尾が直前に組み立てたエントリ。index はすべて、`generation` が示す索引に属する。
-    stack: Vec<(u32, u32)>,
+    /// いま `buf` に載っているチェーン。先頭が根で、末尾が直前に組み立てたエントリ。
+    /// index はすべて、`generation` が示す索引に属する。
+    stack: Vec<ChainSeg>,
     /// `stack` を組み立てた索引の [`PathStore::generation`]。0 は、まだどの索引も見ていないことを表す。
     generation: u64,
+}
+
+/// チェーンの 1 段。
+#[derive(Clone, Copy)]
+struct ChainSeg {
+    index: u32,
+    /// その段まで書いた時点の `buf` の長さ。
+    len: u32,
+    /// `state` を求めた検索の通し番号（`QueryPlan::path_split`）。0 はまだ求めていない。
+    match_id: u64,
+    /// この段を親とする子の照合に使う、親の照合状態。`None` はキーが ASCII でない（近道を使わない）。
+    state: Option<ParentMatch>,
+}
+
+impl ChainSeg {
+    fn new(index: usize, len: usize) -> Self {
+        Self {
+            index: index as u32,
+            len: len as u32,
+            match_id: 0,
+            state: None,
+        }
+    }
+}
+
+/// 親の照合状態を使う近道へ渡す、パスクエリの needle（`QueryPlan::boundary_needle` が作る）。
+pub(super) struct BoundaryNeedle<'a> {
+    /// 検索 1 回ごとの通し番号。
+    pub(super) search_id: u64,
+    /// needle 全体の照合器（`QueryPlan::path_finder`）。
+    pub(super) finder: &'a Finder<'static>,
+    /// needle の最後の `\` より前。
+    pub(super) head: &'a [u8],
+    /// needle の最後の `\` より後。
+    pub(super) tail: &'a [u8],
 }
 
 impl PathCursor {
@@ -483,47 +530,80 @@ impl PathCursor {
     /// `path_store_cursor_matches_normalize_entry_key_over_real_index`（**実インデックスが無ければ
     /// 自動スキップ**）。索引をまたぐ場合は `path_store_cursor_discards_chain_across_stores`。
     pub(super) fn normalized(&mut self, store: &PathStore, i: usize) -> &str {
+        self.load(store, i);
+        &self.buf
+    }
+
+    /// `i` をチェーンの末尾に載せる（`buf` が `i` の正規化キーになる）。
+    fn load(&mut self, store: &PathStore, i: usize) {
         // 索引が替わっていたらチェーンを捨てる。**根の分岐より前に置く**（根の分岐も世代を
         // 記録する必要がある・`path_store_cursor_discards_chain_across_stores` の系列 2）。
-        // `with_cursor` ではなくここで見るのは、テストがこのメソッドを直接呼ぶからである。
+        // `with_cursor` ではなくここで見るのは、テストが `normalized` を直接呼ぶからである。
         if self.generation != store.generation {
             self.buf.clear();
             self.stack.clear();
             self.generation = store.generation;
         }
+        // 自分がもう載っている（近道が載せた親のキーを、履歴照合のために求め直す形など）。
+        if let Some(pos) = self.position(i) {
+            self.truncate_to(pos);
+            return;
+        }
         let parent = store.entries[i].parent;
         if parent == NO_PARENT {
-            // 根そのもの。チェーンを作り直して終わり（下の共通処理を通さない——通すと
-            // 自分自身を 2 回書いてしまう）。
-            self.buf.clear();
-            self.stack.clear();
-            store.push_own_segment(&mut self.buf, i);
-            self.buf.make_ascii_lowercase();
-            self.stack.push((i as u32, self.buf.len() as u32));
-            return &self.buf;
+            self.load_root(store, i);
+            return;
         }
-
-        match self.stack.iter().rposition(|&(idx, _)| idx == parent) {
+        match self.position(parent as usize) {
             // 当たり: 親の段まで巻き戻す。共有している接頭辞は書き直さない。
-            Some(pos) => {
-                self.buf.truncate(self.stack[pos].1 as usize);
-                self.stack.truncate(pos + 1);
-            }
-            // 外れ: 根まで辿ってチェーンごと作り直す。`chain[0]` は `i` 自身なので下の共通処理へ譲る。
+            Some(pos) => self.truncate_to(pos),
+            // 外れ: 載っている最も深い祖先まで巻き戻し、そこから書き足す。`chain[0]` は `i`
+            // 自身なので下の `append` へ譲る。
             None => {
                 let (root, chain, depth) = walk_to_root(store, i);
-                self.buf.clear();
-                self.stack.clear();
-                store.push_own_segment(&mut self.buf, root);
-                self.buf.make_ascii_lowercase();
-                self.stack.push((root as u32, self.buf.len() as u32));
-                for d in (1..depth).rev() {
+                let found = (1..depth).find_map(|d| Some((d, self.position(chain[d] as usize)?)));
+                let from = match found {
+                    Some((d, pos)) => {
+                        self.truncate_to(pos);
+                        d
+                    }
+                    None => {
+                        self.load_root(store, root);
+                        depth
+                    }
+                };
+                for d in (1..from).rev() {
                     self.append(store, chain[d] as usize);
                 }
             }
         }
         self.append(store, i);
-        &self.buf
+    }
+
+    /// 根 `root` だけのチェーンにする。
+    fn load_root(&mut self, store: &PathStore, root: usize) {
+        if self.stack.first().is_some_and(|s| s.index as usize == root) {
+            self.truncate_to(0);
+            return;
+        }
+        self.buf.clear();
+        self.stack.clear();
+        store.push_own_segment(&mut self.buf, root);
+        self.buf.make_ascii_lowercase();
+        self.stack.push(ChainSeg::new(root, self.buf.len()));
+    }
+
+    /// `i` がチェーンの何段目に載っているか。
+    #[inline]
+    fn position(&self, i: usize) -> Option<usize> {
+        self.stack.iter().rposition(|s| s.index as usize == i)
+    }
+
+    /// `pos` 段目より深い段を捨てる。
+    #[inline]
+    fn truncate_to(&mut self, pos: usize) {
+        self.buf.truncate(self.stack[pos].len as usize);
+        self.stack.truncate(pos + 1);
     }
 
     /// 1 段ぶんを書き足してチェーンへ積む。**小文字化は書き足した範囲だけに当てる**——
@@ -532,19 +612,77 @@ impl PathCursor {
     fn append(&mut self, store: &PathStore, idx: usize) {
         push_separator(&mut self.buf);
         let start = self.buf.len();
-        // 根でないことは呼び出し側が知っている（根は `normalized` が別に書く）ので、
+        // 根でないことは呼び出し側が知っている（根は `load_root` が別に書く）ので、
         // `push_own_segment` の分岐を通さず直に書く（全件走査で 1 段ごとに走るホットループである）。
         push_segment(&mut self.buf, store.names.get(idx));
         push_segment(&mut self.buf, &store.table[store.entries[idx].aux as usize]);
         self.buf[start..].make_ascii_lowercase();
-        self.stack.push((idx as u32, self.buf.len() as u32));
+        self.stack.push(ChainSeg::new(idx, self.buf.len()));
     }
+
+    /// [`with_parent_match`] の本体（テストがカーソルを直に持ち、走査順を変えて試せるように分けてある）。
+    pub(super) fn boundary_match(
+        &mut self,
+        store: &PathStore,
+        i: usize,
+        needle: &BoundaryNeedle<'_>,
+    ) -> Option<Option<usize>> {
+        let entry = &store.entries[i];
+        if entry.parent == NO_PARENT {
+            return None;
+        }
+        let name = store.names.get(i).as_bytes();
+        let ext = store.table[entry.aux as usize].as_bytes();
+        let plain = |s: &[u8]| s.iter().all(|&b| b.is_ascii() && b != b'\\' && b != b'/');
+        if !plain(name) || !plain(ext) {
+            return None;
+        }
+        let state = self.parent_match(store, entry.parent as usize, needle)?;
+        Some(child_match(state, name, ext, needle.tail))
+    }
+
+    /// `parent` をチェーンに載せ、その親の照合状態を返す（この検索で初めて問われたときだけ求める）。
+    fn parent_match(
+        &mut self,
+        store: &PathStore,
+        parent: usize,
+        needle: &BoundaryNeedle<'_>,
+    ) -> Option<ParentMatch> {
+        self.load(store, parent);
+        let key = self.buf.as_bytes();
+        let seg = self.stack.last_mut().expect("load は段を 1 つ以上載せる");
+        if seg.match_id != needle.search_id {
+            seg.state = key
+                .is_ascii()
+                .then(|| parent_match_state(key, needle.finder.find(key), needle.head));
+            seg.match_id = needle.search_id;
+        }
+        seg.state
+    }
+}
+
+/// パスクエリでの `i` の一致の位置を、`i` のキーを組み立てずに、親の照合状態から求める（#1631）。
+///
+/// `None` は近道を使えないことを表す。呼び出し側は、キーを組み立てて `find` する経路へ戻す
+/// （戻すと結果は同じで、速さだけが落ちる）。`Some(None)` は一致しないこと、`Some(Some(pos))` は
+/// 一致の位置である。近道を使うのは、根でなく、親のキーと自分の 1 段がどちらも ASCII で（合成〈NFC〉
+/// が当たらない）、1 段が `\` も `/` も含まないときだけである。正しさの論証は
+/// [`crate::search::scoring::ParentMatch`] の doc が指す。
+///
+/// 借用の規則は [`with_cursor`] と同じで、入れ子にしてはならない（同じカーソルを借りる）。
+pub(super) fn with_parent_match(
+    store: &PathStore,
+    i: usize,
+    needle: &BoundaryNeedle<'_>,
+) -> Option<Option<usize>> {
+    CURSOR.with(|cell| cell.borrow_mut().boundary_match(store, i, needle))
 }
 
 /// スレッドローカルのカーソルで `i` の正規化キーを組み立て、`&str` として貸す。
 ///
-/// **正規化キーを得る経路はここ 1 本である**（`search/scoring.rs` の `with_normalized_key` が
+/// **キーを組み立てて得る経路はここ 1 本である**（`search/scoring.rs` の `with_normalized_key` が
 /// 唯一の呼び出し元で、検索の `score_one_entry` と空クエリの `recent_history` が共有する）。
+/// パスクエリの照合は、キーを組み立てずに [`with_parent_match`] で済むことがある。
 ///
 /// 借用は `f` の中に閉じる。**`f` の中からこの関数を再び呼んではならない**——`borrow_mut` の
 /// 二重取得で panic する（誤りは沈黙せず落ちる）。

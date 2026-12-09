@@ -2526,3 +2526,2621 @@ latin_mask_passes	1	18446744073709551615	18446744073709551615	2	1
 latin_mask_passes	1	18446744073709551615	18446744073709551615	3	1
 latin_mask_passes	1	18446744073709551615	18446744073709551615	34359738368	1
 latin_mask_passes	1	18446744073709551615	18446744073709551615	18446744073709551615	1
+path_boundary	97	-	-	92	1
+path_boundary	97	-	97	92	1
+path_boundary	97	97	-	92	1
+path_boundary	97	-	66	92	1
+path_boundary	97	66	-	92	1
+path_boundary	97	-	97 97	92	1
+path_boundary	97	97	97	92	1
+path_boundary	97	97 97	-	92	1
+path_boundary	97	-	97 66	92	1
+path_boundary	97	97	66	92	1
+path_boundary	97	97 66	-	92	1
+path_boundary	97	-	66 97	92	1
+path_boundary	97	66	97	92	1
+path_boundary	97	66 97	-	92	1
+path_boundary	97	-	66 66	92	1
+path_boundary	97	66	66	92	1
+path_boundary	97	66 66	-	92	1
+path_boundary	92	-	-	92	0
+path_boundary	92	-	97	92	0
+path_boundary	92	97	-	92	0
+path_boundary	92	-	66	92	0
+path_boundary	92	66	-	92	0
+path_boundary	92	-	97 97	92	0
+path_boundary	92	97	97	92	0
+path_boundary	92	97 97	-	92	0
+path_boundary	92	-	97 66	92	0
+path_boundary	92	97	66	92	0
+path_boundary	92	97 66	-	92	0
+path_boundary	92	-	66 97	92	0
+path_boundary	92	66	97	92	0
+path_boundary	92	66 97	-	92	0
+path_boundary	92	-	66 66	92	0
+path_boundary	92	66	66	92	0
+path_boundary	92	66 66	-	92	0
+path_boundary	97 97	-	-	92	2
+path_boundary	97 97	-	97	92	2
+path_boundary	97 97	97	-	92	2
+path_boundary	97 97	-	66	92	2
+path_boundary	97 97	66	-	92	2
+path_boundary	97 97	-	97 97	92	2
+path_boundary	97 97	97	97	92	2
+path_boundary	97 97	97 97	-	92	2
+path_boundary	97 97	-	97 66	92	2
+path_boundary	97 97	97	66	92	2
+path_boundary	97 97	97 66	-	92	2
+path_boundary	97 97	-	66 97	92	2
+path_boundary	97 97	66	97	92	2
+path_boundary	97 97	66 97	-	92	2
+path_boundary	97 97	-	66 66	92	2
+path_boundary	97 97	66	66	92	2
+path_boundary	97 97	66 66	-	92	2
+path_boundary	97 92	-	-	92	1
+path_boundary	97 92	-	97	92	1
+path_boundary	97 92	97	-	92	1
+path_boundary	97 92	-	66	92	1
+path_boundary	97 92	66	-	92	1
+path_boundary	97 92	-	97 97	92	1
+path_boundary	97 92	97	97	92	1
+path_boundary	97 92	97 97	-	92	1
+path_boundary	97 92	-	97 66	92	1
+path_boundary	97 92	97	66	92	1
+path_boundary	97 92	97 66	-	92	1
+path_boundary	97 92	-	66 97	92	1
+path_boundary	97 92	66	97	92	1
+path_boundary	97 92	66 97	-	92	1
+path_boundary	97 92	-	66 66	92	1
+path_boundary	97 92	66	66	92	1
+path_boundary	97 92	66 66	-	92	1
+path_boundary	92 97	-	-	92	0
+path_boundary	92 97	-	97	92	0
+path_boundary	92 97	97	-	92	0
+path_boundary	92 97	-	66	92	0
+path_boundary	92 97	66	-	92	0
+path_boundary	92 97	-	97 97	92	0
+path_boundary	92 97	97	97	92	0
+path_boundary	92 97	97 97	-	92	0
+path_boundary	92 97	-	97 66	92	0
+path_boundary	92 97	97	66	92	0
+path_boundary	92 97	97 66	-	92	0
+path_boundary	92 97	-	66 97	92	0
+path_boundary	92 97	66	97	92	0
+path_boundary	92 97	66 97	-	92	0
+path_boundary	92 97	-	66 66	92	0
+path_boundary	92 97	66	66	92	0
+path_boundary	92 97	66 66	-	92	0
+path_boundary	92 92	-	-	92	0
+path_boundary	92 92	-	97	92	0
+path_boundary	92 92	97	-	92	0
+path_boundary	92 92	-	66	92	0
+path_boundary	92 92	66	-	92	0
+path_boundary	92 92	-	97 97	92	0
+path_boundary	92 92	97	97	92	0
+path_boundary	92 92	97 97	-	92	0
+path_boundary	92 92	-	97 66	92	0
+path_boundary	92 92	97	66	92	0
+path_boundary	92 92	97 66	-	92	0
+path_boundary	92 92	-	66 97	92	0
+path_boundary	92 92	66	97	92	0
+path_boundary	92 92	66 97	-	92	0
+path_boundary	92 92	-	66 66	92	0
+path_boundary	92 92	66	66	92	0
+path_boundary	92 92	66 66	-	92	0
+path_boundary	97 97 97	-	-	92	3
+path_boundary	97 97 97	-	97	92	3
+path_boundary	97 97 97	97	-	92	3
+path_boundary	97 97 97	-	66	92	3
+path_boundary	97 97 97	66	-	92	3
+path_boundary	97 97 97	-	97 97	92	3
+path_boundary	97 97 97	97	97	92	3
+path_boundary	97 97 97	97 97	-	92	3
+path_boundary	97 97 97	-	97 66	92	3
+path_boundary	97 97 97	97	66	92	3
+path_boundary	97 97 97	97 66	-	92	3
+path_boundary	97 97 97	-	66 97	92	3
+path_boundary	97 97 97	66	97	92	3
+path_boundary	97 97 97	66 97	-	92	3
+path_boundary	97 97 97	-	66 66	92	3
+path_boundary	97 97 97	66	66	92	3
+path_boundary	97 97 97	66 66	-	92	3
+path_boundary	97 97 92	-	-	92	2
+path_boundary	97 97 92	-	97	92	2
+path_boundary	97 97 92	97	-	92	2
+path_boundary	97 97 92	-	66	92	2
+path_boundary	97 97 92	66	-	92	2
+path_boundary	97 97 92	-	97 97	92	2
+path_boundary	97 97 92	97	97	92	2
+path_boundary	97 97 92	97 97	-	92	2
+path_boundary	97 97 92	-	97 66	92	2
+path_boundary	97 97 92	97	66	92	2
+path_boundary	97 97 92	97 66	-	92	2
+path_boundary	97 97 92	-	66 97	92	2
+path_boundary	97 97 92	66	97	92	2
+path_boundary	97 97 92	66 97	-	92	2
+path_boundary	97 97 92	-	66 66	92	2
+path_boundary	97 97 92	66	66	92	2
+path_boundary	97 97 92	66 66	-	92	2
+path_boundary	97 92 97	-	-	92	1
+path_boundary	97 92 97	-	97	92	1
+path_boundary	97 92 97	97	-	92	1
+path_boundary	97 92 97	-	66	92	1
+path_boundary	97 92 97	66	-	92	1
+path_boundary	97 92 97	-	97 97	92	1
+path_boundary	97 92 97	97	97	92	1
+path_boundary	97 92 97	97 97	-	92	1
+path_boundary	97 92 97	-	97 66	92	1
+path_boundary	97 92 97	97	66	92	1
+path_boundary	97 92 97	97 66	-	92	1
+path_boundary	97 92 97	-	66 97	92	1
+path_boundary	97 92 97	66	97	92	1
+path_boundary	97 92 97	66 97	-	92	1
+path_boundary	97 92 97	-	66 66	92	1
+path_boundary	97 92 97	66	66	92	1
+path_boundary	97 92 97	66 66	-	92	1
+path_boundary	97 92 92	-	-	92	1
+path_boundary	97 92 92	-	97	92	1
+path_boundary	97 92 92	97	-	92	1
+path_boundary	97 92 92	-	66	92	1
+path_boundary	97 92 92	66	-	92	1
+path_boundary	97 92 92	-	97 97	92	1
+path_boundary	97 92 92	97	97	92	1
+path_boundary	97 92 92	97 97	-	92	1
+path_boundary	97 92 92	-	97 66	92	1
+path_boundary	97 92 92	97	66	92	1
+path_boundary	97 92 92	97 66	-	92	1
+path_boundary	97 92 92	-	66 97	92	1
+path_boundary	97 92 92	66	97	92	1
+path_boundary	97 92 92	66 97	-	92	1
+path_boundary	97 92 92	-	66 66	92	1
+path_boundary	97 92 92	66	66	92	1
+path_boundary	97 92 92	66 66	-	92	1
+path_boundary	92 97 97	-	-	92	0
+path_boundary	92 97 97	-	97	92	0
+path_boundary	92 97 97	97	-	92	0
+path_boundary	92 97 97	-	66	92	0
+path_boundary	92 97 97	66	-	92	0
+path_boundary	92 97 97	-	97 97	92	0
+path_boundary	92 97 97	97	97	92	0
+path_boundary	92 97 97	97 97	-	92	0
+path_boundary	92 97 97	-	97 66	92	0
+path_boundary	92 97 97	97	66	92	0
+path_boundary	92 97 97	97 66	-	92	0
+path_boundary	92 97 97	-	66 97	92	0
+path_boundary	92 97 97	66	97	92	0
+path_boundary	92 97 97	66 97	-	92	0
+path_boundary	92 97 97	-	66 66	92	0
+path_boundary	92 97 97	66	66	92	0
+path_boundary	92 97 97	66 66	-	92	0
+path_boundary	92 97 92	-	-	92	0
+path_boundary	92 97 92	-	97	92	0
+path_boundary	92 97 92	97	-	92	0
+path_boundary	92 97 92	-	66	92	0
+path_boundary	92 97 92	66	-	92	0
+path_boundary	92 97 92	-	97 97	92	0
+path_boundary	92 97 92	97	97	92	0
+path_boundary	92 97 92	97 97	-	92	0
+path_boundary	92 97 92	-	97 66	92	0
+path_boundary	92 97 92	97	66	92	0
+path_boundary	92 97 92	97 66	-	92	0
+path_boundary	92 97 92	-	66 97	92	0
+path_boundary	92 97 92	66	97	92	0
+path_boundary	92 97 92	66 97	-	92	0
+path_boundary	92 97 92	-	66 66	92	0
+path_boundary	92 97 92	66	66	92	0
+path_boundary	92 97 92	66 66	-	92	0
+path_boundary	92 92 97	-	-	92	0
+path_boundary	92 92 97	-	97	92	0
+path_boundary	92 92 97	97	-	92	0
+path_boundary	92 92 97	-	66	92	0
+path_boundary	92 92 97	66	-	92	0
+path_boundary	92 92 97	-	97 97	92	0
+path_boundary	92 92 97	97	97	92	0
+path_boundary	92 92 97	97 97	-	92	0
+path_boundary	92 92 97	-	97 66	92	0
+path_boundary	92 92 97	97	66	92	0
+path_boundary	92 92 97	97 66	-	92	0
+path_boundary	92 92 97	-	66 97	92	0
+path_boundary	92 92 97	66	97	92	0
+path_boundary	92 92 97	66 97	-	92	0
+path_boundary	92 92 97	-	66 66	92	0
+path_boundary	92 92 97	66	66	92	0
+path_boundary	92 92 97	66 66	-	92	0
+path_boundary	92 92 92	-	-	92	0
+path_boundary	92 92 92	-	97	92	0
+path_boundary	92 92 92	97	-	92	0
+path_boundary	92 92 92	-	66	92	0
+path_boundary	92 92 92	66	-	92	0
+path_boundary	92 92 92	-	97 97	92	0
+path_boundary	92 92 92	97	97	92	0
+path_boundary	92 92 92	97 97	-	92	0
+path_boundary	92 92 92	-	97 66	92	0
+path_boundary	92 92 92	97	66	92	0
+path_boundary	92 92 92	97 66	-	92	0
+path_boundary	92 92 92	-	66 97	92	0
+path_boundary	92 92 92	66	97	92	0
+path_boundary	92 92 92	66 97	-	92	0
+path_boundary	92 92 92	-	66 66	92	0
+path_boundary	92 92 92	66	66	92	0
+path_boundary	92 92 92	66 66	-	92	0
+path_boundary	97	-	-	97 92	0
+path_boundary	97	-	97	97 92	0
+path_boundary	97	97	-	97 92	0
+path_boundary	97	-	66	97 92	0
+path_boundary	97	66	-	97 92	0
+path_boundary	97	-	97 97	97 92	0
+path_boundary	97	97	97	97 92	0
+path_boundary	97	97 97	-	97 92	0
+path_boundary	97	-	97 66	97 92	0
+path_boundary	97	97	66	97 92	0
+path_boundary	97	97 66	-	97 92	0
+path_boundary	97	-	66 97	97 92	0
+path_boundary	97	66	97	97 92	0
+path_boundary	97	66 97	-	97 92	0
+path_boundary	97	-	66 66	97 92	0
+path_boundary	97	66	66	97 92	0
+path_boundary	97	66 66	-	97 92	0
+path_boundary	92	-	-	97 92	none
+path_boundary	92	-	97	97 92	none
+path_boundary	92	97	-	97 92	none
+path_boundary	92	-	66	97 92	none
+path_boundary	92	66	-	97 92	none
+path_boundary	92	-	97 97	97 92	none
+path_boundary	92	97	97	97 92	none
+path_boundary	92	97 97	-	97 92	none
+path_boundary	92	-	97 66	97 92	none
+path_boundary	92	97	66	97 92	none
+path_boundary	92	97 66	-	97 92	none
+path_boundary	92	-	66 97	97 92	none
+path_boundary	92	66	97	97 92	none
+path_boundary	92	66 97	-	97 92	none
+path_boundary	92	-	66 66	97 92	none
+path_boundary	92	66	66	97 92	none
+path_boundary	92	66 66	-	97 92	none
+path_boundary	97 97	-	-	97 92	1
+path_boundary	97 97	-	97	97 92	1
+path_boundary	97 97	97	-	97 92	1
+path_boundary	97 97	-	66	97 92	1
+path_boundary	97 97	66	-	97 92	1
+path_boundary	97 97	-	97 97	97 92	1
+path_boundary	97 97	97	97	97 92	1
+path_boundary	97 97	97 97	-	97 92	1
+path_boundary	97 97	-	97 66	97 92	1
+path_boundary	97 97	97	66	97 92	1
+path_boundary	97 97	97 66	-	97 92	1
+path_boundary	97 97	-	66 97	97 92	1
+path_boundary	97 97	66	97	97 92	1
+path_boundary	97 97	66 97	-	97 92	1
+path_boundary	97 97	-	66 66	97 92	1
+path_boundary	97 97	66	66	97 92	1
+path_boundary	97 97	66 66	-	97 92	1
+path_boundary	97 92	-	-	97 92	0
+path_boundary	97 92	-	97	97 92	0
+path_boundary	97 92	97	-	97 92	0
+path_boundary	97 92	-	66	97 92	0
+path_boundary	97 92	66	-	97 92	0
+path_boundary	97 92	-	97 97	97 92	0
+path_boundary	97 92	97	97	97 92	0
+path_boundary	97 92	97 97	-	97 92	0
+path_boundary	97 92	-	97 66	97 92	0
+path_boundary	97 92	97	66	97 92	0
+path_boundary	97 92	97 66	-	97 92	0
+path_boundary	97 92	-	66 97	97 92	0
+path_boundary	97 92	66	97	97 92	0
+path_boundary	97 92	66 97	-	97 92	0
+path_boundary	97 92	-	66 66	97 92	0
+path_boundary	97 92	66	66	97 92	0
+path_boundary	97 92	66 66	-	97 92	0
+path_boundary	92 97	-	-	97 92	1
+path_boundary	92 97	-	97	97 92	1
+path_boundary	92 97	97	-	97 92	1
+path_boundary	92 97	-	66	97 92	1
+path_boundary	92 97	66	-	97 92	1
+path_boundary	92 97	-	97 97	97 92	1
+path_boundary	92 97	97	97	97 92	1
+path_boundary	92 97	97 97	-	97 92	1
+path_boundary	92 97	-	97 66	97 92	1
+path_boundary	92 97	97	66	97 92	1
+path_boundary	92 97	97 66	-	97 92	1
+path_boundary	92 97	-	66 97	97 92	1
+path_boundary	92 97	66	97	97 92	1
+path_boundary	92 97	66 97	-	97 92	1
+path_boundary	92 97	-	66 66	97 92	1
+path_boundary	92 97	66	66	97 92	1
+path_boundary	92 97	66 66	-	97 92	1
+path_boundary	92 92	-	-	97 92	none
+path_boundary	92 92	-	97	97 92	none
+path_boundary	92 92	97	-	97 92	none
+path_boundary	92 92	-	66	97 92	none
+path_boundary	92 92	66	-	97 92	none
+path_boundary	92 92	-	97 97	97 92	none
+path_boundary	92 92	97	97	97 92	none
+path_boundary	92 92	97 97	-	97 92	none
+path_boundary	92 92	-	97 66	97 92	none
+path_boundary	92 92	97	66	97 92	none
+path_boundary	92 92	97 66	-	97 92	none
+path_boundary	92 92	-	66 97	97 92	none
+path_boundary	92 92	66	97	97 92	none
+path_boundary	92 92	66 97	-	97 92	none
+path_boundary	92 92	-	66 66	97 92	none
+path_boundary	92 92	66	66	97 92	none
+path_boundary	92 92	66 66	-	97 92	none
+path_boundary	97 97 97	-	-	97 92	2
+path_boundary	97 97 97	-	97	97 92	2
+path_boundary	97 97 97	97	-	97 92	2
+path_boundary	97 97 97	-	66	97 92	2
+path_boundary	97 97 97	66	-	97 92	2
+path_boundary	97 97 97	-	97 97	97 92	2
+path_boundary	97 97 97	97	97	97 92	2
+path_boundary	97 97 97	97 97	-	97 92	2
+path_boundary	97 97 97	-	97 66	97 92	2
+path_boundary	97 97 97	97	66	97 92	2
+path_boundary	97 97 97	97 66	-	97 92	2
+path_boundary	97 97 97	-	66 97	97 92	2
+path_boundary	97 97 97	66	97	97 92	2
+path_boundary	97 97 97	66 97	-	97 92	2
+path_boundary	97 97 97	-	66 66	97 92	2
+path_boundary	97 97 97	66	66	97 92	2
+path_boundary	97 97 97	66 66	-	97 92	2
+path_boundary	97 97 92	-	-	97 92	1
+path_boundary	97 97 92	-	97	97 92	1
+path_boundary	97 97 92	97	-	97 92	1
+path_boundary	97 97 92	-	66	97 92	1
+path_boundary	97 97 92	66	-	97 92	1
+path_boundary	97 97 92	-	97 97	97 92	1
+path_boundary	97 97 92	97	97	97 92	1
+path_boundary	97 97 92	97 97	-	97 92	1
+path_boundary	97 97 92	-	97 66	97 92	1
+path_boundary	97 97 92	97	66	97 92	1
+path_boundary	97 97 92	97 66	-	97 92	1
+path_boundary	97 97 92	-	66 97	97 92	1
+path_boundary	97 97 92	66	97	97 92	1
+path_boundary	97 97 92	66 97	-	97 92	1
+path_boundary	97 97 92	-	66 66	97 92	1
+path_boundary	97 97 92	66	66	97 92	1
+path_boundary	97 97 92	66 66	-	97 92	1
+path_boundary	97 92 97	-	-	97 92	0
+path_boundary	97 92 97	-	97	97 92	0
+path_boundary	97 92 97	97	-	97 92	0
+path_boundary	97 92 97	-	66	97 92	0
+path_boundary	97 92 97	66	-	97 92	0
+path_boundary	97 92 97	-	97 97	97 92	0
+path_boundary	97 92 97	97	97	97 92	0
+path_boundary	97 92 97	97 97	-	97 92	0
+path_boundary	97 92 97	-	97 66	97 92	0
+path_boundary	97 92 97	97	66	97 92	0
+path_boundary	97 92 97	97 66	-	97 92	0
+path_boundary	97 92 97	-	66 97	97 92	0
+path_boundary	97 92 97	66	97	97 92	0
+path_boundary	97 92 97	66 97	-	97 92	0
+path_boundary	97 92 97	-	66 66	97 92	0
+path_boundary	97 92 97	66	66	97 92	0
+path_boundary	97 92 97	66 66	-	97 92	0
+path_boundary	97 92 92	-	-	97 92	0
+path_boundary	97 92 92	-	97	97 92	0
+path_boundary	97 92 92	97	-	97 92	0
+path_boundary	97 92 92	-	66	97 92	0
+path_boundary	97 92 92	66	-	97 92	0
+path_boundary	97 92 92	-	97 97	97 92	0
+path_boundary	97 92 92	97	97	97 92	0
+path_boundary	97 92 92	97 97	-	97 92	0
+path_boundary	97 92 92	-	97 66	97 92	0
+path_boundary	97 92 92	97	66	97 92	0
+path_boundary	97 92 92	97 66	-	97 92	0
+path_boundary	97 92 92	-	66 97	97 92	0
+path_boundary	97 92 92	66	97	97 92	0
+path_boundary	97 92 92	66 97	-	97 92	0
+path_boundary	97 92 92	-	66 66	97 92	0
+path_boundary	97 92 92	66	66	97 92	0
+path_boundary	97 92 92	66 66	-	97 92	0
+path_boundary	92 97 97	-	-	97 92	2
+path_boundary	92 97 97	-	97	97 92	2
+path_boundary	92 97 97	97	-	97 92	2
+path_boundary	92 97 97	-	66	97 92	2
+path_boundary	92 97 97	66	-	97 92	2
+path_boundary	92 97 97	-	97 97	97 92	2
+path_boundary	92 97 97	97	97	97 92	2
+path_boundary	92 97 97	97 97	-	97 92	2
+path_boundary	92 97 97	-	97 66	97 92	2
+path_boundary	92 97 97	97	66	97 92	2
+path_boundary	92 97 97	97 66	-	97 92	2
+path_boundary	92 97 97	-	66 97	97 92	2
+path_boundary	92 97 97	66	97	97 92	2
+path_boundary	92 97 97	66 97	-	97 92	2
+path_boundary	92 97 97	-	66 66	97 92	2
+path_boundary	92 97 97	66	66	97 92	2
+path_boundary	92 97 97	66 66	-	97 92	2
+path_boundary	92 97 92	-	-	97 92	1
+path_boundary	92 97 92	-	97	97 92	1
+path_boundary	92 97 92	97	-	97 92	1
+path_boundary	92 97 92	-	66	97 92	1
+path_boundary	92 97 92	66	-	97 92	1
+path_boundary	92 97 92	-	97 97	97 92	1
+path_boundary	92 97 92	97	97	97 92	1
+path_boundary	92 97 92	97 97	-	97 92	1
+path_boundary	92 97 92	-	97 66	97 92	1
+path_boundary	92 97 92	97	66	97 92	1
+path_boundary	92 97 92	97 66	-	97 92	1
+path_boundary	92 97 92	-	66 97	97 92	1
+path_boundary	92 97 92	66	97	97 92	1
+path_boundary	92 97 92	66 97	-	97 92	1
+path_boundary	92 97 92	-	66 66	97 92	1
+path_boundary	92 97 92	66	66	97 92	1
+path_boundary	92 97 92	66 66	-	97 92	1
+path_boundary	92 92 97	-	-	97 92	2
+path_boundary	92 92 97	-	97	97 92	2
+path_boundary	92 92 97	97	-	97 92	2
+path_boundary	92 92 97	-	66	97 92	2
+path_boundary	92 92 97	66	-	97 92	2
+path_boundary	92 92 97	-	97 97	97 92	2
+path_boundary	92 92 97	97	97	97 92	2
+path_boundary	92 92 97	97 97	-	97 92	2
+path_boundary	92 92 97	-	97 66	97 92	2
+path_boundary	92 92 97	97	66	97 92	2
+path_boundary	92 92 97	97 66	-	97 92	2
+path_boundary	92 92 97	-	66 97	97 92	2
+path_boundary	92 92 97	66	97	97 92	2
+path_boundary	92 92 97	66 97	-	97 92	2
+path_boundary	92 92 97	-	66 66	97 92	2
+path_boundary	92 92 97	66	66	97 92	2
+path_boundary	92 92 97	66 66	-	97 92	2
+path_boundary	92 92 92	-	-	97 92	none
+path_boundary	92 92 92	-	97	97 92	none
+path_boundary	92 92 92	97	-	97 92	none
+path_boundary	92 92 92	-	66	97 92	none
+path_boundary	92 92 92	66	-	97 92	none
+path_boundary	92 92 92	-	97 97	97 92	none
+path_boundary	92 92 92	97	97	97 92	none
+path_boundary	92 92 92	97 97	-	97 92	none
+path_boundary	92 92 92	-	97 66	97 92	none
+path_boundary	92 92 92	97	66	97 92	none
+path_boundary	92 92 92	97 66	-	97 92	none
+path_boundary	92 92 92	-	66 97	97 92	none
+path_boundary	92 92 92	66	97	97 92	none
+path_boundary	92 92 92	66 97	-	97 92	none
+path_boundary	92 92 92	-	66 66	97 92	none
+path_boundary	92 92 92	66	66	97 92	none
+path_boundary	92 92 92	66 66	-	97 92	none
+path_boundary	97	-	-	92 97	none
+path_boundary	97	-	97	92 97	1
+path_boundary	97	97	-	92 97	1
+path_boundary	97	-	66	92 97	none
+path_boundary	97	66	-	92 97	none
+path_boundary	97	-	97 97	92 97	1
+path_boundary	97	97	97	92 97	1
+path_boundary	97	97 97	-	92 97	1
+path_boundary	97	-	97 66	92 97	1
+path_boundary	97	97	66	92 97	1
+path_boundary	97	97 66	-	92 97	1
+path_boundary	97	-	66 97	92 97	none
+path_boundary	97	66	97	92 97	none
+path_boundary	97	66 97	-	92 97	none
+path_boundary	97	-	66 66	92 97	none
+path_boundary	97	66	66	92 97	none
+path_boundary	97	66 66	-	92 97	none
+path_boundary	92	-	-	92 97	none
+path_boundary	92	-	97	92 97	0
+path_boundary	92	97	-	92 97	0
+path_boundary	92	-	66	92 97	none
+path_boundary	92	66	-	92 97	none
+path_boundary	92	-	97 97	92 97	0
+path_boundary	92	97	97	92 97	0
+path_boundary	92	97 97	-	92 97	0
+path_boundary	92	-	97 66	92 97	0
+path_boundary	92	97	66	92 97	0
+path_boundary	92	97 66	-	92 97	0
+path_boundary	92	-	66 97	92 97	none
+path_boundary	92	66	97	92 97	none
+path_boundary	92	66 97	-	92 97	none
+path_boundary	92	-	66 66	92 97	none
+path_boundary	92	66	66	92 97	none
+path_boundary	92	66 66	-	92 97	none
+path_boundary	97 97	-	-	92 97	none
+path_boundary	97 97	-	97	92 97	2
+path_boundary	97 97	97	-	92 97	2
+path_boundary	97 97	-	66	92 97	none
+path_boundary	97 97	66	-	92 97	none
+path_boundary	97 97	-	97 97	92 97	2
+path_boundary	97 97	97	97	92 97	2
+path_boundary	97 97	97 97	-	92 97	2
+path_boundary	97 97	-	97 66	92 97	2
+path_boundary	97 97	97	66	92 97	2
+path_boundary	97 97	97 66	-	92 97	2
+path_boundary	97 97	-	66 97	92 97	none
+path_boundary	97 97	66	97	92 97	none
+path_boundary	97 97	66 97	-	92 97	none
+path_boundary	97 97	-	66 66	92 97	none
+path_boundary	97 97	66	66	92 97	none
+path_boundary	97 97	66 66	-	92 97	none
+path_boundary	97 92	-	-	92 97	none
+path_boundary	97 92	-	97	92 97	1
+path_boundary	97 92	97	-	92 97	1
+path_boundary	97 92	-	66	92 97	none
+path_boundary	97 92	66	-	92 97	none
+path_boundary	97 92	-	97 97	92 97	1
+path_boundary	97 92	97	97	92 97	1
+path_boundary	97 92	97 97	-	92 97	1
+path_boundary	97 92	-	97 66	92 97	1
+path_boundary	97 92	97	66	92 97	1
+path_boundary	97 92	97 66	-	92 97	1
+path_boundary	97 92	-	66 97	92 97	none
+path_boundary	97 92	66	97	92 97	none
+path_boundary	97 92	66 97	-	92 97	none
+path_boundary	97 92	-	66 66	92 97	none
+path_boundary	97 92	66	66	92 97	none
+path_boundary	97 92	66 66	-	92 97	none
+path_boundary	92 97	-	-	92 97	0
+path_boundary	92 97	-	97	92 97	0
+path_boundary	92 97	97	-	92 97	0
+path_boundary	92 97	-	66	92 97	0
+path_boundary	92 97	66	-	92 97	0
+path_boundary	92 97	-	97 97	92 97	0
+path_boundary	92 97	97	97	92 97	0
+path_boundary	92 97	97 97	-	92 97	0
+path_boundary	92 97	-	97 66	92 97	0
+path_boundary	92 97	97	66	92 97	0
+path_boundary	92 97	97 66	-	92 97	0
+path_boundary	92 97	-	66 97	92 97	0
+path_boundary	92 97	66	97	92 97	0
+path_boundary	92 97	66 97	-	92 97	0
+path_boundary	92 97	-	66 66	92 97	0
+path_boundary	92 97	66	66	92 97	0
+path_boundary	92 97	66 66	-	92 97	0
+path_boundary	92 92	-	-	92 97	none
+path_boundary	92 92	-	97	92 97	1
+path_boundary	92 92	97	-	92 97	1
+path_boundary	92 92	-	66	92 97	none
+path_boundary	92 92	66	-	92 97	none
+path_boundary	92 92	-	97 97	92 97	1
+path_boundary	92 92	97	97	92 97	1
+path_boundary	92 92	97 97	-	92 97	1
+path_boundary	92 92	-	97 66	92 97	1
+path_boundary	92 92	97	66	92 97	1
+path_boundary	92 92	97 66	-	92 97	1
+path_boundary	92 92	-	66 97	92 97	none
+path_boundary	92 92	66	97	92 97	none
+path_boundary	92 92	66 97	-	92 97	none
+path_boundary	92 92	-	66 66	92 97	none
+path_boundary	92 92	66	66	92 97	none
+path_boundary	92 92	66 66	-	92 97	none
+path_boundary	97 97 97	-	-	92 97	none
+path_boundary	97 97 97	-	97	92 97	3
+path_boundary	97 97 97	97	-	92 97	3
+path_boundary	97 97 97	-	66	92 97	none
+path_boundary	97 97 97	66	-	92 97	none
+path_boundary	97 97 97	-	97 97	92 97	3
+path_boundary	97 97 97	97	97	92 97	3
+path_boundary	97 97 97	97 97	-	92 97	3
+path_boundary	97 97 97	-	97 66	92 97	3
+path_boundary	97 97 97	97	66	92 97	3
+path_boundary	97 97 97	97 66	-	92 97	3
+path_boundary	97 97 97	-	66 97	92 97	none
+path_boundary	97 97 97	66	97	92 97	none
+path_boundary	97 97 97	66 97	-	92 97	none
+path_boundary	97 97 97	-	66 66	92 97	none
+path_boundary	97 97 97	66	66	92 97	none
+path_boundary	97 97 97	66 66	-	92 97	none
+path_boundary	97 97 92	-	-	92 97	none
+path_boundary	97 97 92	-	97	92 97	2
+path_boundary	97 97 92	97	-	92 97	2
+path_boundary	97 97 92	-	66	92 97	none
+path_boundary	97 97 92	66	-	92 97	none
+path_boundary	97 97 92	-	97 97	92 97	2
+path_boundary	97 97 92	97	97	92 97	2
+path_boundary	97 97 92	97 97	-	92 97	2
+path_boundary	97 97 92	-	97 66	92 97	2
+path_boundary	97 97 92	97	66	92 97	2
+path_boundary	97 97 92	97 66	-	92 97	2
+path_boundary	97 97 92	-	66 97	92 97	none
+path_boundary	97 97 92	66	97	92 97	none
+path_boundary	97 97 92	66 97	-	92 97	none
+path_boundary	97 97 92	-	66 66	92 97	none
+path_boundary	97 97 92	66	66	92 97	none
+path_boundary	97 97 92	66 66	-	92 97	none
+path_boundary	97 92 97	-	-	92 97	1
+path_boundary	97 92 97	-	97	92 97	1
+path_boundary	97 92 97	97	-	92 97	1
+path_boundary	97 92 97	-	66	92 97	1
+path_boundary	97 92 97	66	-	92 97	1
+path_boundary	97 92 97	-	97 97	92 97	1
+path_boundary	97 92 97	97	97	92 97	1
+path_boundary	97 92 97	97 97	-	92 97	1
+path_boundary	97 92 97	-	97 66	92 97	1
+path_boundary	97 92 97	97	66	92 97	1
+path_boundary	97 92 97	97 66	-	92 97	1
+path_boundary	97 92 97	-	66 97	92 97	1
+path_boundary	97 92 97	66	97	92 97	1
+path_boundary	97 92 97	66 97	-	92 97	1
+path_boundary	97 92 97	-	66 66	92 97	1
+path_boundary	97 92 97	66	66	92 97	1
+path_boundary	97 92 97	66 66	-	92 97	1
+path_boundary	97 92 92	-	-	92 97	none
+path_boundary	97 92 92	-	97	92 97	2
+path_boundary	97 92 92	97	-	92 97	2
+path_boundary	97 92 92	-	66	92 97	none
+path_boundary	97 92 92	66	-	92 97	none
+path_boundary	97 92 92	-	97 97	92 97	2
+path_boundary	97 92 92	97	97	92 97	2
+path_boundary	97 92 92	97 97	-	92 97	2
+path_boundary	97 92 92	-	97 66	92 97	2
+path_boundary	97 92 92	97	66	92 97	2
+path_boundary	97 92 92	97 66	-	92 97	2
+path_boundary	97 92 92	-	66 97	92 97	none
+path_boundary	97 92 92	66	97	92 97	none
+path_boundary	97 92 92	66 97	-	92 97	none
+path_boundary	97 92 92	-	66 66	92 97	none
+path_boundary	97 92 92	66	66	92 97	none
+path_boundary	97 92 92	66 66	-	92 97	none
+path_boundary	92 97 97	-	-	92 97	0
+path_boundary	92 97 97	-	97	92 97	0
+path_boundary	92 97 97	97	-	92 97	0
+path_boundary	92 97 97	-	66	92 97	0
+path_boundary	92 97 97	66	-	92 97	0
+path_boundary	92 97 97	-	97 97	92 97	0
+path_boundary	92 97 97	97	97	92 97	0
+path_boundary	92 97 97	97 97	-	92 97	0
+path_boundary	92 97 97	-	97 66	92 97	0
+path_boundary	92 97 97	97	66	92 97	0
+path_boundary	92 97 97	97 66	-	92 97	0
+path_boundary	92 97 97	-	66 97	92 97	0
+path_boundary	92 97 97	66	97	92 97	0
+path_boundary	92 97 97	66 97	-	92 97	0
+path_boundary	92 97 97	-	66 66	92 97	0
+path_boundary	92 97 97	66	66	92 97	0
+path_boundary	92 97 97	66 66	-	92 97	0
+path_boundary	92 97 92	-	-	92 97	0
+path_boundary	92 97 92	-	97	92 97	0
+path_boundary	92 97 92	97	-	92 97	0
+path_boundary	92 97 92	-	66	92 97	0
+path_boundary	92 97 92	66	-	92 97	0
+path_boundary	92 97 92	-	97 97	92 97	0
+path_boundary	92 97 92	97	97	92 97	0
+path_boundary	92 97 92	97 97	-	92 97	0
+path_boundary	92 97 92	-	97 66	92 97	0
+path_boundary	92 97 92	97	66	92 97	0
+path_boundary	92 97 92	97 66	-	92 97	0
+path_boundary	92 97 92	-	66 97	92 97	0
+path_boundary	92 97 92	66	97	92 97	0
+path_boundary	92 97 92	66 97	-	92 97	0
+path_boundary	92 97 92	-	66 66	92 97	0
+path_boundary	92 97 92	66	66	92 97	0
+path_boundary	92 97 92	66 66	-	92 97	0
+path_boundary	92 92 97	-	-	92 97	1
+path_boundary	92 92 97	-	97	92 97	1
+path_boundary	92 92 97	97	-	92 97	1
+path_boundary	92 92 97	-	66	92 97	1
+path_boundary	92 92 97	66	-	92 97	1
+path_boundary	92 92 97	-	97 97	92 97	1
+path_boundary	92 92 97	97	97	92 97	1
+path_boundary	92 92 97	97 97	-	92 97	1
+path_boundary	92 92 97	-	97 66	92 97	1
+path_boundary	92 92 97	97	66	92 97	1
+path_boundary	92 92 97	97 66	-	92 97	1
+path_boundary	92 92 97	-	66 97	92 97	1
+path_boundary	92 92 97	66	97	92 97	1
+path_boundary	92 92 97	66 97	-	92 97	1
+path_boundary	92 92 97	-	66 66	92 97	1
+path_boundary	92 92 97	66	66	92 97	1
+path_boundary	92 92 97	66 66	-	92 97	1
+path_boundary	92 92 92	-	-	92 97	none
+path_boundary	92 92 92	-	97	92 97	2
+path_boundary	92 92 92	97	-	92 97	2
+path_boundary	92 92 92	-	66	92 97	none
+path_boundary	92 92 92	66	-	92 97	none
+path_boundary	92 92 92	-	97 97	92 97	2
+path_boundary	92 92 92	97	97	92 97	2
+path_boundary	92 92 92	97 97	-	92 97	2
+path_boundary	92 92 92	-	97 66	92 97	2
+path_boundary	92 92 92	97	66	92 97	2
+path_boundary	92 92 92	97 66	-	92 97	2
+path_boundary	92 92 92	-	66 97	92 97	none
+path_boundary	92 92 92	66	97	92 97	none
+path_boundary	92 92 92	66 97	-	92 97	none
+path_boundary	92 92 92	-	66 66	92 97	none
+path_boundary	92 92 92	66	66	92 97	none
+path_boundary	92 92 92	66 66	-	92 97	none
+path_boundary	97	-	-	92 92	none
+path_boundary	97	-	97	92 92	none
+path_boundary	97	97	-	92 92	none
+path_boundary	97	-	66	92 92	none
+path_boundary	97	66	-	92 92	none
+path_boundary	97	-	97 97	92 92	none
+path_boundary	97	97	97	92 92	none
+path_boundary	97	97 97	-	92 92	none
+path_boundary	97	-	97 66	92 92	none
+path_boundary	97	97	66	92 92	none
+path_boundary	97	97 66	-	92 92	none
+path_boundary	97	-	66 97	92 92	none
+path_boundary	97	66	97	92 92	none
+path_boundary	97	66 97	-	92 92	none
+path_boundary	97	-	66 66	92 92	none
+path_boundary	97	66	66	92 92	none
+path_boundary	97	66 66	-	92 92	none
+path_boundary	92	-	-	92 92	none
+path_boundary	92	-	97	92 92	none
+path_boundary	92	97	-	92 92	none
+path_boundary	92	-	66	92 92	none
+path_boundary	92	66	-	92 92	none
+path_boundary	92	-	97 97	92 92	none
+path_boundary	92	97	97	92 92	none
+path_boundary	92	97 97	-	92 92	none
+path_boundary	92	-	97 66	92 92	none
+path_boundary	92	97	66	92 92	none
+path_boundary	92	97 66	-	92 92	none
+path_boundary	92	-	66 97	92 92	none
+path_boundary	92	66	97	92 92	none
+path_boundary	92	66 97	-	92 92	none
+path_boundary	92	-	66 66	92 92	none
+path_boundary	92	66	66	92 92	none
+path_boundary	92	66 66	-	92 92	none
+path_boundary	97 97	-	-	92 92	none
+path_boundary	97 97	-	97	92 92	none
+path_boundary	97 97	97	-	92 92	none
+path_boundary	97 97	-	66	92 92	none
+path_boundary	97 97	66	-	92 92	none
+path_boundary	97 97	-	97 97	92 92	none
+path_boundary	97 97	97	97	92 92	none
+path_boundary	97 97	97 97	-	92 92	none
+path_boundary	97 97	-	97 66	92 92	none
+path_boundary	97 97	97	66	92 92	none
+path_boundary	97 97	97 66	-	92 92	none
+path_boundary	97 97	-	66 97	92 92	none
+path_boundary	97 97	66	97	92 92	none
+path_boundary	97 97	66 97	-	92 92	none
+path_boundary	97 97	-	66 66	92 92	none
+path_boundary	97 97	66	66	92 92	none
+path_boundary	97 97	66 66	-	92 92	none
+path_boundary	97 92	-	-	92 92	none
+path_boundary	97 92	-	97	92 92	none
+path_boundary	97 92	97	-	92 92	none
+path_boundary	97 92	-	66	92 92	none
+path_boundary	97 92	66	-	92 92	none
+path_boundary	97 92	-	97 97	92 92	none
+path_boundary	97 92	97	97	92 92	none
+path_boundary	97 92	97 97	-	92 92	none
+path_boundary	97 92	-	97 66	92 92	none
+path_boundary	97 92	97	66	92 92	none
+path_boundary	97 92	97 66	-	92 92	none
+path_boundary	97 92	-	66 97	92 92	none
+path_boundary	97 92	66	97	92 92	none
+path_boundary	97 92	66 97	-	92 92	none
+path_boundary	97 92	-	66 66	92 92	none
+path_boundary	97 92	66	66	92 92	none
+path_boundary	97 92	66 66	-	92 92	none
+path_boundary	92 97	-	-	92 92	none
+path_boundary	92 97	-	97	92 92	none
+path_boundary	92 97	97	-	92 92	none
+path_boundary	92 97	-	66	92 92	none
+path_boundary	92 97	66	-	92 92	none
+path_boundary	92 97	-	97 97	92 92	none
+path_boundary	92 97	97	97	92 92	none
+path_boundary	92 97	97 97	-	92 92	none
+path_boundary	92 97	-	97 66	92 92	none
+path_boundary	92 97	97	66	92 92	none
+path_boundary	92 97	97 66	-	92 92	none
+path_boundary	92 97	-	66 97	92 92	none
+path_boundary	92 97	66	97	92 92	none
+path_boundary	92 97	66 97	-	92 92	none
+path_boundary	92 97	-	66 66	92 92	none
+path_boundary	92 97	66	66	92 92	none
+path_boundary	92 97	66 66	-	92 92	none
+path_boundary	92 92	-	-	92 92	0
+path_boundary	92 92	-	97	92 92	0
+path_boundary	92 92	97	-	92 92	0
+path_boundary	92 92	-	66	92 92	0
+path_boundary	92 92	66	-	92 92	0
+path_boundary	92 92	-	97 97	92 92	0
+path_boundary	92 92	97	97	92 92	0
+path_boundary	92 92	97 97	-	92 92	0
+path_boundary	92 92	-	97 66	92 92	0
+path_boundary	92 92	97	66	92 92	0
+path_boundary	92 92	97 66	-	92 92	0
+path_boundary	92 92	-	66 97	92 92	0
+path_boundary	92 92	66	97	92 92	0
+path_boundary	92 92	66 97	-	92 92	0
+path_boundary	92 92	-	66 66	92 92	0
+path_boundary	92 92	66	66	92 92	0
+path_boundary	92 92	66 66	-	92 92	0
+path_boundary	97 97 97	-	-	92 92	none
+path_boundary	97 97 97	-	97	92 92	none
+path_boundary	97 97 97	97	-	92 92	none
+path_boundary	97 97 97	-	66	92 92	none
+path_boundary	97 97 97	66	-	92 92	none
+path_boundary	97 97 97	-	97 97	92 92	none
+path_boundary	97 97 97	97	97	92 92	none
+path_boundary	97 97 97	97 97	-	92 92	none
+path_boundary	97 97 97	-	97 66	92 92	none
+path_boundary	97 97 97	97	66	92 92	none
+path_boundary	97 97 97	97 66	-	92 92	none
+path_boundary	97 97 97	-	66 97	92 92	none
+path_boundary	97 97 97	66	97	92 92	none
+path_boundary	97 97 97	66 97	-	92 92	none
+path_boundary	97 97 97	-	66 66	92 92	none
+path_boundary	97 97 97	66	66	92 92	none
+path_boundary	97 97 97	66 66	-	92 92	none
+path_boundary	97 97 92	-	-	92 92	none
+path_boundary	97 97 92	-	97	92 92	none
+path_boundary	97 97 92	97	-	92 92	none
+path_boundary	97 97 92	-	66	92 92	none
+path_boundary	97 97 92	66	-	92 92	none
+path_boundary	97 97 92	-	97 97	92 92	none
+path_boundary	97 97 92	97	97	92 92	none
+path_boundary	97 97 92	97 97	-	92 92	none
+path_boundary	97 97 92	-	97 66	92 92	none
+path_boundary	97 97 92	97	66	92 92	none
+path_boundary	97 97 92	97 66	-	92 92	none
+path_boundary	97 97 92	-	66 97	92 92	none
+path_boundary	97 97 92	66	97	92 92	none
+path_boundary	97 97 92	66 97	-	92 92	none
+path_boundary	97 97 92	-	66 66	92 92	none
+path_boundary	97 97 92	66	66	92 92	none
+path_boundary	97 97 92	66 66	-	92 92	none
+path_boundary	97 92 97	-	-	92 92	none
+path_boundary	97 92 97	-	97	92 92	none
+path_boundary	97 92 97	97	-	92 92	none
+path_boundary	97 92 97	-	66	92 92	none
+path_boundary	97 92 97	66	-	92 92	none
+path_boundary	97 92 97	-	97 97	92 92	none
+path_boundary	97 92 97	97	97	92 92	none
+path_boundary	97 92 97	97 97	-	92 92	none
+path_boundary	97 92 97	-	97 66	92 92	none
+path_boundary	97 92 97	97	66	92 92	none
+path_boundary	97 92 97	97 66	-	92 92	none
+path_boundary	97 92 97	-	66 97	92 92	none
+path_boundary	97 92 97	66	97	92 92	none
+path_boundary	97 92 97	66 97	-	92 92	none
+path_boundary	97 92 97	-	66 66	92 92	none
+path_boundary	97 92 97	66	66	92 92	none
+path_boundary	97 92 97	66 66	-	92 92	none
+path_boundary	97 92 92	-	-	92 92	1
+path_boundary	97 92 92	-	97	92 92	1
+path_boundary	97 92 92	97	-	92 92	1
+path_boundary	97 92 92	-	66	92 92	1
+path_boundary	97 92 92	66	-	92 92	1
+path_boundary	97 92 92	-	97 97	92 92	1
+path_boundary	97 92 92	97	97	92 92	1
+path_boundary	97 92 92	97 97	-	92 92	1
+path_boundary	97 92 92	-	97 66	92 92	1
+path_boundary	97 92 92	97	66	92 92	1
+path_boundary	97 92 92	97 66	-	92 92	1
+path_boundary	97 92 92	-	66 97	92 92	1
+path_boundary	97 92 92	66	97	92 92	1
+path_boundary	97 92 92	66 97	-	92 92	1
+path_boundary	97 92 92	-	66 66	92 92	1
+path_boundary	97 92 92	66	66	92 92	1
+path_boundary	97 92 92	66 66	-	92 92	1
+path_boundary	92 97 97	-	-	92 92	none
+path_boundary	92 97 97	-	97	92 92	none
+path_boundary	92 97 97	97	-	92 92	none
+path_boundary	92 97 97	-	66	92 92	none
+path_boundary	92 97 97	66	-	92 92	none
+path_boundary	92 97 97	-	97 97	92 92	none
+path_boundary	92 97 97	97	97	92 92	none
+path_boundary	92 97 97	97 97	-	92 92	none
+path_boundary	92 97 97	-	97 66	92 92	none
+path_boundary	92 97 97	97	66	92 92	none
+path_boundary	92 97 97	97 66	-	92 92	none
+path_boundary	92 97 97	-	66 97	92 92	none
+path_boundary	92 97 97	66	97	92 92	none
+path_boundary	92 97 97	66 97	-	92 92	none
+path_boundary	92 97 97	-	66 66	92 92	none
+path_boundary	92 97 97	66	66	92 92	none
+path_boundary	92 97 97	66 66	-	92 92	none
+path_boundary	92 97 92	-	-	92 92	none
+path_boundary	92 97 92	-	97	92 92	none
+path_boundary	92 97 92	97	-	92 92	none
+path_boundary	92 97 92	-	66	92 92	none
+path_boundary	92 97 92	66	-	92 92	none
+path_boundary	92 97 92	-	97 97	92 92	none
+path_boundary	92 97 92	97	97	92 92	none
+path_boundary	92 97 92	97 97	-	92 92	none
+path_boundary	92 97 92	-	97 66	92 92	none
+path_boundary	92 97 92	97	66	92 92	none
+path_boundary	92 97 92	97 66	-	92 92	none
+path_boundary	92 97 92	-	66 97	92 92	none
+path_boundary	92 97 92	66	97	92 92	none
+path_boundary	92 97 92	66 97	-	92 92	none
+path_boundary	92 97 92	-	66 66	92 92	none
+path_boundary	92 97 92	66	66	92 92	none
+path_boundary	92 97 92	66 66	-	92 92	none
+path_boundary	92 92 97	-	-	92 92	0
+path_boundary	92 92 97	-	97	92 92	0
+path_boundary	92 92 97	97	-	92 92	0
+path_boundary	92 92 97	-	66	92 92	0
+path_boundary	92 92 97	66	-	92 92	0
+path_boundary	92 92 97	-	97 97	92 92	0
+path_boundary	92 92 97	97	97	92 92	0
+path_boundary	92 92 97	97 97	-	92 92	0
+path_boundary	92 92 97	-	97 66	92 92	0
+path_boundary	92 92 97	97	66	92 92	0
+path_boundary	92 92 97	97 66	-	92 92	0
+path_boundary	92 92 97	-	66 97	92 92	0
+path_boundary	92 92 97	66	97	92 92	0
+path_boundary	92 92 97	66 97	-	92 92	0
+path_boundary	92 92 97	-	66 66	92 92	0
+path_boundary	92 92 97	66	66	92 92	0
+path_boundary	92 92 97	66 66	-	92 92	0
+path_boundary	92 92 92	-	-	92 92	0
+path_boundary	92 92 92	-	97	92 92	0
+path_boundary	92 92 92	97	-	92 92	0
+path_boundary	92 92 92	-	66	92 92	0
+path_boundary	92 92 92	66	-	92 92	0
+path_boundary	92 92 92	-	97 97	92 92	0
+path_boundary	92 92 92	97	97	92 92	0
+path_boundary	92 92 92	97 97	-	92 92	0
+path_boundary	92 92 92	-	97 66	92 92	0
+path_boundary	92 92 92	97	66	92 92	0
+path_boundary	92 92 92	97 66	-	92 92	0
+path_boundary	92 92 92	-	66 97	92 92	0
+path_boundary	92 92 92	66	97	92 92	0
+path_boundary	92 92 92	66 97	-	92 92	0
+path_boundary	92 92 92	-	66 66	92 92	0
+path_boundary	92 92 92	66	66	92 92	0
+path_boundary	92 92 92	66 66	-	92 92	0
+path_boundary	97	-	-	97 97 92	none
+path_boundary	97	-	97	97 97 92	none
+path_boundary	97	97	-	97 97 92	none
+path_boundary	97	-	66	97 97 92	none
+path_boundary	97	66	-	97 97 92	none
+path_boundary	97	-	97 97	97 97 92	none
+path_boundary	97	97	97	97 97 92	none
+path_boundary	97	97 97	-	97 97 92	none
+path_boundary	97	-	97 66	97 97 92	none
+path_boundary	97	97	66	97 97 92	none
+path_boundary	97	97 66	-	97 97 92	none
+path_boundary	97	-	66 97	97 97 92	none
+path_boundary	97	66	97	97 97 92	none
+path_boundary	97	66 97	-	97 97 92	none
+path_boundary	97	-	66 66	97 97 92	none
+path_boundary	97	66	66	97 97 92	none
+path_boundary	97	66 66	-	97 97 92	none
+path_boundary	92	-	-	97 97 92	none
+path_boundary	92	-	97	97 97 92	none
+path_boundary	92	97	-	97 97 92	none
+path_boundary	92	-	66	97 97 92	none
+path_boundary	92	66	-	97 97 92	none
+path_boundary	92	-	97 97	97 97 92	none
+path_boundary	92	97	97	97 97 92	none
+path_boundary	92	97 97	-	97 97 92	none
+path_boundary	92	-	97 66	97 97 92	none
+path_boundary	92	97	66	97 97 92	none
+path_boundary	92	97 66	-	97 97 92	none
+path_boundary	92	-	66 97	97 97 92	none
+path_boundary	92	66	97	97 97 92	none
+path_boundary	92	66 97	-	97 97 92	none
+path_boundary	92	-	66 66	97 97 92	none
+path_boundary	92	66	66	97 97 92	none
+path_boundary	92	66 66	-	97 97 92	none
+path_boundary	97 97	-	-	97 97 92	0
+path_boundary	97 97	-	97	97 97 92	0
+path_boundary	97 97	97	-	97 97 92	0
+path_boundary	97 97	-	66	97 97 92	0
+path_boundary	97 97	66	-	97 97 92	0
+path_boundary	97 97	-	97 97	97 97 92	0
+path_boundary	97 97	97	97	97 97 92	0
+path_boundary	97 97	97 97	-	97 97 92	0
+path_boundary	97 97	-	97 66	97 97 92	0
+path_boundary	97 97	97	66	97 97 92	0
+path_boundary	97 97	97 66	-	97 97 92	0
+path_boundary	97 97	-	66 97	97 97 92	0
+path_boundary	97 97	66	97	97 97 92	0
+path_boundary	97 97	66 97	-	97 97 92	0
+path_boundary	97 97	-	66 66	97 97 92	0
+path_boundary	97 97	66	66	97 97 92	0
+path_boundary	97 97	66 66	-	97 97 92	0
+path_boundary	97 92	-	-	97 97 92	none
+path_boundary	97 92	-	97	97 97 92	none
+path_boundary	97 92	97	-	97 97 92	none
+path_boundary	97 92	-	66	97 97 92	none
+path_boundary	97 92	66	-	97 97 92	none
+path_boundary	97 92	-	97 97	97 97 92	none
+path_boundary	97 92	97	97	97 97 92	none
+path_boundary	97 92	97 97	-	97 97 92	none
+path_boundary	97 92	-	97 66	97 97 92	none
+path_boundary	97 92	97	66	97 97 92	none
+path_boundary	97 92	97 66	-	97 97 92	none
+path_boundary	97 92	-	66 97	97 97 92	none
+path_boundary	97 92	66	97	97 97 92	none
+path_boundary	97 92	66 97	-	97 97 92	none
+path_boundary	97 92	-	66 66	97 97 92	none
+path_boundary	97 92	66	66	97 97 92	none
+path_boundary	97 92	66 66	-	97 97 92	none
+path_boundary	92 97	-	-	97 97 92	none
+path_boundary	92 97	-	97	97 97 92	none
+path_boundary	92 97	97	-	97 97 92	none
+path_boundary	92 97	-	66	97 97 92	none
+path_boundary	92 97	66	-	97 97 92	none
+path_boundary	92 97	-	97 97	97 97 92	none
+path_boundary	92 97	97	97	97 97 92	none
+path_boundary	92 97	97 97	-	97 97 92	none
+path_boundary	92 97	-	97 66	97 97 92	none
+path_boundary	92 97	97	66	97 97 92	none
+path_boundary	92 97	97 66	-	97 97 92	none
+path_boundary	92 97	-	66 97	97 97 92	none
+path_boundary	92 97	66	97	97 97 92	none
+path_boundary	92 97	66 97	-	97 97 92	none
+path_boundary	92 97	-	66 66	97 97 92	none
+path_boundary	92 97	66	66	97 97 92	none
+path_boundary	92 97	66 66	-	97 97 92	none
+path_boundary	92 92	-	-	97 97 92	none
+path_boundary	92 92	-	97	97 97 92	none
+path_boundary	92 92	97	-	97 97 92	none
+path_boundary	92 92	-	66	97 97 92	none
+path_boundary	92 92	66	-	97 97 92	none
+path_boundary	92 92	-	97 97	97 97 92	none
+path_boundary	92 92	97	97	97 97 92	none
+path_boundary	92 92	97 97	-	97 97 92	none
+path_boundary	92 92	-	97 66	97 97 92	none
+path_boundary	92 92	97	66	97 97 92	none
+path_boundary	92 92	97 66	-	97 97 92	none
+path_boundary	92 92	-	66 97	97 97 92	none
+path_boundary	92 92	66	97	97 97 92	none
+path_boundary	92 92	66 97	-	97 97 92	none
+path_boundary	92 92	-	66 66	97 97 92	none
+path_boundary	92 92	66	66	97 97 92	none
+path_boundary	92 92	66 66	-	97 97 92	none
+path_boundary	97 97 97	-	-	97 97 92	1
+path_boundary	97 97 97	-	97	97 97 92	1
+path_boundary	97 97 97	97	-	97 97 92	1
+path_boundary	97 97 97	-	66	97 97 92	1
+path_boundary	97 97 97	66	-	97 97 92	1
+path_boundary	97 97 97	-	97 97	97 97 92	1
+path_boundary	97 97 97	97	97	97 97 92	1
+path_boundary	97 97 97	97 97	-	97 97 92	1
+path_boundary	97 97 97	-	97 66	97 97 92	1
+path_boundary	97 97 97	97	66	97 97 92	1
+path_boundary	97 97 97	97 66	-	97 97 92	1
+path_boundary	97 97 97	-	66 97	97 97 92	1
+path_boundary	97 97 97	66	97	97 97 92	1
+path_boundary	97 97 97	66 97	-	97 97 92	1
+path_boundary	97 97 97	-	66 66	97 97 92	1
+path_boundary	97 97 97	66	66	97 97 92	1
+path_boundary	97 97 97	66 66	-	97 97 92	1
+path_boundary	97 97 92	-	-	97 97 92	0
+path_boundary	97 97 92	-	97	97 97 92	0
+path_boundary	97 97 92	97	-	97 97 92	0
+path_boundary	97 97 92	-	66	97 97 92	0
+path_boundary	97 97 92	66	-	97 97 92	0
+path_boundary	97 97 92	-	97 97	97 97 92	0
+path_boundary	97 97 92	97	97	97 97 92	0
+path_boundary	97 97 92	97 97	-	97 97 92	0
+path_boundary	97 97 92	-	97 66	97 97 92	0
+path_boundary	97 97 92	97	66	97 97 92	0
+path_boundary	97 97 92	97 66	-	97 97 92	0
+path_boundary	97 97 92	-	66 97	97 97 92	0
+path_boundary	97 97 92	66	97	97 97 92	0
+path_boundary	97 97 92	66 97	-	97 97 92	0
+path_boundary	97 97 92	-	66 66	97 97 92	0
+path_boundary	97 97 92	66	66	97 97 92	0
+path_boundary	97 97 92	66 66	-	97 97 92	0
+path_boundary	97 92 97	-	-	97 97 92	none
+path_boundary	97 92 97	-	97	97 97 92	none
+path_boundary	97 92 97	97	-	97 97 92	none
+path_boundary	97 92 97	-	66	97 97 92	none
+path_boundary	97 92 97	66	-	97 97 92	none
+path_boundary	97 92 97	-	97 97	97 97 92	none
+path_boundary	97 92 97	97	97	97 97 92	none
+path_boundary	97 92 97	97 97	-	97 97 92	none
+path_boundary	97 92 97	-	97 66	97 97 92	none
+path_boundary	97 92 97	97	66	97 97 92	none
+path_boundary	97 92 97	97 66	-	97 97 92	none
+path_boundary	97 92 97	-	66 97	97 97 92	none
+path_boundary	97 92 97	66	97	97 97 92	none
+path_boundary	97 92 97	66 97	-	97 97 92	none
+path_boundary	97 92 97	-	66 66	97 97 92	none
+path_boundary	97 92 97	66	66	97 97 92	none
+path_boundary	97 92 97	66 66	-	97 97 92	none
+path_boundary	97 92 92	-	-	97 97 92	none
+path_boundary	97 92 92	-	97	97 97 92	none
+path_boundary	97 92 92	97	-	97 97 92	none
+path_boundary	97 92 92	-	66	97 97 92	none
+path_boundary	97 92 92	66	-	97 97 92	none
+path_boundary	97 92 92	-	97 97	97 97 92	none
+path_boundary	97 92 92	97	97	97 97 92	none
+path_boundary	97 92 92	97 97	-	97 97 92	none
+path_boundary	97 92 92	-	97 66	97 97 92	none
+path_boundary	97 92 92	97	66	97 97 92	none
+path_boundary	97 92 92	97 66	-	97 97 92	none
+path_boundary	97 92 92	-	66 97	97 97 92	none
+path_boundary	97 92 92	66	97	97 97 92	none
+path_boundary	97 92 92	66 97	-	97 97 92	none
+path_boundary	97 92 92	-	66 66	97 97 92	none
+path_boundary	97 92 92	66	66	97 97 92	none
+path_boundary	97 92 92	66 66	-	97 97 92	none
+path_boundary	92 97 97	-	-	97 97 92	1
+path_boundary	92 97 97	-	97	97 97 92	1
+path_boundary	92 97 97	97	-	97 97 92	1
+path_boundary	92 97 97	-	66	97 97 92	1
+path_boundary	92 97 97	66	-	97 97 92	1
+path_boundary	92 97 97	-	97 97	97 97 92	1
+path_boundary	92 97 97	97	97	97 97 92	1
+path_boundary	92 97 97	97 97	-	97 97 92	1
+path_boundary	92 97 97	-	97 66	97 97 92	1
+path_boundary	92 97 97	97	66	97 97 92	1
+path_boundary	92 97 97	97 66	-	97 97 92	1
+path_boundary	92 97 97	-	66 97	97 97 92	1
+path_boundary	92 97 97	66	97	97 97 92	1
+path_boundary	92 97 97	66 97	-	97 97 92	1
+path_boundary	92 97 97	-	66 66	97 97 92	1
+path_boundary	92 97 97	66	66	97 97 92	1
+path_boundary	92 97 97	66 66	-	97 97 92	1
+path_boundary	92 97 92	-	-	97 97 92	none
+path_boundary	92 97 92	-	97	97 97 92	none
+path_boundary	92 97 92	97	-	97 97 92	none
+path_boundary	92 97 92	-	66	97 97 92	none
+path_boundary	92 97 92	66	-	97 97 92	none
+path_boundary	92 97 92	-	97 97	97 97 92	none
+path_boundary	92 97 92	97	97	97 97 92	none
+path_boundary	92 97 92	97 97	-	97 97 92	none
+path_boundary	92 97 92	-	97 66	97 97 92	none
+path_boundary	92 97 92	97	66	97 97 92	none
+path_boundary	92 97 92	97 66	-	97 97 92	none
+path_boundary	92 97 92	-	66 97	97 97 92	none
+path_boundary	92 97 92	66	97	97 97 92	none
+path_boundary	92 97 92	66 97	-	97 97 92	none
+path_boundary	92 97 92	-	66 66	97 97 92	none
+path_boundary	92 97 92	66	66	97 97 92	none
+path_boundary	92 97 92	66 66	-	97 97 92	none
+path_boundary	92 92 97	-	-	97 97 92	none
+path_boundary	92 92 97	-	97	97 97 92	none
+path_boundary	92 92 97	97	-	97 97 92	none
+path_boundary	92 92 97	-	66	97 97 92	none
+path_boundary	92 92 97	66	-	97 97 92	none
+path_boundary	92 92 97	-	97 97	97 97 92	none
+path_boundary	92 92 97	97	97	97 97 92	none
+path_boundary	92 92 97	97 97	-	97 97 92	none
+path_boundary	92 92 97	-	97 66	97 97 92	none
+path_boundary	92 92 97	97	66	97 97 92	none
+path_boundary	92 92 97	97 66	-	97 97 92	none
+path_boundary	92 92 97	-	66 97	97 97 92	none
+path_boundary	92 92 97	66	97	97 97 92	none
+path_boundary	92 92 97	66 97	-	97 97 92	none
+path_boundary	92 92 97	-	66 66	97 97 92	none
+path_boundary	92 92 97	66	66	97 97 92	none
+path_boundary	92 92 97	66 66	-	97 97 92	none
+path_boundary	92 92 92	-	-	97 97 92	none
+path_boundary	92 92 92	-	97	97 97 92	none
+path_boundary	92 92 92	97	-	97 97 92	none
+path_boundary	92 92 92	-	66	97 97 92	none
+path_boundary	92 92 92	66	-	97 97 92	none
+path_boundary	92 92 92	-	97 97	97 97 92	none
+path_boundary	92 92 92	97	97	97 97 92	none
+path_boundary	92 92 92	97 97	-	97 97 92	none
+path_boundary	92 92 92	-	97 66	97 97 92	none
+path_boundary	92 92 92	97	66	97 97 92	none
+path_boundary	92 92 92	97 66	-	97 97 92	none
+path_boundary	92 92 92	-	66 97	97 97 92	none
+path_boundary	92 92 92	66	97	97 97 92	none
+path_boundary	92 92 92	66 97	-	97 97 92	none
+path_boundary	92 92 92	-	66 66	97 97 92	none
+path_boundary	92 92 92	66	66	97 97 92	none
+path_boundary	92 92 92	66 66	-	97 97 92	none
+path_boundary	97	-	-	97 92 97	none
+path_boundary	97	-	97	97 92 97	0
+path_boundary	97	97	-	97 92 97	0
+path_boundary	97	-	66	97 92 97	none
+path_boundary	97	66	-	97 92 97	none
+path_boundary	97	-	97 97	97 92 97	0
+path_boundary	97	97	97	97 92 97	0
+path_boundary	97	97 97	-	97 92 97	0
+path_boundary	97	-	97 66	97 92 97	0
+path_boundary	97	97	66	97 92 97	0
+path_boundary	97	97 66	-	97 92 97	0
+path_boundary	97	-	66 97	97 92 97	none
+path_boundary	97	66	97	97 92 97	none
+path_boundary	97	66 97	-	97 92 97	none
+path_boundary	97	-	66 66	97 92 97	none
+path_boundary	97	66	66	97 92 97	none
+path_boundary	97	66 66	-	97 92 97	none
+path_boundary	92	-	-	97 92 97	none
+path_boundary	92	-	97	97 92 97	none
+path_boundary	92	97	-	97 92 97	none
+path_boundary	92	-	66	97 92 97	none
+path_boundary	92	66	-	97 92 97	none
+path_boundary	92	-	97 97	97 92 97	none
+path_boundary	92	97	97	97 92 97	none
+path_boundary	92	97 97	-	97 92 97	none
+path_boundary	92	-	97 66	97 92 97	none
+path_boundary	92	97	66	97 92 97	none
+path_boundary	92	97 66	-	97 92 97	none
+path_boundary	92	-	66 97	97 92 97	none
+path_boundary	92	66	97	97 92 97	none
+path_boundary	92	66 97	-	97 92 97	none
+path_boundary	92	-	66 66	97 92 97	none
+path_boundary	92	66	66	97 92 97	none
+path_boundary	92	66 66	-	97 92 97	none
+path_boundary	97 97	-	-	97 92 97	none
+path_boundary	97 97	-	97	97 92 97	1
+path_boundary	97 97	97	-	97 92 97	1
+path_boundary	97 97	-	66	97 92 97	none
+path_boundary	97 97	66	-	97 92 97	none
+path_boundary	97 97	-	97 97	97 92 97	1
+path_boundary	97 97	97	97	97 92 97	1
+path_boundary	97 97	97 97	-	97 92 97	1
+path_boundary	97 97	-	97 66	97 92 97	1
+path_boundary	97 97	97	66	97 92 97	1
+path_boundary	97 97	97 66	-	97 92 97	1
+path_boundary	97 97	-	66 97	97 92 97	none
+path_boundary	97 97	66	97	97 92 97	none
+path_boundary	97 97	66 97	-	97 92 97	none
+path_boundary	97 97	-	66 66	97 92 97	none
+path_boundary	97 97	66	66	97 92 97	none
+path_boundary	97 97	66 66	-	97 92 97	none
+path_boundary	97 92	-	-	97 92 97	none
+path_boundary	97 92	-	97	97 92 97	0
+path_boundary	97 92	97	-	97 92 97	0
+path_boundary	97 92	-	66	97 92 97	none
+path_boundary	97 92	66	-	97 92 97	none
+path_boundary	97 92	-	97 97	97 92 97	0
+path_boundary	97 92	97	97	97 92 97	0
+path_boundary	97 92	97 97	-	97 92 97	0
+path_boundary	97 92	-	97 66	97 92 97	0
+path_boundary	97 92	97	66	97 92 97	0
+path_boundary	97 92	97 66	-	97 92 97	0
+path_boundary	97 92	-	66 97	97 92 97	none
+path_boundary	97 92	66	97	97 92 97	none
+path_boundary	97 92	66 97	-	97 92 97	none
+path_boundary	97 92	-	66 66	97 92 97	none
+path_boundary	97 92	66	66	97 92 97	none
+path_boundary	97 92	66 66	-	97 92 97	none
+path_boundary	92 97	-	-	97 92 97	none
+path_boundary	92 97	-	97	97 92 97	1
+path_boundary	92 97	97	-	97 92 97	1
+path_boundary	92 97	-	66	97 92 97	none
+path_boundary	92 97	66	-	97 92 97	none
+path_boundary	92 97	-	97 97	97 92 97	1
+path_boundary	92 97	97	97	97 92 97	1
+path_boundary	92 97	97 97	-	97 92 97	1
+path_boundary	92 97	-	97 66	97 92 97	1
+path_boundary	92 97	97	66	97 92 97	1
+path_boundary	92 97	97 66	-	97 92 97	1
+path_boundary	92 97	-	66 97	97 92 97	none
+path_boundary	92 97	66	97	97 92 97	none
+path_boundary	92 97	66 97	-	97 92 97	none
+path_boundary	92 97	-	66 66	97 92 97	none
+path_boundary	92 97	66	66	97 92 97	none
+path_boundary	92 97	66 66	-	97 92 97	none
+path_boundary	92 92	-	-	97 92 97	none
+path_boundary	92 92	-	97	97 92 97	none
+path_boundary	92 92	97	-	97 92 97	none
+path_boundary	92 92	-	66	97 92 97	none
+path_boundary	92 92	66	-	97 92 97	none
+path_boundary	92 92	-	97 97	97 92 97	none
+path_boundary	92 92	97	97	97 92 97	none
+path_boundary	92 92	97 97	-	97 92 97	none
+path_boundary	92 92	-	97 66	97 92 97	none
+path_boundary	92 92	97	66	97 92 97	none
+path_boundary	92 92	97 66	-	97 92 97	none
+path_boundary	92 92	-	66 97	97 92 97	none
+path_boundary	92 92	66	97	97 92 97	none
+path_boundary	92 92	66 97	-	97 92 97	none
+path_boundary	92 92	-	66 66	97 92 97	none
+path_boundary	92 92	66	66	97 92 97	none
+path_boundary	92 92	66 66	-	97 92 97	none
+path_boundary	97 97 97	-	-	97 92 97	none
+path_boundary	97 97 97	-	97	97 92 97	2
+path_boundary	97 97 97	97	-	97 92 97	2
+path_boundary	97 97 97	-	66	97 92 97	none
+path_boundary	97 97 97	66	-	97 92 97	none
+path_boundary	97 97 97	-	97 97	97 92 97	2
+path_boundary	97 97 97	97	97	97 92 97	2
+path_boundary	97 97 97	97 97	-	97 92 97	2
+path_boundary	97 97 97	-	97 66	97 92 97	2
+path_boundary	97 97 97	97	66	97 92 97	2
+path_boundary	97 97 97	97 66	-	97 92 97	2
+path_boundary	97 97 97	-	66 97	97 92 97	none
+path_boundary	97 97 97	66	97	97 92 97	none
+path_boundary	97 97 97	66 97	-	97 92 97	none
+path_boundary	97 97 97	-	66 66	97 92 97	none
+path_boundary	97 97 97	66	66	97 92 97	none
+path_boundary	97 97 97	66 66	-	97 92 97	none
+path_boundary	97 97 92	-	-	97 92 97	none
+path_boundary	97 97 92	-	97	97 92 97	1
+path_boundary	97 97 92	97	-	97 92 97	1
+path_boundary	97 97 92	-	66	97 92 97	none
+path_boundary	97 97 92	66	-	97 92 97	none
+path_boundary	97 97 92	-	97 97	97 92 97	1
+path_boundary	97 97 92	97	97	97 92 97	1
+path_boundary	97 97 92	97 97	-	97 92 97	1
+path_boundary	97 97 92	-	97 66	97 92 97	1
+path_boundary	97 97 92	97	66	97 92 97	1
+path_boundary	97 97 92	97 66	-	97 92 97	1
+path_boundary	97 97 92	-	66 97	97 92 97	none
+path_boundary	97 97 92	66	97	97 92 97	none
+path_boundary	97 97 92	66 97	-	97 92 97	none
+path_boundary	97 97 92	-	66 66	97 92 97	none
+path_boundary	97 97 92	66	66	97 92 97	none
+path_boundary	97 97 92	66 66	-	97 92 97	none
+path_boundary	97 92 97	-	-	97 92 97	0
+path_boundary	97 92 97	-	97	97 92 97	0
+path_boundary	97 92 97	97	-	97 92 97	0
+path_boundary	97 92 97	-	66	97 92 97	0
+path_boundary	97 92 97	66	-	97 92 97	0
+path_boundary	97 92 97	-	97 97	97 92 97	0
+path_boundary	97 92 97	97	97	97 92 97	0
+path_boundary	97 92 97	97 97	-	97 92 97	0
+path_boundary	97 92 97	-	97 66	97 92 97	0
+path_boundary	97 92 97	97	66	97 92 97	0
+path_boundary	97 92 97	97 66	-	97 92 97	0
+path_boundary	97 92 97	-	66 97	97 92 97	0
+path_boundary	97 92 97	66	97	97 92 97	0
+path_boundary	97 92 97	66 97	-	97 92 97	0
+path_boundary	97 92 97	-	66 66	97 92 97	0
+path_boundary	97 92 97	66	66	97 92 97	0
+path_boundary	97 92 97	66 66	-	97 92 97	0
+path_boundary	97 92 92	-	-	97 92 97	none
+path_boundary	97 92 92	-	97	97 92 97	none
+path_boundary	97 92 92	97	-	97 92 97	none
+path_boundary	97 92 92	-	66	97 92 97	none
+path_boundary	97 92 92	66	-	97 92 97	none
+path_boundary	97 92 92	-	97 97	97 92 97	none
+path_boundary	97 92 92	97	97	97 92 97	none
+path_boundary	97 92 92	97 97	-	97 92 97	none
+path_boundary	97 92 92	-	97 66	97 92 97	none
+path_boundary	97 92 92	97	66	97 92 97	none
+path_boundary	97 92 92	97 66	-	97 92 97	none
+path_boundary	97 92 92	-	66 97	97 92 97	none
+path_boundary	97 92 92	66	97	97 92 97	none
+path_boundary	97 92 92	66 97	-	97 92 97	none
+path_boundary	97 92 92	-	66 66	97 92 97	none
+path_boundary	97 92 92	66	66	97 92 97	none
+path_boundary	97 92 92	66 66	-	97 92 97	none
+path_boundary	92 97 97	-	-	97 92 97	none
+path_boundary	92 97 97	-	97	97 92 97	2
+path_boundary	92 97 97	97	-	97 92 97	2
+path_boundary	92 97 97	-	66	97 92 97	none
+path_boundary	92 97 97	66	-	97 92 97	none
+path_boundary	92 97 97	-	97 97	97 92 97	2
+path_boundary	92 97 97	97	97	97 92 97	2
+path_boundary	92 97 97	97 97	-	97 92 97	2
+path_boundary	92 97 97	-	97 66	97 92 97	2
+path_boundary	92 97 97	97	66	97 92 97	2
+path_boundary	92 97 97	97 66	-	97 92 97	2
+path_boundary	92 97 97	-	66 97	97 92 97	none
+path_boundary	92 97 97	66	97	97 92 97	none
+path_boundary	92 97 97	66 97	-	97 92 97	none
+path_boundary	92 97 97	-	66 66	97 92 97	none
+path_boundary	92 97 97	66	66	97 92 97	none
+path_boundary	92 97 97	66 66	-	97 92 97	none
+path_boundary	92 97 92	-	-	97 92 97	none
+path_boundary	92 97 92	-	97	97 92 97	1
+path_boundary	92 97 92	97	-	97 92 97	1
+path_boundary	92 97 92	-	66	97 92 97	none
+path_boundary	92 97 92	66	-	97 92 97	none
+path_boundary	92 97 92	-	97 97	97 92 97	1
+path_boundary	92 97 92	97	97	97 92 97	1
+path_boundary	92 97 92	97 97	-	97 92 97	1
+path_boundary	92 97 92	-	97 66	97 92 97	1
+path_boundary	92 97 92	97	66	97 92 97	1
+path_boundary	92 97 92	97 66	-	97 92 97	1
+path_boundary	92 97 92	-	66 97	97 92 97	none
+path_boundary	92 97 92	66	97	97 92 97	none
+path_boundary	92 97 92	66 97	-	97 92 97	none
+path_boundary	92 97 92	-	66 66	97 92 97	none
+path_boundary	92 97 92	66	66	97 92 97	none
+path_boundary	92 97 92	66 66	-	97 92 97	none
+path_boundary	92 92 97	-	-	97 92 97	none
+path_boundary	92 92 97	-	97	97 92 97	2
+path_boundary	92 92 97	97	-	97 92 97	2
+path_boundary	92 92 97	-	66	97 92 97	none
+path_boundary	92 92 97	66	-	97 92 97	none
+path_boundary	92 92 97	-	97 97	97 92 97	2
+path_boundary	92 92 97	97	97	97 92 97	2
+path_boundary	92 92 97	97 97	-	97 92 97	2
+path_boundary	92 92 97	-	97 66	97 92 97	2
+path_boundary	92 92 97	97	66	97 92 97	2
+path_boundary	92 92 97	97 66	-	97 92 97	2
+path_boundary	92 92 97	-	66 97	97 92 97	none
+path_boundary	92 92 97	66	97	97 92 97	none
+path_boundary	92 92 97	66 97	-	97 92 97	none
+path_boundary	92 92 97	-	66 66	97 92 97	none
+path_boundary	92 92 97	66	66	97 92 97	none
+path_boundary	92 92 97	66 66	-	97 92 97	none
+path_boundary	92 92 92	-	-	97 92 97	none
+path_boundary	92 92 92	-	97	97 92 97	none
+path_boundary	92 92 92	97	-	97 92 97	none
+path_boundary	92 92 92	-	66	97 92 97	none
+path_boundary	92 92 92	66	-	97 92 97	none
+path_boundary	92 92 92	-	97 97	97 92 97	none
+path_boundary	92 92 92	97	97	97 92 97	none
+path_boundary	92 92 92	97 97	-	97 92 97	none
+path_boundary	92 92 92	-	97 66	97 92 97	none
+path_boundary	92 92 92	97	66	97 92 97	none
+path_boundary	92 92 92	97 66	-	97 92 97	none
+path_boundary	92 92 92	-	66 97	97 92 97	none
+path_boundary	92 92 92	66	97	97 92 97	none
+path_boundary	92 92 92	66 97	-	97 92 97	none
+path_boundary	92 92 92	-	66 66	97 92 97	none
+path_boundary	92 92 92	66	66	97 92 97	none
+path_boundary	92 92 92	66 66	-	97 92 97	none
+path_boundary	97	-	-	97 92 92	none
+path_boundary	97	-	97	97 92 92	none
+path_boundary	97	97	-	97 92 92	none
+path_boundary	97	-	66	97 92 92	none
+path_boundary	97	66	-	97 92 92	none
+path_boundary	97	-	97 97	97 92 92	none
+path_boundary	97	97	97	97 92 92	none
+path_boundary	97	97 97	-	97 92 92	none
+path_boundary	97	-	97 66	97 92 92	none
+path_boundary	97	97	66	97 92 92	none
+path_boundary	97	97 66	-	97 92 92	none
+path_boundary	97	-	66 97	97 92 92	none
+path_boundary	97	66	97	97 92 92	none
+path_boundary	97	66 97	-	97 92 92	none
+path_boundary	97	-	66 66	97 92 92	none
+path_boundary	97	66	66	97 92 92	none
+path_boundary	97	66 66	-	97 92 92	none
+path_boundary	92	-	-	97 92 92	none
+path_boundary	92	-	97	97 92 92	none
+path_boundary	92	97	-	97 92 92	none
+path_boundary	92	-	66	97 92 92	none
+path_boundary	92	66	-	97 92 92	none
+path_boundary	92	-	97 97	97 92 92	none
+path_boundary	92	97	97	97 92 92	none
+path_boundary	92	97 97	-	97 92 92	none
+path_boundary	92	-	97 66	97 92 92	none
+path_boundary	92	97	66	97 92 92	none
+path_boundary	92	97 66	-	97 92 92	none
+path_boundary	92	-	66 97	97 92 92	none
+path_boundary	92	66	97	97 92 92	none
+path_boundary	92	66 97	-	97 92 92	none
+path_boundary	92	-	66 66	97 92 92	none
+path_boundary	92	66	66	97 92 92	none
+path_boundary	92	66 66	-	97 92 92	none
+path_boundary	97 97	-	-	97 92 92	none
+path_boundary	97 97	-	97	97 92 92	none
+path_boundary	97 97	97	-	97 92 92	none
+path_boundary	97 97	-	66	97 92 92	none
+path_boundary	97 97	66	-	97 92 92	none
+path_boundary	97 97	-	97 97	97 92 92	none
+path_boundary	97 97	97	97	97 92 92	none
+path_boundary	97 97	97 97	-	97 92 92	none
+path_boundary	97 97	-	97 66	97 92 92	none
+path_boundary	97 97	97	66	97 92 92	none
+path_boundary	97 97	97 66	-	97 92 92	none
+path_boundary	97 97	-	66 97	97 92 92	none
+path_boundary	97 97	66	97	97 92 92	none
+path_boundary	97 97	66 97	-	97 92 92	none
+path_boundary	97 97	-	66 66	97 92 92	none
+path_boundary	97 97	66	66	97 92 92	none
+path_boundary	97 97	66 66	-	97 92 92	none
+path_boundary	97 92	-	-	97 92 92	none
+path_boundary	97 92	-	97	97 92 92	none
+path_boundary	97 92	97	-	97 92 92	none
+path_boundary	97 92	-	66	97 92 92	none
+path_boundary	97 92	66	-	97 92 92	none
+path_boundary	97 92	-	97 97	97 92 92	none
+path_boundary	97 92	97	97	97 92 92	none
+path_boundary	97 92	97 97	-	97 92 92	none
+path_boundary	97 92	-	97 66	97 92 92	none
+path_boundary	97 92	97	66	97 92 92	none
+path_boundary	97 92	97 66	-	97 92 92	none
+path_boundary	97 92	-	66 97	97 92 92	none
+path_boundary	97 92	66	97	97 92 92	none
+path_boundary	97 92	66 97	-	97 92 92	none
+path_boundary	97 92	-	66 66	97 92 92	none
+path_boundary	97 92	66	66	97 92 92	none
+path_boundary	97 92	66 66	-	97 92 92	none
+path_boundary	92 97	-	-	97 92 92	none
+path_boundary	92 97	-	97	97 92 92	none
+path_boundary	92 97	97	-	97 92 92	none
+path_boundary	92 97	-	66	97 92 92	none
+path_boundary	92 97	66	-	97 92 92	none
+path_boundary	92 97	-	97 97	97 92 92	none
+path_boundary	92 97	97	97	97 92 92	none
+path_boundary	92 97	97 97	-	97 92 92	none
+path_boundary	92 97	-	97 66	97 92 92	none
+path_boundary	92 97	97	66	97 92 92	none
+path_boundary	92 97	97 66	-	97 92 92	none
+path_boundary	92 97	-	66 97	97 92 92	none
+path_boundary	92 97	66	97	97 92 92	none
+path_boundary	92 97	66 97	-	97 92 92	none
+path_boundary	92 97	-	66 66	97 92 92	none
+path_boundary	92 97	66	66	97 92 92	none
+path_boundary	92 97	66 66	-	97 92 92	none
+path_boundary	92 92	-	-	97 92 92	none
+path_boundary	92 92	-	97	97 92 92	none
+path_boundary	92 92	97	-	97 92 92	none
+path_boundary	92 92	-	66	97 92 92	none
+path_boundary	92 92	66	-	97 92 92	none
+path_boundary	92 92	-	97 97	97 92 92	none
+path_boundary	92 92	97	97	97 92 92	none
+path_boundary	92 92	97 97	-	97 92 92	none
+path_boundary	92 92	-	97 66	97 92 92	none
+path_boundary	92 92	97	66	97 92 92	none
+path_boundary	92 92	97 66	-	97 92 92	none
+path_boundary	92 92	-	66 97	97 92 92	none
+path_boundary	92 92	66	97	97 92 92	none
+path_boundary	92 92	66 97	-	97 92 92	none
+path_boundary	92 92	-	66 66	97 92 92	none
+path_boundary	92 92	66	66	97 92 92	none
+path_boundary	92 92	66 66	-	97 92 92	none
+path_boundary	97 97 97	-	-	97 92 92	none
+path_boundary	97 97 97	-	97	97 92 92	none
+path_boundary	97 97 97	97	-	97 92 92	none
+path_boundary	97 97 97	-	66	97 92 92	none
+path_boundary	97 97 97	66	-	97 92 92	none
+path_boundary	97 97 97	-	97 97	97 92 92	none
+path_boundary	97 97 97	97	97	97 92 92	none
+path_boundary	97 97 97	97 97	-	97 92 92	none
+path_boundary	97 97 97	-	97 66	97 92 92	none
+path_boundary	97 97 97	97	66	97 92 92	none
+path_boundary	97 97 97	97 66	-	97 92 92	none
+path_boundary	97 97 97	-	66 97	97 92 92	none
+path_boundary	97 97 97	66	97	97 92 92	none
+path_boundary	97 97 97	66 97	-	97 92 92	none
+path_boundary	97 97 97	-	66 66	97 92 92	none
+path_boundary	97 97 97	66	66	97 92 92	none
+path_boundary	97 97 97	66 66	-	97 92 92	none
+path_boundary	97 97 92	-	-	97 92 92	none
+path_boundary	97 97 92	-	97	97 92 92	none
+path_boundary	97 97 92	97	-	97 92 92	none
+path_boundary	97 97 92	-	66	97 92 92	none
+path_boundary	97 97 92	66	-	97 92 92	none
+path_boundary	97 97 92	-	97 97	97 92 92	none
+path_boundary	97 97 92	97	97	97 92 92	none
+path_boundary	97 97 92	97 97	-	97 92 92	none
+path_boundary	97 97 92	-	97 66	97 92 92	none
+path_boundary	97 97 92	97	66	97 92 92	none
+path_boundary	97 97 92	97 66	-	97 92 92	none
+path_boundary	97 97 92	-	66 97	97 92 92	none
+path_boundary	97 97 92	66	97	97 92 92	none
+path_boundary	97 97 92	66 97	-	97 92 92	none
+path_boundary	97 97 92	-	66 66	97 92 92	none
+path_boundary	97 97 92	66	66	97 92 92	none
+path_boundary	97 97 92	66 66	-	97 92 92	none
+path_boundary	97 92 97	-	-	97 92 92	none
+path_boundary	97 92 97	-	97	97 92 92	none
+path_boundary	97 92 97	97	-	97 92 92	none
+path_boundary	97 92 97	-	66	97 92 92	none
+path_boundary	97 92 97	66	-	97 92 92	none
+path_boundary	97 92 97	-	97 97	97 92 92	none
+path_boundary	97 92 97	97	97	97 92 92	none
+path_boundary	97 92 97	97 97	-	97 92 92	none
+path_boundary	97 92 97	-	97 66	97 92 92	none
+path_boundary	97 92 97	97	66	97 92 92	none
+path_boundary	97 92 97	97 66	-	97 92 92	none
+path_boundary	97 92 97	-	66 97	97 92 92	none
+path_boundary	97 92 97	66	97	97 92 92	none
+path_boundary	97 92 97	66 97	-	97 92 92	none
+path_boundary	97 92 97	-	66 66	97 92 92	none
+path_boundary	97 92 97	66	66	97 92 92	none
+path_boundary	97 92 97	66 66	-	97 92 92	none
+path_boundary	97 92 92	-	-	97 92 92	0
+path_boundary	97 92 92	-	97	97 92 92	0
+path_boundary	97 92 92	97	-	97 92 92	0
+path_boundary	97 92 92	-	66	97 92 92	0
+path_boundary	97 92 92	66	-	97 92 92	0
+path_boundary	97 92 92	-	97 97	97 92 92	0
+path_boundary	97 92 92	97	97	97 92 92	0
+path_boundary	97 92 92	97 97	-	97 92 92	0
+path_boundary	97 92 92	-	97 66	97 92 92	0
+path_boundary	97 92 92	97	66	97 92 92	0
+path_boundary	97 92 92	97 66	-	97 92 92	0
+path_boundary	97 92 92	-	66 97	97 92 92	0
+path_boundary	97 92 92	66	97	97 92 92	0
+path_boundary	97 92 92	66 97	-	97 92 92	0
+path_boundary	97 92 92	-	66 66	97 92 92	0
+path_boundary	97 92 92	66	66	97 92 92	0
+path_boundary	97 92 92	66 66	-	97 92 92	0
+path_boundary	92 97 97	-	-	97 92 92	none
+path_boundary	92 97 97	-	97	97 92 92	none
+path_boundary	92 97 97	97	-	97 92 92	none
+path_boundary	92 97 97	-	66	97 92 92	none
+path_boundary	92 97 97	66	-	97 92 92	none
+path_boundary	92 97 97	-	97 97	97 92 92	none
+path_boundary	92 97 97	97	97	97 92 92	none
+path_boundary	92 97 97	97 97	-	97 92 92	none
+path_boundary	92 97 97	-	97 66	97 92 92	none
+path_boundary	92 97 97	97	66	97 92 92	none
+path_boundary	92 97 97	97 66	-	97 92 92	none
+path_boundary	92 97 97	-	66 97	97 92 92	none
+path_boundary	92 97 97	66	97	97 92 92	none
+path_boundary	92 97 97	66 97	-	97 92 92	none
+path_boundary	92 97 97	-	66 66	97 92 92	none
+path_boundary	92 97 97	66	66	97 92 92	none
+path_boundary	92 97 97	66 66	-	97 92 92	none
+path_boundary	92 97 92	-	-	97 92 92	none
+path_boundary	92 97 92	-	97	97 92 92	none
+path_boundary	92 97 92	97	-	97 92 92	none
+path_boundary	92 97 92	-	66	97 92 92	none
+path_boundary	92 97 92	66	-	97 92 92	none
+path_boundary	92 97 92	-	97 97	97 92 92	none
+path_boundary	92 97 92	97	97	97 92 92	none
+path_boundary	92 97 92	97 97	-	97 92 92	none
+path_boundary	92 97 92	-	97 66	97 92 92	none
+path_boundary	92 97 92	97	66	97 92 92	none
+path_boundary	92 97 92	97 66	-	97 92 92	none
+path_boundary	92 97 92	-	66 97	97 92 92	none
+path_boundary	92 97 92	66	97	97 92 92	none
+path_boundary	92 97 92	66 97	-	97 92 92	none
+path_boundary	92 97 92	-	66 66	97 92 92	none
+path_boundary	92 97 92	66	66	97 92 92	none
+path_boundary	92 97 92	66 66	-	97 92 92	none
+path_boundary	92 92 97	-	-	97 92 92	none
+path_boundary	92 92 97	-	97	97 92 92	none
+path_boundary	92 92 97	97	-	97 92 92	none
+path_boundary	92 92 97	-	66	97 92 92	none
+path_boundary	92 92 97	66	-	97 92 92	none
+path_boundary	92 92 97	-	97 97	97 92 92	none
+path_boundary	92 92 97	97	97	97 92 92	none
+path_boundary	92 92 97	97 97	-	97 92 92	none
+path_boundary	92 92 97	-	97 66	97 92 92	none
+path_boundary	92 92 97	97	66	97 92 92	none
+path_boundary	92 92 97	97 66	-	97 92 92	none
+path_boundary	92 92 97	-	66 97	97 92 92	none
+path_boundary	92 92 97	66	97	97 92 92	none
+path_boundary	92 92 97	66 97	-	97 92 92	none
+path_boundary	92 92 97	-	66 66	97 92 92	none
+path_boundary	92 92 97	66	66	97 92 92	none
+path_boundary	92 92 97	66 66	-	97 92 92	none
+path_boundary	92 92 92	-	-	97 92 92	none
+path_boundary	92 92 92	-	97	97 92 92	none
+path_boundary	92 92 92	97	-	97 92 92	none
+path_boundary	92 92 92	-	66	97 92 92	none
+path_boundary	92 92 92	66	-	97 92 92	none
+path_boundary	92 92 92	-	97 97	97 92 92	none
+path_boundary	92 92 92	97	97	97 92 92	none
+path_boundary	92 92 92	97 97	-	97 92 92	none
+path_boundary	92 92 92	-	97 66	97 92 92	none
+path_boundary	92 92 92	97	66	97 92 92	none
+path_boundary	92 92 92	97 66	-	97 92 92	none
+path_boundary	92 92 92	-	66 97	97 92 92	none
+path_boundary	92 92 92	66	97	97 92 92	none
+path_boundary	92 92 92	66 97	-	97 92 92	none
+path_boundary	92 92 92	-	66 66	97 92 92	none
+path_boundary	92 92 92	66	66	97 92 92	none
+path_boundary	92 92 92	66 66	-	97 92 92	none
+path_boundary	97	-	-	92 97 97	none
+path_boundary	97	-	97	92 97 97	none
+path_boundary	97	97	-	92 97 97	none
+path_boundary	97	-	66	92 97 97	none
+path_boundary	97	66	-	92 97 97	none
+path_boundary	97	-	97 97	92 97 97	1
+path_boundary	97	97	97	92 97 97	1
+path_boundary	97	97 97	-	92 97 97	1
+path_boundary	97	-	97 66	92 97 97	none
+path_boundary	97	97	66	92 97 97	none
+path_boundary	97	97 66	-	92 97 97	none
+path_boundary	97	-	66 97	92 97 97	none
+path_boundary	97	66	97	92 97 97	none
+path_boundary	97	66 97	-	92 97 97	none
+path_boundary	97	-	66 66	92 97 97	none
+path_boundary	97	66	66	92 97 97	none
+path_boundary	97	66 66	-	92 97 97	none
+path_boundary	92	-	-	92 97 97	none
+path_boundary	92	-	97	92 97 97	none
+path_boundary	92	97	-	92 97 97	none
+path_boundary	92	-	66	92 97 97	none
+path_boundary	92	66	-	92 97 97	none
+path_boundary	92	-	97 97	92 97 97	0
+path_boundary	92	97	97	92 97 97	0
+path_boundary	92	97 97	-	92 97 97	0
+path_boundary	92	-	97 66	92 97 97	none
+path_boundary	92	97	66	92 97 97	none
+path_boundary	92	97 66	-	92 97 97	none
+path_boundary	92	-	66 97	92 97 97	none
+path_boundary	92	66	97	92 97 97	none
+path_boundary	92	66 97	-	92 97 97	none
+path_boundary	92	-	66 66	92 97 97	none
+path_boundary	92	66	66	92 97 97	none
+path_boundary	92	66 66	-	92 97 97	none
+path_boundary	97 97	-	-	92 97 97	none
+path_boundary	97 97	-	97	92 97 97	none
+path_boundary	97 97	97	-	92 97 97	none
+path_boundary	97 97	-	66	92 97 97	none
+path_boundary	97 97	66	-	92 97 97	none
+path_boundary	97 97	-	97 97	92 97 97	2
+path_boundary	97 97	97	97	92 97 97	2
+path_boundary	97 97	97 97	-	92 97 97	2
+path_boundary	97 97	-	97 66	92 97 97	none
+path_boundary	97 97	97	66	92 97 97	none
+path_boundary	97 97	97 66	-	92 97 97	none
+path_boundary	97 97	-	66 97	92 97 97	none
+path_boundary	97 97	66	97	92 97 97	none
+path_boundary	97 97	66 97	-	92 97 97	none
+path_boundary	97 97	-	66 66	92 97 97	none
+path_boundary	97 97	66	66	92 97 97	none
+path_boundary	97 97	66 66	-	92 97 97	none
+path_boundary	97 92	-	-	92 97 97	none
+path_boundary	97 92	-	97	92 97 97	none
+path_boundary	97 92	97	-	92 97 97	none
+path_boundary	97 92	-	66	92 97 97	none
+path_boundary	97 92	66	-	92 97 97	none
+path_boundary	97 92	-	97 97	92 97 97	1
+path_boundary	97 92	97	97	92 97 97	1
+path_boundary	97 92	97 97	-	92 97 97	1
+path_boundary	97 92	-	97 66	92 97 97	none
+path_boundary	97 92	97	66	92 97 97	none
+path_boundary	97 92	97 66	-	92 97 97	none
+path_boundary	97 92	-	66 97	92 97 97	none
+path_boundary	97 92	66	97	92 97 97	none
+path_boundary	97 92	66 97	-	92 97 97	none
+path_boundary	97 92	-	66 66	92 97 97	none
+path_boundary	97 92	66	66	92 97 97	none
+path_boundary	97 92	66 66	-	92 97 97	none
+path_boundary	92 97	-	-	92 97 97	none
+path_boundary	92 97	-	97	92 97 97	none
+path_boundary	92 97	97	-	92 97 97	none
+path_boundary	92 97	-	66	92 97 97	none
+path_boundary	92 97	66	-	92 97 97	none
+path_boundary	92 97	-	97 97	92 97 97	2
+path_boundary	92 97	97	97	92 97 97	2
+path_boundary	92 97	97 97	-	92 97 97	2
+path_boundary	92 97	-	97 66	92 97 97	none
+path_boundary	92 97	97	66	92 97 97	none
+path_boundary	92 97	97 66	-	92 97 97	none
+path_boundary	92 97	-	66 97	92 97 97	none
+path_boundary	92 97	66	97	92 97 97	none
+path_boundary	92 97	66 97	-	92 97 97	none
+path_boundary	92 97	-	66 66	92 97 97	none
+path_boundary	92 97	66	66	92 97 97	none
+path_boundary	92 97	66 66	-	92 97 97	none
+path_boundary	92 92	-	-	92 97 97	none
+path_boundary	92 92	-	97	92 97 97	none
+path_boundary	92 92	97	-	92 97 97	none
+path_boundary	92 92	-	66	92 97 97	none
+path_boundary	92 92	66	-	92 97 97	none
+path_boundary	92 92	-	97 97	92 97 97	1
+path_boundary	92 92	97	97	92 97 97	1
+path_boundary	92 92	97 97	-	92 97 97	1
+path_boundary	92 92	-	97 66	92 97 97	none
+path_boundary	92 92	97	66	92 97 97	none
+path_boundary	92 92	97 66	-	92 97 97	none
+path_boundary	92 92	-	66 97	92 97 97	none
+path_boundary	92 92	66	97	92 97 97	none
+path_boundary	92 92	66 97	-	92 97 97	none
+path_boundary	92 92	-	66 66	92 97 97	none
+path_boundary	92 92	66	66	92 97 97	none
+path_boundary	92 92	66 66	-	92 97 97	none
+path_boundary	97 97 97	-	-	92 97 97	none
+path_boundary	97 97 97	-	97	92 97 97	none
+path_boundary	97 97 97	97	-	92 97 97	none
+path_boundary	97 97 97	-	66	92 97 97	none
+path_boundary	97 97 97	66	-	92 97 97	none
+path_boundary	97 97 97	-	97 97	92 97 97	3
+path_boundary	97 97 97	97	97	92 97 97	3
+path_boundary	97 97 97	97 97	-	92 97 97	3
+path_boundary	97 97 97	-	97 66	92 97 97	none
+path_boundary	97 97 97	97	66	92 97 97	none
+path_boundary	97 97 97	97 66	-	92 97 97	none
+path_boundary	97 97 97	-	66 97	92 97 97	none
+path_boundary	97 97 97	66	97	92 97 97	none
+path_boundary	97 97 97	66 97	-	92 97 97	none
+path_boundary	97 97 97	-	66 66	92 97 97	none
+path_boundary	97 97 97	66	66	92 97 97	none
+path_boundary	97 97 97	66 66	-	92 97 97	none
+path_boundary	97 97 92	-	-	92 97 97	none
+path_boundary	97 97 92	-	97	92 97 97	none
+path_boundary	97 97 92	97	-	92 97 97	none
+path_boundary	97 97 92	-	66	92 97 97	none
+path_boundary	97 97 92	66	-	92 97 97	none
+path_boundary	97 97 92	-	97 97	92 97 97	2
+path_boundary	97 97 92	97	97	92 97 97	2
+path_boundary	97 97 92	97 97	-	92 97 97	2
+path_boundary	97 97 92	-	97 66	92 97 97	none
+path_boundary	97 97 92	97	66	92 97 97	none
+path_boundary	97 97 92	97 66	-	92 97 97	none
+path_boundary	97 97 92	-	66 97	92 97 97	none
+path_boundary	97 97 92	66	97	92 97 97	none
+path_boundary	97 97 92	66 97	-	92 97 97	none
+path_boundary	97 97 92	-	66 66	92 97 97	none
+path_boundary	97 97 92	66	66	92 97 97	none
+path_boundary	97 97 92	66 66	-	92 97 97	none
+path_boundary	97 92 97	-	-	92 97 97	none
+path_boundary	97 92 97	-	97	92 97 97	none
+path_boundary	97 92 97	97	-	92 97 97	none
+path_boundary	97 92 97	-	66	92 97 97	none
+path_boundary	97 92 97	66	-	92 97 97	none
+path_boundary	97 92 97	-	97 97	92 97 97	3
+path_boundary	97 92 97	97	97	92 97 97	3
+path_boundary	97 92 97	97 97	-	92 97 97	3
+path_boundary	97 92 97	-	97 66	92 97 97	none
+path_boundary	97 92 97	97	66	92 97 97	none
+path_boundary	97 92 97	97 66	-	92 97 97	none
+path_boundary	97 92 97	-	66 97	92 97 97	none
+path_boundary	97 92 97	66	97	92 97 97	none
+path_boundary	97 92 97	66 97	-	92 97 97	none
+path_boundary	97 92 97	-	66 66	92 97 97	none
+path_boundary	97 92 97	66	66	92 97 97	none
+path_boundary	97 92 97	66 66	-	92 97 97	none
+path_boundary	97 92 92	-	-	92 97 97	none
+path_boundary	97 92 92	-	97	92 97 97	none
+path_boundary	97 92 92	97	-	92 97 97	none
+path_boundary	97 92 92	-	66	92 97 97	none
+path_boundary	97 92 92	66	-	92 97 97	none
+path_boundary	97 92 92	-	97 97	92 97 97	2
+path_boundary	97 92 92	97	97	92 97 97	2
+path_boundary	97 92 92	97 97	-	92 97 97	2
+path_boundary	97 92 92	-	97 66	92 97 97	none
+path_boundary	97 92 92	97	66	92 97 97	none
+path_boundary	97 92 92	97 66	-	92 97 97	none
+path_boundary	97 92 92	-	66 97	92 97 97	none
+path_boundary	97 92 92	66	97	92 97 97	none
+path_boundary	97 92 92	66 97	-	92 97 97	none
+path_boundary	97 92 92	-	66 66	92 97 97	none
+path_boundary	97 92 92	66	66	92 97 97	none
+path_boundary	97 92 92	66 66	-	92 97 97	none
+path_boundary	92 97 97	-	-	92 97 97	0
+path_boundary	92 97 97	-	97	92 97 97	0
+path_boundary	92 97 97	97	-	92 97 97	0
+path_boundary	92 97 97	-	66	92 97 97	0
+path_boundary	92 97 97	66	-	92 97 97	0
+path_boundary	92 97 97	-	97 97	92 97 97	0
+path_boundary	92 97 97	97	97	92 97 97	0
+path_boundary	92 97 97	97 97	-	92 97 97	0
+path_boundary	92 97 97	-	97 66	92 97 97	0
+path_boundary	92 97 97	97	66	92 97 97	0
+path_boundary	92 97 97	97 66	-	92 97 97	0
+path_boundary	92 97 97	-	66 97	92 97 97	0
+path_boundary	92 97 97	66	97	92 97 97	0
+path_boundary	92 97 97	66 97	-	92 97 97	0
+path_boundary	92 97 97	-	66 66	92 97 97	0
+path_boundary	92 97 97	66	66	92 97 97	0
+path_boundary	92 97 97	66 66	-	92 97 97	0
+path_boundary	92 97 92	-	-	92 97 97	none
+path_boundary	92 97 92	-	97	92 97 97	none
+path_boundary	92 97 92	97	-	92 97 97	none
+path_boundary	92 97 92	-	66	92 97 97	none
+path_boundary	92 97 92	66	-	92 97 97	none
+path_boundary	92 97 92	-	97 97	92 97 97	2
+path_boundary	92 97 92	97	97	92 97 97	2
+path_boundary	92 97 92	97 97	-	92 97 97	2
+path_boundary	92 97 92	-	97 66	92 97 97	none
+path_boundary	92 97 92	97	66	92 97 97	none
+path_boundary	92 97 92	97 66	-	92 97 97	none
+path_boundary	92 97 92	-	66 97	92 97 97	none
+path_boundary	92 97 92	66	97	92 97 97	none
+path_boundary	92 97 92	66 97	-	92 97 97	none
+path_boundary	92 97 92	-	66 66	92 97 97	none
+path_boundary	92 97 92	66	66	92 97 97	none
+path_boundary	92 97 92	66 66	-	92 97 97	none
+path_boundary	92 92 97	-	-	92 97 97	none
+path_boundary	92 92 97	-	97	92 97 97	none
+path_boundary	92 92 97	97	-	92 97 97	none
+path_boundary	92 92 97	-	66	92 97 97	none
+path_boundary	92 92 97	66	-	92 97 97	none
+path_boundary	92 92 97	-	97 97	92 97 97	3
+path_boundary	92 92 97	97	97	92 97 97	3
+path_boundary	92 92 97	97 97	-	92 97 97	3
+path_boundary	92 92 97	-	97 66	92 97 97	none
+path_boundary	92 92 97	97	66	92 97 97	none
+path_boundary	92 92 97	97 66	-	92 97 97	none
+path_boundary	92 92 97	-	66 97	92 97 97	none
+path_boundary	92 92 97	66	97	92 97 97	none
+path_boundary	92 92 97	66 97	-	92 97 97	none
+path_boundary	92 92 97	-	66 66	92 97 97	none
+path_boundary	92 92 97	66	66	92 97 97	none
+path_boundary	92 92 97	66 66	-	92 97 97	none
+path_boundary	92 92 92	-	-	92 97 97	none
+path_boundary	92 92 92	-	97	92 97 97	none
+path_boundary	92 92 92	97	-	92 97 97	none
+path_boundary	92 92 92	-	66	92 97 97	none
+path_boundary	92 92 92	66	-	92 97 97	none
+path_boundary	92 92 92	-	97 97	92 97 97	2
+path_boundary	92 92 92	97	97	92 97 97	2
+path_boundary	92 92 92	97 97	-	92 97 97	2
+path_boundary	92 92 92	-	97 66	92 97 97	none
+path_boundary	92 92 92	97	66	92 97 97	none
+path_boundary	92 92 92	97 66	-	92 97 97	none
+path_boundary	92 92 92	-	66 97	92 97 97	none
+path_boundary	92 92 92	66	97	92 97 97	none
+path_boundary	92 92 92	66 97	-	92 97 97	none
+path_boundary	92 92 92	-	66 66	92 97 97	none
+path_boundary	92 92 92	66	66	92 97 97	none
+path_boundary	92 92 92	66 66	-	92 97 97	none
+path_boundary	97	-	-	92 97 92	none
+path_boundary	97	-	97	92 97 92	none
+path_boundary	97	97	-	92 97 92	none
+path_boundary	97	-	66	92 97 92	none
+path_boundary	97	66	-	92 97 92	none
+path_boundary	97	-	97 97	92 97 92	none
+path_boundary	97	97	97	92 97 92	none
+path_boundary	97	97 97	-	92 97 92	none
+path_boundary	97	-	97 66	92 97 92	none
+path_boundary	97	97	66	92 97 92	none
+path_boundary	97	97 66	-	92 97 92	none
+path_boundary	97	-	66 97	92 97 92	none
+path_boundary	97	66	97	92 97 92	none
+path_boundary	97	66 97	-	92 97 92	none
+path_boundary	97	-	66 66	92 97 92	none
+path_boundary	97	66	66	92 97 92	none
+path_boundary	97	66 66	-	92 97 92	none
+path_boundary	92	-	-	92 97 92	none
+path_boundary	92	-	97	92 97 92	none
+path_boundary	92	97	-	92 97 92	none
+path_boundary	92	-	66	92 97 92	none
+path_boundary	92	66	-	92 97 92	none
+path_boundary	92	-	97 97	92 97 92	none
+path_boundary	92	97	97	92 97 92	none
+path_boundary	92	97 97	-	92 97 92	none
+path_boundary	92	-	97 66	92 97 92	none
+path_boundary	92	97	66	92 97 92	none
+path_boundary	92	97 66	-	92 97 92	none
+path_boundary	92	-	66 97	92 97 92	none
+path_boundary	92	66	97	92 97 92	none
+path_boundary	92	66 97	-	92 97 92	none
+path_boundary	92	-	66 66	92 97 92	none
+path_boundary	92	66	66	92 97 92	none
+path_boundary	92	66 66	-	92 97 92	none
+path_boundary	97 97	-	-	92 97 92	none
+path_boundary	97 97	-	97	92 97 92	none
+path_boundary	97 97	97	-	92 97 92	none
+path_boundary	97 97	-	66	92 97 92	none
+path_boundary	97 97	66	-	92 97 92	none
+path_boundary	97 97	-	97 97	92 97 92	none
+path_boundary	97 97	97	97	92 97 92	none
+path_boundary	97 97	97 97	-	92 97 92	none
+path_boundary	97 97	-	97 66	92 97 92	none
+path_boundary	97 97	97	66	92 97 92	none
+path_boundary	97 97	97 66	-	92 97 92	none
+path_boundary	97 97	-	66 97	92 97 92	none
+path_boundary	97 97	66	97	92 97 92	none
+path_boundary	97 97	66 97	-	92 97 92	none
+path_boundary	97 97	-	66 66	92 97 92	none
+path_boundary	97 97	66	66	92 97 92	none
+path_boundary	97 97	66 66	-	92 97 92	none
+path_boundary	97 92	-	-	92 97 92	none
+path_boundary	97 92	-	97	92 97 92	none
+path_boundary	97 92	97	-	92 97 92	none
+path_boundary	97 92	-	66	92 97 92	none
+path_boundary	97 92	66	-	92 97 92	none
+path_boundary	97 92	-	97 97	92 97 92	none
+path_boundary	97 92	97	97	92 97 92	none
+path_boundary	97 92	97 97	-	92 97 92	none
+path_boundary	97 92	-	97 66	92 97 92	none
+path_boundary	97 92	97	66	92 97 92	none
+path_boundary	97 92	97 66	-	92 97 92	none
+path_boundary	97 92	-	66 97	92 97 92	none
+path_boundary	97 92	66	97	92 97 92	none
+path_boundary	97 92	66 97	-	92 97 92	none
+path_boundary	97 92	-	66 66	92 97 92	none
+path_boundary	97 92	66	66	92 97 92	none
+path_boundary	97 92	66 66	-	92 97 92	none
+path_boundary	92 97	-	-	92 97 92	0
+path_boundary	92 97	-	97	92 97 92	0
+path_boundary	92 97	97	-	92 97 92	0
+path_boundary	92 97	-	66	92 97 92	0
+path_boundary	92 97	66	-	92 97 92	0
+path_boundary	92 97	-	97 97	92 97 92	0
+path_boundary	92 97	97	97	92 97 92	0
+path_boundary	92 97	97 97	-	92 97 92	0
+path_boundary	92 97	-	97 66	92 97 92	0
+path_boundary	92 97	97	66	92 97 92	0
+path_boundary	92 97	97 66	-	92 97 92	0
+path_boundary	92 97	-	66 97	92 97 92	0
+path_boundary	92 97	66	97	92 97 92	0
+path_boundary	92 97	66 97	-	92 97 92	0
+path_boundary	92 97	-	66 66	92 97 92	0
+path_boundary	92 97	66	66	92 97 92	0
+path_boundary	92 97	66 66	-	92 97 92	0
+path_boundary	92 92	-	-	92 97 92	none
+path_boundary	92 92	-	97	92 97 92	none
+path_boundary	92 92	97	-	92 97 92	none
+path_boundary	92 92	-	66	92 97 92	none
+path_boundary	92 92	66	-	92 97 92	none
+path_boundary	92 92	-	97 97	92 97 92	none
+path_boundary	92 92	97	97	92 97 92	none
+path_boundary	92 92	97 97	-	92 97 92	none
+path_boundary	92 92	-	97 66	92 97 92	none
+path_boundary	92 92	97	66	92 97 92	none
+path_boundary	92 92	97 66	-	92 97 92	none
+path_boundary	92 92	-	66 97	92 97 92	none
+path_boundary	92 92	66	97	92 97 92	none
+path_boundary	92 92	66 97	-	92 97 92	none
+path_boundary	92 92	-	66 66	92 97 92	none
+path_boundary	92 92	66	66	92 97 92	none
+path_boundary	92 92	66 66	-	92 97 92	none
+path_boundary	97 97 97	-	-	92 97 92	none
+path_boundary	97 97 97	-	97	92 97 92	none
+path_boundary	97 97 97	97	-	92 97 92	none
+path_boundary	97 97 97	-	66	92 97 92	none
+path_boundary	97 97 97	66	-	92 97 92	none
+path_boundary	97 97 97	-	97 97	92 97 92	none
+path_boundary	97 97 97	97	97	92 97 92	none
+path_boundary	97 97 97	97 97	-	92 97 92	none
+path_boundary	97 97 97	-	97 66	92 97 92	none
+path_boundary	97 97 97	97	66	92 97 92	none
+path_boundary	97 97 97	97 66	-	92 97 92	none
+path_boundary	97 97 97	-	66 97	92 97 92	none
+path_boundary	97 97 97	66	97	92 97 92	none
+path_boundary	97 97 97	66 97	-	92 97 92	none
+path_boundary	97 97 97	-	66 66	92 97 92	none
+path_boundary	97 97 97	66	66	92 97 92	none
+path_boundary	97 97 97	66 66	-	92 97 92	none
+path_boundary	97 97 92	-	-	92 97 92	none
+path_boundary	97 97 92	-	97	92 97 92	none
+path_boundary	97 97 92	97	-	92 97 92	none
+path_boundary	97 97 92	-	66	92 97 92	none
+path_boundary	97 97 92	66	-	92 97 92	none
+path_boundary	97 97 92	-	97 97	92 97 92	none
+path_boundary	97 97 92	97	97	92 97 92	none
+path_boundary	97 97 92	97 97	-	92 97 92	none
+path_boundary	97 97 92	-	97 66	92 97 92	none
+path_boundary	97 97 92	97	66	92 97 92	none
+path_boundary	97 97 92	97 66	-	92 97 92	none
+path_boundary	97 97 92	-	66 97	92 97 92	none
+path_boundary	97 97 92	66	97	92 97 92	none
+path_boundary	97 97 92	66 97	-	92 97 92	none
+path_boundary	97 97 92	-	66 66	92 97 92	none
+path_boundary	97 97 92	66	66	92 97 92	none
+path_boundary	97 97 92	66 66	-	92 97 92	none
+path_boundary	97 92 97	-	-	92 97 92	1
+path_boundary	97 92 97	-	97	92 97 92	1
+path_boundary	97 92 97	97	-	92 97 92	1
+path_boundary	97 92 97	-	66	92 97 92	1
+path_boundary	97 92 97	66	-	92 97 92	1
+path_boundary	97 92 97	-	97 97	92 97 92	1
+path_boundary	97 92 97	97	97	92 97 92	1
+path_boundary	97 92 97	97 97	-	92 97 92	1
+path_boundary	97 92 97	-	97 66	92 97 92	1
+path_boundary	97 92 97	97	66	92 97 92	1
+path_boundary	97 92 97	97 66	-	92 97 92	1
+path_boundary	97 92 97	-	66 97	92 97 92	1
+path_boundary	97 92 97	66	97	92 97 92	1
+path_boundary	97 92 97	66 97	-	92 97 92	1
+path_boundary	97 92 97	-	66 66	92 97 92	1
+path_boundary	97 92 97	66	66	92 97 92	1
+path_boundary	97 92 97	66 66	-	92 97 92	1
+path_boundary	97 92 92	-	-	92 97 92	none
+path_boundary	97 92 92	-	97	92 97 92	none
+path_boundary	97 92 92	97	-	92 97 92	none
+path_boundary	97 92 92	-	66	92 97 92	none
+path_boundary	97 92 92	66	-	92 97 92	none
+path_boundary	97 92 92	-	97 97	92 97 92	none
+path_boundary	97 92 92	97	97	92 97 92	none
+path_boundary	97 92 92	97 97	-	92 97 92	none
+path_boundary	97 92 92	-	97 66	92 97 92	none
+path_boundary	97 92 92	97	66	92 97 92	none
+path_boundary	97 92 92	97 66	-	92 97 92	none
+path_boundary	97 92 92	-	66 97	92 97 92	none
+path_boundary	97 92 92	66	97	92 97 92	none
+path_boundary	97 92 92	66 97	-	92 97 92	none
+path_boundary	97 92 92	-	66 66	92 97 92	none
+path_boundary	97 92 92	66	66	92 97 92	none
+path_boundary	97 92 92	66 66	-	92 97 92	none
+path_boundary	92 97 97	-	-	92 97 92	none
+path_boundary	92 97 97	-	97	92 97 92	none
+path_boundary	92 97 97	97	-	92 97 92	none
+path_boundary	92 97 97	-	66	92 97 92	none
+path_boundary	92 97 97	66	-	92 97 92	none
+path_boundary	92 97 97	-	97 97	92 97 92	none
+path_boundary	92 97 97	97	97	92 97 92	none
+path_boundary	92 97 97	97 97	-	92 97 92	none
+path_boundary	92 97 97	-	97 66	92 97 92	none
+path_boundary	92 97 97	97	66	92 97 92	none
+path_boundary	92 97 97	97 66	-	92 97 92	none
+path_boundary	92 97 97	-	66 97	92 97 92	none
+path_boundary	92 97 97	66	97	92 97 92	none
+path_boundary	92 97 97	66 97	-	92 97 92	none
+path_boundary	92 97 97	-	66 66	92 97 92	none
+path_boundary	92 97 97	66	66	92 97 92	none
+path_boundary	92 97 97	66 66	-	92 97 92	none
+path_boundary	92 97 92	-	-	92 97 92	0
+path_boundary	92 97 92	-	97	92 97 92	0
+path_boundary	92 97 92	97	-	92 97 92	0
+path_boundary	92 97 92	-	66	92 97 92	0
+path_boundary	92 97 92	66	-	92 97 92	0
+path_boundary	92 97 92	-	97 97	92 97 92	0
+path_boundary	92 97 92	97	97	92 97 92	0
+path_boundary	92 97 92	97 97	-	92 97 92	0
+path_boundary	92 97 92	-	97 66	92 97 92	0
+path_boundary	92 97 92	97	66	92 97 92	0
+path_boundary	92 97 92	97 66	-	92 97 92	0
+path_boundary	92 97 92	-	66 97	92 97 92	0
+path_boundary	92 97 92	66	97	92 97 92	0
+path_boundary	92 97 92	66 97	-	92 97 92	0
+path_boundary	92 97 92	-	66 66	92 97 92	0
+path_boundary	92 97 92	66	66	92 97 92	0
+path_boundary	92 97 92	66 66	-	92 97 92	0
+path_boundary	92 92 97	-	-	92 97 92	1
+path_boundary	92 92 97	-	97	92 97 92	1
+path_boundary	92 92 97	97	-	92 97 92	1
+path_boundary	92 92 97	-	66	92 97 92	1
+path_boundary	92 92 97	66	-	92 97 92	1
+path_boundary	92 92 97	-	97 97	92 97 92	1
+path_boundary	92 92 97	97	97	92 97 92	1
+path_boundary	92 92 97	97 97	-	92 97 92	1
+path_boundary	92 92 97	-	97 66	92 97 92	1
+path_boundary	92 92 97	97	66	92 97 92	1
+path_boundary	92 92 97	97 66	-	92 97 92	1
+path_boundary	92 92 97	-	66 97	92 97 92	1
+path_boundary	92 92 97	66	97	92 97 92	1
+path_boundary	92 92 97	66 97	-	92 97 92	1
+path_boundary	92 92 97	-	66 66	92 97 92	1
+path_boundary	92 92 97	66	66	92 97 92	1
+path_boundary	92 92 97	66 66	-	92 97 92	1
+path_boundary	92 92 92	-	-	92 97 92	none
+path_boundary	92 92 92	-	97	92 97 92	none
+path_boundary	92 92 92	97	-	92 97 92	none
+path_boundary	92 92 92	-	66	92 97 92	none
+path_boundary	92 92 92	66	-	92 97 92	none
+path_boundary	92 92 92	-	97 97	92 97 92	none
+path_boundary	92 92 92	97	97	92 97 92	none
+path_boundary	92 92 92	97 97	-	92 97 92	none
+path_boundary	92 92 92	-	97 66	92 97 92	none
+path_boundary	92 92 92	97	66	92 97 92	none
+path_boundary	92 92 92	97 66	-	92 97 92	none
+path_boundary	92 92 92	-	66 97	92 97 92	none
+path_boundary	92 92 92	66	97	92 97 92	none
+path_boundary	92 92 92	66 97	-	92 97 92	none
+path_boundary	92 92 92	-	66 66	92 97 92	none
+path_boundary	92 92 92	66	66	92 97 92	none
+path_boundary	92 92 92	66 66	-	92 97 92	none
+path_boundary	97	-	-	92 92 97	none
+path_boundary	97	-	97	92 92 97	none
+path_boundary	97	97	-	92 92 97	none
+path_boundary	97	-	66	92 92 97	none
+path_boundary	97	66	-	92 92 97	none
+path_boundary	97	-	97 97	92 92 97	none
+path_boundary	97	97	97	92 92 97	none
+path_boundary	97	97 97	-	92 92 97	none
+path_boundary	97	-	97 66	92 92 97	none
+path_boundary	97	97	66	92 92 97	none
+path_boundary	97	97 66	-	92 92 97	none
+path_boundary	97	-	66 97	92 92 97	none
+path_boundary	97	66	97	92 92 97	none
+path_boundary	97	66 97	-	92 92 97	none
+path_boundary	97	-	66 66	92 92 97	none
+path_boundary	97	66	66	92 92 97	none
+path_boundary	97	66 66	-	92 92 97	none
+path_boundary	92	-	-	92 92 97	none
+path_boundary	92	-	97	92 92 97	none
+path_boundary	92	97	-	92 92 97	none
+path_boundary	92	-	66	92 92 97	none
+path_boundary	92	66	-	92 92 97	none
+path_boundary	92	-	97 97	92 92 97	none
+path_boundary	92	97	97	92 92 97	none
+path_boundary	92	97 97	-	92 92 97	none
+path_boundary	92	-	97 66	92 92 97	none
+path_boundary	92	97	66	92 92 97	none
+path_boundary	92	97 66	-	92 92 97	none
+path_boundary	92	-	66 97	92 92 97	none
+path_boundary	92	66	97	92 92 97	none
+path_boundary	92	66 97	-	92 92 97	none
+path_boundary	92	-	66 66	92 92 97	none
+path_boundary	92	66	66	92 92 97	none
+path_boundary	92	66 66	-	92 92 97	none
+path_boundary	97 97	-	-	92 92 97	none
+path_boundary	97 97	-	97	92 92 97	none
+path_boundary	97 97	97	-	92 92 97	none
+path_boundary	97 97	-	66	92 92 97	none
+path_boundary	97 97	66	-	92 92 97	none
+path_boundary	97 97	-	97 97	92 92 97	none
+path_boundary	97 97	97	97	92 92 97	none
+path_boundary	97 97	97 97	-	92 92 97	none
+path_boundary	97 97	-	97 66	92 92 97	none
+path_boundary	97 97	97	66	92 92 97	none
+path_boundary	97 97	97 66	-	92 92 97	none
+path_boundary	97 97	-	66 97	92 92 97	none
+path_boundary	97 97	66	97	92 92 97	none
+path_boundary	97 97	66 97	-	92 92 97	none
+path_boundary	97 97	-	66 66	92 92 97	none
+path_boundary	97 97	66	66	92 92 97	none
+path_boundary	97 97	66 66	-	92 92 97	none
+path_boundary	97 92	-	-	92 92 97	none
+path_boundary	97 92	-	97	92 92 97	none
+path_boundary	97 92	97	-	92 92 97	none
+path_boundary	97 92	-	66	92 92 97	none
+path_boundary	97 92	66	-	92 92 97	none
+path_boundary	97 92	-	97 97	92 92 97	none
+path_boundary	97 92	97	97	92 92 97	none
+path_boundary	97 92	97 97	-	92 92 97	none
+path_boundary	97 92	-	97 66	92 92 97	none
+path_boundary	97 92	97	66	92 92 97	none
+path_boundary	97 92	97 66	-	92 92 97	none
+path_boundary	97 92	-	66 97	92 92 97	none
+path_boundary	97 92	66	97	92 92 97	none
+path_boundary	97 92	66 97	-	92 92 97	none
+path_boundary	97 92	-	66 66	92 92 97	none
+path_boundary	97 92	66	66	92 92 97	none
+path_boundary	97 92	66 66	-	92 92 97	none
+path_boundary	92 97	-	-	92 92 97	none
+path_boundary	92 97	-	97	92 92 97	none
+path_boundary	92 97	97	-	92 92 97	none
+path_boundary	92 97	-	66	92 92 97	none
+path_boundary	92 97	66	-	92 92 97	none
+path_boundary	92 97	-	97 97	92 92 97	none
+path_boundary	92 97	97	97	92 92 97	none
+path_boundary	92 97	97 97	-	92 92 97	none
+path_boundary	92 97	-	97 66	92 92 97	none
+path_boundary	92 97	97	66	92 92 97	none
+path_boundary	92 97	97 66	-	92 92 97	none
+path_boundary	92 97	-	66 97	92 92 97	none
+path_boundary	92 97	66	97	92 92 97	none
+path_boundary	92 97	66 97	-	92 92 97	none
+path_boundary	92 97	-	66 66	92 92 97	none
+path_boundary	92 97	66	66	92 92 97	none
+path_boundary	92 97	66 66	-	92 92 97	none
+path_boundary	92 92	-	-	92 92 97	none
+path_boundary	92 92	-	97	92 92 97	0
+path_boundary	92 92	97	-	92 92 97	0
+path_boundary	92 92	-	66	92 92 97	none
+path_boundary	92 92	66	-	92 92 97	none
+path_boundary	92 92	-	97 97	92 92 97	0
+path_boundary	92 92	97	97	92 92 97	0
+path_boundary	92 92	97 97	-	92 92 97	0
+path_boundary	92 92	-	97 66	92 92 97	0
+path_boundary	92 92	97	66	92 92 97	0
+path_boundary	92 92	97 66	-	92 92 97	0
+path_boundary	92 92	-	66 97	92 92 97	none
+path_boundary	92 92	66	97	92 92 97	none
+path_boundary	92 92	66 97	-	92 92 97	none
+path_boundary	92 92	-	66 66	92 92 97	none
+path_boundary	92 92	66	66	92 92 97	none
+path_boundary	92 92	66 66	-	92 92 97	none
+path_boundary	97 97 97	-	-	92 92 97	none
+path_boundary	97 97 97	-	97	92 92 97	none
+path_boundary	97 97 97	97	-	92 92 97	none
+path_boundary	97 97 97	-	66	92 92 97	none
+path_boundary	97 97 97	66	-	92 92 97	none
+path_boundary	97 97 97	-	97 97	92 92 97	none
+path_boundary	97 97 97	97	97	92 92 97	none
+path_boundary	97 97 97	97 97	-	92 92 97	none
+path_boundary	97 97 97	-	97 66	92 92 97	none
+path_boundary	97 97 97	97	66	92 92 97	none
+path_boundary	97 97 97	97 66	-	92 92 97	none
+path_boundary	97 97 97	-	66 97	92 92 97	none
+path_boundary	97 97 97	66	97	92 92 97	none
+path_boundary	97 97 97	66 97	-	92 92 97	none
+path_boundary	97 97 97	-	66 66	92 92 97	none
+path_boundary	97 97 97	66	66	92 92 97	none
+path_boundary	97 97 97	66 66	-	92 92 97	none
+path_boundary	97 97 92	-	-	92 92 97	none
+path_boundary	97 97 92	-	97	92 92 97	none
+path_boundary	97 97 92	97	-	92 92 97	none
+path_boundary	97 97 92	-	66	92 92 97	none
+path_boundary	97 97 92	66	-	92 92 97	none
+path_boundary	97 97 92	-	97 97	92 92 97	none
+path_boundary	97 97 92	97	97	92 92 97	none
+path_boundary	97 97 92	97 97	-	92 92 97	none
+path_boundary	97 97 92	-	97 66	92 92 97	none
+path_boundary	97 97 92	97	66	92 92 97	none
+path_boundary	97 97 92	97 66	-	92 92 97	none
+path_boundary	97 97 92	-	66 97	92 92 97	none
+path_boundary	97 97 92	66	97	92 92 97	none
+path_boundary	97 97 92	66 97	-	92 92 97	none
+path_boundary	97 97 92	-	66 66	92 92 97	none
+path_boundary	97 97 92	66	66	92 92 97	none
+path_boundary	97 97 92	66 66	-	92 92 97	none
+path_boundary	97 92 97	-	-	92 92 97	none
+path_boundary	97 92 97	-	97	92 92 97	none
+path_boundary	97 92 97	97	-	92 92 97	none
+path_boundary	97 92 97	-	66	92 92 97	none
+path_boundary	97 92 97	66	-	92 92 97	none
+path_boundary	97 92 97	-	97 97	92 92 97	none
+path_boundary	97 92 97	97	97	92 92 97	none
+path_boundary	97 92 97	97 97	-	92 92 97	none
+path_boundary	97 92 97	-	97 66	92 92 97	none
+path_boundary	97 92 97	97	66	92 92 97	none
+path_boundary	97 92 97	97 66	-	92 92 97	none
+path_boundary	97 92 97	-	66 97	92 92 97	none
+path_boundary	97 92 97	66	97	92 92 97	none
+path_boundary	97 92 97	66 97	-	92 92 97	none
+path_boundary	97 92 97	-	66 66	92 92 97	none
+path_boundary	97 92 97	66	66	92 92 97	none
+path_boundary	97 92 97	66 66	-	92 92 97	none
+path_boundary	97 92 92	-	-	92 92 97	none
+path_boundary	97 92 92	-	97	92 92 97	1
+path_boundary	97 92 92	97	-	92 92 97	1
+path_boundary	97 92 92	-	66	92 92 97	none
+path_boundary	97 92 92	66	-	92 92 97	none
+path_boundary	97 92 92	-	97 97	92 92 97	1
+path_boundary	97 92 92	97	97	92 92 97	1
+path_boundary	97 92 92	97 97	-	92 92 97	1
+path_boundary	97 92 92	-	97 66	92 92 97	1
+path_boundary	97 92 92	97	66	92 92 97	1
+path_boundary	97 92 92	97 66	-	92 92 97	1
+path_boundary	97 92 92	-	66 97	92 92 97	none
+path_boundary	97 92 92	66	97	92 92 97	none
+path_boundary	97 92 92	66 97	-	92 92 97	none
+path_boundary	97 92 92	-	66 66	92 92 97	none
+path_boundary	97 92 92	66	66	92 92 97	none
+path_boundary	97 92 92	66 66	-	92 92 97	none
+path_boundary	92 97 97	-	-	92 92 97	none
+path_boundary	92 97 97	-	97	92 92 97	none
+path_boundary	92 97 97	97	-	92 92 97	none
+path_boundary	92 97 97	-	66	92 92 97	none
+path_boundary	92 97 97	66	-	92 92 97	none
+path_boundary	92 97 97	-	97 97	92 92 97	none
+path_boundary	92 97 97	97	97	92 92 97	none
+path_boundary	92 97 97	97 97	-	92 92 97	none
+path_boundary	92 97 97	-	97 66	92 92 97	none
+path_boundary	92 97 97	97	66	92 92 97	none
+path_boundary	92 97 97	97 66	-	92 92 97	none
+path_boundary	92 97 97	-	66 97	92 92 97	none
+path_boundary	92 97 97	66	97	92 92 97	none
+path_boundary	92 97 97	66 97	-	92 92 97	none
+path_boundary	92 97 97	-	66 66	92 92 97	none
+path_boundary	92 97 97	66	66	92 92 97	none
+path_boundary	92 97 97	66 66	-	92 92 97	none
+path_boundary	92 97 92	-	-	92 92 97	none
+path_boundary	92 97 92	-	97	92 92 97	none
+path_boundary	92 97 92	97	-	92 92 97	none
+path_boundary	92 97 92	-	66	92 92 97	none
+path_boundary	92 97 92	66	-	92 92 97	none
+path_boundary	92 97 92	-	97 97	92 92 97	none
+path_boundary	92 97 92	97	97	92 92 97	none
+path_boundary	92 97 92	97 97	-	92 92 97	none
+path_boundary	92 97 92	-	97 66	92 92 97	none
+path_boundary	92 97 92	97	66	92 92 97	none
+path_boundary	92 97 92	97 66	-	92 92 97	none
+path_boundary	92 97 92	-	66 97	92 92 97	none
+path_boundary	92 97 92	66	97	92 92 97	none
+path_boundary	92 97 92	66 97	-	92 92 97	none
+path_boundary	92 97 92	-	66 66	92 92 97	none
+path_boundary	92 97 92	66	66	92 92 97	none
+path_boundary	92 97 92	66 66	-	92 92 97	none
+path_boundary	92 92 97	-	-	92 92 97	0
+path_boundary	92 92 97	-	97	92 92 97	0
+path_boundary	92 92 97	97	-	92 92 97	0
+path_boundary	92 92 97	-	66	92 92 97	0
+path_boundary	92 92 97	66	-	92 92 97	0
+path_boundary	92 92 97	-	97 97	92 92 97	0
+path_boundary	92 92 97	97	97	92 92 97	0
+path_boundary	92 92 97	97 97	-	92 92 97	0
+path_boundary	92 92 97	-	97 66	92 92 97	0
+path_boundary	92 92 97	97	66	92 92 97	0
+path_boundary	92 92 97	97 66	-	92 92 97	0
+path_boundary	92 92 97	-	66 97	92 92 97	0
+path_boundary	92 92 97	66	97	92 92 97	0
+path_boundary	92 92 97	66 97	-	92 92 97	0
+path_boundary	92 92 97	-	66 66	92 92 97	0
+path_boundary	92 92 97	66	66	92 92 97	0
+path_boundary	92 92 97	66 66	-	92 92 97	0
+path_boundary	92 92 92	-	-	92 92 97	none
+path_boundary	92 92 92	-	97	92 92 97	1
+path_boundary	92 92 92	97	-	92 92 97	1
+path_boundary	92 92 92	-	66	92 92 97	none
+path_boundary	92 92 92	66	-	92 92 97	none
+path_boundary	92 92 92	-	97 97	92 92 97	1
+path_boundary	92 92 92	97	97	92 92 97	1
+path_boundary	92 92 92	97 97	-	92 92 97	1
+path_boundary	92 92 92	-	97 66	92 92 97	1
+path_boundary	92 92 92	97	66	92 92 97	1
+path_boundary	92 92 92	97 66	-	92 92 97	1
+path_boundary	92 92 92	-	66 97	92 92 97	none
+path_boundary	92 92 92	66	97	92 92 97	none
+path_boundary	92 92 92	66 97	-	92 92 97	none
+path_boundary	92 92 92	-	66 66	92 92 97	none
+path_boundary	92 92 92	66	66	92 92 97	none
+path_boundary	92 92 92	66 66	-	92 92 97	none
+path_boundary	97	-	-	92 92 92	none
+path_boundary	97	-	97	92 92 92	none
+path_boundary	97	97	-	92 92 92	none
+path_boundary	97	-	66	92 92 92	none
+path_boundary	97	66	-	92 92 92	none
+path_boundary	97	-	97 97	92 92 92	none
+path_boundary	97	97	97	92 92 92	none
+path_boundary	97	97 97	-	92 92 92	none
+path_boundary	97	-	97 66	92 92 92	none
+path_boundary	97	97	66	92 92 92	none
+path_boundary	97	97 66	-	92 92 92	none
+path_boundary	97	-	66 97	92 92 92	none
+path_boundary	97	66	97	92 92 92	none
+path_boundary	97	66 97	-	92 92 92	none
+path_boundary	97	-	66 66	92 92 92	none
+path_boundary	97	66	66	92 92 92	none
+path_boundary	97	66 66	-	92 92 92	none
+path_boundary	92	-	-	92 92 92	none
+path_boundary	92	-	97	92 92 92	none
+path_boundary	92	97	-	92 92 92	none
+path_boundary	92	-	66	92 92 92	none
+path_boundary	92	66	-	92 92 92	none
+path_boundary	92	-	97 97	92 92 92	none
+path_boundary	92	97	97	92 92 92	none
+path_boundary	92	97 97	-	92 92 92	none
+path_boundary	92	-	97 66	92 92 92	none
+path_boundary	92	97	66	92 92 92	none
+path_boundary	92	97 66	-	92 92 92	none
+path_boundary	92	-	66 97	92 92 92	none
+path_boundary	92	66	97	92 92 92	none
+path_boundary	92	66 97	-	92 92 92	none
+path_boundary	92	-	66 66	92 92 92	none
+path_boundary	92	66	66	92 92 92	none
+path_boundary	92	66 66	-	92 92 92	none
+path_boundary	97 97	-	-	92 92 92	none
+path_boundary	97 97	-	97	92 92 92	none
+path_boundary	97 97	97	-	92 92 92	none
+path_boundary	97 97	-	66	92 92 92	none
+path_boundary	97 97	66	-	92 92 92	none
+path_boundary	97 97	-	97 97	92 92 92	none
+path_boundary	97 97	97	97	92 92 92	none
+path_boundary	97 97	97 97	-	92 92 92	none
+path_boundary	97 97	-	97 66	92 92 92	none
+path_boundary	97 97	97	66	92 92 92	none
+path_boundary	97 97	97 66	-	92 92 92	none
+path_boundary	97 97	-	66 97	92 92 92	none
+path_boundary	97 97	66	97	92 92 92	none
+path_boundary	97 97	66 97	-	92 92 92	none
+path_boundary	97 97	-	66 66	92 92 92	none
+path_boundary	97 97	66	66	92 92 92	none
+path_boundary	97 97	66 66	-	92 92 92	none
+path_boundary	97 92	-	-	92 92 92	none
+path_boundary	97 92	-	97	92 92 92	none
+path_boundary	97 92	97	-	92 92 92	none
+path_boundary	97 92	-	66	92 92 92	none
+path_boundary	97 92	66	-	92 92 92	none
+path_boundary	97 92	-	97 97	92 92 92	none
+path_boundary	97 92	97	97	92 92 92	none
+path_boundary	97 92	97 97	-	92 92 92	none
+path_boundary	97 92	-	97 66	92 92 92	none
+path_boundary	97 92	97	66	92 92 92	none
+path_boundary	97 92	97 66	-	92 92 92	none
+path_boundary	97 92	-	66 97	92 92 92	none
+path_boundary	97 92	66	97	92 92 92	none
+path_boundary	97 92	66 97	-	92 92 92	none
+path_boundary	97 92	-	66 66	92 92 92	none
+path_boundary	97 92	66	66	92 92 92	none
+path_boundary	97 92	66 66	-	92 92 92	none
+path_boundary	92 97	-	-	92 92 92	none
+path_boundary	92 97	-	97	92 92 92	none
+path_boundary	92 97	97	-	92 92 92	none
+path_boundary	92 97	-	66	92 92 92	none
+path_boundary	92 97	66	-	92 92 92	none
+path_boundary	92 97	-	97 97	92 92 92	none
+path_boundary	92 97	97	97	92 92 92	none
+path_boundary	92 97	97 97	-	92 92 92	none
+path_boundary	92 97	-	97 66	92 92 92	none
+path_boundary	92 97	97	66	92 92 92	none
+path_boundary	92 97	97 66	-	92 92 92	none
+path_boundary	92 97	-	66 97	92 92 92	none
+path_boundary	92 97	66	97	92 92 92	none
+path_boundary	92 97	66 97	-	92 92 92	none
+path_boundary	92 97	-	66 66	92 92 92	none
+path_boundary	92 97	66	66	92 92 92	none
+path_boundary	92 97	66 66	-	92 92 92	none
+path_boundary	92 92	-	-	92 92 92	none
+path_boundary	92 92	-	97	92 92 92	none
+path_boundary	92 92	97	-	92 92 92	none
+path_boundary	92 92	-	66	92 92 92	none
+path_boundary	92 92	66	-	92 92 92	none
+path_boundary	92 92	-	97 97	92 92 92	none
+path_boundary	92 92	97	97	92 92 92	none
+path_boundary	92 92	97 97	-	92 92 92	none
+path_boundary	92 92	-	97 66	92 92 92	none
+path_boundary	92 92	97	66	92 92 92	none
+path_boundary	92 92	97 66	-	92 92 92	none
+path_boundary	92 92	-	66 97	92 92 92	none
+path_boundary	92 92	66	97	92 92 92	none
+path_boundary	92 92	66 97	-	92 92 92	none
+path_boundary	92 92	-	66 66	92 92 92	none
+path_boundary	92 92	66	66	92 92 92	none
+path_boundary	92 92	66 66	-	92 92 92	none
+path_boundary	97 97 97	-	-	92 92 92	none
+path_boundary	97 97 97	-	97	92 92 92	none
+path_boundary	97 97 97	97	-	92 92 92	none
+path_boundary	97 97 97	-	66	92 92 92	none
+path_boundary	97 97 97	66	-	92 92 92	none
+path_boundary	97 97 97	-	97 97	92 92 92	none
+path_boundary	97 97 97	97	97	92 92 92	none
+path_boundary	97 97 97	97 97	-	92 92 92	none
+path_boundary	97 97 97	-	97 66	92 92 92	none
+path_boundary	97 97 97	97	66	92 92 92	none
+path_boundary	97 97 97	97 66	-	92 92 92	none
+path_boundary	97 97 97	-	66 97	92 92 92	none
+path_boundary	97 97 97	66	97	92 92 92	none
+path_boundary	97 97 97	66 97	-	92 92 92	none
+path_boundary	97 97 97	-	66 66	92 92 92	none
+path_boundary	97 97 97	66	66	92 92 92	none
+path_boundary	97 97 97	66 66	-	92 92 92	none
+path_boundary	97 97 92	-	-	92 92 92	none
+path_boundary	97 97 92	-	97	92 92 92	none
+path_boundary	97 97 92	97	-	92 92 92	none
+path_boundary	97 97 92	-	66	92 92 92	none
+path_boundary	97 97 92	66	-	92 92 92	none
+path_boundary	97 97 92	-	97 97	92 92 92	none
+path_boundary	97 97 92	97	97	92 92 92	none
+path_boundary	97 97 92	97 97	-	92 92 92	none
+path_boundary	97 97 92	-	97 66	92 92 92	none
+path_boundary	97 97 92	97	66	92 92 92	none
+path_boundary	97 97 92	97 66	-	92 92 92	none
+path_boundary	97 97 92	-	66 97	92 92 92	none
+path_boundary	97 97 92	66	97	92 92 92	none
+path_boundary	97 97 92	66 97	-	92 92 92	none
+path_boundary	97 97 92	-	66 66	92 92 92	none
+path_boundary	97 97 92	66	66	92 92 92	none
+path_boundary	97 97 92	66 66	-	92 92 92	none
+path_boundary	97 92 97	-	-	92 92 92	none
+path_boundary	97 92 97	-	97	92 92 92	none
+path_boundary	97 92 97	97	-	92 92 92	none
+path_boundary	97 92 97	-	66	92 92 92	none
+path_boundary	97 92 97	66	-	92 92 92	none
+path_boundary	97 92 97	-	97 97	92 92 92	none
+path_boundary	97 92 97	97	97	92 92 92	none
+path_boundary	97 92 97	97 97	-	92 92 92	none
+path_boundary	97 92 97	-	97 66	92 92 92	none
+path_boundary	97 92 97	97	66	92 92 92	none
+path_boundary	97 92 97	97 66	-	92 92 92	none
+path_boundary	97 92 97	-	66 97	92 92 92	none
+path_boundary	97 92 97	66	97	92 92 92	none
+path_boundary	97 92 97	66 97	-	92 92 92	none
+path_boundary	97 92 97	-	66 66	92 92 92	none
+path_boundary	97 92 97	66	66	92 92 92	none
+path_boundary	97 92 97	66 66	-	92 92 92	none
+path_boundary	97 92 92	-	-	92 92 92	none
+path_boundary	97 92 92	-	97	92 92 92	none
+path_boundary	97 92 92	97	-	92 92 92	none
+path_boundary	97 92 92	-	66	92 92 92	none
+path_boundary	97 92 92	66	-	92 92 92	none
+path_boundary	97 92 92	-	97 97	92 92 92	none
+path_boundary	97 92 92	97	97	92 92 92	none
+path_boundary	97 92 92	97 97	-	92 92 92	none
+path_boundary	97 92 92	-	97 66	92 92 92	none
+path_boundary	97 92 92	97	66	92 92 92	none
+path_boundary	97 92 92	97 66	-	92 92 92	none
+path_boundary	97 92 92	-	66 97	92 92 92	none
+path_boundary	97 92 92	66	97	92 92 92	none
+path_boundary	97 92 92	66 97	-	92 92 92	none
+path_boundary	97 92 92	-	66 66	92 92 92	none
+path_boundary	97 92 92	66	66	92 92 92	none
+path_boundary	97 92 92	66 66	-	92 92 92	none
+path_boundary	92 97 97	-	-	92 92 92	none
+path_boundary	92 97 97	-	97	92 92 92	none
+path_boundary	92 97 97	97	-	92 92 92	none
+path_boundary	92 97 97	-	66	92 92 92	none
+path_boundary	92 97 97	66	-	92 92 92	none
+path_boundary	92 97 97	-	97 97	92 92 92	none
+path_boundary	92 97 97	97	97	92 92 92	none
+path_boundary	92 97 97	97 97	-	92 92 92	none
+path_boundary	92 97 97	-	97 66	92 92 92	none
+path_boundary	92 97 97	97	66	92 92 92	none
+path_boundary	92 97 97	97 66	-	92 92 92	none
+path_boundary	92 97 97	-	66 97	92 92 92	none
+path_boundary	92 97 97	66	97	92 92 92	none
+path_boundary	92 97 97	66 97	-	92 92 92	none
+path_boundary	92 97 97	-	66 66	92 92 92	none
+path_boundary	92 97 97	66	66	92 92 92	none
+path_boundary	92 97 97	66 66	-	92 92 92	none
+path_boundary	92 97 92	-	-	92 92 92	none
+path_boundary	92 97 92	-	97	92 92 92	none
+path_boundary	92 97 92	97	-	92 92 92	none
+path_boundary	92 97 92	-	66	92 92 92	none
+path_boundary	92 97 92	66	-	92 92 92	none
+path_boundary	92 97 92	-	97 97	92 92 92	none
+path_boundary	92 97 92	97	97	92 92 92	none
+path_boundary	92 97 92	97 97	-	92 92 92	none
+path_boundary	92 97 92	-	97 66	92 92 92	none
+path_boundary	92 97 92	97	66	92 92 92	none
+path_boundary	92 97 92	97 66	-	92 92 92	none
+path_boundary	92 97 92	-	66 97	92 92 92	none
+path_boundary	92 97 92	66	97	92 92 92	none
+path_boundary	92 97 92	66 97	-	92 92 92	none
+path_boundary	92 97 92	-	66 66	92 92 92	none
+path_boundary	92 97 92	66	66	92 92 92	none
+path_boundary	92 97 92	66 66	-	92 92 92	none
+path_boundary	92 92 97	-	-	92 92 92	none
+path_boundary	92 92 97	-	97	92 92 92	none
+path_boundary	92 92 97	97	-	92 92 92	none
+path_boundary	92 92 97	-	66	92 92 92	none
+path_boundary	92 92 97	66	-	92 92 92	none
+path_boundary	92 92 97	-	97 97	92 92 92	none
+path_boundary	92 92 97	97	97	92 92 92	none
+path_boundary	92 92 97	97 97	-	92 92 92	none
+path_boundary	92 92 97	-	97 66	92 92 92	none
+path_boundary	92 92 97	97	66	92 92 92	none
+path_boundary	92 92 97	97 66	-	92 92 92	none
+path_boundary	92 92 97	-	66 97	92 92 92	none
+path_boundary	92 92 97	66	97	92 92 92	none
+path_boundary	92 92 97	66 97	-	92 92 92	none
+path_boundary	92 92 97	-	66 66	92 92 92	none
+path_boundary	92 92 97	66	66	92 92 92	none
+path_boundary	92 92 97	66 66	-	92 92 92	none
+path_boundary	92 92 92	-	-	92 92 92	0
+path_boundary	92 92 92	-	97	92 92 92	0
+path_boundary	92 92 92	97	-	92 92 92	0
+path_boundary	92 92 92	-	66	92 92 92	0
+path_boundary	92 92 92	66	-	92 92 92	0
+path_boundary	92 92 92	-	97 97	92 92 92	0
+path_boundary	92 92 92	97	97	92 92 92	0
+path_boundary	92 92 92	97 97	-	92 92 92	0
+path_boundary	92 92 92	-	97 66	92 92 92	0
+path_boundary	92 92 92	97	66	92 92 92	0
+path_boundary	92 92 92	97 66	-	92 92 92	0
+path_boundary	92 92 92	-	66 97	92 92 92	0
+path_boundary	92 92 92	66	97	92 92 92	0
+path_boundary	92 92 92	66 97	-	92 92 92	0
+path_boundary	92 92 92	-	66 66	92 92 92	0
+path_boundary	92 92 92	66	66	92 92 92	0
+path_boundary	92 92 92	66 66	-	92 92 92	0

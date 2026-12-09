@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use super::latin_mask_passes;
+use super::{child_match, latin_mask_passes, parent_match_state};
 use crate::indexer::{normalize_entry_key_into, normalize_file_name_key_into};
 use crate::query::{char_bitmask, file_char_mask, is_path_sep, name_char_mask};
 use crate::search::{SearchMode, SearchOptions, prepare_query_plan};
@@ -107,6 +107,41 @@ fn render_cases() -> String {
                     writeln!(
                         out,
                         "latin_mask_passes\t{dot}\t{query_mask}\t{name_mask}\t{file_mask}\t{passes}"
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+
+    // 親のキーが区切りで終わる組（ドライブ直下）と、大文字を含む 1 段と、名前と拡張子への切り方を混ぜる。
+    let keys: Vec<String> = all_strings(&['a', '\\'], 3)
+        .into_iter()
+        .filter(|k| !k.is_empty())
+        .collect();
+    let segs = all_strings(&['a', 'B'], 2);
+    let needles: Vec<String> = all_strings(&['a', '\\'], 3)
+        .into_iter()
+        .filter(|n| n.contains('\\'))
+        .collect();
+    for n in &needles {
+        let finder = memchr::memmem::Finder::new(n);
+        let (head, tail) = n.rsplit_once('\\').expect("needle は区切りを含む");
+        for k in &keys {
+            let state =
+                parent_match_state(k.as_bytes(), finder.find(k.as_bytes()), head.as_bytes());
+            for s in &segs {
+                for cut in 0..=s.len() {
+                    let (name, ext) = s.split_at(cut);
+                    let pos = child_match(state, name.as_bytes(), ext.as_bytes(), tail.as_bytes())
+                        .map_or_else(|| "none".to_owned(), |p| p.to_string());
+                    writeln!(
+                        out,
+                        "path_boundary\t{}\t{}\t{}\t{}\t{pos}",
+                        cps(k),
+                        cps(name),
+                        cps(ext),
+                        cps(n)
                     )
                     .unwrap();
                 }

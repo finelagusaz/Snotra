@@ -7,7 +7,7 @@ origin/main の製品を変えずに実アプリで測る。結果を `PERFORMAN
 
 受け入れ条件:
 
-1. 144 Hz と 60 Hz で、Unicode と VK の注入それぞれについて、次の場面の値が `PERFORMANCE.md` の新しい H2 に載る
+1. 120 Hz と 60 Hz で、Unicode と VK の注入それぞれについて、次の場面の値が `PERFORMANCE.md` の新しい H2 に載る
    - 孤立した打鍵（300 ms 間隔。#1612 の器の対照）
    - 続けた打鍵（間隔 20・30・50・80・120 ms）
    - 迂回の dispatch の後、下限間隔の内に来た打鍵（全標本を「直前の `WAKE_SEND`（main）からの経過と `bypass_gate`」で分類して取り出す）
@@ -23,10 +23,10 @@ origin/main の製品を変えずに実アプリで測る。結果を `PERFORMAN
 
 ## 変更するファイル
 
-- `PERFORMANCE.md` — 末尾に新しい H2「続けた打鍵と打鍵のフレームの gate 待ち（#1617・<計測日>・HAL9000）」を足す（`PERFORMANCE.md`「この文書へ記録するときの規約」の末尾追記の規則）。
+- `PERFORMANCE.md` — 末尾に新しい H2「続けた打鍵と打鍵のフレームの gate 待ち（#1617・<計測日>・GPDWINMINI）」を足す（`PERFORMANCE.md`「この文書へ記録するときの規約」の末尾追記の規則）。
   あわせて、この測定で埋まる既存の「測っていないもの」に「後に測った——<新しい節名>」を添える（#1612 の節が使っている形）。対象は実際に測ったものだけで、候補は次の 4 つ
   - 「採用: 結果の wake を配送の下限間隔の外へ出す（#1612・2026-12-08 計測・HAL9000・60 Hz）」の「続けた打鍵」「迂回の dispatch の後、1 刻みの内に来た打鍵のフレームの遅れ」
-  - 同節の「144 Hz の機体での A/B」は、本測定が A/B ではないので添えない
+  - 同節の「144 Hz の機体での A/B」は、本測定が A/B でも 144 Hz でもないので添えない
   - 「採用: 検索 debounce の窓を縮める（#1599）」の「結果を採り込むフレームが、配送の下限間隔で次の打鍵のフレームを押す分」
 
 製品コード・`SPEC.md`・`scripts/**` は変えない。測定スクリプトはリポジトリの外（`C:/tmp/snotra-1617/`）に置く。
@@ -35,21 +35,23 @@ origin/main の製品を変えずに実アプリで測る。結果を `PERFORMAN
 
 ### フェーズ 1: 器を作る（リポジトリの外）
 
-- [ ] `C:/tmp/snotra-1617/measure.ps1`（pwsh）を書く。先頭の doc に撤去条件（「`PERFORMANCE.md` の節を含む PR を作ったら、生ログを除いて消す」）と撤去対象を書く
+- [x] `C:/tmp/snotra-1617/measure.ps1`（pwsh）を書く。先頭の doc に撤去条件（「`PERFORMANCE.md` の節を含む PR を作ったら、生ログを除いて消す」）と撤去対象を書く
   - `Import-Module scripts/lib/SnotraSmoke.psm1`。プロファイルは `C:/tmp/snotra-1617/profile` に自前で置く: 実 `config.toml` の写しのホットキーを Alt+F12、`auto_update` を `"disabled"` に書き換える（他の値は実値のまま。`migemo_enabled = false` も実値どおり）。実 `history.bin` を写す。`index.bin` は置かない
   - 初回起動で v12 の `index.bin` を建てる（`scan-log.jsonl` の end 行で完了を確かめる）。2 回目以降の起動は cache hit で測る
   - 起動だけは `System.Diagnostics.Process`（`RedirectStandardError`）で自前に組み、専用スレッドで常に行を読み、行ごとに `Stopwatch` の時刻を刻んでメモリに溜める（理由は research.md の制約）。env は `SNOTRA_CONFIG_DIR`・`SNOTRA_TRACE=1`・`SNOTRA_EGUI_REPAINT_TRACE=1`・`SNOTRA_EGUI_WAKE_TRACE=1`
-  - 打鍵は `Send-SnotraUnicodeText`（Unicode）と `Send-SnotraKey`（VK・up を 60 ms 後）で送る。BackSpace と Escape は両方とも `Send-SnotraKey`。各呼び出しの直前に同じ `Stopwatch` で注入時刻を刻む。間隔はスピン待ちで刻む
+  - 打鍵は Unicode（`SendInput` の `KEYEVENTF_UNICODE`。BackSpace は `keybd_event` の down と up を続けて送る）と VK（`keybd_event`・up を 60 ms 後）で送る。注入時刻の精度のため、注入とスピン待ちと時刻の刻みは `C:/tmp/snotra-1617/Harness.cs`（C#）で 1 つのバーストごとに行い、モジュールの関数は Alt+F12（`Send-SnotraKeyChord`）と Escape（`Send-SnotraKey`）にだけ使う（計画からの変更。`Send-Snotra*` を PowerShell から 1 打鍵ずつ呼ぶと、呼び出しの所要が注入時刻に乗る）。注入の前に、前面ウィンドウが本体のプロセスであることを確かめ、違えば止める
   - 1 巡は「表示 → `c` `o` `d` `e`（間隔 Δ）→ 400 ms → BackSpace ×4（間隔 Δ）→ 400 ms → Escape」。Δ は 20・30・50・80・120・300 ms
   - 各巡の前に、モジュールスコープから `Assert-SnotraSessionUnlocked` を呼ぶ
-- [ ] `C:/tmp/snotra-1617/analyze.ps1` を書く。受け入れ条件 2〜5 の量を標本ごとに出し、場面ごとに集計する
-- [ ] 器の自己確認: 144 Hz・Δ 300 ms・Unicode で 2 巡回し、(1) 各打鍵に `egui_input:changed` が 1 つ対応する、(2) `since_key_us` が #1612 の表と同じ規模（`co` で 7 ms 前後）、(3) 迂回しない `WAKE_SEND` の最短間隔が 6.9 ms 前後、を確かめる。合わなければ器を直してから進む
+- [x] `C:/tmp/snotra-1617/analyze.mjs`（node。計画の ps1 から変えた）を書く。受け入れ条件 2〜5 の量を標本ごとに出し、場面ごとに集計する
+- [x] 器の自己確認: 120 Hz・Δ 300 ms で Unicode と VK を 1 巡ずつ回し、(1) 各打鍵に `egui_input:changed` が対応し欠落が無い、(2) `WAKE_SEND` が main へ帰属できる、(3) 迂回しない main の `WAKE_SEND` の最短間隔が 8.3 ms 前後、を確かめる。機体が違うので #1612 の絶対値とは突き合わせない。合わなければ器を直してから進む
+  - 結果（2026-12-09・ログ `120hz-selfcheck-20261209-152626`）: 16 標本で欠落 0、main の SEND 115 件を帰属、迂回しない SEND の最短間隔 8.5 ms。初回の集計では 3.9 ms と出たが、測る側の読み手が約 38 ms 止まり、溜まった行が同じ時刻でまとめて届いた跡だった（製品側の `egui_frame` の間隔は 12.3 ms）。集計で「4 行以上が 0.02 ms 以内に届いた行」に触れる標本を除いて数えるようにした（除いた数は表の上に出す）
+  - 索引: 実 `index.bin`（v10）に代えて、プロファイルの初回起動で v12 を建てた（走査 347,187 件・54 秒）
 
 ### フェーズ 2: 測る
 
-- [ ] 実 `%APPDATA%\Snotra` の 3 ファイルの SHA-256 を取る
-- [ ] 144 Hz で、Δ ごと × Unicode / VK を各 10 巡
-- [ ] `ChangeDisplaySettingsEx` でモニターを 60 Hz にして（finally で 144 Hz へ戻す）、迂回しない `WAKE_SEND` の最短間隔が 16.7 ms 前後になったことを確かめてから、同じものを各 10 巡。終わったら 144 Hz へ戻す
+- [x] 実 `%APPDATA%\Snotra` の 3 ファイルの SHA-256 を取る（`C:/tmp/snotra-1617/sha-before.txt`）
+- [ ] 120 Hz で、Δ ごと × Unicode / VK を各 10 巡
+- [ ] `ChangeDisplaySettingsEx` でモニターを 60 Hz にして（finally で元の 120 Hz へ戻す）、迂回しない `WAKE_SEND` の最短間隔が 16.7 ms 前後になったことを確かめてから、同じものを各 10 巡。終わったら 120 Hz へ戻す
 - [ ] 3 ファイルの SHA-256 を取り直して照合する
 
 ### フェーズ 3: 記録する
@@ -64,7 +66,7 @@ origin/main の製品を変えずに実アプリで測る。結果を `PERFORMAN
 - 製品コードを変えない（`git diff origin/main...HEAD --stat` に `PERFORMANCE.md` と `workspace/` 以外が出ない）
 - 実 `%APPDATA%\Snotra` は写しの元として読むだけ（SHA-256 で照合）。普段使いの Snotra は止めない（分離プロファイル）
 - 画面がロックされたら、その巡を捨てる。注入中に人が触った巡も捨てる
-- リフレッシュレートを替えたら、測る前に `min_interval` が替わったことを確かめる。途中で失敗しても最後に 144 Hz へ戻す
+- リフレッシュレートを替えたら、測る前に `min_interval` が替わったことを確かめる。途中で失敗しても最後に元の 120 Hz へ戻す
 - 達成した間隔が設定値から ±2 ms を超えて外れた標本は、別に数えて表に出す
 
 ## テスト方針と検証コマンド
@@ -82,8 +84,9 @@ origin/main の製品を変えずに実アプリで測る。結果を `PERFORMAN
 
 - [x] （裁定）#1617 をどう扱うか — 2026-12-09 に `AskUserQuestion` で「実施条件はどれも立っていない。どう扱うか（保留のまま / 条件②だけ先に測る / 条件を待たずに実装 / クローズ）」と問い、回答は「条件②だけ先に測る」（issue に無い選択肢）
 - [x] （裁定）条件②の「問題になった」の閾値 — 2026-12-09 に AskUserQuestion で「どの結果なら『立った』と判定するか」と問い、回答は「30 ms 超えが出たら」。判定: gate 待ち（受け入れ条件 3 の (a) で gate を待った標本）のせいで、注入から結果が見えるまでが 30 ms（SPEC.md「通常検索応答: 30ms未満」）を超える標本が、名前のクエリで 1 つでも出たら立ったとする
-- [x] （裁定）60 Hz への切り替えの手段 — 2026-12-09 に AskUserQuestion で問い、回答は「エージェントが API で替えて戻す」。`ChangeDisplaySettingsEx` で 60 Hz にし、測定の後（失敗したときも try/finally で）144 Hz へ戻す
-- [x] 続けた打鍵の間隔の帯 — 20・30・50・80・120 ms と、対照の 300 ms に決めた。15 ms（発行の間隔）より上にして、leading/trailing の境界をまたがないようにした。60 Hz の 16.7 ms・144 Hz の 6.9 ms の近傍と、普通の打鍵の速さ（50〜150 ms）を含む
+- [x] （裁定）60 Hz への切り替えの手段 — 2026-12-09 に AskUserQuestion で問い、回答は「エージェントが API で替えて戻す」。`ChangeDisplaySettingsEx` で 60 Hz にし、測定の後（失敗したときも try/finally で）元のリフレッシュレートへ戻す
+- [x] （裁定）測る機体 — 実装の入口で、セッションが HAL9000（144 Hz）ではなく GPDWINMINI（Ryzen 7 8840U・主ディスプレイ 1 枚・120 Hz、60 Hz に対応）で動いていると分かった。2026-12-09 に AskUserQuestion で「承認した計画は HAL9000 で測る前提だった。どうするか（GPDWINMINI で 120/60 Hz / HAL9000 まで待つ / 両方）」と問い、回答は「GPDWINMINI で 120/60 Hz」。計画の 144 Hz を 120 Hz に、機体名を GPDWINMINI に替え、器の自己確認を #1612 の絶対値に頼らない形にした
+- [x] 続けた打鍵の間隔の帯 — 20・30・50・80・120 ms と、対照の 300 ms に決めた。15 ms（発行の間隔）より上にして、leading/trailing の境界をまたがないようにした。60 Hz の 16.7 ms・120 Hz の 8.3 ms の近傍と、普通の打鍵の速さ（50〜150 ms）を含む
 - [x] 打鍵の文字列 — 名前のクエリ（`c` `o` `d` `e`）と BackSpace ×4 に絞った。#1612 の `:` `\`（パスクエリ）は正味が 1 刻みを超えて gate の外の要因が混ざるので外した。BackSpace は両注入とも `keybd_event` になることを表に注記する
 
 ## セルフレビュー
@@ -91,7 +94,7 @@ origin/main の製品を変えずに実アプリで測る。結果を `PERFORMAN
 - リスク: 通常（製品コード・永続形式・並行性・ガバナンス文書に触れない。足すのは `PERFORMANCE.md` の記録だけ）
 - plan-review: 該当なし（通常リスク）
 - エージェント数: 0（3b の敵対的調査 1 体は別に数える）
-- 要対処: 5a の照合で 2 件。(1) 境界条件「打鍵が gate 内に落ちない標本」を分岐へ入れた証拠なしに数えない → 受け入れ条件 3 の分類で全標本を振り分ける形にした。(2) 新しい状態（モニターのリフレッシュレート）の破棄の経路 → 途中で失敗しても 144 Hz へ戻すことを不変条件に入れた
+- 要対処: 5a の照合で 2 件。(1) 境界条件「打鍵が gate 内に落ちない標本」を分岐へ入れた証拠なしに数えない → 受け入れ条件 3 の分類で全標本を振り分ける形にした。(2) 新しい状態（モニターのリフレッシュレート）の破棄の経路 → 途中で失敗しても元のリフレッシュレートへ戻すことを不変条件に入れた
 - 未検証: v12 の索引をプロファイル起動で建てられるか（フェーズ 1 で確かめる）
 - check スキル: なし（条件別チェックの行のうち当たるのは「一時的な足場の新設/撤去」だけで、`docs/development-principles.md`「観測するとき」に従い撤去条件をスクリプトの doc に書く）
 - 散文の全件列挙: 該当なし（通常リスク）

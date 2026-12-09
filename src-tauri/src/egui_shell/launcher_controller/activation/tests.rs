@@ -910,3 +910,28 @@ fn on_input_changed_passes_the_elapsed_time_before_updating_it() {
          フレームの配送に依る形へ戻る"
     );
 }
+
+/// trailing の `poll` と再要求が、debounce の起点（`debounce_input_at`・打鍵の時刻）から経過を数えることを
+/// 固定する（#1617）。`last_input_at`（フレームの時刻・`since_key_us` の始点）も同じ `Instant` なので、
+/// 取り違えても型もテストも通り、trailing を撃つ時刻だけがフレームの時刻からに戻る。
+///
+/// **見ているのは綴りの部分一致であって、値の流れではない**（上の検査と同じ限界）。
+#[test]
+fn poll_search_debounce_counts_from_the_keystroke_time() {
+    let sources = sources();
+    let anchor = "fn poll_search_debounce(";
+    let body = method_body(
+        sole_file_with(&sources, anchor),
+        anchor,
+        "self.search_debounce.poll(",
+    );
+    assert!(
+        body.contains("self.search_debounce.poll(self.debounce_input_at.elapsed())"),
+        "poll_search_debounce の `poll` が `debounce_input_at` から経過を数えていない"
+    );
+    assert!(
+        !body.contains("last_input_at"),
+        "poll_search_debounce が `last_input_at`（フレームの時刻）を読んでいる——debounce の起点は \
+         `debounce_input_at`（打鍵の時刻）である"
+    );
+}

@@ -61,13 +61,15 @@ impl RuntimeFrame {
         &self.proof
     }
 
-    /// このフレームまでに回収したキーボードの入力（文字・キーの押下・IME の未確定と確定）のうち、
-    /// 最後のものを subclass が受けた時刻（#1617）。前のフレームの後に打鍵が無ければ `None`。
+    /// このフレームまでに回収した、入力欄を書き換える入力（文字・BackSpace と Delete の押下・IME の
+    /// 未確定と確定）のうち、最後のものを subclass が受けた時刻（#1617・`counts_as_keystroke`）。
+    /// 前に描いたフレームの後にそれが無ければ `None`。
     ///
     /// フレームの時刻ではなく打鍵の時刻なので、subclass が受けた後に打鍵のフレームが遅れても（配送の
     /// gate など）、打鍵どうしの間隔が縮んで見えない。受信そのものがイベントループの塞がりで遅れた分は
     /// 戻らない（subclass もイベントループのスレッドで走る）。検索の debounce の leading の判定に使う。
-    /// 値はフレームごとに 1 回だけ作られ、次のフレームへ持ち越されない。
+    /// 値は描いたフレームごとに 1 回だけ取り出される。描かないあいだ（hide 中など）に回収した打鍵の時刻は、
+    /// 次に描くフレームまで残る。
     pub fn keystroke_at(&self) -> Option<std::time::Instant> {
         self.keystroke_at
     }
@@ -374,9 +376,15 @@ impl<T: UserEvent> RuntimePlugin<T> {
 
 /// subclass が受けた入力のうち、打鍵として時刻を残すものか（#1617）。
 ///
-/// 入力欄を書き換えうる入力を数える: 文字・キーの押下（リピートを含む。BackSpace の連打は
+/// 入力欄を書き換える入力だけを数える: 文字・BackSpace と Delete の押下（リピートを含む。連打は
 /// リピートの押下だけが変更を起こす）・IME の未確定と確定と周囲の削除（egui の `TextEdit` は
-/// 未確定でもバッファを書き換える）。キーの離しと IME の有効・無効は入力欄を変えないので数えない。
+/// 未確定でもバッファを書き換える）。
+///
+/// **文字を生むキーの押下は数えない。** 1 回の打鍵は押下（WM_KEYDOWN）と文字（WM_CHAR）の 2 通で届くので、
+/// 押下を数えると、文字 N と打鍵 N+1 の押下が同じフレームで回収されたとき、N の変更の時刻が N+1 の押下の
+/// 時刻へ進み、打鍵の間隔が縮んで見える（#1617 の /code-review）。矢印・Enter・Escape などの押下と、
+/// キーの離し・IME の有効・無効も、入力欄を書き換えないので数えない。Ctrl+V などの修飾付きの編集は
+/// 数えない（打鍵の時刻が無ければ、debounce はフレームの時刻へ落ちる）。
 // `Enabled` / `Disabled` は egui 0.37 で非推奨だが、名指しで受ける。`_` で受けると、egui が
 // 入力欄を書き換える変種を足したときに、黙って「数えない」へ入る。
 #[allow(deprecated)]
@@ -384,7 +392,9 @@ fn counts_as_keystroke(input: &crate::keyboard::NativeInput) -> bool {
     use crate::keyboard::NativeInput;
     match input {
         NativeInput::Text(_) => true,
-        NativeInput::Key { pressed, .. } => *pressed,
+        NativeInput::Key { key, pressed, .. } => {
+            *pressed && matches!(key, egui::Key::Backspace | egui::Key::Delete)
+        }
         NativeInput::Ime(
             egui::ImeEvent::Preedit { .. }
             | egui::ImeEvent::Commit(_)
@@ -683,9 +693,34 @@ mod tests {
     #[allow(deprecated)] // `ImeEvent::Enabled` / `Disabled`（`counts_as_keystroke` の上のコメント）
     fn keystroke_counts_inputs_that_can_edit_the_field() {
         assert!(counts_as_keystroke(&NativeInput::Text("a".to_owned())));
-        assert!(counts_as_keystroke(&key(true, false)), "押下");
-        assert!(counts_as_keystroke(&key(true, true)), "リピートの押下");
+        assert!(counts_as_keystroke(&key(true, false)), "BackSpace の押下");
+        assert!(
+            counts_as_keystroke(&key(true, true)),
+            "BackSpace のリピートの押下"
+        );
         assert!(!counts_as_keystroke(&key(false, false)), "離しは数えない");
+        assert!(counts_as_keystroke(&NativeInput::Key {
+            key: egui::Key::Delete,
+            physical_key: Some(egui::Key::Delete),
+            pressed: true,
+            repeat: false,
+        }));
+        for other in [
+            egui::Key::A,
+            egui::Key::ArrowLeft,
+            egui::Key::Enter,
+            egui::Key::Escape,
+        ] {
+            assert!(
+                !counts_as_keystroke(&NativeInput::Key {
+                    key: other,
+                    physical_key: Some(other),
+                    pressed: true,
+                    repeat: false,
+                }),
+                "入力欄を書き換えない押下（文字キーの押下は、文字の側で数える）: {other:?}"
+            );
+        }
         assert!(counts_as_keystroke(&NativeInput::Ime(
             egui::ImeEvent::Preedit {
                 text: "に".to_owned(),

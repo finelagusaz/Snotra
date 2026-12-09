@@ -225,8 +225,9 @@ impl LauncherController {
     /// `in_folder` は**その TextEdit を組み立てたときの** view_kind（段 21 で読んだ値をそのまま
     /// 渡す——ここで読み直すと同一フレーム内で 2 つの真実ができる）。
     ///
-    /// `keystroke_at` は、このフレームまでに subclass が受けた最後の打鍵の時刻
-    /// （`RuntimeFrame::keystroke_at`。打鍵でない変更なら `None`）。debounce の leading の判定に使う（#1617）。
+    /// `keystroke_at` は、このフレームまでに subclass が受けた、入力欄を書き換える最後の入力の時刻
+    /// （`RuntimeFrame::keystroke_at`。無ければ `None` で、debounce はフレームの時刻へ落ちる）。
+    /// debounce の leading の判定に使う（#1617）。
     pub(in crate::egui_shell) fn on_input_changed(
         &mut self,
         buf: String,
@@ -284,12 +285,11 @@ impl LauncherController {
                     if self.search_debounce.on_input(since_prev) {
                         self.run_search_with(&prefix); // leading
                     }
-                    // 残りが 0（打鍵の受信からもう発行の間隔が過ぎた）なら要求しない。同じフレームの
-                    // `poll_search_debounce`（段 27）が trailing を撃つので、即時の repaint は要らない。
+                    // 残りが 0（打鍵の受信からもう発行の間隔が過ぎた）でも要求する。trailing は同じフレームの
+                    // `poll_search_debounce`（段 27）が撃つが、その並びに頼らずに次のフレームを確実に起こす。
                     if let Some(d) = self
                         .search_debounce
                         .next_deadline(self.debounce_input_at.elapsed())
-                        .filter(|d| !d.is_zero())
                     {
                         ctx.request_repaint_after(d);
                     }

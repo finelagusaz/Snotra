@@ -43,7 +43,7 @@
   - `target(T)`: 迂回の予約は deadline。そうでなければ `pace(deadline, tat − (BURST−1)·T)`。`Instant` から引く計算は `checked_sub` で行い、起点より前になるなら起点に丸める。
   - `dispatched(now, T, bypass)`:
     - 迂回しない dispatch: `tat = max(tat, now) + T`。
-    - 迂回の dispatch: `tat = max(tat, now + T)`（今の gate と同じく、後続を 1 刻みまでしか押さない。迂回が積み重なって gate を待つ要求が後ろへ押され続けないため）。
+    - 迂回の dispatch: `tat = max(tat, now + T)`。gate（`tat − T`）が迂回の時刻を超えないので、後続の迂回しない要求を迂回の時刻より後へは押さない（実装で確かめて、当初の「1 刻みまで」より強い形と分かった）。迂回が積み重なって gate を待つ要求が後ろへ押され続けないため。
   - 契約②を指す doc と、テスト 5 本を GCRA の性質で書き直す。上限のテストは窓の形で書く。窓 W の中の dispatch は W/T + 2 枚以下になる（「隣り合う dispatch の間隔が T 以上」は先頭の 2 枚で偽になる）。
 - `snotra-egui-runtime/CLAUDE.md`: 「配送の規律（フレームスケジューリング契約）」の下限間隔の文言を、バケツの形（洪水の間は 1 刻みに 1 枚、間が空いた後は 2 枚まで即時）に書き直す。`min_interval` の変更の反映の文言も、GCRA で正しい形に直す。
 - `src-tauri/src/egui_shell/view.rs`: `frame.keystroke_at()` を、controller の `on_input_changed` へ渡す。
@@ -81,13 +81,14 @@
 
 ### フェーズ 2: gate を容量 2 の GCRA にする
 
-- [ ] `DispatchSlot` の GCRA の単体テストを先に書き、今の実装に当てて落とす（Red）。テストする性質は次の 4 つ:
+- [x] `DispatchSlot` の GCRA の単体テストを先に書き、今の実装に当てて落とす（Red）。テストする性質は次の 4 つ:
   - 間が空いた後は 2 枚まで即時に出る。
   - 3 枚目は 1 刻み待つ。
   - 洪水の間は、窓 W の中で W/T + 2 枚以下（長い目の率は 1/T）。
-  - 1 刻みの内に迂回が n 回来ても、gate を待つ要求は最後の迂回から 1 刻みより後へ押されない。
+  - 1 刻みの内に迂回が n 回来ても、gate を待つ要求を迂回の時刻より後へは押さない（空のバケツと空でないバケツの両方で）。
   - T を変えると、次の判定から新しい T で数える。
-- [ ] `DispatchSlot` を GCRA にする（Green）。repaint.rs の doc と `snotra-egui-runtime/CLAUDE.md` の契約②を書き直す
+  - 結果: シグネチャだけ新しい形にし、中身を今の gate のままにした実装に当てて、GCRA に固有の 4 本が落ちた（Red）。迂回の性質の 1 本は、今の gate でも通る形だったので、空でないバケツの場合を足して強めた
+- [x] `DispatchSlot` を GCRA にする（Green）。repaint.rs の doc と `snotra-egui-runtime/CLAUDE.md` の契約②を書き直す
 - [ ] 手で検査を通してコミットし、release を `C:/tmp/snotra-1617/bin/snotra-D-both.exe` へ写す
 
 ### フェーズ 3: A/B を測る（リポジトリの外の器）

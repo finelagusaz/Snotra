@@ -61,15 +61,14 @@ impl RuntimeFrame {
         &self.proof
     }
 
-    /// このフレームまでに回収した、入力欄を書き換える入力（文字・BackSpace と Delete の押下・IME の
-    /// 未確定と確定）のうち、最後のものを subclass が受けた時刻（#1617・`counts_as_keystroke`）。
-    /// 前に描いたフレームの後にそれが無ければ `None`。
+    /// このフレームまでに回収した、打鍵として数える入力（`counts_as_keystroke`）のうち、最後のものを
+    /// subclass が受けた時刻（#1617）。前に描いたフレームの後にそれが無ければ `None`。
     ///
     /// フレームの時刻ではなく打鍵の時刻なので、subclass が受けた後に打鍵のフレームが遅れても（配送の
     /// gate など）、打鍵どうしの間隔が縮んで見えない。受信そのものがイベントループの塞がりで遅れた分は
     /// 戻らない（subclass もイベントループのスレッドで走る）。検索の debounce の leading の判定に使う。
-    /// 値は描いたフレームごとに 1 回だけ取り出される。描かないあいだ（hide 中など）に回収した打鍵の時刻は、
-    /// 次に描くフレームまで残る。
+    /// 値は描いたフレームごとに 1 回だけ取り出される。描かないあいだ（hide 中）に回収した打鍵の時刻は、
+    /// ウィンドウが focus を得たときに捨てる。
     pub fn keystroke_at(&self) -> Option<std::time::Instant> {
         self.keystroke_at
     }
@@ -382,7 +381,7 @@ impl<T: UserEvent> RuntimePlugin<T> {
 ///
 /// **文字を生むキーの押下は数えない。** 1 回の打鍵は押下（WM_KEYDOWN）と文字（WM_CHAR）の 2 通で届くので、
 /// 押下を数えると、文字 N と打鍵 N+1 の押下が同じフレームで回収されたとき、N の変更の時刻が N+1 の押下の
-/// 時刻へ進み、打鍵の間隔が縮んで見える（#1617 の /code-review）。矢印・Enter・Escape などの押下と、
+/// 時刻へ進み、打鍵の間隔が縮んで見える（#1617）。矢印・Enter・Escape などの押下と、
 /// キーの離し・IME の有効・無効も、入力欄を書き換えないので数えない。Ctrl+V などの修飾付きの編集は
 /// 数えない（打鍵の時刻が無ければ、debounce はフレームの時刻へ落ちる）。
 // `Enabled` / `Disabled` は egui 0.37 で非推奨だが、名指しで受ける。`_` で受けると、egui が
@@ -475,6 +474,11 @@ impl EguiWindow {
         // **drain で積んだら repaint を要求する**（#1289）。打鍵は subclass が送り、tao の
         // `KeyboardInput` には `input.on_window_event` が false を返す——積んだ件数を返さないと、
         // 打鍵の再描画が subclass の `InvalidateRect`（WM_PAINT）頼みになり遅れる。
+        // 描かないあいだ（hide 中）に残った打鍵の時刻は、再表示の後の最初の変更に使わせない。
+        // hide の前の打鍵の時刻で数えると、debounce の armed がそのフレームで切れる（#1617）。
+        if let tauri_runtime_wry::tao::event::WindowEvent::Focused(true) = event {
+            let _ = self.keystrokes.take();
+        }
         let drained = self.drain_native_ime();
         if let tauri_runtime_wry::tao::event::WindowEvent::ScaleFactorChanged {
             scale_factor, ..

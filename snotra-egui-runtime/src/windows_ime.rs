@@ -234,6 +234,9 @@ unsafe extern "system" fn ime_subclass_proc(
     _subclass_id: usize,
     ref_data: usize,
 ) -> LRESULT {
+    // 打鍵の時刻（#1617・`RuntimeFrame::keystroke_at`）は、変換と IMM の読みより前の入口で取る。
+    // 同じメッセージから出た入力は、同じ時刻を持つ。
+    let received_at = Instant::now();
     let owned = is_owned_ime_message(message);
     let _ = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: ref_data was installed from a live Box<CallbackState>, and
@@ -284,8 +287,6 @@ unsafe extern "system" fn ime_subclass_proc(
         if events.is_empty() {
             return;
         }
-        // 受けた時刻はメッセージ 1 つにつき 1 回取る（同じメッセージから出た入力は同じ打鍵である）。
-        let received_at = Instant::now();
         let ime_trace = crate::env::trace_hatch_enabled("SNOTRA_EGUI_IME_TRACE");
         for event in events {
             match &event {

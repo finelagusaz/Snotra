@@ -5238,7 +5238,7 @@ up も subclass の入力になり、フレームと dispatch を生んで gate 
 
 直し方: subclass（`snotra-egui-runtime/src/windows_ime.rs`）がメッセージを受けた時刻を、`RuntimeFrame::keystroke_at` で渡す。debounce の経過は、その時刻の差で数える（`search_flow.rs` の `on_input_changed`）。
 `since_key_us` の始点（打鍵を処理したフレームの時刻）は変えていない。`egui_input:changed` に `since_keystroke_us`（打鍵の受信からフレームまで）を足した。
-打鍵として数えるのは、入力欄を書き換える入力（文字・BackSpace と Delete の押下・IME の未確定と確定）に限る（`runtime.rs` の `counts_as_keystroke`）。下の B 群として測った版は、文字キーなどの押下も数えていた。後にレビューで、文字 N と打鍵 N+1 の押下が同じフレームで回収されると間隔が縮んで見えうると分かり、押下を絞った（測り直してはいない）。
+打鍵として数える入力は `runtime.rs` の `counts_as_keystroke` が決める（文字を生むキーの押下は数えない）。下の B 群として測った版は、文字キーなどの押下も数えていた。後にレビューで、文字 N と打鍵 N+1 の押下が同じフレームで回収されると間隔が縮んで見えうると分かり、押下を絞った（測り直してはいない）。
 
 **測定条件**: 2026-12-09 / GPDWINMINI（Ryzen 7 8840U・主ディスプレイ 1 枚）/ release / 120 Hz と 60 Hz（60 Hz は `ChangeDisplaySettingsEx` で一時的に替え、測定の後に戻した）。
 比べた群は 3 つ: A = 基準（`58a1dbfd` と製品コードが同じ版）、B = 本変更（`3e2db9e0`）、D = B にトークンバケツを足した版（`5261c5a0`。下の「不採用」）。

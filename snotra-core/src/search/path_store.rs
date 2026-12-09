@@ -848,4 +848,18 @@ impl PathStore {
     pub(super) fn build(entries: Vec<AppEntry>) -> Self {
         Self::adopt(IndexTree::build(entries))
     }
+
+    /// 名前 `i` だけを `name` に替えた索引を、列ファイルから組む口（[`Self::from_parts`]）で作り直す（検知器専用）。
+    ///
+    /// [`Self::build`] の経路は区切りを含む段を作らないが、列ファイルから組む経路は名前の区切りを
+    /// 検証しない。その索引でも近道が区切りを含む段を避けることを確かめるのに要る
+    /// （`search/tests/path.rs` の `path_boundary_falls_back_on_segments_with_separators`）。
+    #[cfg(test)]
+    pub(super) fn with_name_for_test(self, i: usize, name: &str) -> Self {
+        let mut names = NameArena::new();
+        for j in 0..self.names.len() {
+            names.push(if j == i { name } else { self.names.get(j) });
+        }
+        Self::from_parts(self.entries, names, self.table, self.sorted_prefix_len)
+    }
 }

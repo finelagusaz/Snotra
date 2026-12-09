@@ -131,10 +131,11 @@
 - [x] `docs/architecture.md`・`snotra-core/CLAUDE.md`・`path_store.rs` の `//!` を直す（計画の「変更するファイル」）
 - [x] `formal/CheckModels.lean` と `model-cases.txt` に `path_boundary` の照合を足す（`formal/CLAUDE.md`「定理を書くとき」の実行できる形の項・計画外で判明）
 
-- [x] `measure_path_query_frame_cost_at_operating_point` を基準と変更後で交互に測る（基準 2 ビルド・順逆 2 巡。0 件 −1.3 ms・`c:` は区別できない）
+- [x] `measure_path_query_frame_cost_at_operating_point` を基準と変更後で交互に測る（基準 2 ビルド・順逆 2 巡。0 件 −1.2〜1.8 ms・`c:\` は区別できない）
 - [x] `PERFORMANCE.md` に節を足す
 - [x] `docs/glossary.md` に「親の照合状態」を足す
-- [ ] `docs/build-commands.md`「変更後の検証チェックリスト」の該当カテゴリをすべて実行する
+- [x] `docs/build-commands.md`「変更後の検証チェックリスト」の該当カテゴリをすべて実行する
+- [x] ラウンド 1（`9297024f`）: verify:tree A・E・F・G green / 委譲の指摘 High 2・Medium 2・Low 1・⚠️ 3 / 変異の生存 3（M2 通し番号・M3 ASCII・M4 区切り。テストの穴）/ 実地: formal:check・実 index の近道 99.3% / 直したもの: 3 つの穴を塞ぐテスト（寿命の失効・非 ASCII の親と子・列ファイルから組んだ区切り入りの名前）と PERFORMANCE.md の縮み幅。言い回しだけの指摘（「近道」の用語・表の書き方）は直さない。全数テストの子の段の長さを計画どおり 0〜4 へ広げた（実装は 0〜3 だった）
 
 ## 未確定（実装前に潰す）
 

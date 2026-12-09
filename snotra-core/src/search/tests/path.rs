@@ -1146,7 +1146,7 @@ fn all_words(alpha: &[u8], min: usize, max: usize) -> Vec<Vec<u8>> {
 
 /// **境界の照合が、子のキーを組み立てて `find` した結果と全数で一致する**（#1631）。
 ///
-/// 親のキー（字母 `a` `b` `\`・長さ 1〜5）、子の 1 段（字母 `a` `B`・長さ 0〜3。名前と拡張子への
+/// 親のキー（字母 `a` `b` `\`・長さ 1〜5）、子の 1 段（字母 `a` `B`・長さ 0〜4。名前と拡張子への
 /// 切り方も全部）、needle（字母 `a` `b` `\`・長さ 1〜4 で `\` を含むもの）の全組について、
 /// `parent_match_state` と `child_match` の位置が、`push_separator` の規則で継いだキー（1 段は
 /// 小文字化）での `Finder::find` と一致する。親のキーが `\` で終わる組（ドライブ直下の `c:\` の子）と、
@@ -1158,7 +1158,7 @@ fn path_boundary_matches_find_exhaustively() {
     use memchr::memmem::Finder;
 
     let keys = all_words(b"ab\\", 1, 5);
-    let segs = all_words(b"aB", 0, 3);
+    let segs = all_words(b"aB", 0, 4);
     let needles: Vec<Vec<u8>> = all_words(b"ab\\", 1, 4)
         .into_iter()
         .filter(|n| n.contains(&b'\\'))
@@ -1190,8 +1190,8 @@ fn path_boundary_matches_find_exhaustively() {
             }
         }
     }
-    // 母集団が縮んで空振りしていないこと（1 段 15 語の切り方は 1+2·2+3·4+4·8 = 49 通り）。
-    assert_eq!(checked, needles.len() * keys.len() * 49);
+    // 母集団が縮んで空振りしていないこと（1 段 31 語の切り方は 1+2·2+3·4+4·8+5·16 = 129 通り）。
+    assert_eq!(checked, needles.len() * keys.len() * 129);
 }
 
 /// 親の照合状態の近道を試す fixture。ドライブ直下の根（`C:\`・キーが `\` で終わる）、親と子の間に
@@ -1216,6 +1216,14 @@ fn boundary_fixture() -> Vec<AppEntry> {
         ("C:\\a\\\u{e9}\\sub\\b.exe", false),
         ("D:\\orphan\\deep\\dir", true),
         ("D:\\orphan\\deep\\dir\\b.exe", false),
+        // 親フォルダも索引に入れた非 ASCII。合成（U+037E → `;`、e + U+0301 → é）で一致が変わる親と、
+        // 大文字・合成で一致が変わる子の段。近道が ASCII の条件で退かないと、一致を落とす。
+        ("C:\\x\u{37e}y", true),
+        ("C:\\x\u{37e}y\\app.exe", false),
+        ("C:\\e\u{301}", true),
+        ("C:\\e\u{301}\\bin.exe", false),
+        ("C:\\a\\\u{c9}x.exe", false),
+        ("C:\\a\\e\u{301}y.exe", false),
     ])
 }
 
@@ -1236,6 +1244,10 @@ const BOUNDARY_QUERIES: &[&str] = &[
     "\u{e9}\\sub\\b",
     "\\bin",
     "deep\\dir\\b",
+    "x;y\\app",
+    "\u{e9}\\bin",
+    "a\\\u{e9}x",
+    "a\\\u{e9}y",
     "\\zzz",
 ];
 
@@ -1329,6 +1341,91 @@ fn path_boundary_shortcut_matches_reference_over_fixture() {
                 "索引の差し替え後の index {i}"
             );
         }
+    }
+}
+
+/// **needle を替えた次の検索は、前の検索の親の照合状態を使わない**（#1631・通し番号による失効）。
+///
+/// 根の下の部分木だけを歩く。根を読み直すとチェーンごと捨てられ、通し番号を見なくても状態が
+/// 消えてしまうので、根に触れずに needle だけを替える。
+#[test]
+fn path_boundary_state_expires_between_searches() {
+    use crate::indexer::normalize_entry_key;
+    use crate::search::path_store::{PathCursor, PathStore};
+    use crate::search::query_plan::prepare_query_plan;
+
+    let entries = boundary_fixture();
+    let keys: Vec<String> = entries
+        .iter()
+        .map(|e| normalize_entry_key(&e.target_path))
+        .collect();
+    let subtree: Vec<usize> = (0..keys.len())
+        .filter(|&i| keys[i].starts_with("c:\\a\\"))
+        .collect();
+    let store = PathStore::build(entries);
+    let mut cursor = PathCursor::new();
+    let (mut used, mut flipped) = (0usize, 0usize);
+    for pair in BOUNDARY_QUERIES.windows(2) {
+        let mut before = Vec::new();
+        for q in pair {
+            let plan = prepare_query_plan(q, SearchMode::Substring, &SearchOptions::default())
+                .expect("非空クエリ");
+            let needle = plan.boundary_needle().expect("区切りを含む needle");
+            let mut now = Vec::new();
+            for &i in &subtree {
+                let got = cursor.boundary_match(&store, i, &needle);
+                if let Some(got) = got {
+                    assert_eq!(
+                        got,
+                        reference_path_pos(&plan, &keys[i]),
+                        "{pair:?} の {q:?} で index {i}（{}）",
+                        keys[i]
+                    );
+                    used += 1;
+                }
+                now.push(got.map(|g| g.is_some()));
+            }
+            flipped += usize::from(!before.is_empty() && before != now);
+            before = now;
+        }
+    }
+    assert!(
+        used > 0 && flipped > 0,
+        "近道を通っていないか、needle を替えても判定が一度も変わらない（近道 {used} / 変化 {flipped}）"
+    );
+}
+
+/// **名前に区切りを含む段では、近道を使わずにキーを組み立てる経路へ戻る**（#1631）。
+///
+/// 走査から建てる索引はそのような段を作らないが、列ファイルから組む索引は名前の区切りを検証しない。
+#[test]
+fn path_boundary_falls_back_on_segments_with_separators() {
+    use crate::search::path_store::{PathCursor, PathStore};
+    use crate::search::query_plan::prepare_query_plan;
+
+    let entries = entries_from_paths(&[("C:\\", true), ("C:\\a", true), ("C:\\a\\xy.exe", false)]);
+    let leaf = entries
+        .iter()
+        .position(|e| e.target_path == "C:\\a\\xy.exe")
+        .unwrap();
+    for name in ["x/y", "x\\y"] {
+        let store = PathStore::build(entries.clone()).with_name_for_test(leaf, name);
+        let mut cursor = PathCursor::new();
+        let key = cursor.normalized(&store, leaf).to_owned();
+        let plan =
+            prepare_query_plan("x\\y", SearchMode::Substring, &SearchOptions::default()).unwrap();
+        let want = reference_path_pos(&plan, &key);
+        assert_eq!(
+            want,
+            Some(5),
+            "前提: 組み立てたキー {key:?} が needle を含む"
+        );
+        let needle = plan.boundary_needle().unwrap();
+        assert_eq!(
+            cursor.boundary_match(&store, leaf, &needle),
+            None,
+            "名前 {name:?}: 区切りを含む段で近道を使った"
+        );
     }
 }
 

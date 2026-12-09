@@ -14,7 +14,7 @@
 //! - **folder の列挙とその drain** は `folder_nav.rs`。ここの `run_search_with` は届いた
 //!   cache / error を同期でフィルタするだけである
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use snotra_core::config::SearchConfig;
 use tauri::Manager;
@@ -226,8 +226,8 @@ impl LauncherController {
     /// 渡す——ここで読み直すと同一フレーム内で 2 つの真実ができる）。
     ///
     /// `keystroke_at` は、このフレームまでに subclass が受けた、入力欄を書き換える最後の入力の時刻
-    /// （`RuntimeFrame::keystroke_at`。無ければ `None` で、debounce はフレームの時刻へ落ちる）。
-    /// debounce の leading の判定に使う（#1617）。
+    /// （`RuntimeFrame::keystroke_at`。無ければ `None` で、フレームの時刻へ落ちる）。
+    /// debounce の leading の判定（打鍵の間隔）にだけ使う（#1617）。
     pub(in crate::egui_shell) fn on_input_changed(
         &mut self,
         buf: String,
@@ -271,12 +271,14 @@ impl LauncherController {
             let prefix = self.instant_prefix();
             match self.state.interp(&prefix) {
                 QueryIntent::Plain => {
-                    // `since_key_us` の始点（打鍵を処理したフレームの時刻）。
+                    // `since_key_us` の始点で、armed の窓と trailing の期限の起点（打鍵を処理したフレームの時刻）。
                     self.last_input_at = Instant::now();
-                    // debounce は打鍵の時刻で数える（#1617）。フレームの時刻で数えると、打鍵の
-                    // フレームが subclass の受信の後に（配送の gate などで）遅れたぶん打鍵の間隔が縮んで見え、
-                    // 発行の間隔より空いた打鍵が trailing に回って結果が出ないことがある。打鍵の時刻は
-                    // 前回より前になりうる（前回がフレームの時刻に落ちた後の打鍵）ので、後退させない。
+                    // leading の判定（打鍵の間隔）だけは、打鍵の時刻の差で行う（#1617）。フレームの時刻の差で
+                    // 判定すると、打鍵のフレームが subclass の受信の後に（配送の gate などで）遅れたぶん間隔が
+                    // 縮んで見え、発行の間隔より空いた打鍵が trailing に回って結果が出ないことがある。armed の窓と
+                    // trailing の期限まで打鍵の時刻から数えると、フレームが大きく遅れたときに入力のフレームの中で
+                    // armed が切れるので、そちらはフレームの時刻のまま数える。打鍵の時刻は前回より前になりうる
+                    // （前回がフレームの時刻に落ちた後の打鍵）ので、後退させない。
                     let input_at = keystroke_at
                         .unwrap_or(self.last_input_at)
                         .max(self.debounce_input_at);
@@ -285,12 +287,7 @@ impl LauncherController {
                     if self.search_debounce.on_input(since_prev) {
                         self.run_search_with(&prefix); // leading
                     }
-                    // 残りが 0（打鍵の受信からもう発行の間隔が過ぎた）でも要求する。trailing は同じフレームの
-                    // `poll_search_debounce`（段 27）が撃つが、その並びに頼らずに次のフレームを確実に起こす。
-                    if let Some(d) = self
-                        .search_debounce
-                        .next_deadline(self.debounce_input_at.elapsed())
-                    {
+                    if let Some(d) = self.search_debounce.next_deadline(Duration::ZERO) {
                         ctx.request_repaint_after(d);
                     }
                 }
@@ -317,14 +314,14 @@ impl LauncherController {
     /// 段 27: trailing debounce の poll と再 arm。
     pub(in crate::egui_shell) fn poll_search_debounce(&mut self, ctx: &egui::Context) {
         // trailing debounce: 連打が収まって発行の間隔が過ぎたら最終クエリで検索し直す（撃つ条件は `poll` の doc）。
-        if self.search_debounce.poll(self.debounce_input_at.elapsed()) {
+        if self.search_debounce.poll(self.last_input_at.elapsed()) {
             self.run_search();
         }
         // armed の間は、scheduler の coalescing で予約した wake が消されても次の期限
         //（発行の間隔か armed の窓の終わり）で確実に起きるよう、毎フレーム残り時間を再要求する。
         if let Some(remaining) = self
             .search_debounce
-            .next_deadline(self.debounce_input_at.elapsed())
+            .next_deadline(self.last_input_at.elapsed())
         {
             ctx.request_repaint_after(remaining);
         }

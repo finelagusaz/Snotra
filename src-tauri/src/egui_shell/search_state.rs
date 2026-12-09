@@ -637,7 +637,7 @@ impl SearchState {
     /// 通らずに armed が落ちる（[`crate::egui_shell::layout::Debouncer::new`] は armed でない状態で
     /// 作る）。**`armed` 側の状態をこの型へ移すなら、reset 経路で落とす責務も一緒に移ること**——
     /// いま取り残しが起きないのは `Debouncer` ごと捨てているからであり、フィールドだけを移した瞬間に
-    /// その救いは消える。対で動く `debounce_input_at`（`poll` が経過を数える起点・同じ `impl` のフィールド）は
+    /// その救いは消える。対で動く `last_input_at`（同じ `impl` のフィールド）は
     /// `consume_reset_pending` が触らないので show を跨いで古いまま残っており、**今それが無害なのは
     /// `armed` が false だからである**——`armed` を移して reset を忘れると、show 直後の最初の
     /// フレームで `poll` が「隠れていた時間」を経過として読み、その場で trailing を撃つ。**同型の

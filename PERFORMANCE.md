@@ -5236,9 +5236,14 @@ up も subclass の入力になり、フレームと dispatch を生んで gate 
 「続けた打鍵と打鍵のフレームの gate 待ち（#1617・2026-12-09 計測・GPDWINMINI）」で測った失敗を直した。
 打鍵のフレームが遅れると、フレームの時刻で数えた打鍵の間隔が debounce の発行の間隔 15 ms を割り、後の打鍵の検索が trailing に回って結果が出ないことがあった。
 
-直し方: subclass（`snotra-egui-runtime/src/windows_ime.rs`）がメッセージを受けた時刻を、`RuntimeFrame::keystroke_at` で渡す。debounce の経過は、その時刻の差で数える（`search_flow.rs` の `on_input_changed`）。
+直し方: subclass（`snotra-egui-runtime/src/windows_ime.rs`）がメッセージを受けた時刻を、`RuntimeFrame::keystroke_at` で渡す。debounce の leading の判定（打鍵の間隔）は、その時刻の差で行う（`search_flow.rs` の `on_input_changed`）。armed の窓と trailing の期限は、今までどおり打鍵を処理したフレームの時刻から数える。
 `since_key_us` の始点（打鍵を処理したフレームの時刻）は変えていない。`egui_input:changed` に `since_keystroke_us`（打鍵の受信からフレームまで）を足した。
-打鍵として数える入力は `runtime.rs` の `counts_as_keystroke` が決める（文字を生むキーの押下は数えない）。下の B 群として測った版は、文字キーなどの押下も数えていた。後にレビューで、文字 N と打鍵 N+1 の押下が同じフレームで回収されると間隔が縮んで見えうると分かり、押下を絞った（測り直してはいない）。
+打鍵として数える入力は `runtime.rs` の `counts_as_keystroke` が決める（文字を生むキーの押下は数えない）。下の B 群として測った版（`3e2db9e0`）とは 2 点が違う（測り直してはいない）。
+
+- 測った版は、文字キーなどの押下も数えていた。後にレビューで、文字 N と打鍵 N+1 の押下が同じフレームで回収されると間隔が縮んで見えうると分かり、押下を絞った。
+- 測った版は、armed の窓と trailing の期限も打鍵の時刻から数えていた。後にレビューで、打鍵のフレームが armed の窓（50 ms）より遅れると、入力のフレームの中で armed が切れて、アイコン抽出のゲートが打鍵の途中で開くと分かった。そこで、打鍵の時刻は leading の判定にだけ使う形にした。
+
+2 つ目の違いは、trailing に回るかどうか（leading の判定）には効かないので、表の trailing の件数は変わらない見込みである。変わるのは、trailing を撃つ時刻と armed の窓の終わりである。1 つ目の違いは、Unicode の注入（）ではキーの押下を作らないので効かない。
 
 **測定条件**: 2026-12-09 / GPDWINMINI（Ryzen 7 8840U・主ディスプレイ 1 枚）/ release / 120 Hz と 60 Hz（60 Hz は `ChangeDisplaySettingsEx` で一時的に替え、測定の後に戻した）。
 比べた群は 3 つ: A = 基準（`58a1dbfd` と製品コードが同じ版）、B = 本変更（`3e2db9e0`）、D = B にトークンバケツを足した版（`5261c5a0`。下の「不採用」）。

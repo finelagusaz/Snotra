@@ -66,9 +66,10 @@ impl RuntimeFrame {
     ///
     /// フレームの時刻ではなく打鍵の時刻なので、subclass が受けた後に打鍵のフレームが遅れても（配送の
     /// gate など）、打鍵どうしの間隔が縮んで見えない。受信そのものがイベントループの塞がりで遅れた分は
-    /// 戻らない（subclass もイベントループのスレッドで走る）。検索の debounce の leading の判定に使う。
+    /// 戻らない（subclass もイベントループのスレッドで走る）。検索の debounce の leading の判定にだけ使う。
     /// 値は描いたフレームごとに 1 回だけ取り出される。描かないあいだ（hide 中）に回収した打鍵の時刻は、
-    /// ウィンドウが focus を得たときに捨てる。
+    /// 次に描くフレームまで残る（leading の判定にしか使わないので、古い時刻は間隔を長く見せて leading に
+    /// するだけである）。
     pub fn keystroke_at(&self) -> Option<std::time::Instant> {
         self.keystroke_at
     }
@@ -474,11 +475,6 @@ impl EguiWindow {
         // **drain で積んだら repaint を要求する**（#1289）。打鍵は subclass が送り、tao の
         // `KeyboardInput` には `input.on_window_event` が false を返す——積んだ件数を返さないと、
         // 打鍵の再描画が subclass の `InvalidateRect`（WM_PAINT）頼みになり遅れる。
-        // 描かないあいだ（hide 中）に残った打鍵の時刻は、再表示の後の最初の変更に使わせない。
-        // hide の前の打鍵の時刻で数えると、debounce の armed がそのフレームで切れる（#1617）。
-        if let tauri_runtime_wry::tao::event::WindowEvent::Focused(true) = event {
-            let _ = self.keystrokes.take();
-        }
         let drained = self.drain_native_ime();
         if let tauri_runtime_wry::tao::event::WindowEvent::ScaleFactorChanged {
             scale_factor, ..

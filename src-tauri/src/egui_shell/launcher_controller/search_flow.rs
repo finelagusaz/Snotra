@@ -224,10 +224,15 @@ impl LauncherController {
     /// 段 22: TextEdit が `changed()` を返したフレームの処置。`buf` は編集後のバッファ、
     /// `in_folder` は**その TextEdit を組み立てたときの** view_kind（段 21 で読んだ値をそのまま
     /// 渡す——ここで読み直すと同一フレーム内で 2 つの真実ができる）。
+    ///
+    /// `keystroke_at` は、このフレームまでに subclass が受けた、入力欄を書き換える最後の入力の時刻
+    /// （`RuntimeFrame::keystroke_at`。無ければ `None` で、フレームの時刻へ落ちる）。
+    /// debounce の leading の判定（打鍵の間隔）にだけ使う（#1617）。
     pub(in crate::egui_shell) fn on_input_changed(
         &mut self,
         buf: String,
         in_folder: bool,
+        keystroke_at: Option<Instant>,
         ctx: &egui::Context,
     ) {
         if crate::trace::trace_enabled() {
@@ -248,6 +253,8 @@ impl LauncherController {
                     "before_chars": before_chars,
                     "after_chars": after_chars,
                     "appended_at_end": after_chars > before_chars && buf.starts_with(previous),
+                    // 打鍵を subclass が受けてから、このフレームまで（#1617。打鍵でない変更なら null）。
+                    "since_keystroke_us": keystroke_at.map(|at| at.elapsed().as_micros() as u64),
                 }),
             );
         }
@@ -264,8 +271,19 @@ impl LauncherController {
             let prefix = self.instant_prefix();
             match self.state.interp(&prefix) {
                 QueryIntent::Plain => {
-                    let since_prev = self.last_input_at.elapsed();
+                    // `since_key_us` の始点で、armed の窓と trailing の期限の起点（打鍵を処理したフレームの時刻）。
                     self.last_input_at = Instant::now();
+                    // leading の判定（打鍵の間隔）だけは、打鍵の時刻の差で行う（#1617）。フレームの時刻の差で
+                    // 判定すると、打鍵のフレームが subclass の受信の後に（配送の gate などで）遅れたぶん間隔が
+                    // 縮んで見え、発行の間隔より空いた打鍵が trailing に回って結果が出ないことがある。armed の窓と
+                    // trailing の期限まで打鍵の時刻から数えると、フレームが大きく遅れたときに入力のフレームの中で
+                    // armed が切れるので、そちらはフレームの時刻のまま数える。打鍵の時刻は前回より前になりうる
+                    // （前回がフレームの時刻に落ちた後の打鍵）ので、後退させない。
+                    let input_at = keystroke_at
+                        .unwrap_or(self.last_input_at)
+                        .max(self.debounce_input_at);
+                    let since_prev = input_at.saturating_duration_since(self.debounce_input_at);
+                    self.debounce_input_at = input_at;
                     if self.search_debounce.on_input(since_prev) {
                         self.run_search_with(&prefix); // leading
                     }

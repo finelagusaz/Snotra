@@ -140,6 +140,8 @@ fn pace(deadline: Instant, gate: Instant) -> Instant {
 ///
 /// 予約は単一スロット（#711）で、deadline と「gate を迂回するか」のフラグを 1 値で持つ。
 /// フラグは dispatch までに届いた gate を待つ要求と畳まれても保ち（OR）、dispatch で予約ごと落ちる。
+///
+/// gate をトークンバケツにする案は測って採らなかった（`PERFORMANCE.md`「不採用: 配送の gate をトークンバケツにする（#1617・2026-12-09 計測・GPDWINMINI）」）。
 struct DispatchSlot {
     pending: Option<(Instant, bool)>,
     /// 前回 dispatch + min_interval（契約②の gate）。迂回の dispatch でも進める。

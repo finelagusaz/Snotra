@@ -72,6 +72,9 @@ pub(super) struct LauncherController {
     state: SearchState,
     search_debounce: Debouncer,
     last_input_at: Instant,
+    /// 前の打鍵を subclass が受けた時刻（#1617）。検索の debounce の leading の判定（打鍵の間隔）にだけ使う。
+    /// armed の窓と trailing の期限は `last_input_at`（フレームの時刻・`since_key_us` の始点）から数える。
+    debounce_input_at: Instant,
     // emit dedup は共有 EguiShellState.hide_pending（show がクリア・#532）。view-local には持たない。
     folder_tx: Sender<FolderMsg>,
     folder_rx: Receiver<FolderMsg>,
@@ -110,6 +113,7 @@ impl LauncherController {
             state: SearchState::new(),
             search_debounce: Self::new_search_debounce(),
             last_input_at: Instant::now(),
+            debounce_input_at: Instant::now(),
             folder_tx,
             folder_rx,
             folder_cache: None,

@@ -865,14 +865,15 @@ fn on_enter_delegates_the_flush_decision_to_the_predicate() {
     );
 }
 
-/// 打鍵の処置が、`Debouncer::on_input` へ**更新する前の** `last_input_at` からの経過を渡すことを
-/// 固定する（#1599）。leading を打鍵の時刻で判定する分岐は `Debouncer` の単体テストが守るが、
-/// その経過を渡す配線は `LauncherController` の打鍵経路にあり、単体テストの席が無い。
+/// 打鍵の処置が、`Debouncer::on_input` へ**更新する前の** `debounce_input_at` からの、打鍵の時刻の
+/// 経過を渡すことを固定する（#1599・#1617）。leading を打鍵の時刻で判定する分岐は `Debouncer` の
+/// 単体テストが守るが、その経過を渡す配線は `LauncherController` の打鍵経路にあり、単体テストの席が無い。
 ///
-/// **捕まえる形**: 経過を `last_input_at` の更新の後に読む形（経過がほぼ 0 になる）と、
+/// **捕まえる形**: 経過を `debounce_input_at` の更新の後に読む形（経過がほぼ 0 になる）と、
 /// 経過の代わりに定数（`Duration::ZERO` など）を渡す形。どちらも、leading の判定が
 /// 「打鍵の間に `poll` のフレームが走ったか」へ戻り、`Debouncer` のテストは緑のまま通る
-/// （#1599 の変異注入で 2 つとも全テスト緑だった）。
+/// （#1599 の変異注入で 2 つとも全テスト緑だった）。打鍵の時刻（`keystroke_at`）を使わずに
+/// フレームの時刻だけで数える形も捕まえる（#1617 の失敗の形——打鍵のフレームが遅れると間隔が縮んで見える）。
 ///
 /// **見ているのは綴りの部分一致と並び順であって、値の流れではない。** 読んだ経過を同じ名前の
 /// 別の値で覆い隠す形や、元の綴りをコメントに残したまま定数を渡す形は通る（#1599 の変異注入で、
@@ -889,20 +890,59 @@ fn on_input_changed_passes_the_elapsed_time_before_updating_it() {
         anchor,
         "self.search_debounce.on_input(",
     );
-    let read = body.find("let since_prev = self.last_input_at.elapsed();");
-    let update = body.find("self.last_input_at = Instant::now();");
+    let source = body.find("let input_at = keystroke_at");
+    let read =
+        body.find("let since_prev = input_at.saturating_duration_since(self.debounce_input_at);");
+    let update = body.find("self.debounce_input_at = input_at;");
     let pass = body.find("self.search_debounce.on_input(since_prev)");
-    let (Some(read), Some(update), Some(pass)) = (read, update, pass) else {
+    let (Some(source), Some(read), Some(update), Some(pass)) = (source, read, update, pass) else {
         panic!(
-            "on_input_changed に、経過の読み出し・`last_input_at` の更新・`on_input(since_prev)` の\
-             どれかが無い（読み出し: {read:?}・更新: {update:?}・渡し: {pass:?}）——経過の代わりに\
-             定数を渡す形か、改名・分解で綴りが崩れた形である"
+            "on_input_changed に、打鍵の時刻の取り出し・経過の読み出し・`debounce_input_at` の更新・\
+             `on_input(since_prev)` のどれかが無い（取り出し: {source:?}・読み出し: {read:?}・\
+             更新: {update:?}・渡し: {pass:?}）——経過の代わりに定数を渡す形か、打鍵の時刻を使わない形か、\
+             改名・分解で綴りが崩れた形である"
         );
     };
     assert!(
-        read < update && update < pass,
-        "on_input_changed が、経過を `last_input_at` の更新より後に読んでいる（読み出し {read}・\
-         更新 {update}・渡し {pass}）——経過はほぼ 0 になり、leading の判定が打鍵の時刻ではなく\
+        source < read && read < update && update < pass,
+        "on_input_changed が、経過を `debounce_input_at` の更新より後に読んでいる（取り出し {source}・\
+         読み出し {read}・更新 {update}・渡し {pass}）——経過はほぼ 0 になり、leading の判定が打鍵の時刻ではなく\
          フレームの配送に依る形へ戻る"
+    );
+    // 打鍵の時刻は前回より前になりうる（前回がフレームの時刻に落ちた後の打鍵）。後退させない（#1617）。
+    assert!(
+        body.contains(".max(self.debounce_input_at)"),
+        "on_input_changed が、打鍵の時刻を `debounce_input_at` より後退させうる（`.max` が無い）"
+    );
+    // armed の窓と trailing の期限は、打鍵の時刻ではなくフレームの時刻から数える（#1617）。打鍵の時刻から
+    // 数えると、打鍵のフレームが大きく遅れたとき、入力のフレームの中で armed が切れる。
+    assert!(
+        body.contains(".next_deadline(Duration::ZERO)"),
+        "on_input_changed の期限の再要求が、入力のフレームを起点にしていない"
+    );
+}
+
+/// trailing の `poll` と再要求が、`last_input_at`（打鍵を処理したフレームの時刻）から経過を数えることを
+/// 固定する（#1617）。`debounce_input_at`（打鍵の時刻）は leading の判定にだけ使う。どちらも `Instant` なので、
+/// 取り違えても型もテストも通る。打鍵の時刻から数える形にすると、打鍵のフレームが armed の窓（50 ms）より
+/// 遅れたとき、入力のフレームの中で armed が切れ、アイコン抽出のゲートが打鍵の途中で開く。
+///
+/// **見ているのは綴りの部分一致であって、値の流れではない**（上の検査と同じ限界）。
+#[test]
+fn poll_search_debounce_counts_from_the_input_frame() {
+    let sources = sources();
+    let anchor = "fn poll_search_debounce(";
+    let body = method_body(
+        sole_file_with(&sources, anchor),
+        anchor,
+        "self.search_debounce.poll(",
+    );
+    assert!(
+        body.contains("self.search_debounce.poll(self.last_input_at.elapsed())"),
+        "poll_search_debounce の `poll` が `last_input_at`（入力のフレーム）から経過を数えていない"
+    );
+    assert!(
+        !body.contains("debounce_input_at"),
+        "poll_search_debounce が `debounce_input_at`（打鍵の時刻）を読んでいる——それは leading の判定にだけ使う"
     );
 }

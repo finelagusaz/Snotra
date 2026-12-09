@@ -63,6 +63,7 @@ impl LauncherController {
                 app_handle: _,
                 // 計時の材料にすぎない。武装は `search_debounce` の作り直しで消える。
                 last_input_at: _,
+                debounce_input_at: _,
                 // チャンネルは保持する。hide 前の遅着は `state.reset()` が進める folder_gen /
                 // dispatch の失効で捨てられる。
                 folder_tx: _,

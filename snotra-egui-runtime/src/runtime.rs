@@ -33,6 +33,8 @@ pub struct RuntimeFrame {
     /// `render()` は wry plugin の `on_event` からしか呼ばれないため、この値が存在すること
     /// 自体がその証明である（`proof.rs` の `//!`）。
     proof: crate::proof::EventLoopProof,
+    /// このフレームまでに回収した打鍵のうち最後のものを、subclass が受けた時刻（#1617）。
+    keystroke_at: Option<std::time::Instant>,
 }
 
 impl RuntimeFrame {
@@ -57,6 +59,19 @@ impl RuntimeFrame {
     /// 寿命を越えて持ち出せない。
     pub fn event_loop(&self) -> &crate::proof::EventLoopProof {
         &self.proof
+    }
+
+    /// このフレームまでに回収した、打鍵として数える入力（`counts_as_keystroke`）のうち、最後のものを
+    /// subclass が受けた時刻（#1617）。前に描いたフレームの後にそれが無ければ `None`。
+    ///
+    /// フレームの時刻ではなく打鍵の時刻なので、subclass が受けた後に打鍵のフレームが遅れても（配送の
+    /// gate など）、打鍵どうしの間隔が縮んで見えない。受信そのものがイベントループの塞がりで遅れた分は
+    /// 戻らない（subclass もイベントループのスレッドで走る）。検索の debounce の leading の判定にだけ使う。
+    /// 値は描いたフレームごとに 1 回だけ取り出される。描かないあいだ（hide 中）に回収した打鍵の時刻は、
+    /// 次に描くフレームまで残る（leading の判定にしか使わないので、古い時刻は間隔を長く見せて leading に
+    /// するだけである）。
+    pub fn keystroke_at(&self) -> Option<std::time::Instant> {
+        self.keystroke_at
     }
 }
 
@@ -359,11 +374,67 @@ impl<T: UserEvent> RuntimePlugin<T> {
     }
 }
 
+/// subclass が受けた入力のうち、打鍵として時刻を残すものか（#1617）。
+///
+/// 入力欄を書き換える入力だけを数える: 文字・BackSpace と Delete の押下（リピートを含む。連打は
+/// リピートの押下だけが変更を起こす）・IME の未確定と確定と周囲の削除（egui の `TextEdit` は
+/// 未確定でもバッファを書き換える）。
+///
+/// **文字を生むキーの押下は数えない。** 1 回の打鍵は押下（WM_KEYDOWN）と文字（WM_CHAR）の 2 通で届くので、
+/// 押下を数えると、文字 N と打鍵 N+1 の押下が同じフレームで回収されたとき、N の変更の時刻が N+1 の押下の
+/// 時刻へ進み、打鍵の間隔が縮んで見える（#1617）。矢印・Enter・Escape などの押下と、
+/// キーの離し・IME の有効・無効も、入力欄を書き換えないので数えない。Ctrl+V などの修飾付きの編集は
+/// 数えない（打鍵の時刻が無ければ、debounce はフレームの時刻へ落ちる）。
+// `Enabled` / `Disabled` は egui 0.37 で非推奨だが、名指しで受ける。`_` で受けると、egui が
+// 入力欄を書き換える変種を足したときに、黙って「数えない」へ入る。
+#[allow(deprecated)]
+fn counts_as_keystroke(input: &crate::keyboard::NativeInput) -> bool {
+    use crate::keyboard::NativeInput;
+    match input {
+        NativeInput::Text(_) => true,
+        NativeInput::Key { key, pressed, .. } => {
+            *pressed && matches!(key, egui::Key::Backspace | egui::Key::Delete)
+        }
+        NativeInput::Ime(
+            egui::ImeEvent::Preedit { .. }
+            | egui::ImeEvent::Commit(_)
+            | egui::ImeEvent::DeleteSurrounding { .. },
+        ) => true,
+        NativeInput::Ime(egui::ImeEvent::Enabled | egui::ImeEvent::Disabled) => false,
+    }
+}
+
+/// 打鍵の時刻（subclass がメッセージを受けた時刻）の保持と消費（#1617）。
+///
+/// `drain_native_ime` が回収のたびに `note` し、`render` がフレームの構築で 1 回だけ `take` する。
+/// 消費点をフレームの構築に固定するのは、view が読まなかったフレームの時刻を次のフレームへ
+/// 持ち越させないためである（持ち越すと、後の変更が古い打鍵の時刻で判定される）。
+#[derive(Debug, Default)]
+struct KeystrokeClock {
+    pending: Option<std::time::Instant>,
+}
+
+impl KeystrokeClock {
+    /// 回収した入力を 1 件記録する。打鍵として数える入力なら、保持している時刻と遅い方を残す。
+    fn note(&mut self, at: std::time::Instant, input: &crate::keyboard::NativeInput) {
+        if counts_as_keystroke(input) {
+            self.pending = Some(self.pending.map_or(at, |held| held.max(at)));
+        }
+    }
+
+    /// このフレームの打鍵の時刻を取り出す。取り出した後は空になる。
+    fn take(&mut self) -> Option<std::time::Instant> {
+        self.pending.take()
+    }
+}
+
 struct EguiWindow {
     context: egui::Context,
     window: tauri::Window,
     input: InputState,
     ime: ImeBridge,
+    /// 打鍵の時刻（`drain_native_ime` が記録し、`render` が `RuntimeFrame` へ移す・#1617）。
+    keystrokes: KeystrokeClock,
     // 活性化（イベントループの attach_pending_windows）時に Some になる。softbuffer surface
     // は GDI 親和性ゆえ present スレッド（イベントループ）で生成する必要があり、
     // attach() を呼ぶスレッド（別スレッドのことがある）では作れない。
@@ -390,6 +461,7 @@ impl EguiWindow {
             window,
             input: InputState::new(scale_factor),
             ime,
+            keystrokes: KeystrokeClock::default(),
             renderer: None,
             view,
             visible: true,
@@ -447,6 +519,8 @@ impl EguiWindow {
             drag_requested: false,
             clear_color: None,
             proof: crate::proof::EventLoopProof::new(),
+            // 消費点はここだけ（`KeystrokeClock` の doc）。
+            keystroke_at: self.keystrokes.take(),
         };
         let output = self
             .context
@@ -545,7 +619,8 @@ impl EguiWindow {
     fn drain_native_ime(&mut self) -> usize {
         let events = self.ime.drain();
         let count = events.len();
-        for event in events {
+        for (at, event) in events {
+            self.keystrokes.note(at, &event);
             self.input.push_native_input(event);
         }
         count
@@ -601,7 +676,120 @@ fn cursor_icon(icon: egui::CursorIcon) -> Option<tauri::CursorIcon> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_PAINT_RETRIES, retry_delay};
+    use super::{KeystrokeClock, MAX_PAINT_RETRIES, counts_as_keystroke, retry_delay};
+    use crate::keyboard::NativeInput;
+    use std::time::{Duration, Instant};
+
+    fn key(pressed: bool, repeat: bool) -> NativeInput {
+        NativeInput::Key {
+            key: egui::Key::Backspace,
+            physical_key: Some(egui::Key::Backspace),
+            pressed,
+            repeat,
+        }
+    }
+
+    #[test]
+    #[allow(deprecated)] // `ImeEvent::Enabled` / `Disabled`（`counts_as_keystroke` の上のコメント）
+    fn keystroke_counts_inputs_that_can_edit_the_field() {
+        assert!(counts_as_keystroke(&NativeInput::Text("a".to_owned())));
+        assert!(counts_as_keystroke(&key(true, false)), "BackSpace の押下");
+        assert!(
+            counts_as_keystroke(&key(true, true)),
+            "BackSpace のリピートの押下"
+        );
+        assert!(!counts_as_keystroke(&key(false, false)), "離しは数えない");
+        assert!(counts_as_keystroke(&NativeInput::Key {
+            key: egui::Key::Delete,
+            physical_key: Some(egui::Key::Delete),
+            pressed: true,
+            repeat: false,
+        }));
+        for other in [
+            egui::Key::A,
+            egui::Key::ArrowLeft,
+            egui::Key::Enter,
+            egui::Key::Escape,
+        ] {
+            assert!(
+                !counts_as_keystroke(&NativeInput::Key {
+                    key: other,
+                    physical_key: Some(other),
+                    pressed: true,
+                    repeat: false,
+                }),
+                "入力欄を書き換えない押下（文字キーの押下は、文字の側で数える）: {other:?}"
+            );
+        }
+        assert!(counts_as_keystroke(&NativeInput::Ime(
+            egui::ImeEvent::Preedit {
+                text: "に".to_owned(),
+                active_range_chars: None,
+            }
+        )));
+        assert!(counts_as_keystroke(&NativeInput::Ime(
+            egui::ImeEvent::Commit("日本".to_owned())
+        )));
+        assert!(
+            counts_as_keystroke(&NativeInput::Ime(egui::ImeEvent::DeleteSurrounding {
+                before_chars: 1,
+                after_chars: 0,
+            })),
+            "周囲の削除も入力欄を書き換える"
+        );
+        assert!(!counts_as_keystroke(&NativeInput::Ime(
+            egui::ImeEvent::Enabled
+        )));
+        assert!(!counts_as_keystroke(&NativeInput::Ime(
+            egui::ImeEvent::Disabled
+        )));
+    }
+
+    #[test]
+    fn keystroke_clock_keeps_the_latest_and_empties_on_take() {
+        let base = Instant::now();
+        let later = base + Duration::from_millis(5);
+        let mut clock = KeystrokeClock::default();
+        assert_eq!(clock.take(), None, "何も無ければ None");
+        clock.note(later, &NativeInput::Text("a".to_owned()));
+        clock.note(base, &NativeInput::Text("b".to_owned()));
+        assert_eq!(clock.take(), Some(later), "遅い方を残す");
+        assert_eq!(clock.take(), None, "1 回の消費で空になる");
+    }
+
+    /// 打鍵の時刻を消費する点が `render` の `RuntimeFrame` の構築にあることを固定する（#1617）。
+    /// 消費点を外す形（`keystroke_at: None` にする・取り出して捨てる）は、debounce が黙って
+    /// フレームの時刻へ戻るだけで、ほかのテストは緑のまま通る（委譲先の変異注入で実測）。
+    /// 見ているのは綴りの部分一致で、値の流れではない。
+    #[test]
+    fn render_moves_the_keystroke_time_into_the_frame() {
+        let source = include_str!("runtime.rs");
+        let product = source
+            .split_once("#[cfg(test)]\nmod tests")
+            .or_else(|| source.split_once("#[cfg(test)]\r\nmod tests"))
+            .map_or(source, |(product, _)| product);
+        let take = product.find(concat!("let raw_input = self.input.take(", "max_side"));
+        let consume = product.find(concat!("keystroke_at: self", ".keystrokes.take(),"));
+        let run_ui = product.find(concat!(".run_ui(raw_input", ","));
+        let (Some(take), Some(consume), Some(run_ui)) = (take, consume, run_ui) else {
+            panic!(
+                "render に、入力の取り出し・打鍵の時刻の消費・run_ui のどれかが無い（{take:?}・\
+                 {consume:?}・{run_ui:?}）——消費点を外したか、改名で綴りが崩れた"
+            );
+        };
+        assert!(
+            take < consume && consume < run_ui,
+            "打鍵の時刻の消費が、入力の取り出しと run_ui の間に無い"
+        );
+    }
+
+    #[test]
+    fn keystroke_clock_ignores_inputs_that_are_not_keystrokes() {
+        let base = Instant::now();
+        let mut clock = KeystrokeClock::default();
+        clock.note(base, &key(false, false));
+        assert_eq!(clock.take(), None, "離しだけなら時刻を残さない");
+    }
 
     #[test]
     fn retry_delay_backs_off_then_gives_up() {

@@ -694,6 +694,13 @@ mod tests {
         assert!(counts_as_keystroke(&NativeInput::Ime(
             egui::ImeEvent::Commit("日本".to_owned())
         )));
+        assert!(
+            counts_as_keystroke(&NativeInput::Ime(egui::ImeEvent::DeleteSurrounding {
+                before_chars: 1,
+                after_chars: 0,
+            })),
+            "周囲の削除も入力欄を書き換える"
+        );
         assert!(!counts_as_keystroke(&NativeInput::Ime(
             egui::ImeEvent::Enabled
         )));
@@ -712,6 +719,32 @@ mod tests {
         clock.note(base, &NativeInput::Text("b".to_owned()));
         assert_eq!(clock.take(), Some(later), "遅い方を残す");
         assert_eq!(clock.take(), None, "1 回の消費で空になる");
+    }
+
+    /// 打鍵の時刻を消費する点が `render` の `RuntimeFrame` の構築にあることを固定する（#1617）。
+    /// 消費点を外す形（`keystroke_at: None` にする・取り出して捨てる）は、debounce が黙って
+    /// フレームの時刻へ戻るだけで、ほかのテストは緑のまま通る（委譲先の変異注入で実測）。
+    /// 見ているのは綴りの部分一致で、値の流れではない。
+    #[test]
+    fn render_moves_the_keystroke_time_into_the_frame() {
+        let source = include_str!("runtime.rs");
+        let product = source
+            .split_once("#[cfg(test)]\nmod tests")
+            .or_else(|| source.split_once("#[cfg(test)]\r\nmod tests"))
+            .map_or(source, |(product, _)| product);
+        let take = product.find(concat!("let raw_input = self.input.take(", "max_side"));
+        let consume = product.find(concat!("keystroke_at: self", ".keystrokes.take(),"));
+        let run_ui = product.find(concat!(".run_ui(raw_input", ","));
+        let (Some(take), Some(consume), Some(run_ui)) = (take, consume, run_ui) else {
+            panic!(
+                "render に、入力の取り出し・打鍵の時刻の消費・run_ui のどれかが無い（{take:?}・\
+                 {consume:?}・{run_ui:?}）——消費点を外したか、改名で綴りが崩れた"
+            );
+        };
+        assert!(
+            take < consume && consume < run_ui,
+            "打鍵の時刻の消費が、入力の取り出しと run_ui の間に無い"
+        );
     }
 
     #[test]

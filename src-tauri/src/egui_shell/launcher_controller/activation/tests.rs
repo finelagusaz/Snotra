@@ -909,6 +909,16 @@ fn on_input_changed_passes_the_elapsed_time_before_updating_it() {
          読み出し {read}・更新 {update}・渡し {pass}）——経過はほぼ 0 になり、leading の判定が打鍵の時刻ではなく\
          フレームの配送に依る形へ戻る"
     );
+    // 打鍵の時刻は前回より前になりうる（前回がフレームの時刻に落ちた後の打鍵）。後退させない（#1617）。
+    assert!(
+        body.contains(".max(self.debounce_input_at)"),
+        "on_input_changed が、打鍵の時刻を `debounce_input_at` より後退させうる（`.max` が無い）"
+    );
+    // 期限の再要求は打鍵の時刻からの経過で数える。0 を渡すと、打鍵のフレームが遅れたぶん期限が遅れる（#1617）。
+    assert!(
+        body.contains(".next_deadline(self.debounce_input_at.elapsed())"),
+        "on_input_changed の期限の再要求が、打鍵の時刻からの経過を渡していない"
+    );
 }
 
 /// trailing の `poll` と再要求が、debounce の起点（`debounce_input_at`・打鍵の時刻）から経過を数えることを

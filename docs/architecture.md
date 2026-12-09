@@ -70,7 +70,7 @@ Tauri v2 バイナリ crate（パッケージ名 `snotra`）。検索 UI（`egui
 
 ### snotra-egui-runtime（egui/softbuffer 接着層）
 
-Tauri wry plugin で Tao イベントを受け、egui 入力・Win32 IME composition・repaint（`RequestRedraw` 配送のフレーム上限。モニターのリフレッシュレートの容量 2 のトークンバケツで、洪水の間は 1 刻みに 1 枚・間が空いた後は 2 枚まで即時・取得失敗時 60Hz・#737・#1617。検索の完了と snapshot の発行の wake は下限間隔を迂回する・#1612）・softbuffer Surface の描画失敗リトライ（指数バックオフ・上限 5 回）を Window 単位で管理する接着層。`src-tauri` が唯一の消費者で、製品バイナリ `snotra.exe` に組み込まれて配布される。
+Tauri wry plugin で Tao イベントを受け、egui 入力・Win32 IME composition・repaint（`RequestRedraw` 配送の下限間隔＝フレーム上限。モニターのリフレッシュレート・取得失敗時 60Hz・#737。検索の完了と snapshot の発行の wake は下限間隔を迂回する・#1612）・softbuffer Surface の描画失敗リトライ（指数バックオフ・上限 5 回）を Window 単位で管理する接着層。`src-tauri` が唯一の消費者で、製品バイナリ `snotra.exe` に組み込まれて配布される。
 
 → モジュール構成と制約は `snotra-egui-runtime/CLAUDE.md`
 

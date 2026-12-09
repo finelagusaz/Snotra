@@ -1,8 +1,8 @@
 //! 即時／遅延 repaint を Tauri イベントループへ配送する worker（ウィンドウごと 1 スレッド）。
-//! gate を迂回しない要求の配送は、容量 2 のトークンバケツで間引く（下限間隔 T＝モニターのリフレッシュレート・
-//! 取得失敗時 60Hz・contract-design spec 契約②・#737・#1617）。洪水の間は T に 1 枚、間が空いた後は 2 枚まで
-//! 即時に出る。gate は要求 deadline を**早めも取りこぼしもしない**。gate を迂回する要求
-//! （`WindowWaker::wake_bypassing_gate`・#1612）は deadline で配送し、後続を迂回の時刻より後へは押さない。
+//! gate を迂回しない要求の配送には下限間隔がある（フレーム上限＝モニターのリフレッシュレート・
+//! 取得失敗時 60Hz・contract-design spec 契約②・#737）——gate は要求 deadline を
+//! **早めも取りこぼしもしない**。gate を迂回する要求（`WindowWaker::wake_bypassing_gate`・#1612）は
+//! deadline で配送し、その後も gate を進める。
 //! 外部からウィンドウを起こす公開ハンドル `WindowWaker`（`EguiRuntime::attach` の戻り値）もここが所有する。
 
 use std::{
@@ -60,8 +60,7 @@ impl WindowWaker {
     ///
     /// 使ってよいのは、**呼ばれる数が打鍵の速さに比例し、ポインタ移動などの入力の洪水に
     /// 比例しない**要求だけである（契約②の上限は、洪水を刻みで間引くためにある）。
-    /// 配送した後もバケツを進めるが、後続の gate を待つ要求をこの時刻より後へは押さない
-    /// （迂回が続けて来ても積み重ならない・`DispatchSlot::dispatched`）。
+    /// 配送した後は gate を進めるので、後続の gate を待つ要求はこの時刻から下限間隔をあける。
     pub fn wake_bypassing_gate(&self) {
         self.request(Duration::ZERO, true);
     }
@@ -125,8 +124,8 @@ fn interval_from_hz(hz: u32) -> Option<Duration> {
         .then(|| Duration::from_nanos(1_000_000_000u64 / u64::from(hz)))
 }
 
-/// 次の dispatch 予定時刻（契約②・#737）: 要求 deadline と gate（`DispatchSlot::gate`。
-/// トークンバケツが次の 1 枚を出せる最初の時刻）の遅い方。gate は「要求より早く配送しすぎない」制御であって、
+/// 次の dispatch 予定時刻（契約②・#737）: 要求 deadline と gate（前回 dispatch +
+/// min_interval）の遅い方。gate は「要求より早く配送しすぎない」制御であって、
 /// **要求 deadline を早めも取りこぼしもしない**——契約②が契約③の「armed の間は毎フレーム
 /// 再要求する」規範と両立する根拠がこれである（gate より遅い予約を早める機構でもない）。
 ///
@@ -137,41 +136,27 @@ fn pace(deadline: Instant, gate: Instant) -> Instant {
     deadline.max(gate)
 }
 
-/// 間が空いた後に、gate を待たずに続けて出せる dispatch の枚数（トークンバケツの容量・#1617）。
-///
-/// 2 にしてあるのは、打鍵のフレームとその直後の 1 枚（egui の後続パスや結果の wake）を、1 刻み
-/// 待たせずに出すためである。洪水の間の率は容量に依らず 1 刻みに 1 枚で、容量が決めるのは洪水の
-/// 始まりに続けて出る枚数だけである（窓 W の中の dispatch は W/T + 容量 枚以下）。
-const BURST: u32 = 2;
-
 /// worker ループの予約と gate（proxy を持たない純粋な状態機械・#1612）。
 ///
 /// 予約は単一スロット（#711）で、deadline と「gate を迂回するか」のフラグを 1 値で持つ。
 /// フラグは dispatch までに届いた gate を待つ要求と畳まれても保ち（OR）、dispatch で予約ごと落ちる。
 ///
-/// gate は容量 `BURST` のトークンバケツを GCRA（理論上の到着時刻 `tat` だけで表す形）で持つ（#1617）。
-/// 迂回しない dispatch は `tat − (BURST−1)·T` を過ぎていれば出せて、出すたび `tat` を 1 刻み進める。
+/// gate を容量 2 のトークンバケツ（GCRA）にする案は、測って採らなかった（#1617）——打鍵の拾いには
+/// ほぼ効かず、送信の遅れを取り戻すぶんポインタの洪水の paint 占有が 1.35 倍になった
+/// （`PERFORMANCE.md`「不採用: 配送の gate をトークンバケツにする（#1617・2026-12-09 計測・GPDWINMINI）」）。
 struct DispatchSlot {
     pending: Option<(Instant, bool)>,
-    /// GCRA の理論上の到着時刻。下限間隔 T で出し続けたときの、次の 1 枚の予定時刻にあたる。
-    tat: Instant,
+    /// 前回 dispatch + min_interval（契約②の gate）。迂回の dispatch でも進める。
+    next_allowed: Instant,
 }
 
 impl DispatchSlot {
-    /// 初期の `tat` は起動時刻——活性化直後のフレーム（ウォームアップ）は遅らせない。
+    /// 初期の gate は起動時刻——活性化直後の初回フレーム（ウォームアップ）は遅らせない。
     fn new(now: Instant) -> Self {
         Self {
             pending: None,
-            tat: now,
+            next_allowed: now,
         }
-    }
-
-    /// 迂回しない要求を出せる最初の時刻（契約②の gate）。
-    fn gate(&self, min_interval: Duration) -> Instant {
-        // 引けないのは `tat` が時計の起点に近い場合だけで、そのときは遅い側（`tat`）を取る。
-        self.tat
-            .checked_sub(min_interval * (BURST - 1))
-            .unwrap_or(self.tat)
     }
 
     /// 要求を予約へ畳む。deadline は早い方（後の deadline は消える・#711）、フラグは OR。
@@ -185,12 +170,12 @@ impl DispatchSlot {
     }
 
     /// 次の dispatch 予定時刻。迂回の予約なら deadline、そうでなければ `pace`。予約が無ければ None。
-    fn target(&self, min_interval: Duration) -> Option<Instant> {
+    fn target(&self) -> Option<Instant> {
         self.pending.map(|(deadline, bypass_gate)| {
             if bypass_gate {
                 deadline
             } else {
-                pace(deadline, self.gate(min_interval))
+                pace(deadline, self.next_allowed)
             }
         })
     }
@@ -200,19 +185,10 @@ impl DispatchSlot {
         self.pending.map(|(_, bypass_gate)| bypass_gate)
     }
 
-    /// dispatch した: 予約をフラグごと空にし、バケツを進める。
-    ///
-    /// 迂回しない dispatch はトークンを 1 つ使う（`tat` を 1 刻み進める）。迂回の dispatch は `tat` を
-    /// `now + T` より先へは進めないので、gate（`tat − T`）は迂回の時刻を超えず、後続の迂回しない要求を
-    /// 迂回の時刻より後へは押さない——迂回の要求は打鍵の速さに比例して続けて来るので、1 枚ずつ積むと
-    /// gate を待つ要求が後ろへ押され続ける（#1617）。
-    fn dispatched(&mut self, now: Instant, min_interval: Duration, bypass_gate: bool) {
+    /// dispatch した: 予約をフラグごと空にし、gate を `now + min_interval` へ進める。
+    fn dispatched(&mut self, now: Instant, min_interval: Duration) {
         self.pending = None;
-        self.tat = if bypass_gate {
-            self.tat.max(now + min_interval)
-        } else {
-            self.tat.max(now) + min_interval
-        };
+        self.next_allowed = now + min_interval;
     }
 }
 
@@ -224,7 +200,7 @@ pub(crate) struct RepaintScheduler {
 struct SchedulerInner {
     waker: WindowWaker,
     worker: Mutex<Option<JoinHandle<()>>>,
-    /// 配送の下限間隔（ナノ秒・契約②・#737）。worker が gate を判定するたび読む level-triggered 値。
+    /// 配送の下限間隔（ナノ秒・契約②・#737）。worker が dispatch のたび読む level-triggered 値。
     /// 書き手は plugin（活性化時 + モニター変化時 + `Focused(true)`・`runtime.rs`）。
     /// clone は worker スレッド生成**前**に作って closure へ渡してある（`wake_channel` と同じ順序制約
     /// ——`SchedulerInner` は spawn 後に構築されるため、ここ経由では worker から読めない）。
@@ -248,10 +224,7 @@ impl RepaintScheduler {
                 let mut slot = DispatchSlot::new(Instant::now());
 
                 loop {
-                    // 下限間隔は level-triggered 値（`set_min_interval`）。判定のたびに読む。
-                    let min_interval =
-                        Duration::from_nanos(min_interval_for_worker.load(Ordering::Relaxed));
-                    let message = match slot.target(min_interval) {
+                    let message = match slot.target() {
                         Some(target) => {
                             // 待ち先は DispatchSlot::target。予約の意味論（最も早い要求
                             // deadline）は変えない——gate へ書き戻すと、後着の早い Request が
@@ -303,8 +276,14 @@ impl RepaintScheduler {
                             {
                                 break;
                             }
-                            // 契約②: バケツを進める（迂回の dispatch でも進める・#1612・#1617）。
-                            slot.dispatched(Instant::now(), min_interval, bypass_gate);
+                            // 契約②: gate を迂回しない次の dispatch は min_interval 以上あける
+                            // （gate 更新。迂回の dispatch でも進める・#1612）。
+                            slot.dispatched(
+                                Instant::now(),
+                                Duration::from_nanos(
+                                    min_interval_for_worker.load(Ordering::Relaxed),
+                                ),
+                            );
                         }
                     }
                 }
@@ -325,8 +304,8 @@ impl RepaintScheduler {
     }
 
     /// 配送の下限間隔をリフレッシュレートで設定する（契約②・#737）。
-    /// `None` と番兵値（0/1）は 60Hz へフォールバックする。反映は次の gate の判定から
-    /// （バケツに積んだ分は旧値のまま残るので、変わった直後の 1〜2 枚は旧値と新値の間の間隔で出うる）。
+    /// `None` と番兵値（0/1）は 60Hz へフォールバックする。反映は次の dispatch から
+    /// （遅れて効いても最大 1 dispatch の誤差で自己回復する level-triggered 値）。
     pub(crate) fn set_min_interval(&self, hz: Option<u32>) {
         let interval = hz
             .and_then(interval_from_hz)
@@ -355,104 +334,25 @@ mod tests {
     use std::time::{Duration, Instant};
 
     const MS: Duration = Duration::from_millis(1);
-    const T: Duration = Duration::from_millis(10);
 
-    /// バケツが空で予約も空のスロット（`base` に続けて 2 枚出した後・下限 10ms。gate は `base + 10ms`）。
-    fn slot_with_empty_bucket(base: Instant) -> DispatchSlot {
+    /// gate が `base + 10ms` にある予約空のスロット（前回 dispatch が `base`・下限 10ms）。
+    fn slot_with_gate_ahead(base: Instant) -> DispatchSlot {
         let mut slot = DispatchSlot::new(base);
-        for _ in 0..2 {
-            slot.request(base, false);
-            slot.dispatched(base, T, false);
-        }
+        slot.request(base, false);
+        slot.dispatched(base, 10 * MS);
         slot
-    }
-
-    /// 1ms ごとに gate を待つ要求を出し、開いたら dispatch する（ポインタの洪水の形）。dispatch の時刻を返す。
-    fn flood(
-        slot: &mut DispatchSlot,
-        from: Instant,
-        ms: u32,
-        min_interval: Duration,
-    ) -> Vec<Instant> {
-        let mut sent = Vec::new();
-        for i in 0..ms {
-            let now = from + i * MS;
-            slot.request(now, false);
-            if slot
-                .target(min_interval)
-                .is_some_and(|target| target <= now)
-            {
-                slot.dispatched(now, min_interval, false);
-                sent.push(now);
-            }
-        }
-        sent
-    }
-
-    #[test]
-    fn idle_lets_two_through_immediately_then_waits_a_tick() {
-        let base = Instant::now();
-        let mut slot = DispatchSlot::new(base);
-        slot.request(base, false);
-        assert_eq!(slot.target(T), Some(base), "1 枚目は即時");
-        slot.dispatched(base, T, false);
-        slot.request(base, false);
-        assert_eq!(slot.target(T), Some(base), "間が空いた後は 2 枚目も即時");
-        slot.dispatched(base, T, false);
-        slot.request(base, false);
-        assert_eq!(slot.target(T), Some(base + T), "3 枚目は 1 刻み待つ");
-    }
-
-    #[test]
-    fn flood_stays_within_one_per_tick_over_any_window() {
-        let base = Instant::now();
-        let mut slot = DispatchSlot::new(base);
-        let sent = flood(&mut slot, base, 200, T);
-        assert!(
-            sent[1] - sent[0] < T,
-            "洪水の始まりは 2 枚目を 1 刻み待たずに出す"
-        );
-        // 窓 W の中の dispatch は W/T + 2 枚以下（容量 2 の GCRA の上限）。
-        let window = 50 * MS;
-        for start in &sent {
-            let n = sent
-                .iter()
-                .filter(|t| **t >= *start && **t < *start + window)
-                .count();
-            assert!(n <= 50 / 10 + 2, "窓 50ms に {n} 枚");
-        }
-        // 長い目の率は 1 刻みに 1 枚（200ms で 20 枚 + 容量の 1 枚）。
-        assert!(
-            (20..=22).contains(&sent.len()),
-            "200ms で {} 枚",
-            sent.len()
-        );
-    }
-
-    #[test]
-    fn flood_follows_a_changed_min_interval() {
-        let base = Instant::now();
-        let mut slot = DispatchSlot::new(base);
-        flood(&mut slot, base, 50, T);
-        let sent = flood(&mut slot, base + 50 * MS, 150, 5 * MS);
-        let tail: Vec<_> = sent.iter().filter(|t| **t >= base + 150 * MS).collect();
-        assert!(
-            (9..=12).contains(&tail.len()),
-            "下限を 5ms へ変えた後の 50ms に {} 枚",
-            tail.len()
-        );
     }
 
     #[test]
     fn gated_request_waits_for_the_later_of_deadline_and_gate() {
         let base = Instant::now();
-        let mut slot = slot_with_empty_bucket(base);
-        assert_eq!(slot.target(T), None, "予約が無ければ待ち先も無い");
+        let mut slot = slot_with_gate_ahead(base);
+        assert_eq!(slot.target(), None, "予約が無ければ待ち先も無い");
         slot.request(base + MS, false);
-        assert_eq!(slot.target(T), Some(base + 10 * MS), "gate まで待つ");
+        assert_eq!(slot.target(), Some(base + 10 * MS), "gate まで待つ");
         slot.request(base + 20 * MS, false);
         assert_eq!(
-            slot.target(T),
+            slot.target(),
             Some(base + 10 * MS),
             "後の deadline は早い予約に畳まれる"
         );
@@ -461,10 +361,10 @@ mod tests {
     #[test]
     fn bypassing_request_ignores_the_gate() {
         let base = Instant::now();
-        let mut slot = slot_with_empty_bucket(base);
+        let mut slot = slot_with_gate_ahead(base);
         slot.request(base + MS, true);
         assert_eq!(
-            slot.target(T),
+            slot.target(),
             Some(base + MS),
             "gate より前の deadline で配送する"
         );
@@ -474,56 +374,48 @@ mod tests {
     fn bypass_flag_survives_merging_in_either_order() {
         let base = Instant::now();
         // 迂回の後に gate を待つ要求（drive_results_window の毎フレームの wake の形）。
-        let mut slot = slot_with_empty_bucket(base);
+        let mut slot = slot_with_gate_ahead(base);
         slot.request(base + MS, true);
         slot.request(base + 2 * MS, false);
-        assert_eq!(slot.target(T), Some(base + MS));
+        assert_eq!(slot.target(), Some(base + MS));
         assert_eq!(slot.pending_bypass_gate(), Some(true));
         // gate を待つ要求の後に迂回。
-        let mut slot = slot_with_empty_bucket(base);
+        let mut slot = slot_with_gate_ahead(base);
         slot.request(base + MS, false);
         slot.request(base + 2 * MS, true);
-        assert_eq!(slot.target(T), Some(base + MS));
+        assert_eq!(slot.target(), Some(base + MS));
         assert_eq!(slot.pending_bypass_gate(), Some(true));
     }
 
     #[test]
     fn dispatch_clears_the_reservation_and_the_flag() {
         let base = Instant::now();
-        let mut slot = slot_with_empty_bucket(base);
+        let mut slot = slot_with_gate_ahead(base);
         slot.request(base + MS, true);
-        slot.dispatched(base + MS, T, true);
+        slot.dispatched(base + MS, 10 * MS);
         assert_eq!(slot.pending_bypass_gate(), None, "予約ごと空になる");
-        assert_eq!(slot.target(T), None);
+        assert_eq!(slot.target(), None);
         slot.request(base + 2 * MS, false);
         assert_eq!(slot.pending_bypass_gate(), Some(false), "フラグは残らない");
         assert_eq!(
-            slot.target(T),
-            Some(base + 10 * MS),
-            "次の要求は gate を待つ（空のバケツを迂回がさらに押してはいない）"
+            slot.target(),
+            Some(base + 11 * MS),
+            "次の要求は gate を待つ"
         );
     }
 
     #[test]
-    fn bypasses_do_not_push_gated_requests_past_the_bypass() {
+    fn bypassing_dispatch_still_advances_the_gate() {
         let base = Instant::now();
-        // 空のバケツでも、空でないバケツでも、迂回は gate を迂回の時刻より後へ押さない。
-        for mut slot in [DispatchSlot::new(base), slot_with_empty_bucket(base)] {
-            let gate_before = slot.gate(T);
-            // 1 刻みの内に迂回が 4 回（検索の完了が続く形）。
-            for i in 0..4 {
-                slot.request(base + i * MS, true);
-                slot.dispatched(base + i * MS, T, true);
-            }
-            slot.request(base + 4 * MS, false);
-            let target = slot.target(T).expect("予約がある");
-            assert_eq!(
-                target,
-                (base + 4 * MS).max(gate_before),
-                "迂回が gate を押している（迂回の前の gate: {:?}）",
-                gate_before - base
-            );
-        }
+        let mut slot = slot_with_gate_ahead(base);
+        slot.request(base + 3 * MS, true);
+        slot.dispatched(base + 3 * MS, 10 * MS);
+        slot.request(base + 4 * MS, false);
+        assert_eq!(
+            slot.target(),
+            Some(base + 13 * MS),
+            "迂回の時刻から下限間隔をあける"
+        );
     }
 
     #[test]

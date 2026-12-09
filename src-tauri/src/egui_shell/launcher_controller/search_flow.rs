@@ -273,7 +273,7 @@ impl LauncherController {
                     // `since_key_us` の始点（打鍵を処理したフレームの時刻）。
                     self.last_input_at = Instant::now();
                     // debounce は打鍵の時刻で数える（#1617）。フレームの時刻で数えると、打鍵の
-                    // フレームが配送の gate やイベントループの混みで遅れたぶん打鍵の間隔が縮んで見え、
+                    // フレームが subclass の受信の後に（配送の gate などで）遅れたぶん打鍵の間隔が縮んで見え、
                     // 発行の間隔より空いた打鍵が trailing に回って結果が出ないことがある。打鍵の時刻は
                     // 前回より前になりうる（前回がフレームの時刻に落ちた後の打鍵）ので、後退させない。
                     let input_at = keystroke_at
@@ -284,9 +284,12 @@ impl LauncherController {
                     if self.search_debounce.on_input(since_prev) {
                         self.run_search_with(&prefix); // leading
                     }
+                    // 残りが 0（打鍵の受信からもう発行の間隔が過ぎた）なら要求しない。同じフレームの
+                    // `poll_search_debounce`（段 27）が trailing を撃つので、即時の repaint は要らない。
                     if let Some(d) = self
                         .search_debounce
                         .next_deadline(self.debounce_input_at.elapsed())
+                        .filter(|d| !d.is_zero())
                     {
                         ctx.request_repaint_after(d);
                     }

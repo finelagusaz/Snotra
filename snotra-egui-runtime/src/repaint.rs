@@ -142,8 +142,8 @@ fn pace(deadline: Instant, gate: Instant) -> Instant {
 /// フラグは dispatch までに届いた gate を待つ要求と畳まれても保ち（OR）、dispatch で予約ごと落ちる。
 ///
 /// gate を容量 2 のトークンバケツ（GCRA）にする案は、測って採らなかった（#1617）——打鍵の拾いには
-/// ほぼ効かず、送信の遅れを取り戻すぶんポインタの洪水の paint 占有が 1.35 倍になった
-/// （`PERFORMANCE.md`「不採用: 配送の gate をトークンバケツにする（#1617・2026-12-09 計測・GPDWINMINI）」）。
+/// ほぼ効かず、送信の遅れを取り戻すぶんポインタの洪水の paint 占有が増えた
+/// （値は `PERFORMANCE.md`「不採用: 配送の gate をトークンバケツにする（#1617・2026-12-09 計測・GPDWINMINI）」）。
 struct DispatchSlot {
     pending: Option<(Instant, bool)>,
     /// 前回 dispatch + min_interval（契約②の gate）。迂回の dispatch でも進める。

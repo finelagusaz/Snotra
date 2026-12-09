@@ -55,6 +55,7 @@
 - [x] `.claude/skills/implement/SKILL.md` 3b の rule の項の直後に、新しい項を挿入する（受け入れ条件 1〜3）
 - [x] 書く約束の照合（`git grep -n "1501"`・`git grep -n "指示ファイル"`、近くの主張の読み直し）
 - [x] `npm run governance:check` が通る
+- [x] ラウンド 1: アンカー 386a14501c21ab547f77086e0a374bba654c97a1 / verify:tree E・F green（warnings: 本体の node_modules と lock の版の食い違い 14 件。devDependencies の patch〜minor 差）/ 委譲の指摘 Low 1・⚠️ 1（どちらも挙動を変えないので直さない）/ 変異注入: 該当なし（差分は SKILL.md の規範の散文 1 項と workspace だけで、実行できる検知器にかかわらない）/ 実地の確かめ: `git show <sha>:AGENTS.md`・`:CLAUDE.md` を委譲先の worktree で打ち、切り詰めなく出て worktree の同名ファイルとバイト数が一致。委譲先の起動時の instructions のパスは本体ルート（`C:\workspace\Snotra\AGENTS.md`・`CLAUDE.md`）で、worktree のパスではなかった / 軸の違うレビュー: 該当なし（(1) 委譲の所見を独自に退けていない — Low・⚠️ は 3c の振り分けで挙動を変えないもの (2) 安全機構・回復機構を足していない (3) 規範・ADR の前提を反転させていない）
 
 ## 未確定（実装前に潰す）
 

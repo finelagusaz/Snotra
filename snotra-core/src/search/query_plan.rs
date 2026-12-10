@@ -170,10 +170,8 @@ pub(super) fn prepare_query_plan<'a>(
         None
     };
 
-    let (kana_finder, kana_has_path_sep) = match kana_query.as_deref().map(kana_matcher_inputs) {
-        Some((finder, sep)) => (Some(finder), sep),
-        None => (None, false),
-    };
+    let (kana_finder, kana_has_path_sep) = kana_query.as_deref().map(kana_matcher_inputs).unzip();
+    let kana_has_path_sep = kana_has_path_sep.unwrap_or(false);
     let path_finder = path_query.as_deref().map(|p| Finder::new(p).into_owned());
     let path_split = path_query
         .as_deref()

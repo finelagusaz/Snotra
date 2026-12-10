@@ -993,7 +993,7 @@ fn upgrade_legacy_cache_in(
             migemo_enabled,
         )
     });
-    // **`Some` を作るのは昇格の書き手だけである**（ここと、ツリーを直に読む版・kana の書き戻しの
+    // **`Some` を作るのは昇格の書き手だけである**（ここと、kana の書き戻しの
     // [`write_back_engine_in`]）。昇格 save を通ったことは、時間の値ではなくこの variant が表す。
     let upgrade_save = Some(save_started.elapsed());
     LoadCacheResult {

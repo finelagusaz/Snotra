@@ -94,6 +94,8 @@ adversarial F3 が挙げたもの。経路を作る PR で直す。
 - [x] 検証（`governance:check`・`cargo check`・写しの grep）
 - [x] ラウンド 1（d2824a53）: verify:tree green（A・E・F、11 コマンド exit 0、warnings なし）。委譲レビューの指摘 7 件（H2・M2・L3）。挙動を変える 5 件を直した。H1 は規則の射程を v2〜v6 から外した。H2 は v7〜v10 の理由づけを「読む型を残していない」へ直し、軸の文を削った。M1 は「だけ」を外した。M2 は kana の建て直しを足した。L1 は M と #970 の比較を形で書いた。L2・L3 は挙動を変えないので残した。変異注入は該当なし（文書とコメントだけで、検知器にかかわらない）。実地の確かめとして governance:check と rederived_columns_match_the_column_file を走らせ、どちらも通った
 - [x] ラウンド 2（461a0bae）: verify:tree green（A・E・F、11 コマンド exit 0、warnings なし）。1 巡目の H1・H2・M1・L1 が解消したことを、委譲先が測った。新しい指摘は 3 件。N1（Medium）は、`set_kana` が kana が揃っていると何もしない（build.rs で確かめた）ので、「旧い列を捨ててから」と足した。N2・N3（Low・⚠️）は挙動を変えないので残した。変異注入は該当なし。実地の確かめは 1 巡目と同じで、通った
+- [x] ラウンド 3（55684553）: verify:tree green（A・E・F、11 コマンド exit 0）。N1 は解消した。新しい指摘は R1（Low・⚠️、言い回し）だけで、挙動を変えないので残した
+- [x] 軸の違うレビュー（`/code-review high chore/rederive-rule-1640`、55684553）: 立った条件は (3)（既存の規則の前提を反転させた）。5 件出た。うち 4 件を直した。(a) important: 書き戻しの置き場の案内が `Vec<AppEntry>` を取る `upgrade_legacy_cache_in` を指したままだったので、列ファイルの旧版は `write_back_engine_in` と名指した。(b) Skip でも導き直すと書いた。(c) PERFORMANCE.md の旧い規則名を「記録の時点の規則」とした。(d) cache.rs の昇格の書き手の列挙から、もう読まない版を外した。残したのは `set_kana(true)` の精度の 1 件で、R1 と同じく挙動を変えない
 
 ## 未確定（実装前に潰す）
 

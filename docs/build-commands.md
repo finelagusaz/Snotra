@@ -278,6 +278,8 @@ cargo test --release -p snotra-core --test path_query_cost at_operating_point --
 cargo test --release -p snotra-core --test path_query_cost across_settings -- --ignored --nocapture --test-threads=1     # 設定の組み合わせ 36 構成で c:\ のコストを掃く（改修の適用範囲を決める・#1067）
 cargo test --release -p snotra-core --test match_cost -- --ignored --nocapture --test-threads=1  # 名前の照合の壁時計と結果のダイジェスト（全件走査になる打鍵・実 index.bin と合成・詳細: PERFORMANCE.md）
 cargo test --release -p snotra-core --test search_allocations -- --ignored --nocapture  # 検索 1 回あたりの一時確保（回数・バイト数。計数器込みゆえ µs は壁時計ではない・詳細: PERFORMANCE.md）
+cargo test --release -p snotra-core --lib indexer::cache::tests::rederive_cost::prepare_real_column_files -- --ignored --exact --nocapture  # 派生の列の導き直しの計測の準備（実 config で走査し、一時ディレクトリへ現行版を書く・#1638）
+cargo test --release -p snotra-core --lib indexer::cache::tests::rederive_cost::measure_streaming_migemo_off -- --ignored --exact --nocapture  # 導き直し（S）の時間と commit。measure_{streaming,materialize,full_scan}_migemo_{off,on} を 1 本ずつ別プロセスで走らせる（詳細: rederive_cost.rs の //!）
 cargo check --workspace          # Rust 全 crate 型チェック
 cargo clippy --workspace --all-targets -- -D warnings  # lint チェック（カテゴリ A と同じ）
 cargo fmt --all                  # 整形の**修復**（検査は カテゴリ A の `cargo fmt --all -- --check`・#858）

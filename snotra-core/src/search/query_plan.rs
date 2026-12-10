@@ -81,6 +81,12 @@ pub(super) struct QueryPlan<'a> {
     pub(super) substring_finder: Option<Finder<'static>>,
     /// `kana_query` の照合器（`kana_query` が `Some` のときだけ `Some`）。
     pub(super) kana_finder: Option<Finder<'static>>,
+    /// **`kana_query` が**パス区切りを含むか（`kana_query` が `None` なら偽）。
+    ///
+    /// **`needle_has_path_sep` で代えてはならない。** クエリの `/` は `to_kana` で `・` に変わり、
+    /// needle には区切りが在っても kana のクエリには無い（`a/i` → `あ・い`）。needle で kana の照合を
+    /// 飛ばすと、**その入力で kana のマッチだけが静かに消える**（#1634）。作り方は [`kana_matcher_inputs`]。
+    pub(super) kana_has_path_sep: bool,
     /// `path_query` の照合器（`path_query` が `Some` のときだけ `Some`）。**`path_query` の
     /// 有無の判定は `path_query` の側で行う**——同じ意味の述語を 2 つの名前に分けない。
     pub(super) path_finder: Option<Finder<'static>>,
@@ -164,7 +170,10 @@ pub(super) fn prepare_query_plan<'a>(
         None
     };
 
-    let kana_finder = kana_query.as_deref().map(|k| Finder::new(k).into_owned());
+    let (kana_finder, kana_has_path_sep) = match kana_query.as_deref().map(kana_matcher_inputs) {
+        Some((finder, sep)) => (Some(finder), sep),
+        None => (None, false),
+    };
     let path_finder = path_query.as_deref().map(|p| Finder::new(p).into_owned());
     let path_split = path_query
         .as_deref()
@@ -177,6 +186,7 @@ pub(super) fn prepare_query_plan<'a>(
     Some(QueryPlan {
         substring_finder,
         kana_finder,
+        kana_has_path_sep,
         path_finder,
         path_split,
         norm_query,
@@ -190,6 +200,19 @@ pub(super) fn prepare_query_plan<'a>(
         path_query,
         path_history_key,
     })
+}
+
+/// kana の照合器と、kana のクエリが区切りを含むかを、同じ 1 つの `kana_query` から作る。
+///
+/// **2 つを同じ文字列から作ることが、`skips_kana_match` の論証の前提である**（正本は
+/// `formal/Snotra/Search/SkipName.lean` の `skip_kana_sound`。モデルは照合器を `find kq` と写す）。
+/// 判定を `norm_query` や needle で行わない理由は `QueryPlan::kana_has_path_sep` の doc。
+/// この関数を変えると G-formal-links の指紋が赤になる（`formal/CLAUDE.md`「指紋が赤になったら」）。
+fn kana_matcher_inputs(kana_query: &str) -> (Finder<'static>, bool) {
+    (
+        Finder::new(kana_query).into_owned(),
+        contains_path_sep(kana_query),
+    )
 }
 
 /// 照合器へ渡すもの（Fuzzy の needle・Substring の照合器）と、needle が区切りを含むかを `norm_query` から作る。

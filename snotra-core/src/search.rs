@@ -153,13 +153,15 @@ pub struct SearchEngine {
     /// kana_lower_names 用の損失あり文字存在マスク。migemo 有効時のみ構築し、kana
     /// pre-filter の false positive は許すが false negative は起こさない。
     kana_char_masks: SegVec<u64>,
-    /// 照合に使う文字列（`entry_view` が返す `lower_name` / `lower_file_name`）のいずれかが
+    /// 照合に使う文字列（`entry_view` が返す `lower_name` / `lower_file_name` と、kana の名前）のいずれかが
     /// パス区切り（`\` `/` `¥`）を含むか。**契約ではなく構築時に測った結果である**
     /// （`PathStore::sorted_by_path` と同じ形——`SearchEngine::new` は任意の `AppEntry` を
     /// 受け取れるので、「名前に区切りは入らない」を前提にしない）。
     ///
     /// false のとき、パスクエリでは name/file_name の照合を飛ばす。区切りを含む needle は区切りを含まない名前に
     /// 当たりえないことに拠る（論証の正本は `search/scoring.rs` の `skips_name_match` の doc が指す Lean の定理）。
+    /// kana の照合も、kana のクエリが区切りを含むときは同じ理由で飛ばす（`skips_kana_match`・#1634）。
+    /// kana の列も測るのは、kana の名前が区切りを含まないことを wana_kana の変換の性質に置かないためである。
     /// 外れた入力（区切りを含む表示名）は従来どおり照合を通る。
     ///
     /// 判定述語は [`crate::query::contains_path_sep`] 1 本で、クエリ側
@@ -568,20 +570,26 @@ impl SearchEngine {
 ///
 /// **所有で組む経路（`assemble`）と列ファイルを解析する経路（`crate::indexer::colfile::parse`）が
 /// ここを通る**——舐める列を片方だけ変えると、片方の経路でだけ照合を飛ばして結果が黙って欠ける。
+/// 後から列を足す 2 経路（`SearchEngine::set_kana`・`SearchEngine::extend_with_path_entries`）は、
+/// 足した分を同じ `crate::query::contains_path_sep` で測ってフラグへ OR する。
 ///
-/// 連結バイト列を 1 パスずつ舐める。照合が読む文字列（`entry_view` が返す 2 本）は、どれもこの
-/// 3 本のいずれかの部分文字列である（`lower_names` の `None` は表示名を指し、file name 側は `Text` なら
-/// 3 本目、共有フラグが立てば 1 本目か 2 本目に在る）。アリーナは要素の区切りを持たないので、境界を
-/// またいだ偽の一致はありうる。ただし誤る向きは「飛ばさない＝現行どおり」である。
+/// 連結バイト列を 1 パスずつ舐める。照合が読む文字列は、どれもこの 4 本のいずれかの部分文字列である。
+/// 名前の照合（`entry_view` が返す 2 本）は表示名・`lower_names`・`lower_file_names` に在り
+/// （`lower_names` の `None` は表示名を指し、file name 側は `Text` なら 3 本目、共有フラグが立てば
+/// 1 本目か 2 本目に在る）、かなの照合はかなの列に在る（#1634。かなの列が空なら空の 2 片を渡す）。
+/// アリーナは要素の区切りを持たないので、境界をまたいだ偽の一致はありうる。ただし誤る向きは
+/// 「飛ばさない＝現行どおり」である。
 pub(crate) fn names_have_path_sep(
     names: [&str; 2],
     lower: &LowerNameColumn,
     lower_file: &LowerFileColumn,
+    kana: [&str; 2],
 ) -> bool {
     names
         .into_iter()
         .chain(lower.blobs())
         .chain(lower_file.blobs())
+        .chain(kana)
         .any(crate::query::contains_path_sep)
 }
 

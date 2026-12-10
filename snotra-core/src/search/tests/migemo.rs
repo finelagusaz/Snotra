@@ -4,6 +4,59 @@ use super::common::{empty_history, make_entries, migemo_config};
 use crate::indexer::AppEntry;
 use crate::search::*;
 
+/// **`/` を含むクエリでも、kana のマッチは失われない**（#1634）。`/` は `to_kana` で `・` に変わるので、
+/// needle には区切りが在っても kana のクエリには無く、kana の照合は当たりうる。kana の照合を飛ばす
+/// 条件を needle（`needle_has_path_sep`）や `skip_name` で決める変異を検出する。パスには当たらない
+/// クエリにしてあるので、kana の照合が唯一のマッチ経路である。
+#[test]
+fn kana_match_survives_slash_query_whose_kana_loses_separator() {
+    assert_eq!(
+        wana_kana::ConvertJapanese::to_kana("a/i"),
+        "あ・い",
+        "テストの前提"
+    );
+    let mut engine = SearchEngine::new(vec![AppEntry {
+        name: "あ・い".into(),
+        target_path: "D:\\x\\y.exe".into(),
+        is_folder: false,
+    }]);
+    for mode in [SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy] {
+        let results = engine.search_with_options("a/i", 8, &empty_history(), mode, migemo_config());
+        assert_eq!(
+            results.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["あ・い"],
+            "{mode:?}: kana のマッチが失われた"
+        );
+    }
+}
+
+/// kana の照合を飛ばす判定は kana のクエリで決まる（#1634）。`\bin\` は kana のクエリ（「\びん\」）が
+/// 区切りを残すので飛ばし、`a/i` は「あ・い」になって区切りが消えるので飛ばさない。どちらも needle は
+/// 区切りを含む。名前に区切りを持つ索引では、どちらも飛ばさない。
+#[test]
+fn kana_skip_is_decided_by_the_kana_query() {
+    for mode in [SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy] {
+        for (query, skips) in [("\\bin\\", true), ("a/i", false)] {
+            let plan = prepare_query_plan(query, mode, &migemo_config()).unwrap();
+            assert!(plan.needle_has_path_sep, "{mode:?} {query:?}: テストの前提");
+            assert!(
+                plan.kana_query.is_some(),
+                "{mode:?} {query:?}: テストの前提"
+            );
+            assert_eq!(plan.kana_has_path_sep, skips, "{mode:?} {query:?}");
+            assert_eq!(
+                crate::search::scoring::skips_kana_match(&plan, false),
+                skips,
+                "{mode:?} {query:?}"
+            );
+            assert!(
+                !crate::search::scoring::skips_kana_match(&plan, true),
+                "{mode:?} {query:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn kana_search_disabled_by_default() {
     // migemo_enabled=false（デフォルト）では "dokyu" で "ドキュメント" がヒットしない

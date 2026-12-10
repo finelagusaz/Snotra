@@ -417,6 +417,7 @@ impl SearchEngine {
             engine.entries.names_blobs(),
             &engine.lower_names,
             &engine.lower_file_names,
+            engine.kana_lower_names.blobs(),
         );
         engine
     }
@@ -711,6 +712,8 @@ impl SearchEngine {
             return;
         }
         let arena = kana_arena_par(n, |i| self.entries.name_at(i));
+        // 足した列を測ってフラグへ OR する（下げない・測り方の正本は `names_have_path_sep` の doc）。
+        self.any_name_has_path_sep |= arena.blobs().into_iter().any(contains_path_sep);
         let masks = compute_kana_char_masks(&arena);
         self.kana_lower_names = arena;
         self.kana_char_masks = SegVec::from_vec(masks);
@@ -757,6 +760,7 @@ impl SearchEngine {
             lower_file_names.push(slot);
             if migemo_enabled {
                 let kana = entry_kana(&entry.name);
+                *any_name_has_path_sep |= contains_path_sep(&kana);
                 kana_char_masks.push(kana_char_mask(&kana));
                 kana_lower_names.push(&kana);
             }

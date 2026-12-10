@@ -1,6 +1,8 @@
 //! パスマッチング（区切り正規化・履歴キー統一・incremental 無効化）のテスト。
 
-use super::common::{empty_history, pool_of, read_real_config_read_only, real_index_entries};
+use super::common::{
+    empty_history, migemo_config, pool_of, read_real_config_read_only, real_index_entries,
+};
 use crate::history::HistoryStore;
 use crate::indexer::AppEntry;
 use crate::query::is_path_sep;
@@ -702,6 +704,55 @@ fn path_env_merge_does_not_raise_any_name_has_path_sep() {
     );
 }
 
+/// **かなの列も測る**（#1634）。かなの照合を飛ばす条件（`skips_kana_match`）は、かなの名前が区切りを
+/// 含まないことに拠る。その前提を wana_kana の変換の性質に置かず、構築時に測る。ここでは関数そのものに、
+/// かなの列だけが区切りを持つ入力を当てる——名前から作るかなは区切りを含まないので、索引を建てる経路
+/// では、かなの列を測り忘れても挙動が変わらず、この 1 本と列ファイルのテストしか赤にならない。
+#[test]
+fn names_have_path_sep_measures_the_kana_column() {
+    let engine = SearchEngine::new_with_migemo(vec![make_entry("app", "C:\\tool\\app.exe")], true);
+    let measure = |kana: [&str; 2]| {
+        names_have_path_sep(
+            engine.entries.names_blobs(),
+            &engine.lower_names,
+            &engine.lower_file_names,
+            kana,
+        )
+    };
+    assert!(
+        !measure(engine.kana_lower_names.blobs()),
+        "区切りの無い名前で立った"
+    );
+    for kana in [["\\びん", ""], ["", "び/ん"], ["び¥ん", ""]] {
+        assert!(measure(kana), "かなの列の区切りを見落とした: {kana:?}");
+    }
+}
+
+/// 上のテストの、PATH 併合と migemo 有効の版（立つ向きを守る）。列ファイルから組む経路と同じく、
+/// `set_kana` でかなを建ててから `extend_with_path_entries` で PATH の末尾を足す。
+#[test]
+fn path_env_merge_with_migemo_does_not_raise_any_name_has_path_sep() {
+    let mut engine =
+        SearchEngine::new_with_migemo(vec![make_entry("app", "C:\\tool\\editor\\app.exe")], false);
+    engine.set_kana(true);
+    engine.extend_with_path_entries(
+        &[
+            make_entry("node.exe", "C:\\Program Files\\nodejs\\node.exe"),
+            make_entry("git.exe", "C:\\Program Files\\Git\\cmd\\git.exe"),
+        ],
+        true,
+    );
+    assert_eq!(
+        engine.kana_lower_names.len(),
+        engine.len(),
+        "かなの列が伸びていない"
+    );
+    assert!(
+        !engine.any_name_has_path_sep,
+        "migemo 有効の PATH 併合でフラグが立った（削減が全損する。結果は正しいままである）"
+    );
+}
+
 /// **実 index 全件 + PATH マージで、整列範囲の高速路を使っても結果が集合・順序とも変わらない。**
 ///
 /// 比較相手は「範囲を 0 へ潰して高速路を殺した同じ索引」である（#1067）。**この検知器が
@@ -783,7 +834,11 @@ fn sorted_prefix_fast_path_changes_nothing_over_real_index() {
 /// 同点が出やすく、tie-break の経路が変われば順序だけが動く。ゆえに `(name, path)` の列を
 /// 順序ごと比べる。飛ばす条件はモードを問わないので、3 モードを回す（#1526）。
 ///
-/// **このテストが見るのは、実運用点で前提（区切りを含む表示名が 0 件）が成り立つことと、
+/// **migemo を有効にして建て、kana のクエリが生じるパスクエリ（`\bin\`・`/bin/`）を含める**（#1634）。
+/// フラグは name・kana の照合と `entry_view` の後回しを同時に決めるので、立てた側では 3 つとも無効になる。
+/// migemo 無効で建てると kana の経路を 1 度も通らない。
+///
+/// **このテストが見るのは、実運用点で前提（区切りを含む表示名と kana の名前が 0 件）が成り立つことと、
 /// その下で結果が変わらないことだけである。** 前提が成り立つ入力では飛ばしても結果は同じに
 /// なるので、飛ばす条件の誤り（前提を外す変異など）は落とせない。それを落とすのは合成 fixture の
 /// [`name_match_survives_when_display_name_contains_path_separator_in_every_mode`] である。
@@ -796,18 +851,21 @@ fn skipping_name_scoring_changes_nothing_over_real_index() {
         return;
     };
     let n = entries.len();
-    let mut optimized = SearchEngine::new_with_migemo(entries.clone(), false);
-    let mut baseline = SearchEngine::new_with_migemo(entries, false);
-    // フラグを立てる = 「区切りを含む表示名が在る」＝ 飛ばさない＝ 改修前と同じ経路。
+    let mut optimized = SearchEngine::new_with_migemo(entries.clone(), true);
+    let mut baseline = SearchEngine::new_with_migemo(entries, true);
+    // フラグを立てる = 「区切りを含む名前が在る」＝ 飛ばさない＝ 改修前と同じ経路。
     baseline.any_name_has_path_sep = true;
     assert!(
         !optimized.any_name_has_path_sep,
-        "実運用点では区切りを含む表示名は 0 件のはずで、立っていたら前提が崩れている"
+        "実運用点では区切りを含む表示名・kana の名前は 0 件のはずで、立っていたら前提が崩れている"
     );
 
     let history = empty_history();
+    let options = migemo_config();
     let queries = [
         "users",
+        "\\bin\\",
+        "/bin/",
         "c:\\",
         "c:\\users",
         "c:\\users\\",
@@ -822,12 +880,12 @@ fn skipping_name_scoring_changes_nothing_over_real_index() {
     for mode in modes {
         for q in queries {
             let want: Vec<(String, String)> = baseline
-                .search(q, 200, &history, mode)
+                .search_with_options(q, 200, &history, mode, options)
                 .into_iter()
                 .map(|r| (r.name, r.path))
                 .collect();
             let got: Vec<(String, String)> = optimized
-                .search(q, 200, &history, mode)
+                .search_with_options(q, 200, &history, mode, options)
                 .into_iter()
                 .map(|r| (r.name, r.path))
                 .collect();

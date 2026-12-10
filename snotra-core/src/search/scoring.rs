@@ -366,6 +366,27 @@ fn skips_name_match(plan: &QueryPlan, any_name_has_path_sep: bool) -> bool {
     plan.needle_has_path_sep && !any_name_has_path_sep
 }
 
+/// パスクエリで、このエントリの kana の照合を飛ばすか（#1634）。
+///
+/// [`skips_name_match`] と同じく、**区切りを含む照合器の needle は、区切りを含まない名前に当たりえない**
+/// ことに拠る。**論証の正本は `formal/Snotra/Search/SkipName.lean` の `skip_kana_sound` である。**
+/// この関数を変えると G-formal-links の指紋が赤になる（`formal/CLAUDE.md`「指紋が赤になったら」）。
+///
+/// **2 つの条件はどれも落とせない**:
+/// - `kana_has_path_sep` — **kana のクエリそのもの**の判定である。`needle_has_path_sep` で代えると、
+///   `/` を含むクエリで kana のマッチが消える（`/` は `・` に変わる・`QueryPlan` の当該フィールドの doc）。
+///   検知器は `search/tests/migemo.rs` の `kana_match_survives_slash_query_whose_kana_loses_separator`
+/// - `!any_name_has_path_sep` — kana の名前が区切りを含まないこと。**kana の列も構築時に測っている**
+///   （`SearchEngine::any_name_has_path_sep` の doc）。検知器は `indexer/colfile/tests.rs` の
+///   `path_separator_in_the_kana_column_is_measured`
+///
+/// [`skips_name_match`] と束ねない。名前の側は needle を、kana の側は kana のクエリを見るので、
+/// 片方だけが変わりうる。
+#[inline]
+pub(super) fn skips_kana_match(plan: &QueryPlan, any_name_has_path_sep: bool) -> bool {
+    plan.kana_has_path_sep && !any_name_has_path_sep
+}
+
 /// ビットマスクのプレフィルタのうち、name / file_name の照合の分。偽なら、どのモードの照合でも当たらない。
 ///
 /// **論証の正本は `formal/Snotra/Search/Prefilter.lean` の `prefilter_sound` である。** Fuzzy の needle からは
@@ -622,7 +643,11 @@ impl SearchEngine {
         // kana マッチ: primary_score がない場合のみ試みる（OR 関係）。
         // kana_available=false（migemo 無効で構築＝空のアリーナ）のときは
         // self.kana_lower_names.get(i) に到達させない（panic ガード）。
-        let kana_score = if primary_score.is_none() && kana_available {
+        // 当たりえない照合を飛ばす条件（[`skips_kana_match`]）は、このガードと意味が別なので混ぜない。
+        let kana_score = if primary_score.is_none()
+            && kana_available
+            && !skips_kana_match(plan, self.any_name_has_path_sep)
+        {
             plan.kana_finder
                 .as_ref()
                 .and_then(|kq| kana_substring_score(self.kana_lower_names.get(i), kq))

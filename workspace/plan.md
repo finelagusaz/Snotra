@@ -125,16 +125,16 @@
 
 ### フェーズ 1: かなの列も測る
 
-- [ ] colfile と PATH 併合（migemo 有効）のテストを書き、Red を確かめる
-- [ ] `names_have_path_sep` の単体テスト（かなのアリーナだけに区切り）を書き、Red を確かめる
-- [ ] `names_have_path_sep` にかなの列を足し、`assemble`・`parse`・`set_kana`・`extend_with_path_entries` で測る
-- [ ] `any_name_has_path_sep` の doc と colfile の `//!` を直す
+- [x] colfile と PATH 併合（migemo 有効）のテストを書き、Red を確かめる — colfile は Red を確かめた。PATH 併合は「立たない」向きの守りなので、変更前から緑（計画の「守りのテストは緑のまま」）
+- [x] `names_have_path_sep` の単体テスト（かなのアリーナだけに区切り）を書き、Red を確かめる
+- [x] `names_have_path_sep` にかなの列を足し、`assemble`・`parse`・`set_kana`・`extend_with_path_entries` で測る
+- [x] `any_name_has_path_sep` の doc と colfile の `//!` を直す
 
 ### フェーズ 2: かなの照合を飛ばす
 
-- [ ] `kana_matcher_inputs`・`QueryPlan::kana_has_path_sep`・`skips_kana_match` を置く（中身は `false`）
-- [ ] かなの照合のテスト（`migemo.rs`・`path.rs` の実 index 版）を書く
-- [ ] 中身を入れて Green にする
+- [x] `kana_matcher_inputs`・`QueryPlan::kana_has_path_sep`・`skips_kana_match` を置く（中身は `false`）
+- [x] かなの照合のテスト（`migemo.rs`・`path.rs` の実 index 版）を書く
+- [x] 中身を入れて Green にする
 
 ### フェーズ 3: entry_view を後回しにする
 

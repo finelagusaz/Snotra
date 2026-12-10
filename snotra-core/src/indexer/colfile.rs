@@ -21,7 +21,8 @@
 //! [`parse`] は列を使う前に全件を検証する（`crate::index_tree::tree_shape_valid` のツリーの形の条件に、
 //! オフセット・UTF-8・ビット列・kana を足したもの）。**落ちたら `None` を返し**、呼び出し側は
 //! cache-miss として扱う。`any_name_has_path_sep` はファイルに持たず、検証のついでに測り直す（ファイルの
-//! 値を信じると、壊れたファイルに偽が書かれていたときに照合を飛ばし、結果が黙って欠ける）。
+//! 値を信じると、壊れたファイルに偽が書かれていたときに照合を飛ばし、結果が黙って欠ける）。kana の列も
+//! 測る（kana は名前から導出し直して照合しないので、中身を信じない・#1634）。
 //!
 //! **ただし、整列済みの範囲（`sorted_prefix_len`）は長さの上限だけを確かめ、本当にパス順かは
 //! 確かめない**（理由と帰結は [`parse`] の該当行のコメント）。
@@ -451,8 +452,12 @@ pub(crate) fn parse(backing: Arc<Backing>) -> Option<Parsed> {
     let masks = masks_of(b, toc[col::MASKS], n);
     let fn_masks = masks_of(b, toc[col::FN_MASKS], n);
 
-    let any_name_has_path_sep =
-        crate::search::names_have_path_sep([names_blob.as_str(), ""], &lower, &lf);
+    let any_name_has_path_sep = crate::search::names_have_path_sep(
+        [names_blob.as_str(), ""],
+        &lower,
+        &lf,
+        kana.as_ref().map_or(["", ""], |(arena, _)| arena.blobs()),
+    );
 
     let (built_at, _) = postcard::take_from_bytes::<u64>(bytes.get(8..)?).ok()?;
     Some(Parsed {

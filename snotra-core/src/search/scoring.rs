@@ -377,8 +377,10 @@ fn skips_name_match(plan: &QueryPlan, any_name_has_path_sep: bool) -> bool {
 ///   `/` を含むクエリで kana のマッチが消える（`/` は `・` に変わる・`QueryPlan` の当該フィールドの doc）。
 ///   検知器は `search/tests/migemo.rs` の `kana_match_survives_slash_query_whose_kana_loses_separator`
 /// - `!any_name_has_path_sep` — kana の名前が区切りを含まないこと。**kana の列も構築時に測っている**
-///   （`SearchEngine::any_name_has_path_sep` の doc）。検知器は `indexer/colfile/tests.rs` の
-///   `path_separator_in_the_kana_column_is_measured`
+///   （`SearchEngine::any_name_has_path_sep` の doc）。この連言を外すと、名前が区切りを含む索引で
+///   kana のマッチが消える。検知器は `search/tests/migemo.rs` の
+///   `kana_match_survives_separator_query_when_names_contain_separators`（列の測りの検知器は
+///   `indexer/colfile/tests.rs` の `path_separator_in_the_kana_column_is_measured`）
 ///
 /// [`skips_name_match`] と束ねない。名前の側は needle を、kana の側は kana のクエリを見るので、
 /// 片方だけが変わりうる。

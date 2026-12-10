@@ -631,6 +631,13 @@ fn deferred_entry_view_keeps_order_and_boosts_for_path_queries() {
                     6,
                     "{mode:?}: 全件が当たるはず（ブーストの比較が空になる）"
                 );
+                // 同点の第 3 キーは小文字化した名前で比べる（`ScoredEntry::lower_name`）。表示名で比べると
+                // "Beta" が "alpha" より前に来る。両方の経路に効く変異は上の比較では捕まらない。
+                let at = |n: &str| got.iter().position(|(name, _)| name == n);
+                assert!(
+                    at("alpha") < at("Beta"),
+                    "{mode:?}: 同点の第 3 キー: {got:?}"
+                );
             }
             let pos = |p: &str| got.iter().position(|(_, path)| path == p);
             for (boosted, plain) in [

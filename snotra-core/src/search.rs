@@ -570,7 +570,7 @@ impl SearchEngine {
 ///
 /// **所有で組む経路（`assemble`）と列ファイルを解析する経路（`crate::indexer::colfile::parse`）が
 /// ここを通る**——舐める列を片方だけ変えると、片方の経路でだけ照合を飛ばして結果が黙って欠ける。
-/// 後から列を足す 2 経路（`SearchEngine::set_kana`・`SearchEngine::extend_with_path_entries`）は、
+/// 後から列を足す経路（`SearchEngine::set_kana`・`SearchEngine::extend_with_path_entries`）は、
 /// 足した分を同じ `crate::query::contains_path_sep` で測ってフラグへ OR する。
 ///
 /// 連結バイト列を 1 パスずつ舐める。照合が読む文字列は、どれもこの 4 本のいずれかの部分文字列である。

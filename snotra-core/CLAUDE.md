@@ -79,13 +79,13 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 1. `colfile.rs` の列の並び（`col`）・書き出し（`write`）・解析と全件検証（`parse`）・内訳（`LABELS`）へ足す
 2. `INDEX_CACHE_VERSION` をバンプ
 3. 直前の版を読む分岐を残す（列ファイルの版なら、その版の `parse` を残す）
-4. `load_cache_in_with` のフォールバックチェーンへ分岐を足し、各分岐で `LoadCacheResult.version` に読めた版を入れる。直前の版は `Write` で現行版へ書き戻す（全件を実体化して作り直さない・下の「indexer.rs の索引更新の契機」）
+4. `load_cache_in_with` のフォールバックチェーンへ分岐を足し、各分岐で `LoadCacheResult.version` に読めた版を入れる。直前の版は `Write` で現行版へ書き戻す（読んだ形に無い全件の `Vec<AppEntry>` を作り直さない・下の「indexer.rs の索引更新の契機」）
 5. 検証に壊れた入力を与えるテスト（`indexer/colfile/tests.rs`）へ、足した列の壊れ方を 1 件ずつ足す
 6. 走査して建てる経路（`new_with_cached_masks` → `save_columns_in`）で、足した列も伸ばす
 7. **直前の版を受け取る側を数え直す**（版を上げた瞬間、直前の版が全ユーザーの手元の版になる）: (a) `cache_byte_breakdown_in` のチェーン、(b) `load_cache_in_reports_the_version_it_actually_read` の分岐、(c) 直前の版の凍結バイト列を `load_cache_in` 経由で読むテスト（`try_deserialize_with_header` の直呼びでは分岐選択を通らない）。分岐の数を散文に書かない
 8. golden bytes（`indexer/cache/tests/v11.rs` の `v11_on_disk_format_is_stable`。kana の節の有無の 2 つ）を更新する。線上表現を変えない版上げでは、直前の版の凍結バイト列の版の欄だけを差し替えて比べる（`indexer/cache/tests.rs` の `with_version`）
 
-データの意味だけを変えて版を上げるときも、直前の版を受け取る側の数え直しと golden bytes の更新は要る。派生の列の意味だけを変えたときは、派生の列をそのまま書き戻さない（旧い意味のまま現行版になる・`load_cache_in_with` の旧版の分岐のコメント）。直前の版が列ファイルなら 3 と 4 を当て、旧版の分岐で派生の列を 1 件ずつ導き直して書き戻す（`raw_path_into` でフルパスを組み直し、`derive_entry_collapsed` で導く）。導き直す経路はまだ無く、最初にこの版上げをする PR で作る（#1640。検算の雛形は `indexer/cache/tests/rederive_cost.rs` の `rederived_columns_match_the_column_file`）。直前の版が列ファイルでなければ、3 と 4 を当てず cache-miss にする。
+データの意味だけを変えて版を上げるときも、直前の版を受け取る側の数え直しと golden bytes の更新は要る。派生の列の意味を変えたときは、直前の版の派生の列をそのまま書き戻さない（旧い意味のまま現行版になる・`load_cache_in_with` の旧版の分岐のコメント）。3 と 4 を当て、旧版の分岐で派生の列を 1 件ずつ導き直して書き戻す（`raw_path_into` でフルパスを組み直し、`derive_entry_collapsed` で導く。kana は `set_kana` で建て直す）。導き直す経路はまだ無く、最初にこの版上げをする PR で作る（#1640。検算の雛形は `indexer/cache/tests/rederive_cost.rs` の `rederived_columns_match_the_column_file`）。
 
 **postcard の旧版（v2〜v6）を読む型は残す。** 派生文字列 2 列（`str_arena`）の serde の実装は、v6 の線上表現と 1 バイトも違わないことを `*_wire_format_is_identical_to_*` の検知器が守る（適用範囲は `str_arena.rs` の `//!`）。製品は v7〜v11 を読まない。内訳の計測コード（`cache_byte_breakdown_in`）は v7〜v10 を読まない（v11 は列ファイルとして読む・#1597）。
 
@@ -107,7 +107,7 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 
 - 更新の契機と `index.bin` を書く契機は別である（`indexer/cache.rs` の `//!`）。旧版の書き戻しは `load_cache_in_with` の旧版の分岐（`upgrade_legacy_cache_in`）に置く
 - **migemo 有効なのに kana の節を持たない列ファイルを読んだときの kana の書き戻しは、旧版の昇格と同じ扱いである**（`LegacyUpgrade::Write` の起動の経路だけ・#1563）。起動後の走査しない再構築（`Skip`）では書き戻さない。組み立てが所有の kana を建て、次の起動で書き戻す
-- **旧版の分岐で、全件を実体化（`Vec<AppEntry>`）してから導いて昇格させない**——ロード直後に全エントリの複製が戻る（#970）。列ファイルの旧版から 1 件ずつ導き直す形は当たらない（`PERFORMANCE.md`「列ファイルから派生の列を導き直す費用（#1638・2026-12-10 計測・GPDWINMini）」）
+- **旧版の分岐で、読んだ形に無い全件の `Vec<AppEntry>` を作り直してから導いて昇格させない**——ロード直後に全エントリの複製が戻る（#970）。v2〜v6 の分岐は読んだ `entries` をそのまま使うので当たらない。列ファイルの旧版から 1 件ずつ導き直す形は当たらない（`PERFORMANCE.md`「列ファイルから派生の列を導き直す費用（#1638・2026-12-10 計測・GPDWINMini）」）
 
 ## `scan_all` の重複排除
 

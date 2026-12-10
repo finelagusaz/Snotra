@@ -143,8 +143,8 @@
 
 ### フェーズ 4: 定理
 
-- [ ] `SkipName.lean` に `skip_kana_sound` と `kana_sep_necessary` を足し、`-- 対応:` と指紋を更新する
-- [ ] `npm run formal:check` を通す
+- [x] `SkipName.lean` に `skip_kana_sound` と `kana_sep_necessary` を足し、`-- 対応:` と指紋を更新する
+- [x] `npm run formal:check` を通す（定理 103 件・モデル 5014 件）
 
 ### フェーズ 5: 文書と計測
 

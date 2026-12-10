@@ -11,6 +11,7 @@
 //! 走査が毎打鍵で走る唯一の経路になる（費用の計測コードは `tests/path_query_cost.rs`）。
 
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use memchr::memmem::Finder;
 use nucleo_matcher::Utf32String;
@@ -21,7 +22,21 @@ use crate::query::{
     normalize_history_query_key, to_kana,
 };
 
+use super::path_store::BoundaryNeedle;
 use super::{SearchMode, SearchOptions, kana_char_mask};
+
+/// [`QueryPlan::path_split`] の通し番号の採番元。1 から振る（0 は、照合の状態をまだ求めていない段の印）。
+static NEXT_SEARCH_ID: AtomicU64 = AtomicU64::new(1);
+
+/// パスクエリの needle の割り方と、それに付けた検索 1 回ごとの通し番号（#1631）。
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PathSplit {
+    /// needle（[`QueryPlan::path_query`]）の最後の `\` の位置。
+    pub(super) last_sep: usize,
+    /// 検索 1 回ごとの通し番号。**親の照合状態は needle ごとの値なので、この番号で持ち主を見分ける**——
+    /// 状態を持つカーソルはスレッドに住み、検索をまたいで残る（[`super::path_store::with_parent_match`]）。
+    pub(super) search_id: u64,
+}
 
 /// 1 回の検索呼び出しでクエリから 1 度だけ導出する、スコアリング共有データ。
 /// `search_with_options` の候補準備フェーズ（`prepare_query_plan`）が構築し、
@@ -69,6 +84,22 @@ pub(super) struct QueryPlan<'a> {
     /// `path_query` の照合器（`path_query` が `Some` のときだけ `Some`）。**`path_query` の
     /// 有無の判定は `path_query` の側で行う**——同じ意味の述語を 2 つの名前に分けない。
     pub(super) path_finder: Option<Finder<'static>>,
+    /// `path_query` を最後の `\` で割った位置と通し番号。`path_query` が `\` を含むときだけ `Some`。
+    pub(super) path_split: Option<PathSplit>,
+}
+
+impl QueryPlan<'_> {
+    /// 親の照合状態を使う近道へ渡すもの（[`super::path_store::with_parent_match`]）。パスクエリでなければ `None`。
+    pub(super) fn boundary_needle(&self) -> Option<BoundaryNeedle<'_>> {
+        let split = self.path_split?;
+        let needle = self.path_query.as_deref()?.as_bytes();
+        Some(BoundaryNeedle {
+            search_id: split.search_id,
+            finder: self.path_finder.as_ref()?,
+            head: &needle[..split.last_sep],
+            tail: &needle[split.last_sep + 1..],
+        })
+    }
 }
 
 /// 検索呼び出しの候補準備フェーズ。クエリを解析して [`QueryPlan`] を組み立てる。
@@ -135,11 +166,19 @@ pub(super) fn prepare_query_plan<'a>(
 
     let kana_finder = kana_query.as_deref().map(|k| Finder::new(k).into_owned());
     let path_finder = path_query.as_deref().map(|p| Finder::new(p).into_owned());
+    let path_split = path_query
+        .as_deref()
+        .and_then(|p| p.rfind('\\'))
+        .map(|last_sep| PathSplit {
+            last_sep,
+            search_id: NEXT_SEARCH_ID.fetch_add(1, Ordering::Relaxed),
+        });
 
     Some(QueryPlan {
         substring_finder,
         kana_finder,
         path_finder,
+        path_split,
         norm_query,
         has_dot,
         has_path_sep,

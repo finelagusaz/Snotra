@@ -1119,3 +1119,438 @@ fn path_query_whose_needle_has_no_separator_does_not_reuse_candidates() {
         "パスで当たるエントリが候補の再利用で落ちた: {names:?}"
     );
 }
+
+// --- 親の照合状態（#1631）---
+
+/// 字母 `alpha` の語を、長さ `min..=max` で全部並べる。
+fn all_words(alpha: &[u8], min: usize, max: usize) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut layer: Vec<Vec<u8>> = vec![Vec::new()];
+    for len in 0..=max {
+        if len >= min {
+            out.extend(layer.iter().cloned());
+        }
+        layer = layer
+            .iter()
+            .flat_map(|w| {
+                alpha.iter().map(move |&c| {
+                    let mut v = w.clone();
+                    v.push(c);
+                    v
+                })
+            })
+            .collect();
+    }
+    out
+}
+
+/// **境界の照合が、子のキーを組み立てて `find` した結果と全数で一致する**（#1631）。
+///
+/// 親のキー（字母 `a` `b` `\`・長さ 1〜5）、子の 1 段（字母 `a` `B`・長さ 0〜4。名前と拡張子への
+/// 切り方も全部）、needle（字母 `a` `b` `\`・長さ 1〜4 で `\` を含むもの）の全組について、
+/// `parent_match_state` と `child_match` の位置が、`push_separator` の規則で継いだキー（1 段は
+/// 小文字化）での `Finder::find` と一致する。親のキーが `\` で終わる組（ドライブ直下の `c:\` の子）と、
+/// 大文字を含む 1 段を含む。
+#[test]
+fn path_boundary_matches_find_exhaustively() {
+    use crate::index_tree::push_separator;
+    use crate::search::scoring::{child_match, parent_match_state};
+    use memchr::memmem::Finder;
+
+    let keys = all_words(b"ab\\", 1, 5);
+    let segs = all_words(b"aB", 0, 4);
+    let needles: Vec<Vec<u8>> = all_words(b"ab\\", 1, 4)
+        .into_iter()
+        .filter(|n| n.contains(&b'\\'))
+        .collect();
+    let mut checked = 0usize;
+    for n in &needles {
+        let finder = Finder::new(n);
+        let last = n.iter().rposition(|&c| c == b'\\').unwrap();
+        let (head, tail) = (&n[..last], &n[last + 1..]);
+        for k in &keys {
+            let state = parent_match_state(k, finder.find(k), head);
+            for s in &segs {
+                let mut child = String::from_utf8(k.clone()).unwrap();
+                push_separator(&mut child);
+                child.push_str(&String::from_utf8(s.to_ascii_lowercase()).unwrap());
+                let expected = finder.find(child.as_bytes());
+                for cut in 0..=s.len() {
+                    assert_eq!(
+                        child_match(state, &s[..cut], &s[cut..], tail),
+                        expected,
+                        "K={:?} name={:?} ext={:?} n={:?}",
+                        String::from_utf8_lossy(k),
+                        String::from_utf8_lossy(&s[..cut]),
+                        String::from_utf8_lossy(&s[cut..]),
+                        String::from_utf8_lossy(n),
+                    );
+                    checked += 1;
+                }
+            }
+        }
+    }
+    // 母集団が縮んで空振りしていないこと（1 段 31 語の切り方は 1+2·2+3·4+4·8+5·16 = 129 通り）。
+    assert_eq!(checked, needles.len() * keys.len() * 129);
+}
+
+/// 親の照合状態の近道を試す fixture。ドライブ直下の根（`C:\`・キーが `\` で終わる）、親と子の間に
+/// 兄弟が挟まる並び（`a\b`・`a\b c`・`a\b.txt`・`a\b\x`。`\` は空白・`.` より大きい）、大文字の 1 段、
+/// 非 ASCII の祖先、親が集合に無い根を混ぜる。
+fn boundary_fixture() -> Vec<AppEntry> {
+    entries_from_paths(&[
+        ("C:\\", true),
+        ("C:\\a", true),
+        ("C:\\a b", true),
+        ("C:\\a.txt", false),
+        ("C:\\a\\b", true),
+        ("C:\\a\\b c", true),
+        ("C:\\a\\b.txt", false),
+        ("C:\\a\\b\\x", true),
+        ("C:\\a\\b\\x\\Tool.EXE", false),
+        ("C:\\a\\bin", true),
+        ("C:\\a\\bin\\tool.exe", false),
+        ("C:\\a\\\u{e9}", true),
+        ("C:\\a\\\u{e9}\\bin.exe", false),
+        ("C:\\a\\\u{e9}\\sub", true),
+        ("C:\\a\\\u{e9}\\sub\\b.exe", false),
+        ("D:\\orphan\\deep\\dir", true),
+        ("D:\\orphan\\deep\\dir\\b.exe", false),
+        // 親フォルダも索引に入れた非 ASCII。合成（U+037E → `;`、e + U+0301 → é）で一致が変わる親と、
+        // 大文字・合成で一致が変わる子の段。近道が ASCII の条件で退かないと、一致を落とす。
+        ("C:\\x\u{37e}y", true),
+        ("C:\\x\u{37e}y\\app.exe", false),
+        ("C:\\e\u{301}", true),
+        ("C:\\e\u{301}\\bin.exe", false),
+        ("C:\\a\\\u{c9}x.exe", false),
+        ("C:\\a\\e\u{301}y.exe", false),
+    ])
+}
+
+/// パスクエリの needle。区切りを先頭・途中・末尾に置き、ドライブ直下・兄弟・大文字・非 ASCII・0 件を混ぜる。
+const BOUNDARY_QUERIES: &[&str] = &[
+    "\\",
+    "c:\\",
+    "c:\\a",
+    "a\\",
+    "\\b",
+    "a\\b",
+    "a\\b\\",
+    "\\a b",
+    "\\a.t",
+    "b\\x\\tool",
+    "x\\TOOL.exe",
+    "\u{e9}\\",
+    "\u{e9}\\sub\\b",
+    "\\bin",
+    "deep\\dir\\b",
+    "x;y\\app",
+    "\u{e9}\\bin",
+    "a\\\u{e9}x",
+    "a\\\u{e9}y",
+    "\\zzz",
+];
+
+/// 参照: キーを組み立て、合成（NFC）してから `find` する（近道を入れる前の経路）。
+fn reference_path_pos(plan: &super::super::QueryPlan<'_>, key: &str) -> Option<usize> {
+    let mut buf = String::new();
+    let composed = crate::query::compose_for_path_match(&mut buf, key);
+    plan.path_finder.as_ref().unwrap().find(composed.as_bytes())
+}
+
+/// **親の照合状態の近道が、キーを組み立てて `find` する参照と、全エントリで位置まで一致する**（#1631）。
+///
+/// 1 本のカーソルで、needle を替えながら（検索をまたいで状態が残る形）、順・逆順・乱順に走査する。
+/// 近道の合間に、同じカーソルで組み立てたキーが現物と一致することも確かめる（近道が親を載せる
+/// 動きが、組み立てを乱さないこと）。最後に、別の索引へ同じ needle で移っても一致することを確かめる。
+#[test]
+fn path_boundary_shortcut_matches_reference_over_fixture() {
+    use crate::indexer::normalize_entry_key;
+    use crate::search::path_store::{PathCursor, PathStore};
+    use crate::search::query_plan::prepare_query_plan;
+
+    let entries = boundary_fixture();
+    let keys: Vec<String> = entries
+        .iter()
+        .map(|e| normalize_entry_key(&e.target_path))
+        .collect();
+    let n = entries.len();
+    let store = PathStore::build(entries);
+
+    let mut scrambled: Vec<usize> = (0..n).collect();
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    for i in (1..n).rev() {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        scrambled.swap(i, (seed % (i as u64 + 1)) as usize);
+    }
+    let orders: [(&str, Vec<usize>); 3] = [
+        ("順方向", (0..n).collect()),
+        ("逆順", (0..n).rev().collect()),
+        ("乱順", scrambled),
+    ];
+    let (mut used, mut matched, mut fell_back) = (0usize, 0usize, 0usize);
+    for (label, order) in &orders {
+        let mut cursor = PathCursor::new();
+        for q in BOUNDARY_QUERIES {
+            let plan = prepare_query_plan(q, SearchMode::Substring, &SearchOptions::default())
+                .expect("非空クエリ");
+            let needle = plan.boundary_needle().expect("区切りを含む needle");
+            for &i in order {
+                let want = reference_path_pos(&plan, &keys[i]);
+                match cursor.boundary_match(&store, i, &needle) {
+                    Some(got) => {
+                        assert_eq!(got, want, "{label}: q={q:?} の index {i}（{}）", keys[i]);
+                        used += 1;
+                        matched += usize::from(got.is_some());
+                    }
+                    None => fell_back += 1,
+                }
+                assert_eq!(
+                    cursor.normalized(&store, i),
+                    keys[i],
+                    "{label}: q={q:?} の近道の後に組み立てたキーがずれた（index {i}）"
+                );
+            }
+        }
+    }
+    assert!(
+        used > 0 && matched > 0 && fell_back > 0,
+        "近道の一致・不一致・戻りのどれかを通っていない（近道 {used} / 一致 {matched} / 戻り {fell_back}）"
+    );
+
+    // 別の索引へ、同じ needle（同じ通し番号）のまま移る。状態は索引の差し替えで捨てられる。
+    let plan = prepare_query_plan("\\b", SearchMode::Substring, &SearchOptions::default()).unwrap();
+    let needle = plan.boundary_needle().unwrap();
+    let mut cursor = PathCursor::new();
+    for i in 0..n {
+        cursor.boundary_match(&store, i, &needle);
+    }
+    let other = swap_fixture_b();
+    let other_keys: Vec<String> = other
+        .iter()
+        .map(|e| normalize_entry_key(&e.target_path))
+        .collect();
+    let other_store = PathStore::build(other);
+    for (i, key) in other_keys.iter().enumerate() {
+        if let Some(got) = cursor.boundary_match(&other_store, i, &needle) {
+            assert_eq!(
+                got,
+                reference_path_pos(&plan, key),
+                "索引の差し替え後の index {i}"
+            );
+        }
+    }
+}
+
+/// **needle を替えた次の検索は、前の検索の親の照合状態を使わない**（#1631・通し番号による失効）。
+///
+/// 根の下の部分木だけを歩く。根を読み直すとチェーンごと捨てられ、通し番号を見なくても状態が
+/// 消えてしまうので、根に触れずに needle だけを替える。
+#[test]
+fn path_boundary_state_expires_between_searches() {
+    use crate::indexer::normalize_entry_key;
+    use crate::search::path_store::{PathCursor, PathStore};
+    use crate::search::query_plan::prepare_query_plan;
+
+    let entries = boundary_fixture();
+    let keys: Vec<String> = entries
+        .iter()
+        .map(|e| normalize_entry_key(&e.target_path))
+        .collect();
+    let subtree: Vec<usize> = (0..keys.len())
+        .filter(|&i| keys[i].starts_with("c:\\a\\"))
+        .collect();
+    let store = PathStore::build(entries);
+    let mut cursor = PathCursor::new();
+    let (mut used, mut flipped) = (0usize, 0usize);
+    for pair in BOUNDARY_QUERIES.windows(2) {
+        let mut before = Vec::new();
+        for q in pair {
+            let plan = prepare_query_plan(q, SearchMode::Substring, &SearchOptions::default())
+                .expect("非空クエリ");
+            let needle = plan.boundary_needle().expect("区切りを含む needle");
+            let mut now = Vec::new();
+            for &i in &subtree {
+                let got = cursor.boundary_match(&store, i, &needle);
+                if let Some(got) = got {
+                    assert_eq!(
+                        got,
+                        reference_path_pos(&plan, &keys[i]),
+                        "{pair:?} の {q:?} で index {i}（{}）",
+                        keys[i]
+                    );
+                    used += 1;
+                }
+                now.push(got.map(|g| g.is_some()));
+            }
+            flipped += usize::from(!before.is_empty() && before != now);
+            before = now;
+        }
+    }
+    assert!(
+        used > 0 && flipped > 0,
+        "近道を通っていないか、needle を替えても判定が一度も変わらない（近道 {used} / 変化 {flipped}）"
+    );
+}
+
+/// **名前に区切りを含む段では、近道を使わずにキーを組み立てる経路へ戻る**（#1631）。
+///
+/// 走査から建てる索引はそのような段を作らないが、列ファイルから組む索引は名前の区切りを検証しない。
+#[test]
+fn path_boundary_falls_back_on_segments_with_separators() {
+    use crate::search::path_store::{PathCursor, PathStore};
+    use crate::search::query_plan::prepare_query_plan;
+
+    let entries = entries_from_paths(&[("C:\\", true), ("C:\\a", true), ("C:\\a\\xy.exe", false)]);
+    let leaf = entries
+        .iter()
+        .position(|e| e.target_path == "C:\\a\\xy.exe")
+        .unwrap();
+    for name in ["x/y", "x\\y"] {
+        let store = PathStore::build(entries.clone()).with_name_for_test(leaf, name);
+        let mut cursor = PathCursor::new();
+        let key = cursor.normalized(&store, leaf).to_owned();
+        let plan =
+            prepare_query_plan("x\\y", SearchMode::Substring, &SearchOptions::default()).unwrap();
+        let want = reference_path_pos(&plan, &key);
+        assert_eq!(
+            want,
+            Some(5),
+            "前提: 組み立てたキー {key:?} が needle を含む"
+        );
+        let needle = plan.boundary_needle().unwrap();
+        assert_eq!(
+            cursor.boundary_match(&store, leaf, &needle),
+            None,
+            "名前 {name:?}: 区切りを含む段で近道を使った"
+        );
+    }
+}
+
+/// **検索の結果が、参照で一致するエントリの集合と一致し、参照の位置のスコア順に並ぶ**（#1631）。3 モード。
+///
+/// needle が区切りを含み、名前は区切りを含まないので、名前では当たらない（`skips_name_match`）。
+/// 当たるのはパスマッチだけで、その基準スコアは位置で決まる。同じエンジンで needle を替えて続けて
+/// 検索する（スレッドに住むカーソルの状態が、前の検索から残る形）。
+#[test]
+fn path_boundary_search_matches_reference_in_every_mode() {
+    use crate::indexer::normalize_entry_key;
+    use crate::search::query_plan::prepare_query_plan;
+    use crate::search::scoring::path_match_score;
+
+    let entries = boundary_fixture();
+    for mode in [SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy] {
+        let mut engine = SearchEngine::new(entries.clone());
+        for q in BOUNDARY_QUERIES {
+            let plan = prepare_query_plan(q, mode, &SearchOptions::default()).unwrap();
+            let score_of = |path: &str| {
+                reference_path_pos(&plan, &normalize_entry_key(path)).map(path_match_score)
+            };
+            let mut want: Vec<&str> = entries
+                .iter()
+                .filter(|e| score_of(&e.target_path).is_some())
+                .map(|e| e.target_path.as_str())
+                .collect();
+            let results = engine.search(q, 1000, &empty_history(), mode);
+            let mut got: Vec<&str> = results.iter().map(|r| r.path.as_str()).collect();
+            let scores: Vec<i64> = got.iter().map(|p| score_of(p).unwrap_or(0)).collect();
+            assert!(
+                scores.windows(2).all(|w| w[0] >= w[1]),
+                "{mode:?} q={q:?}: 参照のスコア順に並んでいない: {got:?} {scores:?}"
+            );
+            got.sort_unstable();
+            want.sort_unstable();
+            assert_eq!(got, want, "{mode:?} q={q:?}");
+        }
+    }
+}
+
+/// **近道で一致した兄弟にも、履歴のブーストが乗る**（#1631・#1450）。フォルダの項目を持つ木にして、
+/// 親が needle を含む兄弟（`Found`）と、境界で一致するフォルダ（`Boundary`）を、どちらも近道で決める。
+/// 履歴のある方だけが上がり、順位が入れ替わる。
+#[test]
+fn path_boundary_match_receives_history_boost() {
+    let entries = entries_from_paths(&[
+        ("C:\\tool", true),
+        ("C:\\tool\\editor", true),
+        ("C:\\tool\\editor\\app1.exe", false),
+        ("C:\\tool\\editor\\app2.exe", false),
+        ("C:\\tool\\editorx", true),
+    ]);
+    let order = |history: &HistoryStore| -> Vec<String> {
+        SearchEngine::new(entries.clone())
+            .search("tool\\editor", 8, history, SearchMode::Substring)
+            .into_iter()
+            .map(|r| r.path)
+            .collect()
+    };
+    let plain = order(&empty_history());
+    assert_eq!(plain.len(), 4, "近道で当たるはずの 4 件: {plain:?}");
+
+    let mut history = HistoryStore::empty();
+    for _ in 0..5 {
+        history.record_launch("C:\\tool\\editor\\app2.exe", "");
+        history.record_launch("C:\\tool\\editorx", "");
+    }
+    let boosted = order(&history);
+    let rank = |v: &[String], p: &str| v.iter().position(|x| x == p).unwrap();
+    // 4 件とも位置 3 で一致して同点になる。履歴が無ければ同点は path の順で並ぶ。
+    for (label, lifted, other) in [
+        (
+            "Found の兄弟",
+            "C:\\tool\\editor\\app2.exe",
+            "C:\\tool\\editor\\app1.exe",
+        ),
+        (
+            "Boundary のフォルダ",
+            "C:\\tool\\editorx",
+            "C:\\tool\\editor",
+        ),
+    ] {
+        assert!(
+            rank(&plain, lifted) > rank(&plain, other),
+            "{label}: 履歴が無いときの前提が崩れた: {plain:?}"
+        );
+        assert!(
+            rank(&boosted, lifted) < rank(&boosted, other),
+            "{label}: ブーストが乗っていない: {boosted:?}"
+        );
+    }
+}
+
+/// 親の照合状態の近道が、参照と実インデックスの全件で一致する（**実インデックスが無ければ自動スキップ**）。
+/// 走査は製品と同じ昇順で、needle を替えても同じカーソルを使い続ける。
+#[test]
+fn path_boundary_shortcut_matches_reference_over_real_index() {
+    use crate::indexer::normalize_entry_key;
+    use crate::search::path_store::{PathCursor, PathStore};
+    use crate::search::query_plan::prepare_query_plan;
+
+    let Some(entries) = real_index_entries() else {
+        return;
+    };
+    let keys: Vec<String> = entries
+        .iter()
+        .map(|e| normalize_entry_key(&e.target_path))
+        .collect();
+    let store = PathStore::build(entries);
+    let mut cursor = PathCursor::new();
+    for q in ["\\zzz-no-such-path\\", "c:\\users\\", "\\bin\\"] {
+        let plan = prepare_query_plan(q, SearchMode::Substring, &SearchOptions::default()).unwrap();
+        let needle = plan.boundary_needle().unwrap();
+        let (mut used, mut matched) = (0usize, 0usize);
+        for (i, key) in keys.iter().enumerate() {
+            if let Some(got) = cursor.boundary_match(&store, i, &needle) {
+                assert_eq!(got, reference_path_pos(&plan, key), "q={q:?} の index {i}");
+                used += 1;
+                matched += usize::from(got.is_some());
+            }
+        }
+        println!(
+            "q={q:?}: {} 件中 {used} 件を近道で決め、{matched} 件が一致",
+            keys.len()
+        );
+    }
+}

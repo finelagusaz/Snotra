@@ -98,6 +98,7 @@ adversarial F3 が挙げたもの。経路を作る PR で直す。
 - [x] 軸の違うレビュー（`/code-review high chore/rederive-rule-1640`、55684553）: 立った条件は (3)（既存の規則の前提を反転させた）。5 件出た。うち 4 件を直した。(a) important: 書き戻しの置き場の案内が `Vec<AppEntry>` を取る `upgrade_legacy_cache_in` を指したままだったので、列ファイルの旧版は `write_back_engine_in` と名指した。(b) Skip でも導き直すと書いた。(c) PERFORMANCE.md の旧い規則名を「記録の時点の規則」とした。(d) cache.rs の昇格の書き手の列挙から、もう読まない版を外した。残したのは `set_kana(true)` の精度の 1 件で、R1 と同じく挙動を変えない
 - [x] ラウンド 4（fdf8ad9f）: verify:tree green（11 コマンド exit 0）。軸の違うレビューで直した 4 件の文が、今のコードで真であることを委譲先が確かめた。新しい指摘は 3 件。P1（Medium）は、`finish_legacy_read` の doc「旧版の分岐を足すときは LegacyRead へ渡すだけ」が新しい規則と食い違っていたので、射程を postcard の旧版に絞った。P2（Low）は、`write_back_engine_in` の doc が経路を作る PR で不完全になる点で、#1640 の持ち越しに足した。P3（Low・⚠️）は R1 と同じ根なので残した。変異注入は該当なし
 - [x] ラウンド 5（65453d8f）: verify:tree green（11 コマンド exit 0）。P1 は案内の部分で解消した。残ったのは Q1（`finish_legacy_read` の doc 冒頭「`match upgrade` はここ 1 か所だけ」）。軸の違うレビューの 2 巡目（65453d8f）は 2 件で、Q1 と同じ所見と、PERFORMANCE.md の「S は全件を同時に持たない」の目的語の欠落だった。5 ラウンドの区切りに達したので、続けるかをユーザーに尋ねた（問い: この 2 文を直してもう 1 巡回して閉じたい、続けてよいか。回答: 「続けてください」）。2 件とも直した
+- [x] ラウンド 6（5f40ba50）: verify:tree green（11 コマンド exit 0、warnings なし）。委譲レビューの指摘は 0 件で、Q1 が解消したことを `git grep "match upgrade"` で測った。軸の違うレビューの 3 巡目（5f40ba50）も 0 件。変異注入は該当なし（文書とコメントだけ）
 
 ## 未確定（実装前に潰す）
 

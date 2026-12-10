@@ -1046,8 +1046,10 @@ struct LegacyRead {
 
 /// 旧版の分岐の出口を一本化する。**`match upgrade` を書くのはここ 1 か所だけである。**
 ///
-/// 旧版の分岐を 1 本足すときは、その版のバイト列を [`LegacyRead`] へ組み立ててここへ渡すだけでよい
-/// ——`Write`/`Skip` の 2 分岐を分岐ごとに書き起こす義務は生まれない（判定の写しを作らない）。
+/// postcard の旧版の分岐を 1 本足すときは、その版のバイト列を [`LegacyRead`] へ組み立ててここへ
+/// 渡すだけでよい——`Write`/`Skip` の 2 分岐を分岐ごとに書き起こす義務は生まれない（判定の写しを
+/// 作らない）。列ファイルの旧版は `entries` を持たないので、ここへは渡さない（`snotra-core/CLAUDE.md`
+/// 「IndexCache バージョン変更チェックリスト」）。
 fn finish_legacy_read(
     dir: &Path,
     config_hash: u64,

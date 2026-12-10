@@ -9,7 +9,7 @@
 //! - **F（全走査）**: [`scan_and_sort_timed`] → [`derive_columns`] →
 //!   [`SearchEngine::new_with_cached_masks`]。保存はしない
 //!
-//! 列ファイルの書き出しと検証は、3 方式に共通なので、どの区間にも入れない。kana は S・M とも
+//! 列ファイルの書き出しと、書いたファイルの検証（[`save_columns_in`]）は、3 方式に共通なので、どの区間にも入れない。kana は S・M とも
 //! [`SearchEngine::set_kana`]（製品が列ファイルの kana を補う経路）で建てる。
 //!
 //! # 走らせ方
@@ -28,7 +28,7 @@
 //! # 撤去条件
 //!
 //! 派生の列の導き直しを製品に入れる PR、または入れないと決めて記録する PR で消す。消す前に、ここで
-//! 測った数字が `PERFORMANCE.md`「列ファイルから派生の列を導き直す費用（#1638）」にあることを
+//! 測った数字が `PERFORMANCE.md`「列ファイルから派生の列を導き直す費用（#1638・2026-12-10 計測・GPDWINMini）」にあることを
 //! 確かめる。撤去対象は、このファイル・`tests.rs` の `mod rederive_cost;`・`snotra-core/Cargo.toml` の
 //! `dev-dependencies` の `windows`・`snotra-core/CLAUDE.md` のモジュール構成の記載・
 //! `docs/build-commands.md` の計測の行、と [`real_dir`] の一時ディレクトリ 2 つである。
@@ -83,9 +83,9 @@ fn mib(bytes: usize) -> f64 {
 
 /// 区間 `from → to` の時間と、`base` からの commit の増分（いまの値とピーク）を 1 行に出す。
 ///
-/// ピークは「`base` の時点の commit を超えて、どこまで上がったか」である。`base` より前に
-/// それ以上のピークがあると、区間のピークを読めない——そのときは `peak_before` が `base` の commit を
-/// 上回るので、行の末尾で見分けられる。
+/// ピークは、プロセスの生涯のピーク（`to.peak`）と `base` の時点の commit との差で、区間 `from → to` だけの
+/// ピークではない。`base` より前、または `base` から `from` までにそれ以上のピークがあると、区間のピークは
+/// 隠れる。`base` より前のものだけは、行の末尾の `peak_before` が `base` と `peak` の和に等しいかで見分けられる。
 fn report(label: &str, base: Mark, from: Mark, to: Mark) {
     println!(
         "  {label:<28} {:>9.1} ms  commit {:>+8.2} MiB  peak {:>+8.2} MiB  (base {:.2} / peak_before {:.2} MiB)",
@@ -142,7 +142,8 @@ struct Rederived {
     lower_file_names: LowerFileColumn,
 }
 
-/// S: 1 件ずつフルパスを組み、[`derive_entry_collapsed`] を通す。積み方は [`derive_columns`] と同じ。
+/// S: 1 件ずつフルパスを組み、[`derive_entry_collapsed`] を通す。4 列への積み方は [`derive_columns`] の本体から
+/// 写した（一致は `rederived_columns_match_the_column_file` が確かめる）。
 fn rederive_streaming(cols: &Cols<'_>) -> Rederived {
     let n = cols.node_count();
     let mut out = Rederived {
@@ -382,7 +383,6 @@ fn prepare_real_column_files() {
         fs::create_dir_all(&dir).expect("create dir");
         let (_, saved) = save_cache_sorted_in(
             &dir,
-            // 最後の巡では複製せずに渡す。
             if migemo {
                 entries.take().expect("最後の巡")
             } else {
@@ -451,6 +451,7 @@ fn measure_rederive(what: &str, rederive: fn(&Cols<'_>) -> Rederived, migemo: bo
         report("kana（set_kana）", base, derived, done);
     }
     report("合計（読み込みを除く）", base, base, done);
+    report("合計（読み込みを含む）", start, start, done);
 
     // 4 列は列ファイルのまま（`set_kana` が触るのは kana だけ）なので、導き直す側の列と比べる。
     report_mismatches("4 列", &mismatches(&engine.columns_ref(), &got));

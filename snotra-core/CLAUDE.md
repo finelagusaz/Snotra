@@ -85,7 +85,7 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 7. **直前の版を受け取る側を数え直す**（版を上げた瞬間、直前の版が全ユーザーの手元の版になる）: (a) `cache_byte_breakdown_in` のチェーン、(b) `load_cache_in_reports_the_version_it_actually_read` の分岐、(c) 直前の版の凍結バイト列を `load_cache_in` 経由で読むテスト（`try_deserialize_with_header` の直呼びでは分岐選択を通らない）。分岐の数を散文に書かない
 8. golden bytes（`indexer/cache/tests/v11.rs` の `v11_on_disk_format_is_stable`。kana の節の有無の 2 つ）を更新する。線上表現を変えない版上げでは、直前の版の凍結バイト列の版の欄だけを差し替えて比べる（`indexer/cache/tests.rs` の `with_version`）
 
-データの意味だけを変えて版を上げるときも、直前の版を受け取る側の数え直しと golden bytes の更新は要る。派生の列の意味を変えたときは、直前の版の派生の列をそのまま書き戻さない（旧い意味のまま現行版になる・`load_cache_in_with` の旧版の分岐のコメント）。3 と 4 を当て、旧版の分岐で派生の列を 1 件ずつ導き直して書き戻す（`raw_path_into` でフルパスを組み直し、`derive_entry_collapsed` で導く。kana は `set_kana` で建て直す）。導き直す経路はまだ無く、最初にこの版上げをする PR で作る（#1640。検算の雛形は `indexer/cache/tests/rederive_cost.rs` の `rederived_columns_match_the_column_file`）。
+データの意味だけを変えて版を上げるときも、直前の版を受け取る側の数え直しと golden bytes の更新は要る。派生の列の意味を変えたときは、直前の版の派生の列をそのまま書き戻さない（旧い意味のまま現行版になる・`load_cache_in_with` の旧版の分岐のコメント）。3 と 4 を当て、旧版の分岐で派生の列を 1 件ずつ導き直して書き戻す（`raw_path_into` でフルパスを組み直し、`derive_entry_collapsed` で導く。kana は旧い列を捨ててから `set_kana` で建て直す。`set_kana` は kana が揃っていると何もしない）。導き直す経路はまだ無く、最初にこの版上げをする PR で作る（#1640。検算の雛形は `indexer/cache/tests/rederive_cost.rs` の `rederived_columns_match_the_column_file`）。
 
 **postcard の旧版（v2〜v6）を読む型は残す。** 派生文字列 2 列（`str_arena`）の serde の実装は、v6 の線上表現と 1 バイトも違わないことを `*_wire_format_is_identical_to_*` の検知器が守る（適用範囲は `str_arena.rs` の `//!`）。製品は v7〜v11 を読まない。内訳の計測コード（`cache_byte_breakdown_in`）は v7〜v10 を読まない（v11 は列ファイルとして読む・#1597）。
 

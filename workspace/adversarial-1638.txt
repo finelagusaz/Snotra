@@ -1,0 +1,55 @@
+# 反証メモ #1638 research.md（読むだけ・コード変更なし）
+
+## F1 [壊せた・最重要] 実 index.bin は現行版ではない
+- 実測: %APPDATA%\Snotra\index.bin の先頭 = "INDX" 0a 00 00 00 → 版 u32 LE = 10。INDEX_CACHE_VERSION は cache.rs:57 で 12。
+  mtime Nov 18、18,905,068 B（312k 件の v7 が 17.3 MB だったバックアップと同オーダー → 件数は 31 万級で、160 万級ではない）。
+- 帰結: 「実 index.bin は現行版」は偽。load_cached_material は None（v10 は列ファイルでなく、版が合わない）。S の入力（列ファイルを解析した Prepared）が実機に無い。計測は全件スキップになる。
+  search/tests/common.rs:69 real_index_entries も Older でスキップする。
+- 160〜171 万件の出所: PERFORMANCE.md:4756・4974 の「使い捨てのプロファイル（SNOTRA_CONFIG_DIR）で建てた v12」（1,614,449 / 1,684,053 件・HAL9000）。%APPDATA%\Snotra の実物ではない。そのプロファイルは今は見当たらない（index.bin は %APPDATA%\Snotra と ~/snotra-backup-2026*（v4 と v7）だけ）。
+- 偽にする手順: `head -c 8 "$APPDATA/Snotra/index.bin" | xxd` が 0c 00 00 00 なら偽でない。
+- 計測するなら: SNOTRA_CONFIG_DIR を切った使い捨てプロファイルへ、現行製品（今のコミットのビルド）で v12 を建てる。件数が 160 万になるかは未確認 ⚠️。
+
+## F2 [壊せた] 実 config は migemo 無効・PATH マージ無し
+- config.toml [search] migemo_enabled = false。include_path_env の行は無い。
+- 帰結: この config で建てた v12 は kana 節を持たない（cache.rs:1129 lacks_kana）。kana の導き直しは、ファイルに突き合わせる相手が無い。PERFORMANCE.md の 160 万の記録は migemo 有効・include_path_env あり。運用点が 2 つある（実 config／記録の条件）。F・S・M を同じ条件で並べ、kana を含めるかを揃えないと、差が kana の有無で歪む。
+- 偽にする手順: migemo_enabled が true なら不成立。
+
+## F3 [⚠️] 命題4: 呼べる場所
+- scan_and_sort_timed は cache.rs:424 の private fn。見えるのは cache モジュールとその子（cache/tests）だけ。search/tests/ に置くなら呼べない。代わりに pub の scan_all と pub(crate) sort_entries_canonical（indexer.rs:37-38）を直接呼ぶ（本体は scan_all → sort_entries_canonical の 2 呼びだけ・cache.rs:424-440）。derive_columns / derive_entry_collapsed は indexer.rs:32 で pub(crate) 再公開されていて crate 内どこからでも呼べる。
+- 書かない: load_cache_in は Skip で write_back を通らない（cache.rs:1132 は upgrade == Write のときだけ）。cache.rs の remove_file / fs::write / rename の grep は 0 件。derive_columns は I/O を持たない。→ 壊せなかった。
+- 偽にする手順: 計測の前後で index.bin の SHA-256 と mtime を取る。
+
+## F4 [壊せなかった] 命題1: raw_path_into とバイト一致
+- 探した反例と結果: PATH エントリ（extend_with_roots は table に全文・parent=NO_PARENT）／'/' 区切り（resolve_one の sep 判定で根へ）／ドライブ直下／CHAIN_CAP 超過（根へ）／name が末尾成分の接頭辞でない（strip_prefix が None で根へ）。非可逆になる分岐は見つからなかった。
+- ⚠️ 既存の実データ検査は走査して建てたツリー（real_scanned_entries）に対するもの。列ファイルを解析した PathStore に対する全件一致は、研究にも既存テストにも無く、S の一致を測る計測が最初の根拠になる。parse の検証は列長・範囲・parent<i であって、フルパス復元の一致ではない。
+- 規則 1 本: S は derive_entry_collapsed を通す。#1326 の複製は S が逐次のときは当たらない。⚠️ 並列にすると塊×スレッド数ぶんの一時 String が同時に生きるので、並列の S は別のピークになる（M ほどではない）。
+
+## F5 [壊せなかった] 命題2: 導出の入力
+- derive_entry_collapsed → derive_entry_lowers は normalize_for_match(&name) と lower_file_name(&target_path)（query.rs:176・Path::file_name）だけ。is_folder・根・show_hidden_system・PATH 判定・設定・env の参照は無い。kana は entry_kana(name) = to_kana(normalize_for_match(name))（build.rs:202）で name だけ。
+- 一致を崩しうるもの（所見として残す）:
+  (i) 書いたビルドと今のコードの規則が違えば、全件ずれる。ずれたときに規則差か導き直しの欠陥かを区別できない。→ 今のコミットのビルドで index.bin を建ててから突き合わせる。
+  (ii) 突き合わせは先頭 N 件（ファイル由来）だけ。PATH は末尾に追記される。
+  (iii) F の結果をファイルの列と比べてはならない（走査は index.bin 作成後の FS の変化を拾う）。S/M はファイルと、F は自分の derive_columns の出力と比べる。
+
+## F6 [壊せなかった／⚠️] 命題3: ピーク
+- resolver = "2"（ルート Cargo.toml）。snotra-core は windows を [target.'cfg(windows)'.dependencies] に既に持つ。dev 側で Win32_System_ProcessStatus を足しても、テストを含まない製品ビルドには統一されない。⚠️ `cargo test --workspace` や `--all-targets` のビルドでは統一される（製品バイナリには入らない）。Cargo.lock に feature は出ないので、確かめるなら `cargo tree -p src-tauri -e features -i windows` の前後差分。
+- ⚠️ 汚染: (1) S は同じプロセスで load（parse の全件検証）を先に行うが、F は行わない。F にも同じ手前の処理を置くか、load 単独の変種を引く。 (2) F は scan_all の追加スレッド・走査バッファが乗る（それは F の費用そのもの）。 (3) PeakPagefileUsage（コミット）と WorkingSet は別。読み取り専用のファイル裏付けのマップはコミットに載らないが、parse が全件を触るので WorkingSet には載る。issue の「PrivComm」はコミット側。 (4) 「マップはほぼ汚さない」は 312k 件規模の値（#1563 P0）で、1.6M では未測定。
+- 偽にする手順: load 単独の変種を別プロセスで測り、空のテストに対してピークが件数に比例して増えれば偽。
+
+## F7 [⚠️] 計測の分岐と本番の分岐の差
+- 本番で導き直しが通るのは load_cache_in_with の旧版の分岐（cache.rs:1153 付近）。そこで読める旧版は v7〜v11 で、列ファイルを持つのは v11 だけ（v7〜v10 は postcard の木）。実機の v10 の木から導くのは S ではなく M 相当（materialize）。S が効くのは「版 N を現行とする列ファイルが、版 N+1 への上げで旧版になる」場合だけで、今回の実測入力（現行 v12 の列ファイル）はその場合を代理する。代理が成り立つのは、導き直しの入力が v12 と同じ形のときに限る。v11 を実際に読む分岐を足すなら v11 の列ファイル（派生は捨て、名前とエントリだけ使う）で追試が要る。
+- Prepared は PATH を組み立てまで持ち越す（indexer.rs:60-62）。導き直しの対象は PATH を含まない形で測ること。
+- F の走査は、この config（C:\ の .txt を含む）では「実測 75 秒」級（common.rs:103）。ファイルキャッシュが温かいか冷たいかで時間が変わるので、条件を記録する。
+
+## research.md の主張ごとの宣言
+- 「実 index.bin は現行版（v12）／検算で一致するはず」: 壊せた（F1）。
+- 「運用点 160〜171 万件・migemo の有無は開発機の実データで決まる」: 壊せた（F1/F2。実 %APPDATA% は 31 万級・migemo 無効。160 万は別プロファイル）。
+- 「S は規則を 2 つにしない・ツリー専用の導出を書き起こさない」: 壊せなかった（F4）。
+- 「derive_entry_collapsed の入力は name と target_path のみ、kana も name から」: 壊せなかった（F5）。
+- 「ピークは別プロセス・PeakPagefileUsage で測れる・マップはほぼ汚さない」: 壊せなかった ⚠️（F6）。
+- 「dev-dependencies の feature は製品に入らない」: 壊せなかった ⚠️（F6）。
+- 「load_cached_material と F は index.bin を書かない」: 壊せなかった（F3）。
+- 「crate 内の #[ignore] から private 関数を呼べる」: 条件付きで壊せた（F3。cache/tests 以外では scan_and_sort_timed を呼べない）。
+- 「real_index_entries は全件実体化ゆえ S・F に使えない」: 壊せなかった。
+- 「S は #1326 に当たらず M は当たる」: 壊せなかった（F4。並列の S は ⚠️）。
+- 「導き直しの正しさ検算＝規則が 1 つである実測」: 条件付き（F5 の (i)(iii)）。

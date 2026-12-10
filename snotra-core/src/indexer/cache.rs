@@ -1171,7 +1171,7 @@ fn load_cache_in_with(
     }
 
     // v5 フォールバック: 派生文字列を全件そのまま持つ形式。**読めるが確保が倍以上かかる**
-    // ——625,380 個の `String` を作り、うち約 527,000 個は `assemble` が測って即座に捨てる。
+    // ——625,380 個の `String` を作り、派生文字列の分は読んだ直後に捨てる（`LegacyRead` の doc）。
     if let Ok(cache) = try_deserialize_with_header::<IndexCacheV5>(bytes, INDEX_MAGIC, 5) {
         if cache.config_hash != config_hash {
             return None;

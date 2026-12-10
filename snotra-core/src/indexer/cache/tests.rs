@@ -1281,7 +1281,7 @@ fn load_cache_skip_does_not_upgrade_a_legacy_format() {
 /// 旧版の分岐のコメント）。それを使うと、全走査や `Write` の昇格で建てた索引と黙って違う索引になる。
 ///
 /// 期待値は、同じ読み込みが返すツリーから派生の列を持たずに組んだ索引である（`Write` の昇格は整列を
-/// 挟むので、並びの違う旧版ではバイト列を比べられない）。凍結バイト列の派生の列は今の導出と違う置き値
+/// 挟むので、並びの違う旧版ではバイト列を比べられない）。凍結バイト列の派生の列は今の導出と一致しない値
 /// なので、読んだ列を使えば一致しない。v3 だけは凍結バイト列が無いので、0 のマスクで書いて読む。
 #[test]
 fn skip_reload_of_a_legacy_file_rederives_the_derived_columns() {
@@ -1332,6 +1332,76 @@ fn skip_reload_of_a_legacy_file_rederives_the_derived_columns() {
             );
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+/// **旧版を `Skip` で読み直した索引は、`Write` で昇格させた索引と同じである。**
+///
+/// 昇格の保存に失敗しても `cache_in_sync` を真のままにしてよい根拠である——後の走査しない
+/// 再構築は同じファイルを `Skip` で読み直すので、ここが違えば起動の索引と再構築の索引が食い違う。
+/// `Write` は整列を挟むので、入力を正規の並びで書いて並びの差を外す（並びが違えば列ファイルの
+/// バイト列も違うが、それは記憶域と同順位の並びの差であって照合の差ではない・`IndexTree::build` の doc）。
+#[test]
+fn skip_reload_of_a_legacy_file_matches_the_write_upgrade() {
+    let mut entries = vec![
+        AppEntry {
+            name: "Firefox".into(),
+            target_path: "C:\\apps\\firefox.lnk".into(),
+            is_folder: false,
+        },
+        AppEntry {
+            name: "My Docs".into(),
+            target_path: "C:\\Users\\me\\My Docs".into(),
+            is_folder: true,
+        },
+        AppEntry {
+            name: "メモ帳".into(),
+            target_path: "C:\\apps\\メモ帳.lnk".into(),
+            is_folder: false,
+        },
+        AppEntry {
+            name: "notes".into(),
+            target_path: "C:\\apps\\notes.txt".into(),
+            is_folder: false,
+        },
+    ];
+    sort_entries_canonical(&mut entries);
+    let bytes = try_serialize_with_header(
+        INDEX_MAGIC,
+        3,
+        &IndexCacheV3 {
+            built_at: 1_700_000_000,
+            char_masks: vec![0; entries.len()],
+            file_name_char_masks: vec![0; entries.len()],
+            entries,
+            config_hash: 12345,
+        },
+    )
+    .expect("serialize");
+
+    for migemo in [false, true] {
+        let skip_dir = temp_dir(&format!("skip_matches_write_skip_{migemo}"));
+        let write_dir = temp_dir(&format!("skip_matches_write_write_{migemo}"));
+        fs::write(skip_dir.join("index.bin"), &bytes).expect("write");
+        fs::write(write_dir.join("index.bin"), &bytes).expect("write");
+
+        let skip = SearchEngine::from_material(
+            load_cached_material_in(&skip_dir, 12345).expect("Skip で読めること"),
+            migemo,
+        );
+        let write = SearchEngine::from_material(
+            load_cache_in(&write_dir, 12345, LegacyUpgrade::Write)
+                .expect("Write で読めること")
+                .material,
+            migemo,
+        );
+        assert!(
+            colfile::write(&skip.columns_ref(), 0, 0).bytes()
+                == colfile::write(&write.columns_ref(), 0, 0).bytes(),
+            "migemo {migemo}: Skip の読み直しと Write の昇格で索引が違う"
+        );
+        let _ = fs::remove_dir_all(&skip_dir);
+        let _ = fs::remove_dir_all(&write_dir);
     }
 }
 

@@ -19,7 +19,7 @@ mod tests;
 
 /// 事前計算済みの派生データ。SearchEngine の構築時に渡すことで起動時の計算をスキップする。
 ///
-/// **作るのは [`DerivedColumns::into_cached_masks`] だけである**——[`derive_columns`] がこの場で導いた列を
+/// **製品で作るのは [`DerivedColumns::into_cached_masks`] だけである**（テストは手で組む）——[`derive_columns`] がこの場で導いた列を
 /// 畳む。ディスクから読んだ派生の列は運ばない（旧版の派生の列は今と違う照合の規則で書かれている・
 /// `indexer/cache.rs` の `LegacyRead` の doc）。ゆえに 4 本は常に揃っていて、派生文字列は常に
 /// `query::measure_derived_sharing` で潰してある（`assemble` は測り直さない）。

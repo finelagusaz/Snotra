@@ -56,7 +56,7 @@ pub struct AppEntry {
 /// **ツリーとマスクの組は、ディスクからは来ない。** 組を作るのは `derive_columns` の出力だけで（構成上 4 本の長さが揃う）、
 /// 旧版の `index.bin` から読んだ派生の列は運ばない（`indexer/cache.rs` の `LegacyRead` の doc）。
 ///
-/// **形は 2 つある**（#1563）。ツリーとマスクの組（走査した直後・旧版を読んだとき）と、列ファイルを
+/// **形は 2 つある**（#1563）。ツリーとマスクの組（製品ではマスクは常に `None`。マスクを持つ組はテストだけが作る）と、列ファイルを
 /// 解析して全件を検証した索引（`index.bin` の列ファイルをメモリマップしたもの）である。後者では PATH エントリを
 /// 組み立てまで持ち越し、`SearchEngine::from_material` が末尾へ足す。
 pub struct IndexMaterial {
@@ -79,7 +79,7 @@ pub(crate) enum Material {
 }
 
 impl IndexMaterial {
-    /// 派生データを持たない材料（初回起動と、保存側がマスクを返さなかったとき）。
+    /// 派生データを持たない材料（初回起動・保存側がマスクを返さなかったとき・旧版を `LegacyUpgrade::Skip` で読んだとき）。
     pub fn from_tree(tree: IndexTree) -> Self {
         Self {
             inner: Material::Tree { tree, masks: None },

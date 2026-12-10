@@ -635,7 +635,7 @@ fn deferred_entry_view_keeps_order_and_boosts_for_path_queries() {
                 // "Beta" が "alpha" より前に来る。両方の経路に効く変異は上の比較では捕まらない。
                 let at = |n: &str| got.iter().position(|(name, _)| name == n);
                 assert!(
-                    at("alpha") < at("Beta"),
+                    at("alpha").unwrap() < at("Beta").unwrap(),
                     "{mode:?}: 同点の第 3 キー: {got:?}"
                 );
             }

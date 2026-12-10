@@ -156,6 +156,8 @@
 
 - [x] ラウンド 1（d12a0c1f）— ツール green（A・E・F・G、warnings なし）。委譲: High 1・Medium 3・Low 3・⚠️ 5。変異 11 件のうち生き残り 7 件（M3 連言を外す＝H1、M6a・M6b は予告どおり、M6c は差分より前からの形、M7 は同点の第 3 キーで差分より前からの欠け、M8・M9 は性能のみで検知器なし）。実地: formal:check・governance:check を打ち、計画の値と一致。直したもの: H1（計画にあったのに書いていなかった「表示名が区切りを含む索引で `\bin\` 型の kana の一致が残る」テストを足し、M3 で赤を確認・doc の検知器名を直す）、M-a（基準を 2 ビルドにして順・逆で測り直す）、M-b（構築の壁時計を記録）。残したもの: M-c と L3（差分より前から）、L1・L2 と ⚠️ の言い回し（挙動を変えない）
 - [x] ラウンド 2（244025b9）— ツール green（A・E・F・G、warnings なし）。委譲: H1 解消（M3 で新しいテストが assert で赤）。新しい所見 Low 2・⚠️ 2、L1・L2 と M-c への異論。直したもの: L1（entry_view を引かない範囲を、近道で不一致と決まった候補に限る書き方へ・scoring.rs・architecture.md・PERFORMANCE.md）、L2（経路の数を消す）、R2-L1（生き残り 7 件）、R2-L2・R2-W1（構築で測り足す 262 件と、読み込みの額が揺れの幅と同じであることを書き添える）、M-c（c: で alpha が Beta より前の assert を足し、M7 で赤を確認）。残したもの: L3（差分より前から）、R2-W2（表の元の出力を委譲先が数え直せない・主の scratchpad にある）
+- [x] ラウンド 3（85e03e46）— ツール green（A・E・F・G、warnings なし）。委譲: Critical/High/Medium/Low 0・⚠️ 3。M7 で新しい assert が赤、直した記述が score_one_entry の事実と合うことを確認。残したもの: R3-W1（assert が Option どうしを比べる。直前の件数 6 の assert が両方を Some に保つ）、R3-W2（構築で測り足すのが 262 件だけなのは列ファイルが kana を持つ前提）、R3-W3（行の長さ）——どれも挙動を変えない
+- [x] 軸の違うレビュー（/code-review high・85e03e46）— 立った条件: (1) 委譲先の ⚠️ を主の裁定で退けた。対象 origin/main...HEAD。2 件（nit 2）・直した 2・残した 0: entry_view の doc が L1 と同じ強さで残っていた 1 文、同点の第 3 キーの assert が Option どうしを比べていた（R3-W1 と同じ）
 
 ## 未確定（実装前に潰す）
 

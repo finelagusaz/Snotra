@@ -5,7 +5,7 @@
 
 use super::common::{make_entries, real_index_entries, real_scanned_entries};
 use crate::index_tree::IndexTree;
-use crate::indexer::{AppEntry, CachedLower, CachedMasks};
+use crate::indexer::{AppEntry, CachedMasks};
 use crate::search::*;
 use crate::str_arena::LowerFileSlot;
 
@@ -500,7 +500,7 @@ fn path_merge_after_cache_miss_agrees_with_deriving_over_the_extended_tree() {
 
 /// **派生データを持たない材料でもツリーは伸びる**（`IndexMaterial::extend_with_path_entries`）。
 ///
-/// **この分岐は到達可能な製品経路である。** 到達する条件は**初回起動**（`main` が空のツリーから材料を作る）、`Config::config_dir` が引けず `indexer::rebuild_and_save` が派生データを返さないとき、そして `load_cache_in` の**マスクを持たない版の分岐**である。**「派生文字列を持たない古い版のキャッシュヒット」と書いてはならない**（かつてそう書いていた）——そちらは `Some(CachedMasks { lower: None })` を返すので**この分岐を通らない**。`CachedMasks` の doc の「古い版は `None`」は `lower` の話であり、材料そのものの有無ではない。条件の正本は `load_cache_in` の分岐である。**「起こりえない状態のテスト」として削らないこと。**
+/// **この分岐は到達可能な製品経路である。** 到達する条件は**初回起動**（`main` が空のツリーから材料を作る）、`Config::config_dir` が引けず `indexer::rebuild_and_save` が派生データを返さないとき、そして `load_cache_in` の**旧版の分岐を `Skip` で読んだとき**（旧版の派生の列は運ばない・`indexer/cache.rs` の `LegacyRead` の doc）である。条件の正本は `load_cache_in` の分岐である。**「起こりえない状態のテスト」として削らないこと。**
 ///
 /// 守るのは 1 つ: ツリーへの追加が `masks` の有無に**引きずられない**こと。追加を `if let Some` の内側へ書いてしまうと、`None` の分岐では PATH エントリが索引から丸ごと落ちる——**panic も型エラーも出ず、PATH 経由でしか届かないプログラムが検索から静かに消える**だけである（上の検知器は `Some` の分岐しか通らないので、この誤りには当たらない）。
 ///
@@ -597,14 +597,10 @@ fn oversized<T>(items: Vec<T>) -> Vec<T> {
     v
 }
 
-fn owned(names: &[&str]) -> Vec<String> {
-    names.iter().map(|s| s.to_string()).collect()
-}
-
 /// 余剰容量は「検索は正しいが常駐だけが増える」形の劣化ゆえ、挙動テストでは検出されない。
 ///
-/// 経路は `new_with_cached_masks` の [`CachedLower::Raw`] 分岐を選ぶ——`Vec<String>` → `Vec<Box<str>>` の
-/// 変換が確保ブロックを再利用して余剰を持ち越すため、実運用で余剰が最も乗る経路である。
+/// マスクの余剰は `new_with_cached_masks` へ余剰付きの `Vec` を渡して持ち込む。派生文字列のアリーナは
+/// 伸長に任せて組む `new_from_tree` の側で測る（`CachedMasks` のアリーナは導出が組んだ形のまま渡る）。
 ///
 /// **7 行のうち 6 行と `entries` の 1 行は機序が違う。** 派生文字列とマスクの 6 本は
 /// `assemble` の `shrink_to_fit` が消えたら落ちる。`entries` だけは落ちない——`PathStore::adopt`
@@ -616,7 +612,6 @@ fn owned(names: &[&str]) -> Vec<String> {
 #[test]
 fn assemble_shrinks_parallel_vecs_to_fit() {
     let names = ["Firefox", "Chrome", "Notepad"];
-    let lower = ["firefox", "chrome", "notepad"];
     let entries = make_entries(&names);
     let n = entries.len();
 
@@ -625,12 +620,8 @@ fn assemble_shrinks_parallel_vecs_to_fit() {
         CachedMasks {
             char_masks: oversized(vec![0u64; n]),
             file_name_char_masks: oversized(vec![0u64; n]),
-            // **`Raw`（v5/v4 相当）で渡す。** 余剰容量が最も乗るのはこの経路である
-            // ——`Vec<String>` → `Vec<Box<str>>` の変換が確保ブロックを再利用して持ち越す。
-            lower: Some(CachedLower::Raw {
-                lower_names: oversized(owned(&lower)),
-                lower_file_names: oversized(lower.iter().map(|s| Some(s.to_string())).collect()),
-            }),
+            lower_names: (0..n).map(|_| None).collect(),
+            lower_file_names: (0..n).map(|_| LowerFileSlot::SameAsLowerName).collect(),
         },
         true, // migemo 有効 = kana 系 2 本も構築される
     );
@@ -653,21 +644,12 @@ fn assemble_shrinks_parallel_vecs_to_fit() {
 
     // **アリーナ 3 本は容量では測れない**（`crate::str_arena` / `crate::index_tree`）——
     // アリーナは要素数と確保バイトが 1 対 1 に対応しないので、`capacity == n` という形の
-    // 断言が書けない。余剰は `len` との差にしか現れないので、そこを直接 0 と突き合わせる。
+    // 断言が書けない。余剰は `len` との差にしか現れないので、下の `grown` で直接 0 と突き合わせる。
     //
-    // **`kana_lower_names` はここに居る**（上の `capacity == n` の組ではない）。#1056 で
+    // **`kana_lower_names` はそこに居る**（上の `capacity == n` の組ではない）。#1056 で
     // `Vec<Box<str>>` からアリーナへ移したときに移動しており、**移し忘れるとこの列だけ
     // `shrink_to_fit` を外しても誰も気づかない**。
-    for (label, excess) in [
-        ("lower_names", engine.lower_names.excess_capacity_bytes()),
-        (
-            "lower_file_names",
-            engine.lower_file_names.excess_capacity_bytes(),
-        ),
-    ] {
-        assert_eq!(excess, 0, "{label} に余剰容量が {excess} B 残っている");
-    }
-
+    //
     // **kana はこの経路では測れない。** `new_with_cached_masks` の kana は塊を併合して組む
     // （`NameArena::from_chunks`）ので、合計バイト数ちょうどで確保され余剰が最初から 0 に
     // なる——`shrink_to_fit` を外しても落ちないことを**変異注入で実測した**（2026-08-12）。
@@ -684,18 +666,29 @@ fn assemble_shrinks_parallel_vecs_to_fit() {
         !grown.kana_lower_names.is_empty(),
         "migemo 有効で kana が空では検査が空虚である"
     );
-    assert_eq!(
-        grown.kana_lower_names.excess_capacity_bytes(),
-        0,
-        "kana_lower_names に余剰容量が残っている（assemble の shrink_to_fit を確認する）"
-    );
+    for (label, excess) in [
+        ("lower_names", grown.lower_names.excess_capacity_bytes()),
+        (
+            "lower_file_names",
+            grown.lower_file_names.excess_capacity_bytes(),
+        ),
+        (
+            "kana_lower_names",
+            grown.kana_lower_names.excess_capacity_bytes(),
+        ),
+    ] {
+        assert_eq!(
+            excess, 0,
+            "{label} に余剰容量が {excess} B 残っている（assemble の shrink_to_fit を確認する）"
+        );
+    }
 }
 
-/// **`Collapsed`（v6 キャッシュ）経路を通す唯一の検知器。**
+/// **`Collapsed`（導出済みの `CachedMasks`）経路を通す唯一の検知器。**
 ///
 /// 他のフラグの検知器（`shared_file_name_flag_is_measured_not_inferred_from_is_folder` /
 /// `shared_lower_name_chain_collapses_both_links`）は**どちらも `Measured` 経路**を通るので、
-/// v6 の展開が壊れてもこの 2 本は緑のままである。ここが守るのは
+/// 潰し済みの列の展開が壊れてもこの 2 本は緑のままである。ここが守るのは
 /// **`LowerFileName` の 3 状態が `entry_view` の読み替えへ正しく着地すること**——とくに
 /// `Absent` が「file name 成分が無い」のまま残り、`SameAsLowerName` と混ざらないこと。
 ///
@@ -735,17 +728,15 @@ fn collapsed_cache_is_not_remeasured_and_absent_file_names_stay_absent() {
         CachedMasks {
             char_masks: vec![0u64; n],
             file_name_char_masks: vec![0u64; n],
-            lower: Some(CachedLower::Collapsed {
-                // すべて `None` = `name` と同一（3 件とも既に小文字）。
-                lower_names: [None, None, None].into_iter().collect(),
-                lower_file_names: [
-                    LowerFileSlot::Absent,
-                    LowerFileSlot::SameAsLowerName,
-                    LowerFileSlot::Text("firefox.lnk"),
-                ]
-                .into_iter()
-                .collect(),
-            }),
+            // すべて `None` = `name` と同一（3 件とも既に小文字）。
+            lower_names: [None, None, None].into_iter().collect(),
+            lower_file_names: [
+                LowerFileSlot::Absent,
+                LowerFileSlot::SameAsLowerName,
+                LowerFileSlot::Text("firefox.lnk"),
+            ]
+            .into_iter()
+            .collect(),
         },
         false,
     );

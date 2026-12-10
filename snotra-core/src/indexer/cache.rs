@@ -32,7 +32,6 @@ use crate::index_tree::IndexTree;
 use crate::search::SearchEngine;
 use crate::str_arena::{LowerFileColumn, LowerNameColumn};
 
-use super::columns::{CachedLower, CachedMasks};
 use super::scan::scan_all;
 use super::{AppEntry, IndexMaterial, colfile, derive_columns, sort_entries_canonical};
 
@@ -170,9 +169,9 @@ struct IndexCacheV6 {
     config_hash: u64,
     char_masks: Vec<u64>,
     file_name_char_masks: Vec<u64>,
-    /// **v7 と線上表現が同一なので、同じ列の型で読む。** ここを `Vec<Option<String>>` の
-    /// ままにすると、旧版の分岐でだけ per-entry の `String` が 41,994 個復活し、しかも
-    /// `CachedLower::Collapsed` へ渡すために詰め替えが要る（正本は `crate::str_arena` の doc）。
+    /// **v7 と線上表現が同一なので、同じ列の型で読む。** 読んで捨てる列だが（[`LegacyRead`] の doc）、
+    /// `Vec<Option<String>>` で読むと per-entry の `String` が 41,994 個復活する（正本は
+    /// `crate::str_arena` の doc）。
     lower_names: LowerNameColumn,
     lower_file_names: LowerFileColumn,
 }
@@ -182,7 +181,7 @@ struct IndexCacheV6 {
 /// **v6 との差は `lower_names` / `lower_file_names` の表現だけである。** v5 は全 312,690 件を
 /// 実体で持ち（実測 21.63 MiB）、v6 は共有を測って潰した形で持つ（1.90 MiB）。読み込みは
 /// どちらも成功し、**違うのは確保の回数**——v5 を読むと 625,380 個の `String` を作り、
-/// うち 527,000 個は `assemble` が即座に捨てる。
+/// 読んで捨てる（[`LegacyRead`] の doc）。
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(Serialize))]
 struct IndexCacheV5 {
@@ -198,9 +197,7 @@ struct IndexCacheV5 {
 
 /// v4 フォールバック用スキーマ（末尾に `normalized_keys` を持つ旧形式）。
 ///
-/// **読むだけで捨てる。** 導出可能な派生を持たない形へ移したため、v4 バイト列から
-/// 復元するのは v5 と同じ 4 本（マスク 2 本 + lower 2 本）である。**それらは v4 にも
-/// 揃っているので Wave 1 はスキップされたまま**で、v4 ユーザーの初回起動は遅くならない。
+/// **`normalized_keys` は読むだけで捨てる**（派生の列 4 本も同じ・[`LegacyRead`] の doc）。
 /// `Serialize` は**テストのときだけ**derive する。製品が v4 を書く経路はもう無い
 /// （読むだけ・書くのは常に現行版）が、「中身は同じだが版だけ古い」状況を作る治具には要る。
 #[derive(Deserialize)]
@@ -230,8 +227,6 @@ struct IndexCacheV3 {
 }
 
 /// v2 フォールバック用スキーマ（ビットマスクフィールドなし）。
-/// v2 キャッシュをヒットした場合はマスクなし（None）で返し、
-/// SearchEngine::new() が通常通りマスクを計算する。
 #[derive(Serialize, Deserialize)]
 struct IndexCacheV2 {
     /// 昇格が持ち越す（[`BuiltAt::Carried`]）。**旧版のこの値は死んでいない。**
@@ -886,8 +881,8 @@ struct LoadCacheResult {
     /// 現行版は [`IndexMaterial::prepared`] を返す。**旧版の構築子は `upgrade`
     /// （[`LegacyUpgrade`]）で分かれる。** `Write` は現行版を書き戻し（`upgrade_legacy_cache_in`、
     /// kana の補完は `write_back_engine_in`）、書いた索引（`IndexMaterial::prepared`）を返す。`Skip` は
-    /// ディスクの生データをそのまま使うため、マスクを持つ旧版（v3〜v6）は
-    /// [`IndexMaterial::from_untrusted`]（列長を検証する）、マスクを持たない v2 だけ `from_tree` を通る。
+    /// 読んだ `entries` のツリーだけを [`IndexMaterial::from_tree`] で返し、派生の列は組み立てが導き直す
+    /// （旧版の派生の列は使わない・[`LegacyRead`] の doc）。
     material: IndexMaterial,
     /// `index.bin` をバイト列として読み終えるまでの時間（`LoadOrScanStats::cache_read` へ運ぶ）。
     read: Duration,
@@ -949,10 +944,9 @@ enum LegacyUpgrade {
 /// 落としてはならない——落とすと、書けない環境（読み取り専用・ディスク満杯）で
 /// 旧版ユーザーだけが索引を失う。
 ///
-/// **`from_untrusted` を通さない。** `save_cache_sorted_in` → `derive_columns` がこの場で
-/// 導出した組から索引を組み、書いた索引（`IndexMaterial::prepared`）を返す。ディスクから読んだ
-/// 検証すべき組ではない（`IndexMaterial` の型 doc）。列長は `derive_columns` が 1 周で 4 本を
-/// 埋める構成上の保証であり、`Option` で失敗を返す理由が無い。
+/// `save_cache_sorted_in` → `derive_columns` がこの場で導出した組から索引を組み、書いた索引
+/// （`IndexMaterial::prepared`）を返す。列長は `derive_columns` が 1 周で 4 本を埋める構成上の
+/// 保証であり、`Option` で失敗を返す理由が無い。
 ///
 /// **`built_at` は旧版が示していた値を持ち越す**（[`BuiltAt::Carried`]）。ここは走査しない
 /// 書き手なので、現在時刻を打つと「最後に走査した時刻」の意味が壊れる（理由の正本は
@@ -1035,10 +1029,11 @@ fn write_back_engine_in(
 
 /// 旧版の分岐が読み終えた生の材料。**判定（`LegacyUpgrade`）はまだ載っていない。**
 ///
-/// `masks` は v2 だけ `None`（マスクを持たない版）。それ以外の旧版は必ず `Some`。
+/// **旧版の派生の列（マスク・照合用の名前）は運ばない。** 今と違う照合の規則で書かれている
+/// （`load_cache_in_with` の旧版の分岐のコメント）ので、`Write` でも `Skip` でも `entries` から導き直す。
+/// 運ばない形にしてあるので、旧い意味の列を索引へ入れる経路は書けない。
 struct LegacyRead {
     entries: Vec<AppEntry>,
-    masks: Option<CachedMasks>,
     version: u32,
     /// 旧版が示していた最終構築時刻。**昇格はこれを持ち越す**（理由は [`BuiltAt`] の doc）。
     built_at: u64,
@@ -1071,14 +1066,8 @@ fn finish_legacy_read(
             migemo_enabled,
         )),
         LegacyUpgrade::Skip => {
-            let tree = IndexTree::build(read.entries);
-            let material = match read.masks {
-                Some(masks) => IndexMaterial::from_untrusted(tree, masks)?,
-                // マスクを持たない版（v2）ゆえ検証する列が無い（ツリーの整合は `IndexTree::build` が持つ）。
-                None => IndexMaterial::from_tree(tree),
-            };
             Some(LoadCacheResult {
-                material,
+                material: IndexMaterial::from_tree(IndexTree::build(read.entries)),
                 read: read_took,
                 // **`Skip` は書き戻さないので save は起きない。**
                 upgrade_save: None,
@@ -1167,14 +1156,6 @@ fn load_cache_in_with(
         if cache.config_hash != config_hash {
             return None;
         }
-        let masks = CachedMasks {
-            char_masks: cache.char_masks,
-            file_name_char_masks: cache.file_name_char_masks,
-            lower: Some(CachedLower::Collapsed {
-                lower_names: cache.lower_names,
-                lower_file_names: cache.lower_file_names,
-            }),
-        };
         return finish_legacy_read(
             dir,
             config_hash,
@@ -1183,7 +1164,6 @@ fn load_cache_in_with(
             migemo_enabled,
             LegacyRead {
                 entries: cache.entries,
-                masks: Some(masks),
                 version: 6,
                 built_at: cache.built_at,
             },
@@ -1196,14 +1176,6 @@ fn load_cache_in_with(
         if cache.config_hash != config_hash {
             return None;
         }
-        let masks = CachedMasks {
-            char_masks: cache.char_masks,
-            file_name_char_masks: cache.file_name_char_masks,
-            lower: Some(CachedLower::Raw {
-                lower_names: cache.lower_names,
-                lower_file_names: cache.lower_file_names,
-            }),
-        };
         return finish_legacy_read(
             dir,
             config_hash,
@@ -1212,16 +1184,13 @@ fn load_cache_in_with(
             migemo_enabled,
             LegacyRead {
                 entries: cache.entries,
-                masks: Some(masks),
                 version: 5,
                 built_at: cache.built_at,
             },
         );
     }
 
-    // v4 フォールバック: 末尾の normalized_keys を**読んで捨てる**。`Skip`（corpus テストの
-    // 入口のみが通る）のときは v5 と同じ 4 本を復元し、どれも v4 に揃っているため
-    // **Wave 1 はスキップされたまま**（v4 ユーザーの初回起動は遅くならない）。
+    // v4 フォールバック: 末尾の normalized_keys を**読んで捨てる**（派生の列と同じく）。
     //
     // **`Write` のときは `finish_legacy_read` がその場で現行版へ書き戻す。** かつては
     // 「次回の save」に賭けていたが、当時 save が来る契機は索引の中身が変わったときだけで
@@ -1231,14 +1200,6 @@ fn load_cache_in_with(
         if cache.config_hash != config_hash {
             return None;
         }
-        let masks = CachedMasks {
-            char_masks: cache.char_masks,
-            file_name_char_masks: cache.file_name_char_masks,
-            lower: Some(CachedLower::Raw {
-                lower_names: cache.lower_names,
-                lower_file_names: cache.lower_file_names,
-            }),
-        };
         return finish_legacy_read(
             dir,
             config_hash,
@@ -1247,26 +1208,17 @@ fn load_cache_in_with(
             migemo_enabled,
             LegacyRead {
                 entries: cache.entries,
-                masks: Some(masks),
                 version: 4,
                 built_at: cache.built_at,
             },
         );
     }
 
-    // v3 フォールバック: ビットマスクのみ。`Skip` のときは lower names を持たないため
-    // Wave 1 が実行される。**`Write` のときは `finish_legacy_read` 経由で derive し直すため、
-    // v3 ユーザーも Wave 1 がスキップされるようになる**（昇格する起動 1 回ぶんの代価は
-    // `upgrade_legacy_cache_in` の doc を参照）。
+    // v3 フォールバック: ビットマスクのみ（読んで捨てる）。
     if let Ok(cache) = try_deserialize_with_header::<IndexCacheV3>(bytes, INDEX_MAGIC, 3) {
         if cache.config_hash != config_hash {
             return None;
         }
-        let masks = CachedMasks {
-            char_masks: cache.char_masks,
-            file_name_char_masks: cache.file_name_char_masks,
-            lower: None,
-        };
         return finish_legacy_read(
             dir,
             config_hash,
@@ -1275,15 +1227,13 @@ fn load_cache_in_with(
             migemo_enabled,
             LegacyRead {
                 entries: cache.entries,
-                masks: Some(masks),
                 version: 3,
                 built_at: cache.built_at,
             },
         );
     }
 
-    // v2 フォールバック (マスクなし)。`masks: None` を渡すと `finish_legacy_read` の `Skip` 分岐が
-    // `from_tree` へ落とす（検証する列が無いため）。
+    // v2 フォールバック（マスクなし）。
     if let Ok(cache) = try_deserialize_with_header::<IndexCacheV2>(bytes, INDEX_MAGIC, 2) {
         if cache.config_hash != config_hash {
             return None;
@@ -1296,7 +1246,6 @@ fn load_cache_in_with(
             migemo_enabled,
             LegacyRead {
                 entries: cache.entries,
-                masks: None,
                 version: 2,
                 built_at: cache.built_at,
             },

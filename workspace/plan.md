@@ -86,11 +86,11 @@ adversarial F3 が挙げたもの。経路を作る PR で直す。
 
 ## フェーズ 1: 規則と記録を直す
 
-- [ ] 実装の順序 1〜3（`snotra-core/CLAUDE.md`）
-- [ ] 実装の順序 4（`cache.rs` のコメント）
-- [ ] 実装の順序 5（`PERFORMANCE.md`）
-- [ ] 実装の順序 6（#1640 へのコメント）
-- [ ] 検証（`governance:check`・`cargo check`・写しの grep）
+- [x] 実装の順序 1〜3（`snotra-core/CLAUDE.md`）
+- [x] 実装の順序 4（`cache.rs` のコメント）
+- [x] 実装の順序 5（`PERFORMANCE.md`）
+- [x] 実装の順序 6（#1640 へのコメント）
+- [x] 検証（`governance:check`・`cargo check`・写しの grep）
 
 ## 未確定（実装前に潰す）
 

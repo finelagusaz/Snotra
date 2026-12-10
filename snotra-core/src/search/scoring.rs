@@ -383,7 +383,7 @@ fn skips_name_match(plan: &QueryPlan, any_name_has_path_sep: bool) -> bool {
 /// [`skips_name_match`] と束ねない。名前の側は needle を、kana の側は kana のクエリを見るので、
 /// 片方だけが変わりうる。
 #[inline]
-pub(super) fn skips_kana_match(plan: &QueryPlan, any_name_has_path_sep: bool) -> bool {
+fn skips_kana_match(plan: &QueryPlan, any_name_has_path_sep: bool) -> bool {
     plan.kana_has_path_sep && !any_name_has_path_sep
 }
 
@@ -533,7 +533,8 @@ impl SearchEngine {
         // **`None` の分岐だけがアリーナを引く。** 表示名は [`PathStore`] の連結バイト列に在り、
         // `entry` と同じキャッシュラインには載らない（オフセット表と blob の 2 読み）。
         // 実データでこの分岐は 86.6% を通るが、通った先で読むのは**どのみち照合に要る文字列**
-        // であって余分な読みではない。フラグの分岐（下）は今も分岐だけで済む。
+        // であって余分な読みではない——照合に要らない候補（名前の照合を飛ばすパスクエリの不一致）では、
+        // [`Self::score_one_entry`] がこれを呼ばない。フラグの分岐（下）は今も分岐だけで済む。
         let lower_name = self
             .lower_names
             .get(i)
@@ -562,6 +563,9 @@ impl SearchEngine {
     /// **内部順序の不変条件（性能）**:
     /// - bitmask pre-filter を関数**先頭**に置く（`entry_view` / [`utf32_haystack`] より前）。
     ///   pre-filter で落ちる候補に UTF-32 変換コストを掛けないため。
+    /// - 名前の照合を飛ばすとき（[`skips_name_match`]）は、`entry_view` を一致が決まるまで引かない。
+    ///   パスクエリは pre-filter を通らないので、不一致の候補の数だけ読みが乗る（#1634）。
+    ///   一致した候補でも引くのは 1 回だけである（同点の第 3 キーとフォルダ展開のブーストが読む）。
     /// - `has_dot` の file_name 短絡（`name_score <= 9000`）を保存する（MATCHER 呼び出し回数）。
     ///   `CompactEntry::file_name_is_lower_name` が立つエントリでは file_name を照合しない
     ///   （同じ文字列の 2 度目の照合は結果に寄与しない・#1281）。
@@ -597,17 +601,16 @@ impl SearchEngine {
             }
         }
 
-        let v = self.entry_view(i);
         let norm_query_str: &str = plan.norm_query.as_ref();
 
         // 飛ばす条件と論証は [`skips_name_match`] の doc。
         let skip_name = skips_name_match(plan, self.any_name_has_path_sep);
+        // 名前を照合するときだけ先に引く。飛ばすときは一致が決まった後で引く（下の早期 return の直後）。
+        let v_early = (!skip_name).then(|| self.entry_view(i));
 
-        let name_score = if skip_name {
-            None
-        } else {
-            match_score_single_cached(mode, v.lower_name, plan)
-        };
+        let name_score = v_early
+            .as_ref()
+            .and_then(|v| match_score_single_cached(mode, v.lower_name, plan));
 
         let primary_score = if plan.has_dot {
             // name マッチが高確度のときだけ file_name スコアリングを短絡する
@@ -615,21 +618,23 @@ impl SearchEngine {
             // 注: 9000 は「file_name スコアリングを短絡する閾値」であり
             // score_tier の基準スコアではない（PREFIX_BASE=10000 と混同しないこと）。
             // `skip_name` のとき file_name も飛ばす——同じ論証が効く（file name 成分は
-            // 区切りを含まず、`any_name_has_path_sep` は両方を測っている）。**ここを閉じないと
-            // `name_score = None` が `needs_fn_score = true` を招き、削減が半分になる。**
+            // 区切りを含まず、`any_name_has_path_sep` は両方を測っている）。閉じているのは
+            // `v_early` が `None` の腕である（`Some` ⟺ `!skip_name`）。**ここを閉じないと
+            // `name_score = None` が file_name の照合を招き、削減が半分になる。**
             //
             // **file name が name と同一のエントリでは照合しない**（#1281）——`entry_view` は
             // file name として `lower_name` そのものを返し、照合は純関数なので、2 度目は
             // `name_score` と同じ値になって `max` に何も足さない。実データではフォルダのほぼ
             // 全件に立ち、Fuzzy では nucleo の照合 1 回ぶんに当たる。
-            let needs_fn_score = !skip_name
-                && !v.entry.file_name_is_lower_name()
-                && name_score.is_none_or(|s| s <= 9000);
-            let fn_score = if needs_fn_score {
-                v.lower_file_name
-                    .and_then(|fn_name| match_score_single_cached(mode, fn_name, plan))
-            } else {
-                None
+            let fn_score = match &v_early {
+                Some(v)
+                    if !v.entry.file_name_is_lower_name()
+                        && name_score.is_none_or(|s| s <= 9000) =>
+                {
+                    v.lower_file_name
+                        .and_then(|fn_name| match_score_single_cached(mode, fn_name, plan))
+                }
+                _ => None,
             };
             match (name_score, fn_score) {
                 (None, fn_s) => fn_s,
@@ -675,6 +680,8 @@ impl SearchEngine {
         if score.is_none() && plan.path_query.is_none() {
             return None;
         }
+        // 以降は一致した候補か、キーを組み立てて照合する候補だけである。ここで 1 度だけ確定させる。
+        let v = v_early.unwrap_or_else(|| self.entry_view(i));
 
         // **一致した候補（名前でも、上の近道のパスマッチでも）のうち、履歴に当たりえないものは
         // キーを組み立てない**（#1450・#1631）。

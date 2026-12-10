@@ -60,7 +60,7 @@
   - 既存のファイルへ系を足すので、`CheckAxioms.lean` の `canaryTheorems` は変えない（`formal/CLAUDE.md` が求めるのは新しいファイルの主定理だけである）。
 - `snotra-core/src/search/tests/migemo.rs`:
   - `/` のクエリでかなの一致が残るテスト（全モード）。
-  - 単体: `\bin\` 型のクエリで `plan.kana_has_path_sep` が真、`skips_kana_match` が真。`a/i` 型では両方とも偽。
+  - 単体: `\bin\` 型のクエリで `plan.kana_has_path_sep` が真、`a/i` 型では偽。（実装時の変更）`skips_kana_match` は private のまま直接は呼ばない。`snotra-core/CLAUDE.md` がテストのために可視性を広げることを禁じ、private を読むテストの置き場（`search/scoring/tests.rs`）は formal のデータ生成専用である。合成（`kana_has_path_sep && !any_name_has_path_sep`）の誤りは挙動テストが捕らえる
 - `snotra-core/src/search/tests.rs`（`names_have_path_sep` の単体テストの置き場所）: かなのアリーナだけに `\` がある入力で真を返す。
 - `snotra-core/src/search/tests/path.rs`
   - `path_env_merge_does_not_raise_any_name_has_path_sep` の migemo 有効版。
@@ -91,7 +91,7 @@
   - ほかの 3 経路は、同じ関数か同じ OR の形を通すことで揃える。
 - `set_kana(false)` でかなの列を空にしても、フラグは下げない（保守側のまま）。
 - `plan.kana_query` を `None` に潰す形で飛ばさない。`IncrementalCache` の `prev_kana_query` と `kana_monotonic` が読み書きの対を持つ。`prepare_query_plan` は索引に依らない自由関数のまま保ち、索引のフラグを plan に入れない。
-- `needs_fn_score` の `!skip_name &&` の短絡は残す（外すと、`v` が無いのに `v.entry` を読む）。
+- `needs_fn_score` の `!skip_name &&` の短絡は残す（外すと、`v` が無いのに `v.entry` を読む）。（実装時）短絡は `v_early` の `Some` の腕が担う形にした（`Some` ⟺ `!skip_name`）。
 - `ScoredEntry.lower_name`（同点の第 3 キー）は `entry_view(i).lower_name` から取る。`lower_names.get(i)` だけを読むなどの近道をしない（`c:\` のように同点が大量に出るクエリで、順序だけが静かにずれる）。
 - 区切りの判定は `crate::query::contains_path_sep` 1 本を通す。
 - `kana_available = false`（migemo 無効で構築）の panic ガードは残し、意味を混ぜない（`skips_kana_match` とは別の条件として書く）。
@@ -138,8 +138,8 @@
 
 ### フェーズ 3: entry_view を後回しにする
 
-- [ ] 順序とブーストのテストを書く
-- [ ] `score_one_entry` を書き換え、コメントと doc を直す
+- [x] 順序とブーストのテストを書く
+- [x] `score_one_entry` を書き換え、コメントと doc を直す
 
 ### フェーズ 4: 定理
 

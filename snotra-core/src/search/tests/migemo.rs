@@ -30,29 +30,20 @@ fn kana_match_survives_slash_query_whose_kana_loses_separator() {
     }
 }
 
-/// kana の照合を飛ばす判定は kana のクエリで決まる（#1634）。`\bin\` は kana のクエリ（「\びん\」）が
-/// 区切りを残すので飛ばし、`a/i` は「あ・い」になって区切りが消えるので飛ばさない。どちらも needle は
-/// 区切りを含む。名前に区切りを持つ索引では、どちらも飛ばさない。
+/// kana の照合を飛ばす判定（`QueryPlan::kana_has_path_sep`）は kana のクエリで決まる（#1634）。
+/// `\bin\` は kana のクエリ（「\びん\」）が区切りを残すので真、`a/i` は「あ・い」になって区切りが
+/// 消えるので偽。どちらも needle は区切りを含む。
 #[test]
-fn kana_skip_is_decided_by_the_kana_query() {
+fn kana_has_path_sep_is_decided_by_the_kana_query() {
     for mode in [SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy] {
-        for (query, skips) in [("\\bin\\", true), ("a/i", false)] {
+        for (query, sep) in [("\\bin\\", true), ("a/i", false)] {
             let plan = prepare_query_plan(query, mode, &migemo_config()).unwrap();
             assert!(plan.needle_has_path_sep, "{mode:?} {query:?}: テストの前提");
             assert!(
                 plan.kana_query.is_some(),
                 "{mode:?} {query:?}: テストの前提"
             );
-            assert_eq!(plan.kana_has_path_sep, skips, "{mode:?} {query:?}");
-            assert_eq!(
-                crate::search::scoring::skips_kana_match(&plan, false),
-                skips,
-                "{mode:?} {query:?}"
-            );
-            assert!(
-                !crate::search::scoring::skips_kana_match(&plan, true),
-                "{mode:?} {query:?}"
-            );
+            assert_eq!(plan.kana_has_path_sep, sep, "{mode:?} {query:?}");
         }
     }
 }

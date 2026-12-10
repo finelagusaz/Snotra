@@ -583,6 +583,71 @@ fn history_boost_survives_history_tail_skip() {
     );
 }
 
+/// **パスクエリで `entry_view` を一致の後まで遅らせても、順序とブーストが変わらない**（#1634）。
+///
+/// 遅らせた後も、一致した候補では `entry_view` が 2 か所で読まれる: 同点の第 3 キー
+/// （`ScoredEntry::lower_name`）と、フォルダ展開のブーストが読む `is_folder` である。比較相手は
+/// フラグを立てた同じ索引で、name・kana の照合と `entry_view` の後回しがどれも無効になる。
+/// `c:\` は全件がパスの位置 0 で当たるので、順序は履歴のブーストと同点の解き方だけで決まる。
+/// 空の履歴では `is_folder` の読みを検出しないので、展開と起動の履歴を置く。
+#[test]
+fn deferred_entry_view_keeps_order_and_boosts_for_path_queries() {
+    let mut entries = vec![
+        make_entry("tool", "C:\\a\\tool.exe"),
+        make_entry("tool", "C:\\b\\tool.exe"),
+        make_entry("Beta", "C:\\c\\beta.exe"),
+        make_entry("alpha", "C:\\d\\alpha.exe"),
+    ];
+    for path in ["C:\\x\\Proj", "C:\\y\\Proj"] {
+        entries.push(AppEntry {
+            name: "Proj".to_string(),
+            target_path: path.to_string(),
+            is_folder: true,
+        });
+    }
+    let mut history = HistoryStore::empty();
+    history.record_launch("c:\\B\\TOOL.EXE", "");
+    history.record_folder_expansion("c:\\Y\\proj");
+
+    let mut optimized = SearchEngine::new(entries.clone());
+    let mut baseline = SearchEngine::new(entries);
+    baseline.any_name_has_path_sep = true;
+    assert!(!optimized.any_name_has_path_sep, "テストの前提");
+
+    for mode in [SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy] {
+        for q in ["c:\\", "\\proj", "\\tool.exe"] {
+            let run = |engine: &mut SearchEngine| -> Vec<(String, String)> {
+                engine
+                    .search_with_options(q, 20, &history, mode, migemo_config())
+                    .into_iter()
+                    .map(|r| (r.name, r.path))
+                    .collect()
+            };
+            let got = run(&mut optimized);
+            assert_eq!(got, run(&mut baseline), "{mode:?} {q:?}: 順序が変わった");
+            if q == "c:\\" {
+                assert_eq!(
+                    got.len(),
+                    6,
+                    "{mode:?}: 全件が当たるはず（ブーストの比較が空になる）"
+                );
+            }
+            let pos = |p: &str| got.iter().position(|(_, path)| path == p);
+            for (boosted, plain) in [
+                ("C:\\b\\tool.exe", "C:\\a\\tool.exe"),
+                ("C:\\y\\Proj", "C:\\x\\Proj"),
+            ] {
+                if let (Some(b), Some(p)) = (pos(boosted), pos(plain)) {
+                    assert!(
+                        b < p,
+                        "{mode:?} {q:?}: {boosted} のブーストが外れた: {got:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// 候補の末尾セグメントを、フルパスを組み立てずに書く `PathStore::key_tail_into` が、カーソルの
 /// 組み立てたキーの末尾セグメントと 1 バイトも違わないことを、実 `index.bin` の全件で確かめる
 /// （#1450。**実インデックスが無ければ自動スキップ**）。ずれると、履歴のある候補で

@@ -191,6 +191,26 @@ fn path_separator_in_a_name_is_measured_not_read_from_the_file() {
     );
 }
 
+/// かなの列だけに区切りがあるファイルでも、フラグを測り直して立てる（#1634）。列ファイルのかなは、
+/// 名前から導出し直して照合されないまま読まれる。かなの照合を飛ばす条件はフラグに拠るので、
+/// ファイルの中身を信じずに測る。名前から作るかなは区切りを含まないので、バイトを書き換えて作る。
+#[test]
+fn path_separator_in_the_kana_column_is_measured() {
+    let mut bytes = write_engine(&SearchEngine::new_with_migemo(fixture_entries(), true));
+    assert!(!parse_bytes(&bytes).unwrap().columns.any_name_has_path_sep);
+    let (off, len) = toc(&bytes)[col::KANA_BLOB];
+    let digit = bytes[off..off + len]
+        .iter()
+        .position(u8::is_ascii_digit)
+        .expect("fixture のかなは数字を含む");
+    bytes[off + digit] = b'\\';
+    let parsed = parse_bytes(&bytes).expect("1 バイトの置き換えは UTF-8 と境界を保つ");
+    assert!(
+        parsed.columns.any_name_has_path_sep,
+        "かなの列の区切りを測っていない（ファイルの中身を信じた）"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // 壊れた列（各 1 件ずつ・すべて `None` で、panic しない）
 // ---------------------------------------------------------------------------

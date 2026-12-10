@@ -366,6 +366,29 @@ fn skips_name_match(plan: &QueryPlan, any_name_has_path_sep: bool) -> bool {
     plan.needle_has_path_sep && !any_name_has_path_sep
 }
 
+/// パスクエリで、このエントリの kana の照合を飛ばすか（#1634）。
+///
+/// [`skips_name_match`] と同じく、**区切りを含む照合器の needle は、区切りを含まない名前に当たりえない**
+/// ことに拠る。**論証の正本は `formal/Snotra/Search/SkipName.lean` の `skip_kana_sound` である。**
+/// この関数を変えると G-formal-links の指紋が赤になる（`formal/CLAUDE.md`「指紋が赤になったら」）。
+///
+/// **2 つの条件はどれも落とせない**:
+/// - `kana_has_path_sep` — **kana のクエリそのもの**の判定である。`needle_has_path_sep` で代えると、
+///   `/` を含むクエリで kana のマッチが消える（`/` は `・` に変わる・`QueryPlan` の当該フィールドの doc）。
+///   検知器は `search/tests/migemo.rs` の `kana_match_survives_slash_query_whose_kana_loses_separator`
+/// - `!any_name_has_path_sep` — kana の名前が区切りを含まないこと。**kana の列も構築時に測っている**
+///   （`SearchEngine::any_name_has_path_sep` の doc）。この連言を外すと、名前が区切りを含む索引で
+///   kana のマッチが消える。検知器は `search/tests/migemo.rs` の
+///   `kana_match_survives_separator_query_when_names_contain_separators`（列の測りの検知器は
+///   `indexer/colfile/tests.rs` の `path_separator_in_the_kana_column_is_measured`）
+///
+/// [`skips_name_match`] と束ねない。名前の側は needle を、kana の側は kana のクエリを見るので、
+/// 片方だけが変わりうる。
+#[inline]
+fn skips_kana_match(plan: &QueryPlan, any_name_has_path_sep: bool) -> bool {
+    plan.kana_has_path_sep && !any_name_has_path_sep
+}
+
 /// ビットマスクのプレフィルタのうち、name / file_name の照合の分。偽なら、どのモードの照合でも当たらない。
 ///
 /// **論証の正本は `formal/Snotra/Search/Prefilter.lean` の `prefilter_sound` である。** Fuzzy の needle からは
@@ -512,7 +535,8 @@ impl SearchEngine {
         // **`None` の分岐だけがアリーナを引く。** 表示名は [`PathStore`] の連結バイト列に在り、
         // `entry` と同じキャッシュラインには載らない（オフセット表と blob の 2 読み）。
         // 実データでこの分岐は 86.6% を通るが、通った先で読むのは**どのみち照合に要る文字列**
-        // であって余分な読みではない。フラグの分岐（下）は今も分岐だけで済む。
+        // であって余分な読みではない——照合に要らない候補（名前の照合を飛ばすパスクエリで、近道で不一致と決まったもの）では、
+        // [`Self::score_one_entry`] がこれを呼ばない。フラグの分岐（下）は今も分岐だけで済む。
         let lower_name = self
             .lower_names
             .get(i)
@@ -541,6 +565,10 @@ impl SearchEngine {
     /// **内部順序の不変条件（性能）**:
     /// - bitmask pre-filter を関数**先頭**に置く（`entry_view` / [`utf32_haystack`] より前）。
     ///   pre-filter で落ちる候補に UTF-32 変換コストを掛けないため。
+    /// - 名前の照合を飛ばすとき（[`skips_name_match`]）は、近道で不一致と決まった候補では `entry_view` を
+    ///   引かない。パスクエリは pre-filter を通らないので、不一致の候補の数だけ読みが乗る（#1634）。
+    ///   一致した候補と、キーを組み立てて照合する候補では、照合の前に 1 回だけ引く（同点の第 3 キーと
+    ///   フォルダ展開のブーストが読む）。
     /// - `has_dot` の file_name 短絡（`name_score <= 9000`）を保存する（MATCHER 呼び出し回数）。
     ///   `CompactEntry::file_name_is_lower_name` が立つエントリでは file_name を照合しない
     ///   （同じ文字列の 2 度目の照合は結果に寄与しない・#1281）。
@@ -576,17 +604,16 @@ impl SearchEngine {
             }
         }
 
-        let v = self.entry_view(i);
         let norm_query_str: &str = plan.norm_query.as_ref();
 
         // 飛ばす条件と論証は [`skips_name_match`] の doc。
         let skip_name = skips_name_match(plan, self.any_name_has_path_sep);
+        // 名前を照合するときだけ先に引く。飛ばすときは一致が決まった後で引く（下の早期 return の直後）。
+        let v_early = (!skip_name).then(|| self.entry_view(i));
 
-        let name_score = if skip_name {
-            None
-        } else {
-            match_score_single_cached(mode, v.lower_name, plan)
-        };
+        let name_score = v_early
+            .as_ref()
+            .and_then(|v| match_score_single_cached(mode, v.lower_name, plan));
 
         let primary_score = if plan.has_dot {
             // name マッチが高確度のときだけ file_name スコアリングを短絡する
@@ -594,21 +621,23 @@ impl SearchEngine {
             // 注: 9000 は「file_name スコアリングを短絡する閾値」であり
             // score_tier の基準スコアではない（PREFIX_BASE=10000 と混同しないこと）。
             // `skip_name` のとき file_name も飛ばす——同じ論証が効く（file name 成分は
-            // 区切りを含まず、`any_name_has_path_sep` は両方を測っている）。**ここを閉じないと
-            // `name_score = None` が `needs_fn_score = true` を招き、削減が半分になる。**
+            // 区切りを含まず、`any_name_has_path_sep` は両方を測っている）。閉じているのは
+            // `v_early` が `None` の腕である（`Some` ⟺ `!skip_name`）。**ここを閉じないと
+            // `name_score = None` が file_name の照合を招き、削減が半分になる。**
             //
             // **file name が name と同一のエントリでは照合しない**（#1281）——`entry_view` は
             // file name として `lower_name` そのものを返し、照合は純関数なので、2 度目は
             // `name_score` と同じ値になって `max` に何も足さない。実データではフォルダのほぼ
             // 全件に立ち、Fuzzy では nucleo の照合 1 回ぶんに当たる。
-            let needs_fn_score = !skip_name
-                && !v.entry.file_name_is_lower_name()
-                && name_score.is_none_or(|s| s <= 9000);
-            let fn_score = if needs_fn_score {
-                v.lower_file_name
-                    .and_then(|fn_name| match_score_single_cached(mode, fn_name, plan))
-            } else {
-                None
+            let fn_score = match &v_early {
+                Some(v)
+                    if !v.entry.file_name_is_lower_name()
+                        && name_score.is_none_or(|s| s <= 9000) =>
+                {
+                    v.lower_file_name
+                        .and_then(|fn_name| match_score_single_cached(mode, fn_name, plan))
+                }
+                _ => None,
             };
             match (name_score, fn_score) {
                 (None, fn_s) => fn_s,
@@ -622,7 +651,11 @@ impl SearchEngine {
         // kana マッチ: primary_score がない場合のみ試みる（OR 関係）。
         // kana_available=false（migemo 無効で構築＝空のアリーナ）のときは
         // self.kana_lower_names.get(i) に到達させない（panic ガード）。
-        let kana_score = if primary_score.is_none() && kana_available {
+        // 当たりえない照合を飛ばす条件（[`skips_kana_match`]）は、このガードと意味が別なので混ぜない。
+        let kana_score = if primary_score.is_none()
+            && kana_available
+            && !skips_kana_match(plan, self.any_name_has_path_sep)
+        {
             plan.kana_finder
                 .as_ref()
                 .and_then(|kq| kana_substring_score(self.kana_lower_names.get(i), kq))
@@ -650,6 +683,8 @@ impl SearchEngine {
         if score.is_none() && plan.path_query.is_none() {
             return None;
         }
+        // 以降は一致した候補か、キーを組み立てて照合する候補だけである。ここで 1 度だけ確定させる。
+        let v = v_early.unwrap_or_else(|| self.entry_view(i));
 
         // **一致した候補（名前でも、上の近道のパスマッチでも）のうち、履歴に当たりえないものは
         // キーを組み立てない**（#1450・#1631）。

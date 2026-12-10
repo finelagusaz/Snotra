@@ -22,9 +22,15 @@ Rust の該当部（`match_score_single_cached`）:
 
 要る性質は `Premises` に書く（注記の書式は `formal/CLAUDE.md`）。
 
-呼び出しの形は指紋に入れない——`score_one_entry` が `skips_name_match` の真で name/file_name の照合を
-飛ばす形と、`prepare_query_plan` が `matcher_inputs` へ `norm_query` を渡す形である（大きな関数を丸ごと
-数えると、定理と無関係な変更でも赤になる）。
+kana の照合（#1634）は系 `skip_kana_sound` が持つ。Rust の該当部は `kana_substring_score`
+（`Finder::new(kana_query).find(kana_lower_name)`）で、仮定は (S) だけを使う。照合器へ渡す kana のクエリは
+`to_kana(norm_query)`（wana_kana）なので、`toKana` も中身の見えない変数に置く。kana の名前が区切りを含まない
+ことは仮定に置かない——`any_name_has_path_sep` が kana の列も構築時に測る（`names_have_path_sep`）。
+
+呼び出しの形は指紋に入れない——`score_one_entry` が `skips_name_match` の真で name/file_name の照合を、
+`skips_kana_match` の真で kana の照合を飛ばす形と、`prepare_query_plan` が `matcher_inputs` へ `norm_query` を、
+`kana_matcher_inputs` へ kana のクエリを渡す形である（大きな関数を丸ごと数えると、定理と無関係な変更でも
+赤になる）。
 -/
 -- 対応: snotra-core/src/search/scoring.rs match_score_single_cached 14e7b2aa4d9918ce
 -- 対応: snotra-core/src/search/scoring.rs fuzzy_match_score a662a620d27e4f89
@@ -32,7 +38,10 @@ Rust の該当部（`match_score_single_cached`）:
 -- 対応: snotra-core/src/search/query_plan.rs matcher_inputs 00a39e855940eb8d
 -- 対応: snotra-core/src/search/scoring.rs utf32_haystack 9341a188d4c28788
 -- 対応: snotra-core/src/search/scoring.rs skips_name_match 69923b85acb0c111
--- 対応: snotra-core/src/search.rs names_have_path_sep c2766a420c981087
+-- 対応: snotra-core/src/search/scoring.rs skips_kana_match 3d1178e43a6d9cfc
+-- 対応: snotra-core/src/search/scoring.rs kana_substring_score f7fe6b747dda93d5
+-- 対応: snotra-core/src/search/query_plan.rs kana_matcher_inputs f333517adf87a164
+-- 対応: snotra-core/src/search.rs names_have_path_sep b7b2e218424075f0
 -- 対応: snotra-core/src/query.rs contains_path_sep 4900087808b64d66
 -- 対応: snotra-core/src/query.rs is_path_sep a5f8db498ef67c30
 namespace Snotra.SkipName
@@ -158,6 +167,49 @@ theorem needle_sep_necessary : ¬ ∀ (toU32 : List Char → List Char) (fuzzy :
   have h2 : ∀ s, ∀ d ∈ toU32 s, d ∈ s := by
     intro s d hd; exact (List.mem_filter.mp hd).1
   have := h toU32 fuzzy h1 h2
+  revert this
+  decide
+
+/-- **T2 の系（kana・#1634）**: kana の照合器へ渡す kana のクエリ（`toKana nq`）が区切りを含み、kana の名前が
+区切りを含まなければ、kana の照合は当たらない。区切りは `nq` ではなく `toKana nq` で見る（`kana_sep_necessary`）。 -/
+theorem skip_kana_sound {U : Type}
+    (find : List Char → List Char → Option Nat) (toU32 : List Char → U)
+    (chars : U → List Char) (fuzzy : U → U → Option Nat) (eqIC : Char → Char → Bool)
+    (hp : Premises find toU32 chars fuzzy eqIC)
+    (toKana : List Char → List Char) (kanaName nq : List Char)
+    (hq : hasSep (toKana nq)) (hn : ¬ hasSep kanaName) :
+    (find (toKana nq) kanaName).isSome = false := by
+  cases h : (find (toKana nq) kanaName).isSome with
+  | false => rfl
+  | true =>
+    have hi := hp.find_infix (toKana nq) kanaName h
+    exact absurd (hasSep_of_subset (fun c hc => hi.subset hc) hq) hn
+
+/-- **kana の区切りは `nq` ではなく `toKana nq` で見る**: `nq` で見ると、区切りを別の字へ写す変換で結論が偽に
+なる反例がある（wana_kana は `/` を `・` へ写す。`a/i` → `あ・い`）。 -/
+theorem kana_sep_necessary : ¬ ∀ (toKana : List Char → List Char)
+    (find : List Char → List Char → Option Nat),
+    (∀ nq name, (find nq name).isSome → nq.IsInfix name) →
+    ∀ kanaName nq, hasSep nq → ¬ hasSep kanaName → (find (toKana nq) kanaName).isSome = false := by
+  intro h
+  -- 区切りを別の字へ写す変換と、等しいときだけ当たる照合器（(S) を満たす）。
+  let toKana : List Char → List Char := fun s => s.map (fun c => if c = '/' then '・' else c)
+  let find : List Char → List Char → Option Nat := fun n hs => if n = hs then some 0 else none
+  have h1 : ∀ nq name, (find nq name).isSome → nq.IsInfix name := by
+    intro nq name hsome
+    simp only [find] at hsome
+    split at hsome
+    · rename_i he
+      subst he
+      exact List.infix_refl _
+    · simp at hsome
+  have hnq : hasSep ['/'] := ⟨'/', by simp, by decide⟩
+  have hkn : ¬ hasSep ['・'] := by
+    rintro ⟨c, hc, hs⟩
+    simp at hc
+    subst hc
+    exact absurd hs (by decide)
+  have := h toKana find h1 ['・'] ['/'] hnq hkn
   revert this
   decide
 

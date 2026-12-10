@@ -390,9 +390,11 @@ fn measure_path_query_frame_cost_at_operating_point() {
 /// - **`include_path_env`** {on, off} — `sorted_by_path` を決める唯一の設定。索引の材料が
 ///   変わるので `Engine` を建て直す
 /// - **`migemo_enabled`** {on, off} — kana 2 列の有無で索引の構築が変わる（`IndexInputs`）。
-///   **per-entry のコストは原理的にゼロのはずである**——`kana_query` は `to_kana` 後に ASCII
-///   英字が残ると `None` になり（`search/query_plan.rs` の `prepare_query_plan`）、パスクエリは
-///   必ず英字を含むので常に `None` になる。ゆえにここで測るのは**常駐が増えたことの間接効果**だけ
+///   下の 2 本のクエリでは `kana_query` が `None` になる——`to_kana` 後に ASCII 英字が残ると
+///   `None` になり（`search/query_plan.rs` の `prepare_query_plan`）、`c:\` の `c` と
+///   `\zzz-no-such-path\` の `zzz` はかなに写らない。ゆえにここで測るのは**常駐が増えたことの間接効果**だけ。
+///   パスクエリでも英字がすべてかなに写れば `kana_query` は生じる（`\bin\` →「\びん\」）。その費用は
+///   [`measure_path_query_frame_cost_at_operating_point`] の `\bin\`・`/bin/` の行が見る
 /// - **`normal_mode`** {prefix, substring, fuzzy} — `Engine::search` の live-read
 /// - **`result_limit`** {8, 200, 1000} — 同じく live-read。top-k の大きさはヒープの深さと
 ///   `cmp_paths` の呼び出し回数に直結する
@@ -401,7 +403,7 @@ fn measure_path_query_frame_cost_at_operating_point() {
 /// 全走査が走り**実 `index.bin` を上書きする**。計測コードが測定対象の環境を壊す。
 ///
 /// **`migemo_min_chars` / `fuzzy_history_cap_ratio` / `history_normalization` も掃かない。**
-/// 前 2 つは上のとおり `kana_query` が常に `None` ゆえ効かず、最後は `adjusted_history_boost` の
+/// 前 2 つは上のとおり下の 2 本のクエリでは `kana_query` が `None` ゆえ効かず、最後は `adjusted_history_boost` の
 /// cap が Fuzzy のときだけ効くもので、上限は履歴照合全体（実測 ≤1 ms）より小さい。
 ///
 /// # 読むクエリを 2 本に絞る
@@ -489,14 +491,18 @@ fn measure_path_query_cost_across_settings() {
     );
 }
 
-/// 計測するクエリ。**既存ハーネスと同じ 6 本を同じ順で並べる**（比較可能性）。
-const PATH_QUERY_ROWS: [&str; 6] = [
+/// 計測するクエリ。**先頭の 6 本は既存ハーネスと同じものを同じ順で並べる**（比較可能性）。
+/// 末尾の 2 本は kana のクエリが生じるパスクエリである（#1634）。`\bin\` は kana のクエリが区切りを
+/// 残し（「\びん\」）、`/bin/` は `/` が `・` に変わって区切りを残さない（kana の照合を飛ばせない対照）。
+const PATH_QUERY_ROWS: [&str; 8] = [
     "users",
     "c:\\",
     "c:\\users",
     "c:\\users\\",
     "\\program files\\",
     "\\zzz-no-such-path\\",
+    "\\bin\\",
+    "/bin/",
 ];
 
 /// ウォームアップの回数。

@@ -281,8 +281,8 @@ worker は `engine.search` の間じゅう `Mutex<Engine>` を握る（実運用
 | 段 | 単価 | 走る条件 |
 |---|---|---|
 | ビットマスク pre-filter | O(1) | 非パスクエリ（全モード） |
-| name / file_name スコア | O(名前長 × クエリ長) | file_name は `has_dot` かつ name が高確度でないとき |
-| kana スコア | O(名前長 × クエリ長) | 上が全滅 **かつ** migemo |
+| name / file_name スコア | O(名前長 × クエリ長) | file_name は `has_dot` かつ name が高確度でないとき。パスクエリでは、名前（kana の名前を含む）が区切りを含まない索引なら走らない（`skips_name_match`）。そのとき、近道で不一致と決まった候補では `entry_view` も引かない |
+| kana スコア | O(名前長 × クエリ長) | 上が全滅 **かつ** migemo。kana のクエリが区切りを含むパスクエリでは、同じ索引なら走らない（`skips_kana_match`） |
 | 親の照合状態による近道 | 子は O(クエリ長)。親 1 件につき 1 度だけ O(親のキー長 × クエリ長) | 名前でも kana でも一致しなかったパスクエリ（根でなく、親のキーと自分の 1 段が ASCII で、1 段が区切りを含まない候補・`path_store::with_parent_match`） |
 | 履歴の末尾セグメントの照合 | O(自分のセグメント) | name / file_name / kana か、上の近道のパスマッチが成立（`HistoryLookup::may_hit`） |
 | 正規化キーの組み立て | 償却 O(自分のセグメント) | 近道で決まらなかったパスクエリ、または上の照合が当たった |

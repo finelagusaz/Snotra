@@ -148,8 +148,8 @@
 
 ### フェーズ 5: 文書と計測
 
-- [ ] `tests/path_query_cost.rs` の誤りを直す
-- [ ] `docs/architecture.md` の段の表を直す
+- [x] `tests/path_query_cost.rs` の誤りを直す（あわせて実運用点の計測に `\bin\`・`/bin/` の行を足した）
+- [x] `docs/architecture.md` の段の表を直す
 - [ ] 計測して `PERFORMANCE.md` に節を足し、旧段落を直す（検索の p50 と、受け入れ条件 7 の読み込みの費用）
 
 ## 未確定（実装前に潰す）

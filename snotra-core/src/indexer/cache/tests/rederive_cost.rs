@@ -302,10 +302,14 @@ fn rederived_columns_match_the_column_file() {
         "非根を含むこと（含まなければ、親を辿る組み直しが 1 度も走らない）"
     );
     // 派生の列は `target_path` の末尾の成分しか見ないので、親の成分の誤りは下の列の比較に
-    // 現れない。組み直したフルパスそのものを、書く前の原文と比べる。
-    let rebuilt: Vec<String> = (0..cols.node_count())
-        .map(|i| entry_at(&cols, String::new(), i).target_path)
-        .collect();
+    // 現れない。組み直したフルパスそのものを、書く前の原文と比べる。S と同じく確保を使い回して
+    // 組む（前の件のパスが残る誤りは、使い回す経路でしか現れない）。
+    let mut path = String::new();
+    let mut rebuilt = Vec::with_capacity(cols.node_count());
+    for i in 0..cols.node_count() {
+        path = entry_at(&cols, path, i).target_path;
+        rebuilt.push(path.clone());
+    }
     assert_eq!(rebuilt, originals, "組み直したフルパスが原文と一致すること");
     assert_eq!(
         mismatches(&file, &rederive_streaming(&cols)),

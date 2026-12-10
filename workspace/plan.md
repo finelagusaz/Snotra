@@ -116,6 +116,7 @@ M は判定に使わない。規則が戒めた「全件の複製」の額を、
 - 計測の記録: 2026-12-10 GPDWINMini / 386,118 件 / 3 基準すべて成立（S の時間は F の 1/19〜1/40、ピーク約 14 / 62 MiB 対 F 約 151〜154 MiB、検算は全件一致）。#1638 へコメント済み。実 index.bin（v10・mtime 11-18）は不変。cargo tree -p snotra -e features -i windows は前後で同一
 - **実装時に変更（F の手順）**: 「空走で温め、測った後に同じ走査で準備する」に代えて、準備を別テスト（`prepare_real_column_files`）にした。準備の走査が直前の空走を兼ねる。F の区間に準備の保存が混ざらない
 - ラウンド 1: アンカー fea40303 / verify:tree green（A・E・F）/ 委譲の指摘 Low 9 件（挙動を変える 6 件を直した: L1 フルパスと原文の比較を足し記録の文言を合わせた・L2 ピークの括弧書き・L3 撤去時に PERFORMANCE.md の現在形の文を直すと //! に追記・L5 config の解析失敗の理由を出す・L7 kana のピークの内訳・L8 約 13 → 約 14。L4 後続 issue 未起票は PR 本文と最後の報告で利用者へ。L6・L9 は挙動を変えないので捨てた）/ 変異 12 本すべて assert で赤・生き残り 0 / 実地: build-commands の行が 1 本だけ選ぶことを確かめた / cargo tree は前後同一に加え、enabler の帰属が dev-dependencies だけで、`-e features,no-dev` では 0 行（委譲の確認）
+- ラウンド 2: アンカー c3ce9756 / verify:tree green（A・E・F）/ 前回の L1・L2・L3・L5・L7・L8 は委譲が同じ方法で測り直して解消（L1 は M1b が新しい assert で赤）/ 新規 Low ⚠️ 1 件（R2-1: フルパスの検算が S の確保の使い回しを見ていない。製品の raw_path_into から buf.clear() を外す変異 M6 が生き残った）を直した: 検算を S と同じ使い回しで組む / 参考 1 件（取り直しの 1 標本が表の範囲を少し外れる。判定は動かない）は捨てた / 実地: measure_streaming_migemo_on を --exact で 1 本選び全件一致、実 index.bin の sha256 不変
 
 ## 未確定（実装前に潰す）
 

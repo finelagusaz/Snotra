@@ -31,9 +31,7 @@
 //! 測った数字が `PERFORMANCE.md`「列ファイルから派生の列を導き直す費用（#1638）」にあることを
 //! 確かめる。撤去対象は、このファイル・`tests.rs` の `mod rederive_cost;`・`snotra-core/Cargo.toml` の
 //! `dev-dependencies` の `windows`・`snotra-core/CLAUDE.md` のモジュール構成の記載・
-//! `docs/build-commands.md` の計測の行、と [`real_dir`] の一時ディレクトリ 2 つである。あわせて、
-//! `PERFORMANCE.md` の上の H2 のうち、この足場を現在形で指す文（CI で守るテスト・足せるコマンド）を
-//! 過去形へ直す（`PERFORMANCE.md` は参照の実在検査の対象外で、消しても機械は気づかない）。
+//! `docs/build-commands.md` の計測の行、と [`real_dir`] の一時ディレクトリ 2 つである。
 
 use super::*;
 use crate::index_tree::{TreeNodes, raw_path_into};
@@ -307,7 +305,7 @@ fn rederived_columns_match_the_column_file() {
     let mut path = String::new();
     let mut rebuilt = Vec::with_capacity(cols.node_count());
     for i in 0..cols.node_count() {
-        path = entry_at(&cols, path, i).target_path;
+        raw_path_into(&cols, &mut path, i);
         rebuilt.push(path.clone());
     }
     assert_eq!(rebuilt, originals, "組み直したフルパスが原文と一致すること");
@@ -377,13 +375,19 @@ fn prepare_real_column_files() {
         &AtomicUsize::new(0),
     );
     let n = scanned.entries.len();
+    let mut entries = Some(scanned.entries);
     for migemo in [false, true] {
         let dir = real_dir(migemo);
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create dir");
         let (_, saved) = save_cache_sorted_in(
             &dir,
-            scanned.entries.clone(),
+            // 最後の巡では複製せずに渡す。
+            if migemo {
+                entries.take().expect("最後の巡")
+            } else {
+                entries.clone().expect("最初の巡")
+            },
             config_hash_of(&config),
             BuiltAt::Scanned,
             migemo,
@@ -395,48 +399,36 @@ fn prepare_real_column_files() {
 
 /// [`real_dir`] の列ファイルを読む。現行版でなければ理由を出して `None`。
 fn load_real(config: &Config, migemo_in_file: bool, migemo: bool) -> Option<SearchEngine> {
-    let path = real_dir(migemo_in_file).join("index.bin");
-    let mut head = [0u8; 8];
-    let read = fs::File::open(&path).and_then(|mut f| {
-        use std::io::Read;
-        f.read_exact(&mut head)
-    });
-    if read.is_err() {
+    let dir = real_dir(migemo_in_file);
+    let Some(r) = load_cache_in(&dir, config_hash_of(config), LegacyUpgrade::Skip) else {
         println!(
-            "{} が無いためスキップします（先に prepare_real_column_files）。",
-            path.display()
+            "{:?} のためスキップします（prepare_real_column_files をやり直す）。",
+            classify_cache_miss(&dir)
+        );
+        return None;
+    };
+    if r.version != INDEX_CACHE_VERSION {
+        println!(
+            "版が v{}（現行 v{INDEX_CACHE_VERSION}）のためスキップします。",
+            r.version
         );
         return None;
     }
-    let version = peek_version(&head).expect("8 バイト読めている");
-    if version != INDEX_CACHE_VERSION {
-        println!("版が v{version}（現行 v{INDEX_CACHE_VERSION}）のためスキップします。");
-        return None;
-    }
-    let Some(m) = load_cached_material_in(&real_dir(migemo_in_file), config_hash_of(config)) else {
-        println!("走査対象が食い違うか壊れているためスキップします（prepare をやり直す）。");
-        return None;
-    };
-    Some(SearchEngine::from_material(m, migemo))
+    Some(SearchEngine::from_material(r.material, migemo))
 }
 
-/// S か M を測る。`migemo` なら kana も建てて、ファイルの kana と比べる。
-fn measure_rederive(materialize: bool, migemo: bool) {
+/// S か M（`rederive`）を測る。`migemo` なら kana も建てて、ファイルの kana と比べる。
+fn measure_rederive(what: &str, rederive: fn(&Cols<'_>) -> Rederived, migemo: bool) {
     let Some(config) = real_config() else { return };
-    let what = if materialize {
-        "M 全件実体化"
-    } else {
-        "S 逐次組み直し"
-    };
     println!("\n=== {what} / migemo {migemo} ===");
 
     let start = mark();
     // 比べる相手（kana を持つ）と、導き直す側（kana を持たない）を同じファイルから読む。
     let reference = if migemo {
-        match load_real(&config, true, true) {
-            Some(e) => Some(e),
-            None => return,
-        }
+        let Some(e) = load_real(&config, true, true) else {
+            return;
+        };
+        Some(e)
     } else {
         None
     };
@@ -448,14 +440,7 @@ fn measure_rederive(materialize: bool, migemo: bool) {
     report("読み込み（parse と検証）", start, start, loaded);
 
     let base = mark();
-    let got = {
-        let cols = Cols(engine.columns_ref());
-        if materialize {
-            rederive_materialized(&cols)
-        } else {
-            rederive_streaming(&cols)
-        }
-    };
+    let got = rederive(&Cols(engine.columns_ref()));
     let derived = mark();
     report("導出（4 列）", base, base, derived);
     if migemo {
@@ -467,8 +452,8 @@ fn measure_rederive(materialize: bool, migemo: bool) {
     }
     report("合計（読み込みを除く）", base, base, done);
 
-    let file = reference.as_ref().unwrap_or(&engine);
-    report_mismatches("4 列", &mismatches(&file.columns_ref(), &got));
+    // 4 列は列ファイルのまま（`set_kana` が触るのは kana だけ）なので、導き直す側の列と比べる。
+    report_mismatches("4 列", &mismatches(&engine.columns_ref(), &got));
     if let Some(reference) = &reference {
         report_mismatches(
             "kana",
@@ -509,25 +494,25 @@ fn measure_full_scan(migemo: bool) {
 #[test]
 #[ignore = "実データ。prepare_real_column_files の後に 1 本ずつ別プロセスで走らせる"]
 fn measure_streaming_migemo_off() {
-    measure_rederive(false, false);
+    measure_rederive("S 逐次組み直し", rederive_streaming, false);
 }
 
 #[test]
 #[ignore = "実データ。prepare_real_column_files の後に 1 本ずつ別プロセスで走らせる"]
 fn measure_streaming_migemo_on() {
-    measure_rederive(false, true);
+    measure_rederive("S 逐次組み直し", rederive_streaming, true);
 }
 
 #[test]
 #[ignore = "実データ。prepare_real_column_files の後に 1 本ずつ別プロセスで走らせる"]
 fn measure_materialize_migemo_off() {
-    measure_rederive(true, false);
+    measure_rederive("M 全件実体化", rederive_materialized, false);
 }
 
 #[test]
 #[ignore = "実データ。prepare_real_column_files の後に 1 本ずつ別プロセスで走らせる"]
 fn measure_materialize_migemo_on() {
-    measure_rederive(true, true);
+    measure_rederive("M 全件実体化", rederive_materialized, true);
 }
 
 #[test]

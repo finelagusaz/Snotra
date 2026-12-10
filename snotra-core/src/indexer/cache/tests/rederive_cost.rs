@@ -31,7 +31,9 @@
 //! 測った数字が `PERFORMANCE.md`「列ファイルから派生の列を導き直す費用（#1638）」にあることを
 //! 確かめる。撤去対象は、このファイル・`tests.rs` の `mod rederive_cost;`・`snotra-core/Cargo.toml` の
 //! `dev-dependencies` の `windows`・`snotra-core/CLAUDE.md` のモジュール構成の記載・
-//! `docs/build-commands.md` の計測の行、と [`real_dir`] の一時ディレクトリ 2 つである。
+//! `docs/build-commands.md` の計測の行、と [`real_dir`] の一時ディレクトリ 2 つである。あわせて、
+//! `PERFORMANCE.md` の上の H2 のうち、この足場を現在形で指す文（CI で守るテスト・足せるコマンド）を
+//! 過去形へ直す（`PERFORMANCE.md` は参照の実在検査の対象外で、消しても機械は気づかない）。
 
 use super::*;
 use crate::index_tree::{TreeNodes, raw_path_into};
@@ -281,6 +283,7 @@ fn rederived_columns_match_the_column_file() {
     let dir = temp_dir("rederive_cost_synthetic");
     let mut entries = synthetic_entries();
     sort_entries_canonical(&mut entries);
+    let originals: Vec<String> = entries.iter().map(|e| e.target_path.clone()).collect();
     let (_, saved) = save_cache_sorted_in(&dir, entries, 11, BuiltAt::Scanned, true);
     assert!(saved, "一時ディレクトリへ書けること");
 
@@ -298,6 +301,12 @@ fn rederived_columns_match_the_column_file() {
         (0..cols.node_count()).any(|i| cols.parent_of(i) != crate::index_tree::NO_PARENT),
         "非根を含むこと（含まなければ、親を辿る組み直しが 1 度も走らない）"
     );
+    // 派生の列は `target_path` の末尾の成分しか見ないので、親の成分の誤りは下の列の比較に
+    // 現れない。組み直したフルパスそのものを、書く前の原文と比べる。
+    let rebuilt: Vec<String> = (0..cols.node_count())
+        .map(|i| entry_at(&cols, String::new(), i).target_path)
+        .collect();
+    assert_eq!(rebuilt, originals, "組み直したフルパスが原文と一致すること");
     assert_eq!(
         mismatches(&file, &rederive_streaming(&cols)),
         Ok(vec![]),
@@ -338,7 +347,10 @@ fn real_config() -> Option<Config> {
         println!("実 config が読めないためスキップします。");
         return None;
     };
-    let mut config = Config::from_toml_str(&text).ok()?;
+    let Ok(mut config) = Config::from_toml_str(&text) else {
+        println!("実 config が解析できないためスキップします。");
+        return None;
+    };
     config.apply_migrations();
     if config.paths.scan.is_empty() {
         println!("実 config に scan パスが無いためスキップします。");

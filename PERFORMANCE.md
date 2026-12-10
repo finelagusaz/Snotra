@@ -5416,17 +5416,18 @@ kana のクエリが区切りを残すとき（`\bin\` →「\びん\」）は k
 | M 全件実体化 | 有効 | 714〜859 | 147.9〜149.8 |
 
 （S と M の時間は、列ファイルの読み込み（`parse` と全件検証、7〜51 ms）を含む。F の時間は走査 7,195〜8,986 ms が
-ほとんどを占め、導出は 407〜601 ms。ピークは S・M では読み込み前の commit からの増分に読み込みの分を足したもの）
+ほとんどを占め、導出は 407〜601 ms。ピークは S・M でも F と同じく、読み込みより前（プロセスの起動直後）の commit からの増分）
 
 - **検算: S と M が導き直した列は、列ファイルの列と全件で一致した**（4 列も kana も、6 標本すべて）。フルパスは
   既存の `raw_path_into`、1 件の導出は既存の `derive_entry_collapsed` を通しており、「ツリー専用の導出を書き起こさない」
-  （`snotra-core/src/search/build.rs` の `wave1_from_tree`）が戒める第 2 の規則を書いていない。合成データでの同じ検算は
-  `rederived_columns_match_the_column_file` が CI で守る
-- **M のピークは F とほぼ同じ（約 147〜151 MiB）で、S は約 13 MiB（migemo 無効）に収まる。** `snotra-core/CLAUDE.md`
+  （`snotra-core/src/search/build.rs` の `wave1_from_tree`）が戒める第 2 の規則を書いていない。合成データでの同じ検算（組み直したフルパスと原文の一致を含む）は、記録の時点で
+  `rederived_columns_match_the_column_file` が CI で守っている
+- **M のピークは F とほぼ同じ（約 147〜151 MiB）で、S は約 14 MiB（migemo 無効）に収まる。** `snotra-core/CLAUDE.md`
   「indexer.rs の索引更新の契機」が戒める「全エントリの複製」は M には当たるが、S には当たらない。規則が置かれた
   v7 では、木から作り直す道が M の形しかなかった
-- S の migemo 有効のピーク（約 62 MiB）は、kana の構築（`set_kana`）の一時確保である。F の組み立てでも同じ kana を
-  建てるが、F では走査のピークの下に隠れる
+- S の migemo 有効のピーク（約 62 MiB）の大半は kana の構築（`set_kana`）による。建てた kana 列の常駐（構築後の
+  commit で約 +23 MiB）と構築の一時確保の和で、比べる相手として読んだ索引の分も少し乗る（S に不利な向き）。
+  F の組み立てでも同じ kana を建てるが、F では走査のピークの下に隠れる
 
 ### 判定
 

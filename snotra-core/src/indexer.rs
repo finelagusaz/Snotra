@@ -79,7 +79,7 @@ pub(crate) enum Material {
 }
 
 impl IndexMaterial {
-    /// 派生データを持たない材料（初回起動・保存側がマスクを返さなかったとき・旧版を `LegacyUpgrade::Skip` で読んだとき）。
+    /// 派生データを持たない材料。
     pub fn from_tree(tree: IndexTree) -> Self {
         Self {
             inner: Material::Tree { tree, masks: None },

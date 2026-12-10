@@ -937,8 +937,8 @@ enum LegacyUpgrade {
 /// 旧版を読んだ分岐の共通処理: **走査結果を既に手に持っているので、その場で現行版へ書き戻す。**
 ///
 /// **返す材料は書き戻しの副産物である**（`save_cache_sorted_in` が返すツリーとマスクをそのまま
-/// 使う）。旧版が持っていたマスクは捨てて derive し直すが、これは**昇格する起動でだけ払う
-/// 一回性の代価**であり、以後は現行版の分岐に入る。
+/// 使う）。旧版が持っていたマスクは捨てて derive し直すが、保存まで成功すれば**昇格する起動でだけ
+/// 払う一回性の代価**であり、以後は現行版の分岐に入る（失敗したときは [`LegacyRead`] の doc）。
 ///
 /// **保存に失敗してもロードは成功させる。** 昇格は最適化であって、失敗が索引の可用性を
 /// 落としてはならない——落とすと、書けない環境（読み取り専用・ディスク満杯）で
@@ -1032,6 +1032,9 @@ fn write_back_engine_in(
 /// **旧版の派生の列（マスク・照合用の名前）は運ばない。** 今と違う照合の規則で書かれている
 /// （`load_cache_in_with` の旧版の分岐のコメント）ので、`Write` でも `Skip` でも `entries` から導き直す。
 /// 運ばない形にしてあるので、旧い意味の列を索引へ入れる経路は書けない。
+///
+/// `Skip` は書き戻さないので、`Write` の昇格が保存まで成功するまでは、読み直すたびに導き直す
+/// （ツリーの実体化と Wave 1・2 の費用が毎回乗る）。
 struct LegacyRead {
     entries: Vec<AppEntry>,
     version: u32,
@@ -1066,8 +1069,13 @@ fn finish_legacy_read(
             migemo_enabled,
         )),
         LegacyUpgrade::Skip => {
+            // **`Write` と同じ並びにする。** 昇格の保存に失敗しても `cache_in_sync` を真のままに
+            // するので、後の読み直しは起動の索引と同じでなければならない（並べないと、並びの違う
+            // 旧版では行の順序と `sorted_by_path` が起動の索引と食い違う）。
+            let mut entries = read.entries;
+            sort_entries_canonical(&mut entries);
             Some(LoadCacheResult {
-                material: IndexMaterial::from_tree(IndexTree::build(read.entries)),
+                material: IndexMaterial::from_tree(IndexTree::build(entries)),
                 read: read_took,
                 // **`Skip` は書き戻さないので save は起きない。**
                 upgrade_save: None,

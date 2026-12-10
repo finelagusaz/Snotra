@@ -200,12 +200,15 @@ fn frozen_v6_bytes_load_through_load_cache_in() {
     );
     let (tree, masks) = result.material.into_parts();
     assert_eq!(tree.len(), 3);
-    assert_eq!(tree.name_at(0), "Firefox");
+    // `Skip` も正規の並びへ整えるので、添字ではなく名前で引く。
+    let firefox = (0..tree.len())
+        .find(|&i| tree.name_at(i) == "Firefox")
+        .expect("Firefox が読めること");
 
     // ツリーは `target_path` から建て直される。原文へ戻せることまで見る——v6 の実体を
     // 捨ててツリーにした段で取りこぼせば、以後この索引のパスは静かに壊れる。
     let mut buf = String::new();
-    tree.path_into(&mut buf, 0);
+    tree.path_into(&mut buf, firefox);
     assert_eq!(buf, "C:\\apps\\firefox.lnk");
 
     assert!(masks.is_none(), "v6 の派生の列を運んではならない");
@@ -246,7 +249,8 @@ fn frozen_v5_bytes_load_through_load_cache_in() {
     );
     let (tree, masks) = result.material.into_parts();
     assert_eq!(tree.len(), 2);
-    assert_eq!(tree.name_at(0), "Firefox");
+    // `Skip` も正規の並びへ整えるので、添字ではなく名前で引く。
+    assert!((0..tree.len()).any(|i| tree.name_at(i) == "Firefox"));
 
     assert!(masks.is_none(), "v5 の派生の列を運んではならない");
 
@@ -310,7 +314,8 @@ fn v4_index_bin_loads_through_load_cache_in() {
         load_cache_in(&dir, 12345, LegacyUpgrade::Skip).expect("v4 の index.bin が読めること");
     let (tree, masks) = result.material.into_parts();
     assert_eq!(tree.len(), 2);
-    assert_eq!(tree.name_at(0), "Firefox");
+    // `Skip` も正規の並びへ整えるので、添字ではなく名前で引く。
+    assert!((0..tree.len()).any(|i| tree.name_at(i) == "Firefox"));
     assert!(masks.is_none(), "v4 の派生の列を運んではならない");
 
     // config_hash が違えば stale 扱いで None（v6 経路と同じ規律）。
@@ -1339,11 +1344,11 @@ fn skip_reload_of_a_legacy_file_rederives_the_derived_columns() {
 ///
 /// 昇格の保存に失敗しても `cache_in_sync` を真のままにしてよい根拠である——後の走査しない
 /// 再構築は同じファイルを `Skip` で読み直すので、ここが違えば起動の索引と再構築の索引が食い違う。
-/// `Write` は整列を挟むので、入力を正規の並びで書いて並びの差を外す（並びが違えば列ファイルの
-/// バイト列も違うが、それは記憶域と同順位の並びの差であって照合の差ではない・`IndexTree::build` の doc）。
+/// 入力は**正規の並びでない**旧版である——`Write` は整列を挟むので、`Skip` が並べ忘れると
+/// 行の順序が食い違う。起動の経路と同じく migemo を渡して読む（kana の節を書く昇格も通す）。
 #[test]
 fn skip_reload_of_a_legacy_file_matches_the_write_upgrade() {
-    let mut entries = vec![
+    let entries = vec![
         AppEntry {
             name: "Firefox".into(),
             target_path: "C:\\apps\\firefox.lnk".into(),
@@ -1365,7 +1370,15 @@ fn skip_reload_of_a_legacy_file_matches_the_write_upgrade() {
             is_folder: false,
         },
     ];
-    sort_entries_canonical(&mut entries);
+    let mut canonical = entries.clone();
+    sort_entries_canonical(&mut canonical);
+    assert!(
+        canonical
+            .iter()
+            .map(|e| &e.target_path)
+            .ne(entries.iter().map(|e| &e.target_path)),
+        "前提: 入力は正規の並びでない"
+    );
     let bytes = try_serialize_with_header(
         INDEX_MAGIC,
         3,
@@ -1390,7 +1403,7 @@ fn skip_reload_of_a_legacy_file_matches_the_write_upgrade() {
             migemo,
         );
         let write = SearchEngine::from_material(
-            load_cache_in(&write_dir, 12345, LegacyUpgrade::Write)
+            load_cache_in_with(&write_dir, 12345, LegacyUpgrade::Write, migemo)
                 .expect("Write で読めること")
                 .material,
             migemo,

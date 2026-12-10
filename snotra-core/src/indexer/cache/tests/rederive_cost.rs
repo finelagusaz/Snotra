@@ -392,7 +392,7 @@ fn load_real(config: &Config, migemo_in_file: bool, migemo: bool) -> Option<Sear
         );
         return None;
     }
-    let version = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
+    let version = peek_version(&head).expect("8 バイト読めている");
     if version != INDEX_CACHE_VERSION {
         println!("版が v{version}（現行 v{INDEX_CACHE_VERSION}）のためスキップします。");
         return None;

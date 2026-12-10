@@ -70,7 +70,7 @@ M は判定に使わない。規則が戒めた「全件の複製」の額を、
 
 ## 実装の順序
 
-1. 補助（commit を読む）と `TreeNodes` の器を書き、合成のエントリを一時ディレクトリに保存して、S と M の検算が全件一致することを確かめる（足場が正しく導き直せるかの確認。合成は `KANA_CHUNK` を跨ぐ件数にする）
+1. 補助（commit を読む）と `TreeNodes` の器を書き、合成のエントリを一時ディレクトリに保存して、S と M の検算が全件一致することを確かめる（足場が正しく導き直せるかの確認。**実装時に変更**: `KANA_CHUNK` は `search::build` の pub(super) で `indexer` から見えず、この検算は塊の併合を確かめるものでもないので、跨ぐ件数にはしない。塊の併合は `kana_column_survives_chunked_parallel_merge` が守る）
 2. 実データの準備と F を書く
 3. この機体で、F（migemo 有無）→ S・M（migemo 有無）を 1 本ずつ別プロセスで、各 3 回以上走らせる
 4. 記録と判定、#1638 へのコメント
@@ -98,20 +98,22 @@ M は判定に使わない。規則が戒めた「全件の複製」の額を、
 
 ### フェーズ 1: 足場
 
-- [ ] 変更前の `cargo tree -p snotra -e features -i windows` を控える
-- [ ] `snotra-core/Cargo.toml` の dev-dependencies に `windows` の feature を足す
-- [ ] `rederive_cost.rs` を新設し、`//!`（責務・走らせ方・一時ディレクトリの場所・撤去条件と撤去対象）を書く
-- [ ] 補助（`PrivateUsage` / `PeakPagefileUsage` を読む）と `TreeNodes` の器を書く
-- [ ] S・M と検算を書き、合成データで全件一致を確かめる
-- [ ] 準備と F を書く
-- [ ] `indexer/cache/tests.rs` に `mod` を足し、`snotra-core/CLAUDE.md` のモジュール構成と `docs/build-commands.md` に足す
+- [x] 変更前の `cargo tree -p snotra -e features -i windows` を控える
+- [x] `snotra-core/Cargo.toml` の dev-dependencies に `windows` の feature を足す
+- [x] `rederive_cost.rs` を新設し、`//!`（責務・走らせ方・一時ディレクトリの場所・撤去条件と撤去対象）を書く
+- [x] 補助（`PrivateUsage` / `PeakPagefileUsage` を読む）と `TreeNodes` の器を書く
+- [x] S・M と検算を書き、合成データで全件一致を確かめる
+- [x] 準備と F を書く
+- [x] `indexer/cache/tests.rs` に `mod` を足し、`snotra-core/CLAUDE.md` のモジュール構成と `docs/build-commands.md` に足す
 
 ### フェーズ 2: 計測と記録
 
-- [ ] この機体で F（migemo 有無）を走らせ、続けて S・M（migemo 有無）を 1 本ずつ別プロセスで、各 3 回以上走らせる
-- [ ] `PERFORMANCE.md` の末尾に H2 を足し、出所・表・検算・判定基準を当てた結論・代理であることを書く
-- [ ] 同じ結論を #1638 にコメントする
+- [x] この機体で F（migemo 有無）を走らせ、続けて S・M（migemo 有無）を 1 本ずつ別プロセスで、各 3 回以上走らせる
+- [x] `PERFORMANCE.md` の末尾に H2 を足し、出所・表・検算・判定基準を当てた結論・代理であることを書く
+- [x] 同じ結論を #1638 にコメントする
 - [ ] 変更後の検証を走らせ、`cargo tree` の前後を比べる
+
+- 計測の記録: 2026-12-10 GPDWINMini / 386,118 件 / 3 基準すべて成立（S の時間は F の 1/19〜1/40、ピーク約 14 / 62 MiB 対 F 約 151〜154 MiB、検算は全件一致）。#1638 へコメント済み。実 index.bin（v10・mtime 11-18）は不変。cargo tree -p snotra -e features -i windows は前後で同一
 
 ## 未確定（実装前に潰す）
 

@@ -31,3 +31,8 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Registry",
     "Win32_System_Threading",
 ] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# プロセスの commit を読む（`indexer/cache/tests/rederive_cost.rs` の計測だけ・#1638）。
+# 製品ビルドには入らない。撤去条件はそのファイルの `//!` にある。
+windows = { version = "0.62.2", features = ["Win32_System_ProcessStatus"] }

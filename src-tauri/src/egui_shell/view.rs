@@ -327,6 +327,9 @@ pub(crate) struct SearchInputParams {
     pub(crate) field_height: f32,
     pub(crate) font: egui::FontId,
     pub(crate) text_color: egui::Color32,
+    /// フォーカス中の枠線の色（`VisualSnapshot::focus_ring`）。hint の文字色とは別の値で、
+    /// `ui` へ適用せず `search_input_frame` へ渡す（#1648）。
+    pub(crate) focus_ring: egui::Color32,
 }
 
 /// 検索入力欄の widget 合成。**`RuntimeFrame` にも `LauncherController` にも触らない**ので、
@@ -459,6 +462,7 @@ pub(crate) fn search_input_ui(
             });
             let frame = search_input_frame(
                 ui.visuals(),
+                params.focus_ring,
                 params.inset,
                 params.input_editable && has_focus,
             );
@@ -521,13 +525,19 @@ const SEARCH_INPUT_STROKE_WIDTH: f32 = 1.0;
 /// フォーカスの有無以外の状態（ホバー・ツール選択中）では枠線を描かない。egui 既定では、
 /// ホバーとツール選択中にも egui 既定の灰色の枠線が出ていた。
 ///
-/// 色は `visuals` から読む——塗りは `text_edit_bg_color`（= `input_background_color`）、
-/// 枠線は `weak_text_color`（= `hint_text_color`）で、どちらも `search_input_ui` の入口で
-/// 適用済みである。枠線にヒント色を選んだ理由は `SPEC.md` §11 の as-built にある。
+/// 塗りは `visuals` の `text_edit_bg_color`（= `input_background_color`。`search_input_ui` の
+/// 入口で適用済み）から読む。枠線は引数 `ring`（`VisualSnapshot::focus_ring`。パネルから
+/// 見分けられるよう寄せた控えめな文字）で、`weak_text_color`（hint の文字色）は読まない——hint は
+/// 寄せないので、同じ値から読むと枠だけを寄せられない（#1648）。枠線の色の規則は `SPEC.md` §11 にある。
 /// 角丸は欄の外側の余白（`inset`）から `layout::input_corner_radius` で導く。
-fn search_input_frame(visuals: &egui::Visuals, inset: f32, focused: bool) -> egui::Frame {
+fn search_input_frame(
+    visuals: &egui::Visuals,
+    ring: egui::Color32,
+    inset: f32,
+    focused: bool,
+) -> egui::Frame {
     let stroke_color = if focused {
-        visuals.weak_text_color()
+        ring
     } else {
         egui::Color32::TRANSPARENT
     };
@@ -965,6 +975,7 @@ impl EguiView for SearchWindowView {
             field_height,
             font: bar_font.clone(),
             text_color: bar_theme.name_color,
+            focus_ring: visual.focus_ring,
         };
         // **テーマ 3 値の適用点はこの下——`search_input_ui` の入口である**（#949）。
         // **ここより前で新しいウィジェット・子 `Ui` を作るなら、visuals を読まないことを
@@ -1716,11 +1727,16 @@ mod tests {
             field_height: 29.0,
             font: egui::FontId::proportional(15.0),
             text_color: egui::Color32::WHITE,
+            focus_ring: TEST_FOCUS_RING,
         }
     }
 
     /// 検査用の入力文字色。egui 既定のキャレット色・`WHITE` のどちらとも違う非既定色にする。
     const TEST_TEXT_COLOR: egui::Color32 = egui::Color32::from_rgb(0x30, 0xA0, 0x60);
+
+    /// 検査用のフォーカス枠の色。`test_visuals().hint`・[`TEST_TEXT_COLOR`] のどちらとも違う色にする
+    /// （枠が hint や文字色を読む取り違えを見分けるため）。
+    const TEST_FOCUS_RING: egui::Color32 = egui::Color32::from_rgb(0xC0, 0x40, 0xB0);
 
     /// 検査用のテーマ 3 値。**3 値とも非既定色にする**——既定色と偶然一致すると、適用が
     /// 落ちていても通ってしまう。
@@ -2226,22 +2242,27 @@ mod tests {
         (rects, seen.expect("hint が呼ばれた"))
     }
 
-    /// フォーカス中の枠線は config のヒント色で描き、角丸は余白から導いた値（余白 7 で 4）にする。
+    /// フォーカス中の枠線は `SearchInputParams::focus_ring` で描き、角丸は余白から導いた値（余白 7 で 4）にする。
     /// フォーカスが無いときは枠線を描かない。フォーカスを持ったままツール選択（編集不可）へ
     /// 移ったときも描かない。
-    /// 枠線は選択中の文字色（`selection.stroke`）と別の色である——枠は自前なので、文字色を
-    /// 書いても枠へ漏れない（`search_input_frame` の doc・#1578）。
+    /// 枠線は hint の文字色（`weak_text_color`）とも、選択中の文字色（`selection.stroke`）とも
+    /// 別の色である——枠は自前なので、どちらを書いても枠へ漏れない（`search_input_frame` の doc・
+    /// #1578・#1648）。
     #[test]
     fn search_input_frame_uses_theme_focus_ring_and_corner_radius() {
         let (focused, _) = input_frame_shapes(true, &[true, true]);
         assert_eq!(
             focused,
-            vec![(test_visuals().hint, egui::CornerRadius::same(4))],
-            "フォーカス中の入力欄の枠が config の色・角丸で描かれていない"
+            vec![(TEST_FOCUS_RING, egui::CornerRadius::same(4))],
+            "フォーカス中の入力欄の枠が、渡した枠の色・角丸で描かれていない"
         );
         assert_ne!(
+            TEST_FOCUS_RING,
             test_visuals().hint,
-            TEST_TEXT_COLOR,
+            "検査の前提: 枠の色と hint の文字色が同じだと、取り違えを見分けられない"
+        );
+        assert_ne!(
+            TEST_FOCUS_RING, TEST_TEXT_COLOR,
             "検査の前提: 枠の色と選択中の文字色が同じだと、取り違えを見分けられない"
         );
 
@@ -2296,7 +2317,7 @@ mod tests {
         let visuals = egui::Visuals::dark();
         let expected = egui::epaint::MarginF32::from(super::SEARCH_INPUT_MARGIN);
         for focused in [true, false] {
-            let frame = super::search_input_frame(&visuals, 7.0, focused);
+            let frame = super::search_input_frame(&visuals, TEST_FOCUS_RING, 7.0, focused);
             assert_eq!(
                 frame.total_margin(),
                 expected,
@@ -2305,7 +2326,7 @@ mod tests {
         }
         for (inset, radius) in [(7.0, 4), (2.0, 6)] {
             assert_eq!(
-                super::search_input_frame(&visuals, inset, true).corner_radius,
+                super::search_input_frame(&visuals, TEST_FOCUS_RING, inset, true).corner_radius,
                 egui::CornerRadius::same(radius),
                 "余白 {inset} の角丸が input_corner_radius から導かれていない"
             );

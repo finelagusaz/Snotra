@@ -131,9 +131,9 @@ fn compute_wave1(entries: &[AppEntry], migemo_enabled: bool) -> Wave1Strings {
         || {
             // migemo 無効時は kana を構築しない（空のアリーナ）。
             if migemo_enabled {
-                // **ここは逐次のままでよい。** キャッシュヒット起動と、保存が派生データを返した
-                // cache-miss は `new_with_cached_masks` の `kana_for_cached` を通る——**あちらは並列を保つ**
-                // （そちらの doc が理由を持つ）。ここへ来るのは派生データを持たない材料だけである
+                // **ここは逐次のままでよい。** キャッシュヒット起動は `set_kana`（`kana_arena_par`）を、
+                // 保存が派生データを返した cache-miss は `new_with_cached_masks` の `kana_for_cached` を通る
+                // ——**あちらは並列を保つ**（そちらの doc が理由を持つ）。ここへ来るのは派生データを持たない材料だけである
                 // （作り手の正本は `IndexMaterial::from_tree` の呼び出し元）。並列化の額と却下の理由は
                 // `PERFORMANCE.md`「却下: `compute_wave1` の kana 分岐を並列にする（#1526）」。
                 //
@@ -504,8 +504,8 @@ impl SearchEngine {
     ///   **全経路で**このフラグを反映する
     ///
     /// 不変条件: **`kana_lower_names` をアリーナへの逐次 push で組み直してはならない**（#1056）——
-    /// ここはキャッシュヒット起動が毎回通る経路であり、逐次化すると `to_kana` の全件適用が秒オーダーで
-    /// 起動に乗る（額は `PERFORMANCE.md`「採用: `kana_lower_names` も文字列アリーナで持つ」が正本）。
+    /// ここは走査して保存する経路（cache-miss・再構築・昇格）が通り、逐次化すると `to_kana` の全件適用が
+    /// 秒オーダーで乗る（キャッシュヒット起動の kana は [`Self::set_kana`] が建てる）（額は `PERFORMANCE.md`「採用: `kana_lower_names` も文字列アリーナで持つ」が正本）。
     /// v11 の列ファイルは、migemo が有効で
     /// 建てたときだけ kana を連結バイト列のまま持つ（#1563）。ここ（導出した派生データから建てる
     /// 経路）は毎回組む。塊併合の結線（順序保存と底上げ）を
@@ -540,8 +540,8 @@ impl SearchEngine {
                 // 得るものは同じ分割である）。
                 //
                 // **塊ごとに組んでから併合する。** アリーナへの push は逐次だが、
-                // **ここを逐次化してはならない**——この経路はキャッシュヒット起動が毎回通り、
-                // `to_kana` の全件適用が秒オーダーで**毎起動に**乗る（額は `PERFORMANCE.md`「採用: `kana_lower_names` も文字列アリーナで持つ」が正本）。
+                // **ここを逐次化してはならない**——この経路は走査して保存するたびに通り、
+                // `to_kana` の全件適用が秒オーダーで乗る（額は `PERFORMANCE.md`「採用: `kana_lower_names` も文字列アリーナで持つ」が正本）。
                 // `chunks` + `collect` は順序を保つので、併合は受け取った順に繋ぐだけでよい。
                 //
                 // **この結線を守るのは `kana_column_survives_chunked_parallel_merge` である**

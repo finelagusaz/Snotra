@@ -317,11 +317,11 @@ fn path_merge_keeps_the_sorted_prefix_even_though_the_whole_tree_is_no_longer_so
 /// 出力に添えられなければ、パスクエリのフレームコストは読めない**（tie-break の経路が
 /// 分からないため）。
 ///
-/// **変異を注入して落ちることを実測してある**（2026-08-13）。`extend_with_roots` の早期 return を
-/// `if false && entries.is_empty()` へ潰すと、**ケース 3 だけが落ちる**（ケース 1 はマージを通らないので
-/// 通過する）。**ケース 1 とケース 3 を同じ計算にしてはならない理由がここにある**——同じにすると
-/// この変異で 2 ケースが同時に落ち、「空マージがフラグを下ろす」退行と「マージ前からフラグが偽」の退行を
-/// 区別できなくなる（レビュー M-2）。
+/// **早期 return を外す変異では落ちない**（2026-12-11 実測。tree・prepared の両方の形）。今の実装では
+/// フラグを `sorted_prefix_len == len()` から導くので、空の追記はフラグを動かさない。ケース 3 が
+/// 捕まえるのは、空のマージでフラグを下ろす（範囲を落とす・`len` を変える）退行である。
+/// **ケース 1 とケース 3 を同じ計算にしてはならない**——同じにすると「空マージがフラグを下ろす」退行と
+/// 「マージ前からフラグが偽」の退行を区別できなくなる（レビュー M-2）。
 /// **`Engine::sorted_by_path` の本体を `true` リテラルへ潰す変異でも実測してある**——
 /// ケース 4 の**偽の側だけ**が落ちる（真の側は検出されない）。恒真の退行を検出するのはこの 1 本である。
 ///
@@ -376,7 +376,7 @@ fn path_merge_lowers_the_sort_flag_only_when_it_actually_adds_entries() {
         // 1. **基準線**——マージを 1 度も通さない。整列済みの入力ゆえフラグは立つ（速い経路）。
         assert!(
             SearchEngine::from_material(build(None), false).sorted_by_path(),
-            "整列済みの入力でフラグが立っていない（`sort_entries_canonical` を通してある）"
+            "{form}: 整列済みの入力でフラグが立っていない（`sort_entries_canonical` を通してある）"
         );
 
         let path_entry = || {
@@ -396,7 +396,7 @@ fn path_merge_lowers_the_sort_flag_only_when_it_actually_adds_entries() {
         //    `path_merge_keeps_the_sorted_prefix_even_though_the_whole_tree_is_no_longer_sorted` が持つ）。
         assert!(
             !SearchEngine::from_material(build(Some(path_entry())), false).sorted_by_path(),
-            "PATH エントリを足したのに全体の整列が主張されたまま（範囲を測り直す実装が入った？\
+            "{form}: PATH エントリを足したのに全体の整列が主張されたまま（範囲を測り直す実装が入った？\
          入れるなら `extend_with_roots` の doc が却下の理由を持っている）"
         );
 
@@ -404,7 +404,7 @@ fn path_merge_lowers_the_sort_flag_only_when_it_actually_adds_entries() {
         //    ——ケース 1 と違い、`extend_with_path_entries` を**実際に通したうえで**フラグが残る。
         assert!(
             SearchEngine::from_material(build(Some(Vec::new())), false).sorted_by_path(),
-            "空の PATH マージがフラグを下ろした（`extend_with_roots` の早期 return が壊れている）"
+            "{form}: 空の PATH マージがフラグを下ろした"
         );
 
         // 4. **`Engine` 段の passthrough を両方向で通す。** 計測コードが読むのはこの段であり、ここが
@@ -423,7 +423,7 @@ fn path_merge_lowers_the_sort_flag_only_when_it_actually_adds_entries() {
         );
         assert!(
             engine_sorted.sorted_by_path(),
-            "`Engine` の passthrough が真を返せていない（`SearchEngine` 段とずれている）"
+            "{form}: `Engine` の passthrough が真を返せていない（`SearchEngine` 段とずれている）"
         );
         let engine_unsorted = crate::engine::Engine::from_material(
             build(Some(path_entry())),
@@ -432,7 +432,7 @@ fn path_merge_lowers_the_sort_flag_only_when_it_actually_adds_entries() {
         );
         assert!(
             !engine_unsorted.sorted_by_path(),
-            "`Engine` の passthrough が恒真になっている（計測コードが遅い経路を速い経路として刷る）"
+            "{form}: `Engine` の passthrough が恒真になっている（計測コードが遅い経路を速い経路として刷る）"
         );
     }
 }

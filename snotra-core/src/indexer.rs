@@ -115,7 +115,7 @@ impl IndexMaterial {
     /// 索引のロードと並行させるので、列挙と照合を分けて呼ぶ（#1563）。
     pub fn reject_path_candidates(&self, candidates: PathCandidates) -> Vec<AppEntry> {
         match &self.inner {
-            Material::Tree { tree, .. } => reject_path_candidates_over(candidates, tree),
+            Material::Tree { tree } => reject_path_candidates_over(candidates, tree),
             Material::Prepared { engine, .. } => engine.reject_path_candidates(candidates),
         }
     }
@@ -123,7 +123,7 @@ impl IndexMaterial {
     /// エントリの数（PATH エントリを含む）。
     pub fn len(&self) -> usize {
         match &self.inner {
-            Material::Tree { tree, .. } => tree.len(),
+            Material::Tree { tree } => tree.len(),
             Material::Prepared {
                 engine,
                 path_entries,
@@ -138,7 +138,7 @@ impl IndexMaterial {
     /// 全エントリを `AppEntry` へ戻す（実データを corpus として読む入口・[`load_cached_entries`]）。
     pub(crate) fn materialize(&self) -> Vec<AppEntry> {
         match &self.inner {
-            Material::Tree { tree, .. } => tree.materialize(),
+            Material::Tree { tree } => tree.materialize(),
             Material::Prepared {
                 engine,
                 path_entries,

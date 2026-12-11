@@ -41,7 +41,7 @@ cargo doc --workspace --no-deps --document-private-items                        
 - **fmt が赤いときは `cargo fmt --all` を打つ**（#858）
   - 検査（`cargo fmt --all -- --check`）と修復（`cargo fmt --all`）は別のコマンドで、`--check` は直さない
   - 差分を読んで手で直さない。機械が持つ判定を、人が写す作業になるからである
-  - 整形の様式は rustfmt の既定とし、`rustfmt.toml` を置かない。行幅・ヒューリスティクス・style edition を変えた設定で、既定より整形差分（drift）が有意に減るものは無かった。edition の移行は drift の原因ではない（#861）
+  - 整形の様式は rustfmt の既定とし、`rustfmt.toml` を置かない。行幅・ヒューリスティクス・style edition を変えた設定と既定の 7 通りを比べ、既定より整形差分（drift）が有意に減るものは無かった。edition の移行も drift の原因ではなかった（#861）
 - カテゴリ A のコマンドは、いずれも CI（`ci.yml` の rust-check）が PR で自動実行する（「CI/CD メモ」の対応表）。ローカルで自動実行する仕組みは無い
 - **`check` / `clippy` には `--workspace` を使う**（#500）
   - crate 名を `-p` で列挙すると、`Cargo.toml` の `members` の写しになる。5 つ目の crate を足したとき、CI と本ファイルが同じ誤りを共有し、気づかれないまま漏れる。`--workspace` なら、cargo に SSOT を読ませられる
@@ -256,7 +256,7 @@ npm run plan:check               # /implement の入口と /start-issue の承�
 ```
 
 - **`race:boundaries` の `--base` は省略できない。** 分岐元が `main` なら、`git fetch` を済ませてから `origin/main` を渡す（起点の選び方は `AGENTS.md`「検証の作法（全タスク共通）」）。別の feature ブランチから切ったブランチでは、その分岐元を渡す。差分と未追跡のファイルがともに空なら、非ゼロで止まる。未コミット分が落ちる素の `git diff` を許さないためである（`..` / `...` の 2 点形が作業ツリーを見ない罠は、「検証の作法」の一般則と同根・#922）。出力の仕様（種別の定義・検出パターン・0 件の明示）は `scripts/race-boundaries.mjs` が SSOT で、候補の読み方と 0 件の意味は `/race-check` が持つ
-- **`prose:sweep` は、失敗を 0 件として印字しない**（`git grep` の失敗は exit 1、引数の誤りは exit 2）。出力の仕様（面の分類・語ごとの 0 件・★未掲載・☆行未掲載）は `scripts/prose-sweep.mjs` が SSOT で、★・☆ の裁き方は `/plan-review` が持つ。PowerShell から打つときは、「PowerShell で npm run へ引数を渡すとき」に従う。従わないと `--plan` が npm に吸われて黙って消える（#1300）。見出し行に `--plan なし` と出るので、落ちたことは出力で分かる
+- **`prose:sweep` は、失敗を 0 件として印字しない**（`git grep` の失敗は exit 1、引数の誤りは exit 2）。出力の仕様（面の分類・語ごとの 0 件・★未掲載・☆行未掲載）は `scripts/prose-sweep.mjs` が SSOT で、★・☆ の裁き方は `/plan-review` が持つ。PowerShell から打つときは、「PowerShell で npm run へ引数を渡すとき」に従う。従わないと `--plan` が npm に吸われて黙って消えうる（#1300）。見出し行に `--plan なし` と出るので、落ちたことは出力で分かる
 - **`merge:pr` は書き込み（マージと、exit 0 の後の、本体がマージしたブランチに居るときの `main` への切り替えとローカルブランチの削除、本体のローカル `main` の fast-forward）を伴う。** ただし `--dry-run` を付けたときは、マージ前の検査だけを行い、マージせずに止まる（#1318）。人が `/merge-pr` で起動するもので、終了コードの意味と次の一手は `/merge-pr` が、使い方と構造は `scripts/merge-pr.mjs` が持つ
 - **`plan:check` の不成立は exit 3 で、exit 1 ではない。** 0 と 3 以外はすべて「判定できない」と読む（node がロードの前に落ちると 1 になるので、1 を不成立に使うと区別できない）。判定の述語の正本は `scripts/plan-check.mjs` で、結果をどう読むかは `/implement`「1a」と `/start-issue`「5c. 承認」が持つ
 
@@ -344,7 +344,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
   - skip へ至る見逃しの経路は、構造的に無くなった。ほかの経路（実行ファイルの不在・`hotkey:registered` の未観測・`egui_show:done` の未観測・`egui_results:show` の未観測・クエリが A-Z の単字でない）は、いずれも exit≠0 で赤になる
   - `smoke.yml` のステップの順序も自由になった。両 smoke が自分の検証用プロファイルを持つので、startup smoke の 5 回の起動が egui smoke の seed を壊すことはない（#803・#804）
 - **索引の規模に依存する性能は、smoke では測れない**（#1004）
-  - `smoke-egui.ps1` は scan 対象を上書きする引数を持たず、seed する索引の規模は固定である（正本は同スクリプトの seed）。そのため、索引の件数をゲートに持つ検知器を置くと、CI でもローカルでも永久に SKIP になる。「発火しえない検出器」になる（#930）
+  - `smoke-egui.ps1` は scan 対象を上書きする引数を持たず、seed する索引の規模は固定である（正本は同スクリプトの seed）。そのため、索引の件数をゲートに持つ検知器を置くと、CI でもローカルでも永久に SKIP になる。#930 の言う「発火しえない検出器」になる
   - 規模に依存しない検知器なら置ける（`scripts/lib/SnotraTraceInvariants.psm1` の H7 は seq の大小しか見ない）
   - 索引の規模に依存するフレーム性能は、実運用点での手動計測が唯一の観測手段である。その読み方は `PERFORMANCE.md`「計測と受け入れ基準」が持つ
 - **smoke が赤いときは、`--- 失敗時の証拠 ---` ブロックを先に読む**（#690 follow-up）

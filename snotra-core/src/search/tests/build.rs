@@ -505,7 +505,7 @@ fn path_merge_after_cache_miss_agrees_with_deriving_over_the_extended_tree() {
 
 /// **派生データを持たない材料でもツリーは伸びる**（`IndexMaterial::extend_with_path_entries`）。
 ///
-/// **この分岐は到達可能な製品経路である。** どの経路がツリーの形を返すかの正本は、`indexer/cache.rs` の `save_cache_sorted` と `load_cache_in` の分岐である。**「起こりえない状態のテスト」として削らないこと。**
+/// **この分岐は到達可能な製品経路である。** 初回起動（`main` が空のツリーから材料を作る）がそうであり、ほかの作り手は `IndexMaterial::from_tree` の呼び出し元である。**「起こりえない状態のテスト」として削らないこと。**
 ///
 /// 守るのは 1 つ: ツリーの形でも PATH エントリがツリーへ足されること。落ちると **panic も型エラーも出ず、PATH 経由でしか届かないプログラムが検索から静かに消える**だけである（上の検知器は列ファイルの形しか通らないので、この誤りには当たらない）。
 ///

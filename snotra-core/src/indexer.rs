@@ -1,7 +1,7 @@
 //! 索引の材料（[`IndexMaterial`]）と、スキャン・`index.bin` 入出力・PATH 走査を
 //! 責務ごとに分けた子モジュールの索引。
 //!
-//! 材料の形（ツリーか、列ファイルを解析した索引か）をほどくのは、索引を建てる側
+//! 製品で材料の形（ツリーか、列ファイルを解析した索引か）をほどくのは、索引を建てる側
 //! （`crate::search` の `SearchEngine::from_material`）だけである。
 //!
 //! **crate の外から見える名前はここの re-export が決める。** 子モジュールは private ゆえ、
@@ -47,8 +47,8 @@ pub struct AppEntry {
 
 /// 索引の材料。**形は 2 つある**（#1563）。
 ///
-/// - ツリー: 派生データを持たない。組み立て（`SearchEngine::from_material`）がツリーから導く。どの経路が
-///   この形を返すかの正本は、`indexer/cache.rs` の `save_cache_sorted` と `load_cache_in` の分岐である
+/// - ツリー: 派生データを持たない。組み立て（`SearchEngine::from_material`）がツリーから導く。作り手は
+///   [`Self::from_tree`] の呼び出し元である（初回起動の空の材料もここに入る。数えるのは LSP に任せる）
 /// - 列ファイルを解析して全件を検証した索引（`index.bin` の列ファイルをメモリマップしたもの）。PATH エントリは
 ///   組み立てまで持ち越し、`SearchEngine::from_material` が末尾へ足す
 ///

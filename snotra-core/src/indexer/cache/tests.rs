@@ -1667,6 +1667,23 @@ fn config_hash_changes_with_different_scan() {
     assert_ne!(hash1, hash2);
 }
 
+/// `include_folders` だけを変えてもハッシュが変わる（読み落とすと、フォルダを含める設定へ
+/// 切り替えても cache-hit のまま古い索引を使い続ける）。
+#[test]
+fn config_hash_changes_with_include_folders() {
+    let scan = |include_folders| {
+        vec![ScanPath {
+            path: "C:\\Tools".to_string(),
+            extensions: vec![".exe".to_string()],
+            include_folders,
+        }]
+    };
+    assert_ne!(
+        compute_config_hash(&scan(false), false),
+        compute_config_hash(&scan(true), false)
+    );
+}
+
 #[test]
 fn with_index_write_lock_holds_lock_during_closure() {
     let _serial = INDEX_LOCK_TEST_GUARD

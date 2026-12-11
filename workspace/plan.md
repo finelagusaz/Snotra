@@ -87,16 +87,16 @@
 
 ### Phase 1: ビット列
 
-- [ ] `Bits::from_words` を足し、`push`・`shrink_to_fit` を `pub(crate)` にする
-- [ ] `plain_segments`・`plain_segment_at` を仮実装（全件 `false`）で足し、`plain_segment_bits_match_byte_scan` が赤になることを見る
-- [ ] `segment_is_plain`・`plain_segment_bits` を足し、`adopt`・`from_parts`・`extend_with_roots` から使い、テストを緑にする
-- [ ] `footprint_rows`・`shrink_to_fit` に `plain_segments` を足す
+- [x] `Bits::from_words` を足し、`push`・`shrink_to_fit` を `pub(crate)` にする
+- [x] `plain_segments`・`plain_segment_at` を仮実装（全件 `false`）で足し、`plain_segment_bits_match_byte_scan` が赤になることを見る（仮実装で `build: "C:\\a"` のビットが違う、の assert で赤になった）
+- [x] `segment_is_plain`・`plain_segment_bits` を足し、`adopt`・`from_parts`・`extend_with_roots` から使い、テストを緑にする
+- [x] `footprint_rows`・`shrink_to_fit` に `plain_segments` を足す
 
 ### Phase 2: 近道の置き換え
 
-- [ ] `boundary_match` をビットの参照へ置き換え、`name`・`ext` を `Boundary` のときだけ引く（それ以外は空のスライスを `child_match` へ渡す）
-- [ ] `with_parent_match`・`child_match` の doc を直す（`child_match` の本体は変えない）
-- [ ] `cargo test -p snotra-core` と `npm run governance:check` を通す
+- [x] `boundary_match` をビットの参照へ置き換え、`name`・`ext` を `Boundary` のときだけ引く（それ以外は空のスライスを `child_match` へ渡す）
+- [x] `with_parent_match`・`child_match` の doc を直す（`child_match` の本体は変えない）
+- [x] `cargo test -p snotra-core` と `npm run governance:check` を通す
 
 ### Phase 3: 計測と記録
 

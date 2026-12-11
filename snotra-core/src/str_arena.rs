@@ -80,6 +80,19 @@ impl Bits {
         }
     }
 
+    /// 所有の語から組む（本体を持たない）。`words` はちょうど `len` ビットを収める語数で、
+    /// `len` より後ろのビットは 0 であること——[`Self::push`] は立てるだけで落とさないので、
+    /// 後ろに 1 が残っていると、足したビットが黙って 1 になる。
+    pub(crate) fn from_words(words: Vec<u64>, len: usize) -> Self {
+        debug_assert_eq!(words.len(), len.div_ceil(64));
+        debug_assert!(len.is_multiple_of(64) || words.last().is_none_or(|w| w >> (len % 64) == 0));
+        Self {
+            words,
+            len,
+            ..Self::default()
+        }
+    }
+
     fn with_capacity(n: usize) -> Self {
         Self {
             words: Vec::with_capacity(n.div_ceil(64)),
@@ -87,7 +100,7 @@ impl Bits {
         }
     }
 
-    fn push(&mut self, bit: bool) {
+    pub(crate) fn push(&mut self, bit: bool) {
         if self.len.is_multiple_of(64) {
             self.words.push(0);
         }
@@ -127,7 +140,7 @@ impl Bits {
         }
     }
 
-    fn shrink_to_fit(&mut self) {
+    pub(crate) fn shrink_to_fit(&mut self) {
         self.words.shrink_to_fit();
     }
 

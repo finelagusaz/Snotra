@@ -4,7 +4,8 @@
 //! SPEC §4.2。Unicode の合成（NFC）とラテン文字の折りたたみ `fold_latin` を含む。変える文字が
 //! 無ければ `Cow` で借用）、パスマッチの照合用の合成 `compose_for_path_match`、
 //! 履歴クエリキー正規化 `normalize_history_query_key`、検索/インデクサ
-//! 双方が使う `char_bitmask`（bits 0-25 = a-z, 26-35 = 0-9）を一元定義する。正規化が冪等である
+//! 双方が使う `char_bitmask`（bits 0-25 = a-z, 26-35 = 0-9）、migemo のかな変換 `to_kana`
+//! （wana_kana の欠陥の回避を含む）を一元定義する。正規化が冪等である
 //! ことは全コードポイントの検知器と 2 字の列の検知器で固定してある。
 
 use std::borrow::Cow;
@@ -15,9 +16,83 @@ use nucleo_matcher::chars::{normalize as nucleo_normalize, to_lower_case};
 
 /// ASCII ローマ字をひらがなに変換する（カタカナもひらがなに正規化）。
 /// 非 ASCII 文字（漢字など）はそのまま通過する。
+///
+/// # 合成できない半角の濁点・半濁点の回避
+///
+/// wana_kana 5.0.0 の `to_hiragana` は、直前の字と合成できない半角の濁点・半濁点（U+FF9E・U+FF9F。
+/// `ｱﾞ` や先頭の `ﾞ`）で戻らない（debug ではパニック、release では無限ループ・上流 issue
+/// PSeitz/wana_kana_rust#26・#1637）。そこで、合成できない印を私用領域（Private Use Area）の字
+/// U+E000 に置き換えてから変換し、出力の U+E000 を元の字へ前から順に戻す。印は出力にそのまま残り、
+/// 前後の字の変換に影響しない。入力に元からある U+E000 も同じく置き換えの対象として覚えておく
+/// （U+E000 は変換で 1 字ずつ順序を保って素通しされるので、順で戻せる）。
+///
+/// `to_hiragana` が戻る入力の出力は 1 字も変えない。kana の列は `index.bin` に保存されるので、
+/// 変えると保存済みの列の意味が変わる。この一致と、合成できる字の集合の写しのずれは、
+/// `tests/to_kana_halfwidth_marks.rs` の差分照合が守る。
+///
+/// 撤去条件: wana_kana を上流の修正を含む版へ上げたら、同じファイルの
+/// `raw_wana_kana_still_fails_on_a_lone_halfwidth_dakuten` が赤くなる。そのとき回避ごと外す。
 pub fn to_kana(s: &str) -> String {
     use wana_kana::ConvertJapanese;
-    s.to_hiragana()
+    if !s.contains([HALFWIDTH_DAKUTEN, HALFWIDTH_HANDAKUTEN]) {
+        return s.to_hiragana();
+    }
+    let mut replaced = String::with_capacity(s.len());
+    let mut originals = Vec::new();
+    let mut any_mark = false;
+    let mut prev = None;
+    for c in s.chars() {
+        let mark = is_mark_that_cannot_combine(prev, c);
+        any_mark |= mark;
+        if mark || c == PRIVATE_USE_STANDIN {
+            originals.push(c);
+            replaced.push(PRIVATE_USE_STANDIN);
+        } else {
+            replaced.push(c);
+        }
+        prev = Some(c);
+    }
+    if !any_mark {
+        return s.to_hiragana();
+    }
+    let converted = replaced.to_hiragana();
+    let mut originals = originals.into_iter();
+    let out: String = converted
+        .chars()
+        .map(|c| {
+            if c == PRIVATE_USE_STANDIN {
+                originals.next().unwrap_or(PRIVATE_USE_STANDIN)
+            } else {
+                c
+            }
+        })
+        .collect();
+    debug_assert!(
+        originals.next().is_none(),
+        "to_hiragana が U+E000 を素通ししなかった: {s:?}"
+    );
+    out
+}
+
+const HALFWIDTH_DAKUTEN: char = '\u{FF9E}';
+const HALFWIDTH_HANDAKUTEN: char = '\u{FF9F}';
+
+/// [`to_kana`] が合成できない印の代わりに置く私用領域の字。
+const PRIVATE_USE_STANDIN: char = '\u{E000}';
+
+/// 半角の濁点・半濁点 `c` が、直前の字 `prev` と合成できないか。
+///
+/// 字の集合は wana_kana 5.0.0 の半角の変換の木の写しである。木は深さ 2 で 2 段目は印の葉だけなので、
+/// 合成できるかは直前の 1 字だけで決まる。写しのずれは `tests/to_kana_halfwidth_marks.rs` が検知する。
+fn is_mark_that_cannot_combine(prev: Option<char>, c: char) -> bool {
+    const DAKUTEN_BASES: &str = "ｳｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾊﾋﾌﾍﾎ";
+    const HANDAKUTEN_BASES: &str = "ﾊﾋﾌﾍﾎ";
+    let bases = match c {
+        HALFWIDTH_DAKUTEN => DAKUTEN_BASES,
+        HALFWIDTH_HANDAKUTEN => HANDAKUTEN_BASES,
+        _ => return false,
+    };
+    !prev.is_some_and(|p| bases.contains(p))
 }
 
 /// [`normalize_for_match`] + パス区切り文字（`/` `¥`）を `\` に統一する。
@@ -563,6 +638,26 @@ mod tests {
         assert_eq!(to_kana("ﾜﾅｶﾅ"), "わなかな");
         // 半角濁点（ﾞ U+FF9E）の合成も全角と同じく濁音ひらがなになる。
         assert_eq!(to_kana("ｶﾞ"), "が");
+    }
+
+    #[test]
+    fn to_kana_keeps_halfwidth_marks_that_cannot_combine() {
+        // 直前の字と合成できない半角の濁点・半濁点は、そのまま残り、前後の変換に影響しない（#1637）。
+        // wana_kana 5.0.0 の to_hiragana はこれらの入力で戻らない。
+        assert_eq!(to_kana("ｱﾞ"), "あﾞ");
+        assert_eq!(to_kana("ﾞ"), "ﾞ");
+        assert_eq!(to_kana("ﾟ"), "ﾟ");
+        assert_eq!(to_kana("aﾞ"), "aﾞ");
+        assert_eq!(to_kana("ｶﾞﾞ"), "がﾞ");
+        assert_eq!(to_kana("ｶﾟ"), "かﾟ");
+        assert_eq!(to_kana("ﾞｱ"), "ﾞあ");
+    }
+
+    #[test]
+    fn to_kana_still_combines_halfwidth_marks_with_their_bases() {
+        assert_eq!(to_kana("ｶﾞ"), "が");
+        assert_eq!(to_kana("ﾊﾟ"), "ぱ");
+        assert_eq!(to_kana("ｳﾞ"), "ゔ");
     }
 
     #[test]

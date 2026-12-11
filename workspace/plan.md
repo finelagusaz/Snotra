@@ -37,14 +37,14 @@
 
 ### Phase 1: Red
 
-- [ ] `search/tests/migemo.rs` に、名前 `ｱﾞ`・`ﾞ`・`aﾞ`・`ｶﾞﾞ` を持つエントリで `SearchEngine::new_with_migemo(.., true)` を建て、構築が戻ることと、kana の列の該当要素が受け入れ条件 3 の値であることを確かめるテストを足す（修正前は debug でパニックする）。
-- [ ] `query.rs` の `mod tests` に、受け入れ条件 3 の例と、合成できる組（`ｶﾞ` → `が`・`ﾊﾟ` → `ぱ`・`ｳﾞ` → `ゔ`）が変わらないことの単体テストを足す。
-- [ ] `snotra-core/tests/to_kana_halfwidth_marks.rs` に差分照合を置く（下の「テスト方針」）。修正前は `to_kana` 自身がパニックして赤になることを確かめる。
+- [x] `search/tests/migemo.rs` に、名前 `ｱﾞ`・`ﾞ`・`aﾞ`・`ｶﾞﾞ` を持つエントリで `SearchEngine::new_with_migemo(.., true)` を建て、構築が戻ることと、kana の列の該当要素が受け入れ条件 3 の値であることを確かめるテストを足す（修正前は debug でパニックする）。
+- [x] `query.rs` の `mod tests` に、受け入れ条件 3 の例と、合成できる組（`ｶﾞ` → `が`・`ﾊﾟ` → `ぱ`・`ｳﾞ` → `ゔ`）が変わらないことの単体テストを足す。
+- [x] `snotra-core/tests/to_kana_halfwidth_marks.rs` に差分照合を置く（下の「テスト方針」）。修正前は `to_kana` 自身がパニックして赤になることを確かめる。
 
 ### Phase 2: Green
 
-- [ ] `query.rs` の `to_kana` を「設計」のとおりに直し、doc に次を書く: 何を回避しているか（wana_kana 5.0.0 が合成できない半角の印で戻らない・上流 issue PSeitz/wana_kana_rust#26）、止まらない入力の出力を変えない理由（kana 列が `index.bin` に保存される）、撤去条件（wana_kana を上流の修正を含む版へ上げたら、差分照合の「生の wana_kana が止まる」検知器が赤くなるので、そのとき回避ごと外す）。
-- [ ] `query.rs` の `//!` に `to_kana` の責務が書かれていなければ一言足す。
+- [x] `query.rs` の `to_kana` を「設計」のとおりに直し、doc に次を書く: 何を回避しているか（wana_kana 5.0.0 が合成できない半角の印で戻らない・上流 issue PSeitz/wana_kana_rust#26）、止まらない入力の出力を変えない理由（kana 列が `index.bin` に保存される）、撤去条件（wana_kana を上流の修正を含む版へ上げたら、差分照合の「生の wana_kana が止まる」検知器が赤くなるので、そのとき回避ごと外す）。
+- [x] `query.rs` の `//!` に `to_kana` の責務が書かれていなければ一言足す。
 
 ### Phase 3: 検証
 

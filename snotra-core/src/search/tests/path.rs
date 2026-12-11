@@ -1924,8 +1924,9 @@ fn path_boundary_falls_back_when_needle_is_too_long_for_automaton() {
 /// `with_name_for_test` を通る `from_parts`・`extend_with_roots`）の後で見る。
 ///
 /// fixture は、非 ASCII の名前・非 ASCII の拡張子・非 ASCII の親の下の ASCII の葉（ビットは自分の 1 段だけを見る）・
-/// 区切り入りの名前・PATH の根を含み、64 件の語の境界を跨ぐ（根を足すのは、語の途中から）。根には、フルパスが
-/// ASCII で区切りを含まないものも置く——根の 1 段（`table` のフルパス）だけでは偽にならず、根であることで偽になる形である。
+/// 区切り入りの名前・PATH の根を含み、64 件の語の境界を跨ぐ（根を足すのは、語の途中から）。`build` を通る根には、
+/// フルパスが ASCII で区切りを含まないもの（`tool`）も置く——根の 1 段（`table` のフルパス）だけでは偽にならず、
+/// `plain_segment_bits` が根を除くことで偽になる形である。
 #[test]
 fn plain_segment_bits_match_byte_scan() {
     use crate::index_tree::NO_PARENT;
@@ -1936,6 +1937,7 @@ fn plain_segment_bits_match_byte_scan() {
         ("C:\\".into(), true),
         ("C:\\a".into(), true),
         ("C:\\日本".into(), true),
+        ("tool".into(), true),
         ("C:\\a\\é.txt".into(), false),
         ("C:\\a\\x.tñt".into(), false),
         ("C:\\a\\xy.exe".into(), false),
@@ -1997,7 +1999,6 @@ fn plain_segment_bits_match_byte_scan() {
     let roots = [
         make_entry("node.exe", "C:\\Program Files\\nodejs\\node.exe"),
         make_entry("git.exe", "C:\\Program Files\\Git\\cmd\\git.exe"),
-        make_entry("tool", "tool"),
     ];
     let mut extended = PathStore::build(entries);
     extended.extend_with_roots(&roots);

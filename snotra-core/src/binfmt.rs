@@ -132,12 +132,24 @@ impl BinFile {
             let _ = fs::create_dir_all(dir);
         }
         let tmp = self.path.with_extension("bin.tmp");
-        if fs::write(&tmp, bytes).is_err() {
-            return false;
+        let replaced = fs::write(&tmp, bytes).is_ok() && self.replace_with(&tmp, &mut rename);
+        if !replaced {
+            // 置き換えなかった tmp は消す。書きかけ（ディスクが一杯のときなど）も同じで、
+            // `index.bin` なら数十 MiB を残す。
+            let _ = fs::remove_file(&tmp);
         }
+        replaced
+    }
+
+    /// 書き終えた `tmp` で `self.path` を置き換える。
+    fn replace_with(
+        &self,
+        tmp: &Path,
+        rename: &mut impl FnMut(&Path, &Path) -> std::io::Result<()>,
+    ) -> bool {
         // **元を先に消さない。** `rename` は既存のファイルを置き換えるので、失敗しても元が残る
         // （先に消すと、置き換えの失敗で元が消えたままになる）。
-        let replaced = match rename(&tmp, &self.path) {
+        match rename(tmp, &self.path) {
             Ok(()) => true,
             // 読み取り専用の既存ファイルは置き換えを拒む（Windows）。外して 1 度だけやり直し、
             // やり直しにも失敗したら戻す（保存が失敗したのに保護だけが外れて残らないように）。
@@ -145,19 +157,14 @@ impl BinFile {
                 if e.kind() == std::io::ErrorKind::PermissionDenied
                     && set_read_only(&self.path, false) =>
             {
-                let replaced = rename(&tmp, &self.path).is_ok();
+                let replaced = rename(tmp, &self.path).is_ok();
                 if !replaced {
                     let _ = set_read_only(&self.path, true);
                 }
                 replaced
             }
             Err(_) => false,
-        };
-        if !replaced {
-            // 置き換えなかった tmp は消す（`index.bin` なら数十 MiB を残す）。
-            let _ = fs::remove_file(&tmp);
         }
-        replaced
     }
 
     /// ヘッダーを検証し、**その直後の最初のフィールドだけ**を復号する。

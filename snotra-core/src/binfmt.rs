@@ -579,6 +579,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// **tmp を書けなかったときも、tmp を残さない。** 書き込みの失敗は、tmp の位置に読み取り専用の
+    /// ファイルを置いて作る（書きかけの tmp はディスクを一杯にしないと作れない）。
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_write_leaves_no_tmp() {
+        let dir = temp_dir("binfile_failed_write");
+        let bf = BinFile::new_in(&dir, *b"TEST", 1, "data.bin");
+        assert!(bf.save(&Dummy { value: 1 }), "save");
+        let tmp = dir.join("data.bin.tmp");
+        std::fs::write(&tmp, b"stale").expect("write stale tmp");
+        let mut perms = std::fs::metadata(&tmp).expect("metadata").permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&tmp, perms).expect("set read-only");
+
+        let mut calls = 0;
+        let replaced = bf.save_bytes_with(&[9, 9, 9], |_, _| {
+            calls += 1;
+            Ok(())
+        });
+
+        assert!(!replaced, "失敗を返すこと");
+        assert_eq!(calls, 0, "書けなかった tmp で置き換えないこと");
+        assert!(!tmp.exists(), "tmp を残さないこと");
+        let kept: Dummy = bf.load().expect("元のファイルが残っていること");
+        assert_eq!(kept.value, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// **やり直しにも失敗したら、外した読み取り専用を戻す。** 保存が失敗したのに、利用者が付けた
     /// 保護だけが外れて残らないようにする。
     #[cfg(windows)]

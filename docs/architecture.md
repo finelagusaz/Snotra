@@ -290,7 +290,7 @@ worker は `engine.search` の間じゅう `Mutex<Engine>` を握る（実運用
 | パスマッチ（部分文字列探索） | O(**フルパス長** × クエリ長) | 近道で決まらなかったパスクエリ |
 | 履歴照合 3 種 | O(フルパス長) のハッシュ ×3 | **マッチ成立後**、末尾セグメントの照合が当たったときだけ |
 
-**フルパスは表示名より 1 桁近く長い**（実測は `PERFORMANCE.md`「索引の常駐の内訳」）。組み立てが償却で済むのは `PathCursor` が祖先のチェーンを持ち回り、大半のエントリで巻き戻して 1 段だけ書き足すからである（外れたときは、チェーンに載っている最も深い祖先から書き足す・`search/path_store.rs` が正本）。パスクエリでは、葉のキーも親のキーも組み立てない。チェーンの各段が needle の照合オートマトン（KMP の DFA）の状態を持ち、段の状態は親の状態に自分の 1 段のバイトを流して求まる。子の一致は、そこから縮めた親の照合状態と子の 1 段だけで決まる（縮めた状態からの論証の正本は `formal/Snotra/Search/PathBoundary.lean`、オートマトンとの一致は `search/tests/path.rs` の `path_boundary_automaton_matches_reference_exhaustively`）。
+**フルパスは表示名より 1 桁近く長い**（実測は `PERFORMANCE.md`「索引の常駐の内訳」）。組み立てが償却で済むのは `PathCursor` が祖先のチェーンを持ち回り、大半のエントリで巻き戻して 1 段だけ書き足すからである（外れたときは、チェーンに載っている最も深い祖先から書き足す・`search/path_store.rs` が正本）。パスクエリでは、葉のキーも親のキーも組み立てない。チェーンの各段が needle の照合オートマトン（KMP の DFA）の状態を持ち、段の状態は親の状態に自分の 1 段のバイトを流して求まる。子の一致は、そこから導いた親の照合状態と子の 1 段だけで決まる（親の照合状態からの論証の正本は `formal/Snotra/Search/PathBoundary.lean`、オートマトンとの一致は `search/tests/path.rs` の `path_boundary_automaton_matches_reference_exhaustively`）。
 
 #### パスクエリだけが 2 つの絞り込みを同時に失う
 

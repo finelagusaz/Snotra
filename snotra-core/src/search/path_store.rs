@@ -329,8 +329,9 @@ impl PathStore {
     /// `i` 自身のセグメントを正規化キーの規則で**追記**する（ASCII の小文字化は呼び出し側）。
     ///
     /// 正規化キーの 1 段の書き方。[`Self::key_tail_into`]・参照実装の `normalized_into`・[`PathCursor`] の根が
-    /// ここを通る（カーソルの `append` だけは根でない段を直に書く。理由は同メソッド）。根だけ `trim` する（現物の
-    /// `normalize_entry_key` は全体へ当てるが、末尾側は最終セグメントが担う）。
+    /// ここを通る（カーソルの `materialize` だけは根でない段を直に書く。理由は同メソッド）。根だけ `trim` する
+    /// （現物の `normalize_entry_key` は全体へ当てるが、末尾側は最終セグメントが担う）。根の `trim` は、
+    /// オートマトンへ根を流す `PathCursor::parent_match` にも写してある。
     #[inline]
     fn push_own_segment(&self, buf: &mut String, i: usize) {
         let entry = &self.entries[i];
@@ -533,6 +534,9 @@ pub(super) struct PathAutomaton {
     table: Vec<u16>,
 }
 
+// 表の要素は `u16` で、状態 `m` まで入る。
+const _: () = assert!(PathAutomaton::MAX_NEEDLE_LEN < u16::MAX as usize);
+
 impl PathAutomaton {
     /// 作る needle の長さの上限。表は `m × 256 × 2` B なので、貼り付けた長いクエリで打鍵ごとに大きな
     /// 表を作らない。超えた needle では近道を使わない（結果は変わらない・
@@ -614,7 +618,7 @@ impl PathAutomaton {
         }
     }
 
-    /// 段の状態を、子の照合に使う形（[`ParentMatch`]）へ縮める。`head_len` は needle の最後の `\` の位置。
+    /// 段の状態から、子の照合に使う形（[`ParentMatch`]）を導く。`head_len` は needle の最後の `\` の位置。
     /// `None` は近道を使わないことを表す。
     ///
     /// `Boundary` の条件は「`front(K)` が `h`（needle の最後の `\` より前）で終わる」である。KMP の DFA では、

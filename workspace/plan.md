@@ -157,6 +157,7 @@
 - [x] `PathCursor::parent_match` をオートマトンへ替え、`BoundaryNeedle` と `QueryPlan` を替える
 - [x] `parent_match_state` を `#[cfg(test)]` にする
 - [ ] 検証チェックリストを通す
+  - ラウンド 1（アンカー `2632d5ad`）: verify:tree A,E,F,G green。委譲のレビュー: High 1（M8 の検知漏れ・fixture に親のファイルが無い）・Medium 1（消えた `append` を指す doc）・Low 2（長い needle の境界が未固定・`u16` の上限）・⚠️ 2（`Poison` の doc の厳密さ＝挙動を変えないので残す、訳語「縮める」＝「導く」へ替えた）。変異 14 本で赤 10・生き残り 4（M5a・M11 は結果を変えない、M8・M10' は検知器の穴）。直した 5 件はすべて採り、M8・M10' が赤になることを主ツリーで測った（内容ハッシュで巻き戻しを照合）。実地の確かめ: 該当なし（手順・ツールの挙動を述べる差分ではない）。check スキル: /symmetric-check（`materialize` ↔ `truncate_to`・`clear`・`load_root`、`ChainSeg::new` ↔ `parent_match` の書き込み、すべて対あり）・/dry-check（`feed` の `/`→`\`・小文字化と根の `trim` は意図した写しで、所在を doc に書いた。新たな重複なし）
 
 ### フェーズ 3: 計測と文書
 

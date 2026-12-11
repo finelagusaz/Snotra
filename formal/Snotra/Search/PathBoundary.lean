@@ -11,8 +11,8 @@ Rust の該当部:
 - `parent_match_state`: 親のキーの `find` の結果と、境界の手前（`key[..b]`・`front`）が `h` で終わるか
 - `child_match`: 1 段が `t` で始まるか
 
-製品は `parent_match_state` を通らない。状態を照合オートマトン（`search/path_store.rs` の `PathAutomaton`）から
-縮めて得る（#1635）。`parent_match_state` はテストの参照実装として残り、製品の経路との一致は
+製品は `parent_match_state` を通らない。状態を照合オートマトン（`search/path_store.rs` の `PathAutomaton`）の
+状態から導く（#1635）。`parent_match_state` はテストの参照実装として残り、製品の経路との一致は
 `search/tests/path.rs` の `path_boundary_automaton_matches_reference_exhaustively` が全数の照合で守る。
 
 外部の関数は変数で置く:

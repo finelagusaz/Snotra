@@ -1737,6 +1737,9 @@ fn automaton_fixture() -> crate::search::path_store::PathStore {
         ("C:\\e\u{301}\\a\\b.b", false),
         ("C:\\a\\e\u{301}x", true),
         ("C:\\a\\e\u{301}x\\a.a", false),
+        // 拡張子を持つ親（索引のフォルダは拡張子を持たないが、型は親をファイルにできる）。
+        ("C:\\f.ab", false),
+        ("C:\\f.ab\\a.a", false),
     ] {
         paths.push((p.to_string(), is_folder));
     }
@@ -1879,25 +1882,37 @@ fn path_cursor_materializes_lazily_between_shortcut_and_normalized() {
 }
 
 /// **照合オートマトンを作れない長い needle では近道を使わず、キーを組み立てる経路で同じ結果を返す**
-/// （#1635）。上限は `PathAutomaton` の `MAX_NEEDLE_LEN`。それを 1 バイト超える needle で確かめる。
+/// （#1635）。上限は `PathAutomaton` の `MAX_NEEDLE_LEN`。上限ちょうどの needle では近道を使い、
+/// 1 バイト超える needle では使わないことと、どちらでも同じ葉が当たることを確かめる。
 #[test]
 fn path_boundary_falls_back_when_needle_is_too_long_for_automaton() {
     use crate::search::path_store::PathAutomaton;
     use crate::search::query_plan::prepare_query_plan;
 
-    let name = "b".repeat(PathAutomaton::MAX_NEEDLE_LEN);
-    let leaf = format!("C:\\a\\{name}.exe");
-    let entries = entries_from_paths(&[("C:\\a", true), (leaf.as_str(), false)]);
-    let query = format!("a\\{name}");
-    assert_eq!(query.len(), PathAutomaton::MAX_NEEDLE_LEN + 2);
-    let plan =
-        prepare_query_plan(&query, SearchMode::Substring, &SearchOptions::default()).unwrap();
-    assert!(
-        plan.boundary_needle().is_none(),
-        "上限を超える needle で近道を使おうとした"
-    );
-    let results =
-        SearchEngine::new(entries).search(&query, 8, &empty_history(), SearchMode::Substring);
-    let got: Vec<&str> = results.iter().map(|r| r.path.as_str()).collect();
-    assert_eq!(got, [leaf.as_str()], "キーを組み立てる経路で一致しなかった");
+    for (len, uses_automaton) in [
+        (PathAutomaton::MAX_NEEDLE_LEN, true),
+        (PathAutomaton::MAX_NEEDLE_LEN + 1, false),
+    ] {
+        // クエリは `a\` + name なので、name は 2 バイト短い。
+        let name = "b".repeat(len - 2);
+        let leaf = format!("C:\\a\\{name}.exe");
+        let entries = entries_from_paths(&[("C:\\a", true), (leaf.as_str(), false)]);
+        let query = format!("a\\{name}");
+        assert_eq!(query.len(), len);
+        let plan =
+            prepare_query_plan(&query, SearchMode::Substring, &SearchOptions::default()).unwrap();
+        assert_eq!(
+            plan.boundary_needle().is_some(),
+            uses_automaton,
+            "長さ {len} の needle で近道を使うかが違う"
+        );
+        let results =
+            SearchEngine::new(entries).search(&query, 8, &empty_history(), SearchMode::Substring);
+        let got: Vec<&str> = results.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(
+            got,
+            [leaf.as_str()],
+            "長さ {len} の needle で一致しなかった"
+        );
+    }
 }

@@ -1,0 +1,48 @@
+# adversarial-1648 反証報告（対象: workspace/research.md）
+
+## 全体
+壊せた命題: 0 件（内容の誤りは見つからず）。ただし条件付きで成り立つものと、メモが書いていない前提が 4 つある（下の ⚠️）。
+
+## 測定環境
+- 利用者の %APPDATA%\Snotra\config.toml の [visual]: preset="solarized"、5 色すべてが snotra-settings の PRESETS（Solarized）と一致（bg #002b36 / input #073642 / text #839496 / selected #073642 / hint #586e75）。#RRGGBBAA の半透明は無し。custom_theme のテーブルも無い。
+  → メモの実測前提（プリセットの hex が実際の入力）と、この利用者の実態は一致。visual_snapshot の hex_or フォールバックは経由しない（hex がすべて妥当）。
+- 計測コードの分岐: メモは node（f64）で測った。私は contrast.rs の contrast_ratio / mix を f32 のまま Rust へ写して（scratchpad の f32.rs）走らせ、f64 と f32 のずれが判定を変えないかを確かめた。
+- 枠が接する色: 1px の枠は、内側が入力欄の塗り（パネル）、外側が地（background_color）。メモはパネルとの比だけを測っている（issue の文言どおり）。
+
+## 争点ごとの判定
+
+### 1. 枠の色の経路 — 壊せなかった
+- view.rs の search_input_frame の stroke_color は focused 時 visuals.weak_text_color()、それ以外は TRANSPARENT。呼び出しは 1 か所（view.rs:460）。
+- egui 0.37 の text_edit/builder.rs:693-706 で、frame を渡すと atom_layout_style.frame を丸ごと置き換える。既定の枠（selection.stroke・ホバー stroke）は使われない。
+- 偽にする手順: TextEdit::frame を外すか、search_input_frame の戻り値に hovered 時の stroke を足す変更を入れる。現状のコードにその経路は無い。
+- 他ウィジェット: src-tauri で weak_text_color を読むのは view.rs だけ（git grep で確認。他ファイルの出現は 0 件）。
+
+### 2. 最小の寄せ割合 — 壊せなかった（f64・f32 の両方で再計算）
+- パネルに対して 3:1 に届く最小 k（/32）: Obsidian 1・Paper 0・Solarized 13・Monokai 6。メモと一致。
+- f32 の実測（Rust）: Obsidian k0 2.969 → k1 3.093。Solarized k12 2.9644 → k13 3.0064（余裕 0.006 だが f32 でも届く）。Monokai k5 は 3 未満 → k6 3.162。メモの表の「寄せた色」（838383・666666・697d82・8e8a7a）と一致。
+- 偽にする手順: Solarized の hint か text を 1 ずつ動かす（#586e75 → #586e74 など）と k=13 の余裕 0.006 は崩れうる。プリセット値そのままでは崩れない。
+
+### 3. 枠と hint の分離 — 壊せなかった（実装の仕方への条件付き）
+- 枠と hint の文字色は、いま同じ weak_text_color から来る。分けるには、search_input_frame へ別の値（例: InputVisuals の新フィールド）を渡す必要がある。これは構造上できる。
+- 偽にする手順: 「枠を変えるために weak_text_color へ書く値を変える」実装にすると、hint の文字色も変わる。メモが言う「新しい引数で渡す」形なら偽にならない。
+- main の status 行・トーストは weak_text_color を読まない（view.rs の comment と git grep の両方で確認）。ただし実行時には測っていない（コードの読みと grep のみ）。
+- ⚠️ 新しい値を style 経由で渡す形にすると、view.rs の「3 値」の散文（view.rs 先頭付近・view.rs:786 付近・src-tauri/CLAUDE.md:81）が偽になる。引数で渡すなら関係しない。メモはこの散文群を「触る範囲」に挙げていない。
+
+### 4. 上限 1.0 で必ず届く — 壊せなかった（文字が不透明のとき）
+- mix の端点: a + (b-a)*1.0 は f32 でも厳密に b。f32.rs で 4 プリセットとも mix(hint, text, 32/32) == text を確認。端点の比は text/panel と同じ関数・同じ入力なので、文字/パネル ≥ 3 なら必ず届く。
+- ⚠️ 前提が 1 つ隠れている。文字（text）が #RRGGBBAA の半透明だと、Color32::from_hex は RGB を premultiply するため、端点の RGB は「見える文字の色」ではない。比を測る値と、実際に描かれる色（premultiplied で描く）がずれる。selection_on は「文字の alpha は見ない」で済ませているが、枠は端点が文字そのものになる分、同じ省略は当たらない。偽にする手順: text_color = "#E0E0E040" のような値で、文字/パネル ≥ 3 の判定を premultiply 後の RGB でやり、描かれる色と比べる。
+- ⚠️ ガードの対象も要る: hint とパネル（input_bg）の不透明性。メモは selection_on の半透明ガードを流用すると書いているが、hint の alpha も見る必要がある（hint が半透明なら、寄せた結果を from_rgb で不透明にすると見た目が変わる）。
+
+### 5. 仕様変更で、永続形式は変えない — 壊せなかった
+- SPEC.md の該当は 2 か所: 704 行（規範: ヒント文字色 = 控えめな文字（…フォーカス枠…））と 711 行（as-built: 「hint_text_color の 1px の枠線を描く」）。仕様変更で正しい。SPEC に 3:1 の記述は現状無い（grep の 0 件）。
+- 偽にする手順: 派生を config へ書き戻す、または [visual] にキー（例: focus_ring_color）を足す。描画時の派生のみなら config.toml・index.bin は変わらない。
+- 直す対象の散文はメモのほかにもう 1 つ: visual.rs の `//!` の対応表（「hint・フォーカス枠 | 控えめな文字」・「控えめな文字 … フォーカス枠」）が偽になる（メモは visual.rs の `//!` に触れているが、直す対象とは書いていない）。
+
+## 追加の所見
+- ⚠️ 枠は地（background_color）にも接する。パネルだけで導出しても、4 プリセットでは地との比も 3 を超える（現状の枠/地: Obsidian 3.73・Paper 5.74・Solarized 2.79・Monokai 3.03。パネルの kmin のとき、地との比は Solarized 3.47・Obsidian 3.89・Monokai は k2 で 3.40 なので k6 では 3.40 以上）。つまり 4 プリセットではパネルの導出が地の側も満たす。カスタムテーマで地がパネルより hint に近い色なら、パネルで 3:1 でも地では満たさないことがありうる。issue の範囲（入力欄）外だが、メモはこの選択を書いていない。偽にする手順: bg を hint に近い色（例: bg #666666・input_bg #f2f2f2・text #111111・hint #666666 の類）にして、枠/地の比を測る。
+- ⚠️ 論理色の比だけを測っている。1px の枠が非整数の位置・DPI 倍率で描かれ、アンチエイリアスで見える色が薄まる影響は測っていない（メモも触れていない）。
+- 「寄せ方の上限 0.5 のままでも 4 プリセットは届く」: 正しい（最大 k は Solarized の 13 < 16）。
+
+## 返り値用の要約
+壊せた: 0。壊せなかった: 1・2・3・4・5（4 は文字が不透明のときに限る、3 は枠を別引数で渡すときに限る）。
+⚠️: (a) 文字・hint・パネルの半透明のガード（端点が文字そのものになるため、文字の alpha も効く）、(b) 枠が接する地との比（カスタムテーマ）、(c) アンチエイリアス後の見えは未測定、(d) visual.rs の `//!` の表と、style 経由にした場合の「3 値」の散文が直す対象に入る。

@@ -1,0 +1,240 @@
+# #1648 フォーカス枠のコントラスト — コードから独立に導いた変更範囲
+
+対象 HEAD: ブランチ fix/focus-ring-contrast（ab383cd6 時点のスナップショット。git は操作していない）
+計画書（workspace/plan.md 等）は読んでいない・目にしていない。
+
+## 手続き上の申告
+
+- 1 回だけ、Grep の path にリポジトリルート `C:\workspace\Snotra` を渡した（glob を
+  `{scripts/**,snotra-core/src/**,src-tauri/CLAUDE.md,snotra-settings/CLAUDE.md,snotra-core/CLAUDE.md,docs/**}`
+  に絞った呼び出し）。結果に workspace/ のファイルは現れなかったが、禁止事項の文言には反する。
+- 比の計算は scratchpad の Python（WCAG 2 の式と寄せ方を contrast.rs から写したもの）で行った。
+  issue の 4 値（2.97 / 5.13 / 2.42 / 2.23）は再現した。§0 の派生色の hex は**Python の写しによる
+  予測値**であり、Rust のテストで確定させること（f32 と丸めの差で 1 刻みずれる可能性は排除していない）。
+- 検索できなかった母集団（許可範囲外・未確認）: `formal/`・`PERFORMANCE.md`・`.claude/`・
+  `snotra-settings/SETTINGS-DESIGN.md`・`snotra-egui-*`・ルートの `CLAUDE.md` / `AGENTS.md` 以外の文書。
+  とくに設計点 F は `distinct_from` を一般化するので、`formal/` の `-- 対応:` がこの関数を名指して
+  いれば AGENTS.md「条件別チェック」の formal の行に当たる。**未確認・呼び出し側で `git grep distinct_from formal/` を**。
+
+## 0. 実測（4 プリセット・WCAG 2 の比）
+
+| プリセット | hint/パネル | hint/地 | 文字/パネル | 文字/地 |
+|---|---|---|---|---|
+| Obsidian  | 2.97 | 3.73 | 8.88  | 11.17 |
+| Paper     | 5.13 | 5.74 | 16.87 | 18.88 |
+| Solarized | 2.42 | 2.79 | 4.11  | 4.75  |
+| Monokai   | 2.23 | 3.03 | 10.27 | 13.94 |
+
+distinct_from と同じ方式（hint を text の側へ sRGB で線形に寄せ、1/32 刻みで最初に 3.0 に届いた色）:
+
+| プリセット | 寄せる割合 | 結果 | 枠/パネル | 枠/地 | 枠/文字 |
+|---|---|---|---|---|---|
+| Obsidian  | 1/32 (0.031)  | #838383 | 3.09 | 3.89 | 2.87 |
+| Paper     | 寄せない      | #666666 | 5.13 | 5.74 | —    |
+| Solarized | 13/32 (0.406) | #697d82 | 3.01 | 3.47 | 1.37 |
+| Monokai   | 6/32 (0.188)  | #8e8a7a | 3.16 | 4.29 | 3.25 |
+
+- 4 つとも MAX_MIX=0.5 の内側で 3.0 に届く。Solarized が最も際どい（0.406、比 3.01）。
+- Solarized は 文字/パネル が 4.11 しかない。寄せきっても上限 4.11 で、3.0 に届くこと自体は
+  文字の比で決まる（文字/パネル < 3 のカスタムテーマでは、どう寄せても届かない）。
+- 地との比は、寄せた後の 4 プリセットでは偶然すべて 3 以上（3.47〜6.01）。寄せる前は
+  Solarized 2.79・Obsidian は 3.73。
+
+## 1. 変更が要るファイルとシンボル
+
+### snotra-core/src/config/contrast.rs
+- `distinct_from`（:73）— 下限が `MIN_SELECTION_CONTRAST`（:22, 1.3）に固定で、3:1 には使えない。
+  下限を引数に取る形へ一般化する（例: 内部関数 `lift_toward(fill, under, toward, floor)` を作り、
+  `distinct_from` はそれを 1.3 で呼ぶ薄い包み）か、枠用の公開関数を足す。issue の「distinct_from に揃える」
+  を満たすには、寄せ方（sRGB 線形・1/32 刻み・最初に届いた色・届かなければ最大比）を共有するのが筋。
+- 新定数（例 `MIN_FOCUS_RING_CONTRAST: f32 = 3.0`）— WCAG 1.4.11 の値。`MIN_SELECTION_CONTRAST`
+  の doc（:17-21「値は 4 プリセットの実測から決めた」）と違い、出所が規格であることを doc に書く。
+- `MAX_MIX`（:24-28）— doc の理由「帯の上には toward（選択中の文字の色）が載る」は帯専用。
+  枠にも同じ上限を使うなら理由を足す／分けるなら枠用の上限を置く（下の設計点 A）。
+- `//!`（:1-2）「選択の帯を…寄せる派生（#1578）」— 枠の派生が加わると不完全になる。
+- `distinct_from` の doc「保証の範囲」（:69-72）— 1.3 の下限についての主張（文字/下 ≥ 4.5 なら届く）。
+  3.0 の下限では別の保証になる（格子で測り直すか、保証を書かない）。
+- `snotra-core/src/config/contrast/tests.rs` — 一般化した関数に下限 3.0 のテストを足す
+  （既に届いている色は変えない・届かないときは上限で止まる・同色の退化入力）。
+  `//!`（tests.rs:1）も「選択の帯を…」で同じく不完全になる。
+
+### src-tauri/src/egui_shell/visual.rs
+- `VisualSnapshot`（:128-151）— 枠の色の新フィールド（例 `focus_ring`）。`hint`（:138）は変えない。
+- `visual_snapshot`（:157-197）— `input_bg` の上で hint を text の側へ寄せた枠の色を導く。
+- `selection_on`（:202-213）— 半透明ガードと RGB の出し入れをここが持つ。枠にも同じガードが要るので、
+  下限を引数に取る形へ一般化するか、並ぶ関数（例 `focus_ring_on`）を足す。
+- `//!` の役割表（:34）「控えめな文字 | … フォーカス枠 …」と場所×要素表（:42）「hint・フォーカス枠 |
+  控えめな文字」— 枠は「パネルの上の控えめな文字（寄せた色）」になるので行を分ける（:43 の
+  「文字選択の帯 | パネルの上の選択（selection_on_surface）」と同じ書き方）。
+- `//!`（:51-60）「選択は『どこに置くか』で色が変わる」節 — 寄せる規則を選択に限って書いている。
+  枠にも同じ規則（届いている色は変えない・config もプリセットも書き換えない・半透明なら寄せない）が
+  当たることを書く。
+- tests: 4 プリセット相当の値ではなく、`selection_is_lifted_off_the_surface_it_sits_on`（:300）型の
+  「寄せる」「寄せない（Paper／既定）」「半透明は素通し」の 3 系統を枠についても足す。
+
+### src-tauri/src/egui_shell/view.rs
+- `search_input_frame`（:528-540）— 枠線を `visuals.weak_text_color()` から読んでいる（:530）。
+  hint の文字色を変えずに枠だけを変えるには、枠の色を引数で受ける形にする。
+- doc（:524-526）「枠線は `weak_text_color`（= `hint_text_color`）で…枠線にヒント色を選んだ理由は
+  SPEC.md §11」— 偽になる。
+- 枠の色をどこで運ぶか（設計点 C）:
+  - `SearchInputParams`（:315-330）に足す（推奨）— こちらは「TextEdit へ**渡す**値」で、`text_color`
+    と同じ扱い。枠は `TextEdit::frame` で渡すので型の意味に合い、「テーマ 3 値」の散文を動かさずに済む。
+  - `InputVisuals`（:303-312）に 4 つ目として足す — 「`ui` へ**適用する**値」（:296-297）の定義に
+    合わない（枠は ui.visuals へ書かない）うえ、「3 値」と書いた散文がすべて偽になる。
+- `search_input_ui`（:369-503）の `search_input_frame` 呼び出し（:460-464）— 引数を足す。
+- update() の `SearchInputParams` 構築（:959-968）— `visual.<枠の色>` を詰める。
+- tests:
+  - `test_params`（:1709-1720）— 新フィールド。`test_visuals().hint` と違う非既定色にする
+    （枠が hint を読む退行を見分けるため）。
+  - `search_input_frame_uses_theme_focus_ring_and_corner_radius`（:2235-2261）— 期待値が
+    `test_visuals().hint`（:2239, :2243）で、doc（:2229）が「config のヒント色で描き」。両方変わる。
+    なお現 fixture の hint #1020F0 / input_bg #803020 は比 1.053（Python で計算）なので、描画時に
+    view.rs で派生させる案だと、このテストの期待値がそのまま動く。
+  - `search_input_frame_keeps_outer_margin_and_derives_corner_radius_from_inset`（:2295-2313）—
+    `search_input_frame` の呼び出し 2 か所（:2299, :2308）のシグネチャ追随。
+  - `SearchInputParams { … }` の構築箇所 :1959 / :2157 / :2201 / :2365 / :2468 は 5 つとも
+    `..test_params()` を使っている（-A 付き grep で確認）ので、追随は `test_params`（:1709）と
+    製品の :959 の 2 か所だけ。
+
+### snotra-settings/src/tabs/visual.rs
+- `mod tests` に、4 プリセットの値そのものへ枠の派生を当てる検査を足す（受け入れ条件
+  「4 プリセットで比が 3:1 以上であることをテストで固定する」）。`presets_keep_selection_distinguishable`
+  （:366-396）と同じ形: 比 ≥ 3.0 と、「寄せるのは Obsidian・Solarized・Monokai、Paper は寄せない」
+  の前提を assert（`drawn != hint` が Paper で偽）。値を写したテストを core 側に置かない理由は
+  snotra-settings/CLAUDE.md「例外4」。
+- PRESETS（:19-56）の値は変えない（issue: 描画のときに派生させる案を先に検討）。
+
+### SPEC.md
+- §11 規範（:705）の「選択は、その下の色から見分けられなければならない…」に並ぶ条項として、
+  フォーカス枠とパネルの比 3:1（WCAG 1.4.11）・届いている色は変えない・寄せ先・半透明の扱い・
+  色見本と描画色が違いうること、を足す。
+- §11 as-built（:711）「フォーカス中だけ `hint_text_color` の 1px の枠線を描く」— 偽になる。
+  「selected_row_color を使わないのは…」の理由文は残してよい（今も真）。
+
+### docs/build-commands.md
+- 変更不要。ただしカテゴリ D「`[visual]` の色を変える変更は、非既定色で目視する」（:113）が当たる。
+  `scripts/visual-check-colors.ps1` は background / input_background しか seed せず（:131-135）、
+  枠の色は自動では見ない。
+
+## 2. 変更で偽になる散文（概念語 grep の結果）
+
+grep 語: フォーカス枠 / フォーカスリング / focus ring / 枠線 / ヒント色 / ヒント文字色 / hint_text_color /
+weak_text_color / 控えめな文字 / muted / distinct_from / MIN_SELECTION_CONTRAST。
+範囲と切り詰め: src-tauri/src と snotra-settings/src には概念語を head_limit 0（切り詰めなし）で掛け直した。
+SPEC.md・docs・snotra-core/src・3 つの CLAUDE.md・scripts にも掛けた（いずれも出力は上限未満）。
+src-tauri/src の追加ヒットは layout.rs:72（枠線の太さ 1）・view.rs:50/452-453/491/505-522（太さ・
+フォーカス有無・描くか否か）で、いずれも色に触れず真のまま。snotra-settings/src は app.rs:453
+（設定画面自身のサイドバーの focus ring・別体系）と tabs/visual.rs の distinct_from だけで、偽になるものは無い。
+
+偽になる（現在形の主張が変わる）:
+1. SPEC.md:711 「フォーカス中だけ `hint_text_color` の 1px の枠線を描く」
+2. view.rs:524-526 `search_input_frame` doc「枠線は `weak_text_color`（= `hint_text_color`）」
+3. view.rs:2229 テスト doc「フォーカス中の枠線は config のヒント色で描き」
+4. visual.rs:42 `//!` 表「hint・フォーカス枠 | 控えめな文字」（枠が派生色になる）
+5. visual.rs:51-55 `//!`「選択は…置く場所ごとに distinct_from へ通し…」— 寄せる対象が選択だけという
+   書き方。枠が加わると不完全（偽ではないが、同じ規則の正本がここなので枠も書く必要がある）。
+6. contrast.rs:1-2 `//!`・contrast/tests.rs:1 `//!`「選択の帯を…寄せる派生」— 枠の派生を持つなら不完全。
+7. contrast.rs:24-28 `MAX_MIX` doc — 枠に流用するなら理由が合わない。
+8. contrast.rs:62-72 `distinct_from` doc — 一般化してシグネチャ/下限が変わるなら書き直し。
+
+条件付きで偽になる（枠の色を InputVisuals に 4 つ目として足した場合だけ）:
+9. view.rs:29-34 `//!`「style を経由する 3 値（extreme_bg_color / selection.bg_fill / weak_text_color）」
+10. view.rs:294-302 `InputVisuals` doc「テーマ 3 値」「3 フィールドは同型」
+11. view.rs:335, :342, :969-972 「テーマ 3 値」
+12. view.rs:1725 `test_visuals` doc「3 値とも非既定色」
+13. src-tauri/CLAUDE.md:81「テーマの 3 値（…weak_text_color）は…search_input_ui の入口で適用」
+→ 推奨案（SearchInputParams で渡す）ならこれらは真のまま。ui.visuals へは書かないので
+   「style を経由する」値にも当たらない。
+
+真のまま（確認済み・触らなくてよい）:
+- SPEC.md:704「ヒント文字色 = 控えめな文字（補助の文字・フォーカス枠・押せない状態）。…派生も、この 5 色
+  から決まった式で導く」— 役割の宣言としては真。ただし「フォーカス枠」は派生後も控えめな文字の役割
+  なので、:705 と並べて派生を書けば整合する。
+- SPEC.md:370, :706「ヒント文字色」管理項目の列挙。
+- SPEC.md:713 status 行は「枠線とフォーカスリングは持たない」。
+- SPEC.md:729「hint は hint_text_color で描かれる」— hint の文字色は変えないので真。
+- docs/glossary.md:45 色の役割の語。枠に触れていない。
+- view.rs:309-311 `InputVisuals::hint` doc、:387、:497-498、:935-936、:1005-1006（hint の文字色）。
+- view.rs:410-413 「ここを書いても枠は変わらない（#1578）」— 真のまま。
+- visual.rs:34 役割表「控えめな文字 | … フォーカス枠 …」— 役割としては真（:42 の場所×要素表のほうを直す）。
+- visual.rs:95, :138, :176, :181, :185 スクロールバー・path 色・グリフ（hint を読む）。
+- snotra-settings/CLAUDE.md「例外4」— `presets_keep_selection_distinguishable` を「例」として挙げるだけ。
+  新しい検査は同じ例外の 2 例目になる（追記は任意）。
+- snotra-core/CLAUDE.md の `config/contrast.rs` 索引 — ファイル名だけ。
+- scripts/ — 枠の色・hint を読むスクリプトは見当たらない（visual-check-colors.ps1 は背景と入力欄色）。
+
+## 3. 変えてはならないものと、守るテストの有無
+
+| 変えてはならないもの | 守るテスト | 評価 |
+|---|---|---|
+| hint の文字色（TextEdit の hint = `weak_text_color` = config の hint） | view.rs `search_input_ui_applies_theme_values_to_child_ui_in_the_first_pass`（:2153）が「InputVisuals.hint が子 Ui の weak_text_color に届く」を見る | 部分的。update() で `visual.hint` を詰めること（:981）と、`VisualSnapshot.hint` が config の hint であることを直接見るテストは無い（visual.rs のテストは scrollbar.handle / glyph_file 経由の間接のみ・:381, :385）。InputVisuals の doc（:299-302）自身が「呼び出し側での取り違えは型でもテストでも検出されない」と書く。**枠の派生を `hint` に上書きする実装ミス（`hint: ring`）を捕まえるテストが要る** → visual.rs に「寄せるテーマでも `s.hint` は config の値のまま、枠だけが変わる」テストを足すのが推奨 |
+| status 行・results の path・スクロールバーのつまみ・ファイルのグリフの色（hint） | `scrollbar_and_glyphs_derive_from_role_colors`（visual.rs:373）が scrollbar.handle と glyph_file を固定。path_color は直接の assert 無し | 部分的 |
+| Paper の枠の色（比が既に足りている） | 無い（新設が要る）。settings 側のプリセット検査で「Paper は寄せない」を assert する | 新設 |
+| 選択の帯の派生（distinct_from を 1.3 で呼ぶ挙動） | contrast/tests.rs の 5 本、visual.rs の 4 本、settings の `presets_keep_selection_distinguishable` | 十分。一般化するなら全部緑のままであることが回帰の検算になる |
+| PRESETS の値・config の値・設定画面の色見本 | `default_config_matches_obsidian_preset`（settings visual.rs:398〜） | 値を変えなければ緑 |
+| 枠の太さ・外形の余白・角丸・非フォーカス時は透明 | view.rs :2235, :2295 | 十分（シグネチャ追随のみ） |
+
+## 4. 判断が分かれうる設計点と推奨
+
+A. 寄せる上限（MAX_MIX）
+  - 選択の帯は上に文字が載るので 0.5 で止める理由がある。枠の上には何も載らないので、その理由は当たらない。
+  - 4 プリセットは 0.5 以内で届く（最大 Solarized 0.406）。
+  - 推奨: 上限は 0.5 のまま共有する（寄せ方を distinct_from と同一にでき、issue の「揃える」に最も素直）。
+    上限を 1.0 にすると、届かないテーマで枠が文字色そのものになり「控えめな文字」の役割が消える。
+    届かないとき（文字/パネル < 3 か、0.5 で足りない）は最大比の色で止める＝distinct_from と同じ
+    best-effort。ただし「0.5 では届かないが 1.0 なら届く」組（文字/パネルが 3 をわずかに超える暗い
+    テーマ）は救えない。これを受容する残余として SPEC/doc に書く。⚠️ 確信は中程度：上限を分けて
+    枠だけ 1.0 にする案にも筋はある（届く範囲が「文字/パネル ≥ 3」で言い切れ、保証を簡潔に書ける）。
+
+B. 下限の値と、測る相手（パネルだけか、地も含むか）
+  - WCAG 1.4.11 は「隣接色」との比。枠の内側はパネル（入力欄の塗り）、外側はバーの余白（地・
+    clear color）に接する。issue はパネルとの比だけを要件にしている。
+  - 寄せた後の 4 プリセットは地とも 3 以上（最小 Solarized 3.47）だが、それは偶然。
+  - 推奨: 判定はパネルとの比だけ（issue のとおり・distinct_from の 1 対の形に収まる）。
+    プリセット検査では地との比も assert して「偶然」を固定するか、少なくとも観測として計画に残す。
+    地まで判定に入れるなら min(比/パネル, 比/地) で寄せる 2 対の判定になり、distinct_from から離れる。
+
+C. 枠の色を運ぶ経路
+  - 推奨: visual.rs で導いて VisualSnapshot の新フィールドへ → update() で SearchInputParams へ →
+    search_input_frame の引数。理由: (1) 派生は純関数の visual_snapshot に置くと selection_on と並び、
+    テストできる。(2) SearchInputParams は「TextEdit へ渡す値」で、Frame は TextEdit::frame で渡す。
+    (3) InputVisuals（ui へ適用する 3 値）と「3 値」の散文 5 か所以上を動かさずに済む。
+  - 却下候補: search_input_frame の中で visuals から派生させる案 — text 色が visuals に無い
+    （params.text_color を別に渡す必要がある）うえ、毎フレーム view 層で導出して selection_on と
+    置き場が割れる。
+
+D. 半透明の扱い
+  - 推奨: selection_on と同じ — hint かパネルが半透明なら寄せずに hint をそのまま使う
+    （premultiply の前提・見える色と RGB の不一致の理由は visual.rs:57-60 がそのまま当たる）。
+    文字（toward）の alpha は見ない（selection_on の doc :201 と同じ）。
+  - 半透明ガードのテストは選択と同じく 2 本（hint 側・パネル側）。パネル側は alpha F0 の理由
+    （visual.rs:355-358）が枠の比でも成り立つかを測り直すこと（比が 3.0 になるので、alpha の閾値は変わる）。
+
+E. 寄せる向き
+  - 推奨: 文字色の側（distinct_from と同じ）。hint は文字とパネルの間の明るさにあるのが普通なので、
+    文字の側へ寄せればパネルから離れる。白/黒へ寄せる案は役割の 5 色の外の色を持ち込み、
+    「派生はこの 5 色から決まった式で導く」（SPEC:704）に反する。
+
+F. 一般化の形
+  - 推奨: contrast.rs に下限を引数に取る関数を 1 つ置き、distinct_from はそれを MIN_SELECTION_CONTRAST
+    で呼ぶ（既存の呼び手 3 か所: visual.rs:211、visual.rs テスト、settings テスト を変えない）。
+    枠用は新しい公開関数（例 `focus_ring_on` 相当を core に置くか、visual.rs 側で一般関数を 3.0 で呼ぶ）。
+    「片方だけ変わる将来」は下限と上限なので、そこだけを引数にする。
+
+G. 受け入れ条件のテストの置き場
+  - プリセットの値は snotra-settings にしか無いので、比 ≥ 3:1 の固定は settings/src/tabs/visual.rs の
+    mod tests に置く（CLAUDE.md 例外4 と同じ理由）。view.rs の描画テストは「枠が params の色で描かれる」
+    だけを見る。
+
+## 5. 範囲外だが気づいたこと
+
+- スクロールバーのつまみ（hint）とトラック（input_bg）の比も同じ値（Obsidian 2.97・Solarized 2.42・
+  Monokai 2.23）。WCAG 1.4.11 の観点では同じ問題だが、issue の範囲外。触らないなら一言残す価値がある。
+- results のパス文字（hint on 地）や status 行の文字（hint on パネル・view.rs:1173）は文字なので
+  1.4.3（4.5:1）の領分。これも範囲外。
+- トーストの押せないボタンの枠（view.rs:177-187、`theme.path_color` = hint で `rect_stroke`）も
+  hint 色の線である。ただし押せない UI は WCAG 1.4.11 の適用除外（inactive）なので、枠と同じ扱いに
+  する必要は無いと考える。⚠️ 下の色（トースト行の地）との比は測っていない。
+- 枠の太さ定数 `SEARCH_INPUT_STROKE_WIDTH` はトーストのボタン枠（:185）と共有されている。今回は色だけを
+  変えるので影響しない。

@@ -69,7 +69,7 @@ Tauri v2 バイナリ crate。検索 UI（`egui_shell/`・egui + softbuffer）�
 
 ## イベント駆動 wake の不変条件（#532 SU5） — フレームの paint より後や worker で UI 状態を変えたら `ctx.request_repaint()` を撃つ
 
-runtime はイベント駆動（`RedrawRequested` 待ち）であり、誰かが起こさない限り次のフレームは来ない。**フレームの paint より後（遅延 dispatch・クリックハンドラ）や worker スレッドで UI 状態を変えたら、必ず `ctx.request_repaint()` で次フレームを起こす**——欠くと次の無関係な入力まで stale 表示が残る（toast dismiss で実測・PR #647）。別ウィンドウや外部スレッドからは、`egui_shell` が re-export する wake の関数（`wake_main` など。一覧は `egui_shell/mod.rs` の `window_coordinator` の re-export）を通す。
+runtime はイベント駆動（`RedrawRequested` 待ち）であり、誰かが起こさない限り次のフレームは来ない。**フレームの paint より後（遅延 dispatch・クリックハンドラ）や worker スレッドで UI 状態を変えたら、必ず `ctx.request_repaint()` で次フレームを起こす**——欠くと次の無関係な入力まで stale 表示が残る（#647）。別ウィンドウや外部スレッドからは、`egui_shell` が re-export する wake の関数（`wake_main` など。一覧は `egui_shell/mod.rs` の `window_coordinator` の re-export）を通す。
 
 - **hidden 中は `update()` が走らない**（機序は `wake_main` の doc）。時限処理の `request_repaint_after` は可視中しか効かないので、hide を跨ぐ in-flight 状態は reset-on-show の backstop（クリア）とセットで設計する
 - **期限を待つ状態（armed）は、条件が成立するか解除されるまで毎フレーム残余を再要求する**（#711）——`request_repaint_after(d)` はフレームの到来を約束しない（`snotra-egui-runtime/CLAUDE.md`「不変条件」）。1 回きりの予約に頼ると、hide や再検索が次の無関係な入力まで止まったままになる
@@ -86,10 +86,10 @@ tauri の `emit_filter` は listener を別スレッドへ dispatch せず直接
 
 ## trace の presence 検査は状態の検査ではない（#671 PR A′）
 
-「操作を要求した」ログは、その操作が効いたことを意味しない。`egui_results:hide` は出るのにウィンドウは残る、という回帰を `smoke:egui` が緑のまま通した。trace で不変条件を守るなら「何が起きたか」ではなく**「起きてはならないことが起きていないか」**（区間内に事象が現れないこと等）を書く。
+「操作を要求した」ログは、その操作が効いたことを意味しない。trace で不変条件を守るなら「何が起きたか」ではなく**「起きてはならないことが起きていないか」**（区間内に事象が現れないこと等）を書く。
 
 ## ウィンドウ生成の制約
 
-**ウィンドウの生成は setup フェーズで行い、ランタイムでは show/hide だけで制御する**（main・results とも `egui_shell::create`）。イベントループ中のコールバック（`run_on_main_thread` / `listen` / `RunEvent` 等）ではメッセージポンプが 1 イテレーション内で停止しており、ポンプ進行を要する操作（ウィンドウ生成・COM STA 初期化・モーダルダイアログ等）はデッドロックする。「メインスレッドにいる」ことと「メッセージポンプが自由に回る」ことは別物である（旧 WebView2 期に実測）。
+**ウィンドウの生成は setup フェーズで行い、ランタイムでは show/hide だけで制御する**（main・results とも `egui_shell::create`）。イベントループ中のコールバック（`run_on_main_thread` / `listen` / `RunEvent` 等）ではメッセージポンプが 1 イテレーション内で停止しており、ポンプ進行を要する操作（ウィンドウ生成・COM STA 初期化・モーダルダイアログ等）はデッドロックする。「メインスレッドにいる」ことと「メッセージポンプが自由に回る」ことは別物である。
 
-**setup フック自身もイベントループの中で走る**（tauri `src/app.rs` の `make_run_event_loop_callback` が `RuntimeRunEvent::Ready` の arm で setup を呼ぶ・#671 PR D で確認、2.12.1 でも同じ）。「setup はイベントループより前」ではない。ゆえに setup 内で「ポンプが回ること」を期待する操作（`run_on_main_thread` の完了待ち等）を足してはならない。なお setup の実行中は egui フレームが 1 枚も走らない。その帰結（managed state を載せる順序）は `main.rs` の setup のコメントが持つ。
+**setup フック自身もイベントループの中で走る**（tauri `src/app.rs` の `make_run_event_loop_callback` が `RuntimeRunEvent::Ready` の arm で setup を呼ぶ・#671。2.12.1 で確認）。「setup はイベントループより前」ではない。ゆえに setup 内で「ポンプが回ること」を期待する操作（`run_on_main_thread` の完了待ち等）を足してはならない。なお setup の実行中は egui フレームが 1 枚も走らない。その帰結（managed state を載せる順序）は `main.rs` の setup のコメントが持つ。

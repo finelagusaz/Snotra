@@ -351,7 +351,10 @@ fn theme_card(ui: &mut egui::Ui, label: &str, colors: &[&str; 5], active: bool) 
 mod tests {
     use super::{PRESETS, PresetDef, preset_matches};
     use egui::Color32;
-    use snotra_core::config::contrast::{MIN_SELECTION_CONTRAST, contrast_ratio, distinct_from};
+    use snotra_core::config::contrast::{
+        MIN_FOCUS_RING_CONTRAST, MIN_SELECTION_CONTRAST, contrast_ratio, distinct_from,
+        focus_ring_from,
+    };
     use snotra_core::config::{Config, ThemePreset};
 
     /// 4 プリセットすべてで、選択の帯がその下の色から見分けられる（#1578）。
@@ -392,6 +395,40 @@ mod tests {
                     p.label
                 );
             }
+        }
+    }
+
+    /// 4 プリセットすべてで、フォーカス枠が入力欄から 3:1 で見分けられる（#1648）。
+    ///
+    /// 検索 UI は、枠の色（控えめな文字）を `focus_ring_from` へ通してパネル（入力欄背景色）の上に
+    /// 描く。**プリセットの値そのものに同じ関数を当てる**（理由は `presets_keep_selection_distinguishable`）。
+    ///
+    /// 判定はパネルとの比だけで、地（背景色）との比は見ない。プリセットについては地との比も
+    /// 下限に届くことを、ここで固定する。
+    #[test]
+    fn presets_keep_focus_ring_visible() {
+        let rgb = |hex: &str| {
+            let c = Color32::from_hex(hex).expect("プリセットの色が hex として解けない");
+            [c.r(), c.g(), c.b()]
+        };
+        for p in PRESETS {
+            let (hint, panel, canvas) = (rgb(p.hint), rgb(p.input_bg), rgb(p.bg));
+            let drawn = focus_ring_from(hint, panel, rgb(p.text));
+            for (surface_name, under) in [("パネル", panel), ("地", canvas)] {
+                let ratio = contrast_ratio(drawn, under);
+                assert!(
+                    ratio >= MIN_FOCUS_RING_CONTRAST,
+                    "{}: フォーカス枠が{surface_name}と見分けられない（比 {ratio:.2}）",
+                    p.label
+                );
+            }
+            // 寄せないのは、もともと 3:1 に届いている Paper だけである。
+            assert_eq!(
+                drawn != hint,
+                p.preset != ThemePreset::Paper,
+                "{}: フォーカス枠を寄せるかどうかが、実測（#1648）と違う",
+                p.label
+            );
         }
     }
 

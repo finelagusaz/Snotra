@@ -1,4 +1,4 @@
-//! コントラスト比と、選択の帯を下の色から見分けられる色へ寄せる派生。
+//! コントラスト比と、選択の帯・フォーカス枠を下の色から見分けられる色へ寄せる派生。
 
 use super::*;
 
@@ -107,6 +107,82 @@ fn distinct_from_reaches_the_floor_whenever_text_contrasts_at_4_5_to_1() {
         }
     }
     // 前提（比 4.5 以上）で全点が弾かれて空虚に通っていないこと。
+    assert!(checked > 10_000, "検査した組が {checked} 件しかない");
+}
+
+/// 枠の下限を満たす色は 1 ビットも変えない（Paper の控えめな文字と入力欄色。比 5.13）。
+#[test]
+fn focus_ring_from_keeps_colors_that_already_meet_the_floor() {
+    let ring = [0x66, 0x66, 0x66];
+    let under = [0xF2, 0xF2, 0xF2];
+    assert!(contrast_ratio(ring, under) >= MIN_FOCUS_RING_CONTRAST);
+    assert_eq!(focus_ring_from(ring, under, [0x11, 0x11, 0x11]), ring);
+}
+
+/// 届かない枠は文字の側へ寄せて下限に届き、寄せる量は最小の刻みである。Solarized の控えめな文字と
+/// 入力欄色（比 2.42）は 13 刻みで届く。この刻みは選択の帯の上限（16 刻み）の内側にあるので、
+/// 上限を区別する検査は `focus_ring_from_may_lift_all_the_way_to_the_text` が持つ。
+#[test]
+fn focus_ring_from_lifts_to_the_first_step_that_meets_the_floor() {
+    let ring = [0x58, 0x6E, 0x75];
+    let under = [0x07, 0x36, 0x42];
+    let text = [0x83, 0x94, 0x96];
+    let out = focus_ring_from(ring, under, text);
+    let ratio = contrast_ratio(out, under);
+    assert!(ratio >= MIN_FOCUS_RING_CONTRAST, "比 {ratio}");
+    let k = (1..=MIX_STEPS)
+        .find(|&k| mix(ring, text, f32::from(k) / f32::from(MIX_STEPS)) == out)
+        .expect("返した色が寄せる刻みのどれでもない");
+    let before = mix(ring, text, f32::from(k - 1) / f32::from(MIX_STEPS));
+    assert!(
+        contrast_ratio(before, under) < MIN_FOCUS_RING_CONTRAST,
+        "寄せすぎ: {k} 刻みより手前で届いている"
+    );
+}
+
+/// 枠の上には何も載らないので、選択の帯と違って文字の色そのものまで寄せてよい。枠と下の色が
+/// 同じで、文字が下の色にちょうど 3:1 強しかないとき、届くのは寄せきった端点だけである。
+#[test]
+fn focus_ring_from_may_lift_all_the_way_to_the_text() {
+    let under = [0x40, 0x40, 0x40];
+    // 下の色に対して 3:1 をわずかに超える灰色（比 3.04。31 刻みの `#898989` は 2.96）。
+    let text = [0x8B, 0x8B, 0x8B];
+    assert!(contrast_ratio(text, under) >= MIN_FOCUS_RING_CONTRAST);
+    assert!(
+        contrast_ratio(mix(under, text, 31.0 / 32.0), under) < MIN_FOCUS_RING_CONTRAST,
+        "検査の前提: 端点の 1 刻み手前では届かない"
+    );
+    assert_eq!(focus_ring_from(under, under, text), text);
+}
+
+/// 退化した入力でも panic せずに値を返す。
+#[test]
+fn focus_ring_from_returns_a_value_for_degenerate_input() {
+    let c = [0x40, 0x40, 0x40];
+    assert_eq!(focus_ring_from(c, c, c), c);
+}
+
+/// 保証の範囲（`focus_ring_from` の doc）: 文字が下の色に対して下限以上なら、枠がどんな色でも
+/// 下限に届く。
+#[test]
+fn focus_ring_from_reaches_the_floor_whenever_text_meets_it() {
+    let coarse: Vec<[u8; 3]> = grid(85);
+    let mut checked = 0usize;
+    for &ring in &coarse {
+        for &under in &coarse {
+            for &toward in &coarse {
+                if contrast_ratio(toward, under) < MIN_FOCUS_RING_CONTRAST {
+                    continue;
+                }
+                let out = focus_ring_from(ring, under, toward);
+                assert!(
+                    contrast_ratio(out, under) >= MIN_FOCUS_RING_CONTRAST,
+                    "ring {ring:?} under {under:?} toward {toward:?} → {out:?}"
+                );
+                checked += 1;
+            }
+        }
+    }
     assert!(checked > 10_000, "検査した組が {checked} 件しかない");
 }
 

@@ -86,23 +86,23 @@
 
 ### Phase 1 — core
 
-- [ ] `contrast.rs` の本体を `lift` へ移し、`distinct_from` を薄くする（既存テスト緑）
-- [ ] `focus_ring_from` と `MIN_FOCUS_RING_CONTRAST` のテストを書き（Red）、実装する（Green）
-- [ ] `contrast.rs` の `//!` を直す
+- [x] `contrast.rs` の本体を `lift` へ移し、`distinct_from` を薄くする（既存テスト緑）
+- [x] `focus_ring_from` と `MIN_FOCUS_RING_CONTRAST` のテストを書き（Red）、実装する（Green）
+- [x] `contrast.rs` の `//!` を直す
 
 ### Phase 2 — settings
 
-- [ ] `presets_keep_focus_ring_visible` を足す
+- [x] `presets_keep_focus_ring_visible` を足す
 
 ### Phase 3 — src-tauri
 
-- [ ] `visual.rs`: テスト → `focus_ring` の派生 → `//!` の表
-- [ ] `view.rs`: テストを直して赤 → `SearchInputParams`・`search_input_frame`・`update()` の配線 → doc
+- [x] `visual.rs`: テスト → `focus_ring` の派生 → `//!` の表
+- [x] `view.rs`: テストを直して赤 → `SearchInputParams`・`search_input_frame`・`update()` の配線 → doc
 
 ### Phase 4 — 文書と検証
 
-- [ ] `SPEC.md` §11 の規範と as-built
-- [ ] `snotra-settings/CLAUDE.md` 例外 4 の要否を確かめる
+- [x] `SPEC.md` §11 の規範と as-built
+- [x] `snotra-settings/CLAUDE.md` 例外 4 の要否を確かめる — 不要（例として 1 件を挙げる書き方で、列挙ではない）
 - [ ] `verify:tree`（カテゴリ A・E・F）
 - [ ] カテゴリ D: 4 プリセットのフォーカス枠を撮影して画素で読む（1px の線がアンチエイリアスで薄まっていないかも見る）
 

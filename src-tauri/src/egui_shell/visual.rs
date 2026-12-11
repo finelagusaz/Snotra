@@ -39,7 +39,8 @@
 //! | 両ウィンドウ | 背景 | 地 |
 //! | main・入力欄 | 塗り | パネル |
 //! | | 入力文字・キャレット・IME の下線・選択中の文字 | 文字（下線の未確定部分は [`IME_INACTIVE_ALPHA`]） |
-//! | | hint・フォーカス枠 | 控えめな文字 |
+//! | | hint | 控えめな文字 |
+//! | | フォーカス枠 | パネルの上の控えめな文字（[`VisualSnapshot::focus_ring`]） |
 //! | | 文字選択の帯 | パネルの上の選択（[`VisualSnapshot::selection_on_surface`]） |
 //! | main・status 行 | 塗り / 文字 | パネル / 控えめな文字 |
 //! | main・トースト | 本文・押せるボタン / 押せないボタン | 文字 / 控えめな文字 |
@@ -54,15 +55,21 @@
 //! 文字の側へ寄せる。届いている色は変えない。config もプリセットの値も書き換えない——設定画面の
 //! 色見本は、利用者が入れた値のままである。
 //!
+//! **フォーカス枠も同じ形で寄せる**（#1648）。控えめな文字をパネルの上で
+//! `snotra_core::config::contrast::focus_ring_from` へ通す。下限は WCAG 1.4.11 の 3:1 で、選択と
+//! 違って文字の色そのものまで寄せてよい（枠線の上には文字が載らない）。判定の相手はパネルだけで、
+//! 枠が接する地との比は見ない。hint の文字色は寄せない。
+//!
 //! **選択色か下の色が半透明（`#RRGGBBAA`）なら寄せない。** `Color32::from_hex` は RGB を alpha で
 //! premultiply する。半透明の選択色を寄せると premultiply の前提（RGB が alpha 以下）を崩しうる。
 //! 半透明の下の色は、premultiply で暗くなった RGB と、実際に合成されて見える色とが違うので、
-//! 比を測っても意味が無い。どちらも利用者が明示した値として、選択色をそのまま使う。
+//! 比を測っても意味が無い。どちらも利用者が明示した値として、選択色をそのまま使う。フォーカス枠は、
+//! 控えめな文字・パネル・文字のどれかが半透明なら寄せない（理由は `focus_ring_on`）。
 
 use std::sync::LazyLock;
 
 use snotra_core::config::VisualConfig;
-use snotra_core::config::contrast::distinct_from;
+use snotra_core::config::contrast::{distinct_from, focus_ring_from};
 
 use crate::egui_shell::layout::{self, Metrics};
 
@@ -137,6 +144,9 @@ pub(crate) struct VisualSnapshot {
     pub selection_on_surface: egui::Color32,
     /// ヒント文字色（main の overlay）。行の path 色は `row.path_color` を使う。
     pub hint: egui::Color32,
+    /// 入力欄のフォーカス枠。パネル（入力欄背景色）の上に置く控えめな文字で、パネルから
+    /// 見分けられるよう寄せてある（このファイルの `//!`）。hint の文字色は `hint` のまま。
+    pub focus_ring: egui::Color32,
     /// 行テーマ（main のバー・toast、results の各行）。
     pub row: RowTheme,
     /// results のスクロールバー。
@@ -171,6 +181,7 @@ pub(crate) fn visual_snapshot(
         input_bg,
         selection_on_surface: selection_on(selection, input_bg, text),
         hint,
+        focus_ring: focus_ring_on(hint, input_bg, text),
         scrollbar: ScrollbarColors {
             handle: hint,
             handle_active: text,
@@ -209,6 +220,20 @@ fn selection_on(
     }
     let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
     let [r, g, b] = distinct_from(rgb(selection), rgb(under), rgb(text));
+    egui::Color32::from_rgb(r, g, b)
+}
+
+/// パネル `under` の上に置くフォーカス枠。控えめな文字 `ring` がパネルから見分けられないときだけ
+/// 文字色 `text` の側へ寄せる（判定と寄せ方の正本は
+/// `snotra_core::config::contrast::focus_ring_from`）。3 色のどれかが半透明なら寄せない。
+/// [`selection_on`] と違って文字の alpha も見る——寄せきった端点が文字の色そのものになるので、
+/// premultiply で暗くなった文字の RGB を枠に描いてしまう。
+fn focus_ring_on(ring: egui::Color32, under: egui::Color32, text: egui::Color32) -> egui::Color32 {
+    if !ring.is_opaque() || !under.is_opaque() || !text.is_opaque() {
+        return ring;
+    }
+    let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
+    let [r, g, b] = focus_ring_from(rgb(ring), rgb(under), rgb(text));
     egui::Color32::from_rgb(r, g, b)
 }
 
@@ -333,6 +358,66 @@ mod tests {
         let configured = egui::Color32::from_hex(&v.selected_row_color).unwrap();
         assert_eq!(s.selection_on_surface, configured);
         assert_eq!(s.row.selection, configured);
+    }
+
+    /// #1648: フォーカス枠は、控えめな文字をパネルの上で `focus_ring_from` へ通した色である。
+    /// hint の文字色は config の値のまま残る（枠のために寄せた色を `hint` に詰める取り違えを捕まえる）。
+    #[test]
+    fn focus_ring_is_lifted_off_the_panel_and_hint_is_left_as_configured() {
+        use snotra_core::config::contrast::{MIN_FOCUS_RING_CONTRAST, contrast_ratio};
+        let mut v = cfg();
+        v.input_background_color = "#073642".into();
+        v.hint_text_color = "#586e75".into();
+        v.text_color = "#839496".into();
+
+        let s = visual_snapshot(&v, true, &v.font_family);
+        let (hint, panel, text) = ([0x58, 0x6E, 0x75], [0x07, 0x36, 0x42], [0x83, 0x94, 0x96]);
+        assert_eq!(rgb(s.focus_ring), focus_ring_from(hint, panel, text));
+        assert!(contrast_ratio(rgb(s.focus_ring), panel) >= MIN_FOCUS_RING_CONTRAST);
+        assert_ne!(
+            rgb(s.focus_ring),
+            hint,
+            "検査の前提: このテーマでは枠を寄せる"
+        );
+        assert_eq!(rgb(s.hint), hint, "hint の文字色まで寄せている");
+        assert_eq!(rgb(s.row.path_color), hint);
+        assert_eq!(rgb(s.scrollbar.handle), hint);
+    }
+
+    /// #1648: パネルから 3:1 で見分けられる控えめな文字は動かさない（Paper）。
+    #[test]
+    fn focus_ring_that_already_stands_out_is_left_as_configured() {
+        let mut v = cfg();
+        v.input_background_color = "#f2f2f2".into();
+        v.hint_text_color = "#666666".into();
+        v.text_color = "#111111".into();
+        let s = visual_snapshot(&v, true, &v.font_family);
+        assert_eq!(s.focus_ring, s.hint);
+    }
+
+    /// #1648: 控えめな文字・パネル・文字のどれかが半透明なら、枠は控えめな文字のまま（`focus_ring_on`）。
+    ///
+    /// fixture は Solarized の 3 色（不透明なら寄せる組）で、1 色ずつ alpha `F0` にする。どの場合も、
+    /// ガードが無ければ寄せる（控えめな文字・パネルが `F0` でも、premultiply 後の比は 3 に届かない）。
+    #[test]
+    fn focus_ring_with_a_translucent_color_is_passed_through() {
+        // 1 件目で止めず、素通しにならなかった組をすべて並べる（どの色のガードが外れたかを示す）。
+        let lifted: Vec<_> = [
+            ("#586e75F0", "#073642", "#839496"),
+            ("#586e75", "#073642F0", "#839496"),
+            ("#586e75", "#073642", "#839496F0"),
+        ]
+        .into_iter()
+        .filter(|&(hint, panel, text)| {
+            let mut v = cfg();
+            v.hint_text_color = hint.into();
+            v.input_background_color = panel.into();
+            v.text_color = text.into();
+            let s = visual_snapshot(&v, true, &v.font_family);
+            s.focus_ring != egui::Color32::from_hex(hint).unwrap()
+        })
+        .collect();
+        assert!(lifted.is_empty(), "半透明なのに寄せた組: {lifted:?}");
     }
 
     /// #1578: 半透明の選択色は寄せない（premultiply 済みの RGB を動かすと前提が崩れうる・`//!`）。

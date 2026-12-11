@@ -100,7 +100,8 @@ fn to_kana_matches_wana_kana_wherever_it_returns() {
     });
     assert!(
         oracle_hangs > 0,
-        "テストの前提: オラクルが戻らない入力を含む"
+        "オラクルが全入力で戻った。wana_kana が上流の修正を含むなら、\
+         raw_wana_kana_still_fails_on_a_lone_halfwidth_dakuten の doc に従って回避を外す"
     );
     assert!(
         failures.is_empty(),

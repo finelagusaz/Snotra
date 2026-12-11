@@ -22,8 +22,8 @@ use nucleo_matcher::chars::{normalize as nucleo_normalize, to_lower_case};
 /// wana_kana 5.0.0 の `to_hiragana` は、直前の字と合成できない半角の濁点・半濁点（U+FF9E・U+FF9F。
 /// `ｱﾞ` や先頭の `ﾞ`）で戻らない（debug ではパニック、release では無限ループ・上流 issue
 /// PSeitz/wana_kana_rust#26・#1637）。そこで、合成できない印を私用領域（Private Use Area）の字
-/// U+E000 に置き換えてから変換し、出力の U+E000 を元の字へ前から順に戻す。印は出力にそのまま残り、
-/// 前後の字の変換に影響しない。入力に元からある U+E000 も同じく置き換えの対象として覚えておく
+/// U+E000 に置き換えてから変換し、出力の U+E000 を元の字へ前から順に戻す。印は、変換しない字
+/// （漢字など）と同じく出力にそのまま残る（`ｱﾞｰ` → `あﾞー`）。入力に元からある U+E000 も同じく置き換えの対象として覚えておく
 /// （U+E000 は変換で 1 字ずつ順序を保って素通しされるので、順で戻せる）。
 ///
 /// `to_hiragana` が戻る入力の出力は 1 字も変えない。kana の列は `index.bin` に保存されるので、
@@ -642,9 +642,12 @@ mod tests {
 
     #[test]
     fn to_kana_keeps_halfwidth_marks_that_cannot_combine() {
-        // 直前の字と合成できない半角の濁点・半濁点は、そのまま残り、前後の変換に影響しない（#1637）。
-        // wana_kana 5.0.0 の to_hiragana はこれらの入力で戻らない。
+        // 直前の字と合成できない半角の濁点・半濁点は、変換しない字と同じくそのまま残る（#1637）。
+        // wana_kana 5.0.0 の to_hiragana はこれらの入力で戻らないので、比べる相手が無い。
+        // 入力に元からある U+E000 は、印と同じ字に置き換えて順で戻すので、印との順も見る。
         assert_eq!(to_kana("ｱﾞ"), "あﾞ");
+        assert_eq!(to_kana("\u{E000}ﾞ"), "\u{E000}ﾞ");
+        assert_eq!(to_kana("ﾞ\u{E000}ﾟ"), "ﾞ\u{E000}ﾟ");
         assert_eq!(to_kana("ﾞ"), "ﾞ");
         assert_eq!(to_kana("ﾟ"), "ﾟ");
         assert_eq!(to_kana("aﾞ"), "aﾞ");

@@ -448,7 +448,7 @@ impl SearchEngine {
 
     /// [`IndexMaterial`] から構築する。**crate 外から索引を建てる入口はこれだけである**——`new_from_tree` / `new_with_cached_masks` は `pub(crate)` へ下げてある（`new` / `new_with_migemo` は `Vec<AppEntry>` から建てる別系統で、テストと計測ハーネスが使う）。**「唯一の入口」と無条件に書いてはならない**（かつてそう書いていた）: 下げる前はツリーとマスクをほどいた組を crate 外から渡せ、**長さの検証は `assemble` の `debug_assert` だけ＝release では何も守っていなかった**。
     ///
-    /// **材料の形で分岐するのはここだけである。** かつては派生データの有無で分岐する同じ `match` が `PrebuiltIndex` / `Engine` / `SearchEngine` の 3 層・5 か所の呼び出し点へ写っていた（そのうち 1 か所だけを直す案を却下した経緯は [`IndexMaterial`] の doc）。
+    /// **材料の形で分岐するのはここだけである。** かつては派生データの有無で分岐する同じ `match` が `PrebuiltIndex` / `Engine` / `SearchEngine` の 3 層・5 か所の呼び出し点へ写っていた。
     ///
     /// **列ファイルを解析した材料は組み直さない**——kana を migemo に合わせ
     /// （[`Self::set_kana`]）、PATH エントリを末尾へ足すだけである（#1563）。
@@ -510,7 +510,7 @@ impl SearchEngine {
     /// ここはキャッシュヒット起動が毎回通る経路であり、逐次化すると `to_kana` の全件適用が秒オーダーで
     /// 起動に乗る（額は `PERFORMANCE.md`「採用: `kana_lower_names` も文字列アリーナで持つ」が正本）。
     /// v11 の列ファイルは、migemo が有効で
-    /// 建てたときだけ kana を連結バイト列のまま持つ（#1563）。ここ（ツリーとマスクの材料から建てる
+    /// 建てたときだけ kana を連結バイト列のまま持つ（#1563）。ここ（導出した派生データから建てる
     /// 経路）は毎回組む。塊併合の結線（順序保存と底上げ）を
     /// 守るのは `kana_column_survives_chunked_parallel_merge` である——A/B 突き合わせの fixture は
     /// 数件しか無く [`KANA_CHUNK`] に届かないので、塊の順序を反転しても緑のまま通る（実測）。

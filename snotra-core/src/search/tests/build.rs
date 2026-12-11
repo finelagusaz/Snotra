@@ -280,25 +280,34 @@ fn path_merge_keeps_the_sorted_prefix_even_though_the_whole_tree_is_no_longer_so
     crate::indexer::sort_entries_canonical(&mut base);
     let base_len = base.len();
 
-    let mut material = crate::indexer::IndexMaterial::from_tree(IndexTree::build(base));
-    // **バイト順で既存より前に来る根**を足す（`C:\Users` < `C:\apps`——大文字は小文字より前）。
-    // 実運用点の PATH エントリと同じ形であり、末尾へ足しても全体の整列は崩れる。
-    material.extend_with_path_entries(vec![AppEntry {
-        name: "Node".to_string(),
-        target_path: "C:\\Users\\node.exe".to_string(),
-        is_folder: false,
-    }]);
-    let engine = SearchEngine::from_material(material, false);
+    // 材料の形は 2 つある（ツリーと、列ファイルを解析した索引）。PATH を足す実装が別なので両方を見る。
+    let tree = || crate::indexer::IndexMaterial::from_tree(IndexTree::build(base.clone()));
+    let prepared = || {
+        let (tree, masks) = crate::indexer::derive_columns(base.clone()).into_cached_masks();
+        let column_file =
+            SearchEngine::new_with_cached_masks(tree, masks, false).into_column_file_form();
+        crate::indexer::IndexMaterial::prepared(column_file)
+    };
+    for (form, mut material) in [("tree", tree()), ("prepared", prepared())] {
+        // **バイト順で既存より前に来る根**を足す（`C:\Users` < `C:\apps`——大文字は小文字より前）。
+        // 実運用点の PATH エントリと同じ形であり、末尾へ足しても全体の整列は崩れる。
+        material.extend_with_path_entries(vec![AppEntry {
+            name: "Node".to_string(),
+            target_path: "C:\\Users\\node.exe".to_string(),
+            is_folder: false,
+        }]);
+        let engine = SearchEngine::from_material(material, false);
 
-    assert!(
-        !engine.sorted_by_path(),
-        "全体の整列が崩れていない（この fixture は崩れる形で組んである）"
-    );
-    assert_eq!(
-        engine.sorted_prefix_len(),
-        base_len,
-        "マージ前の範囲が保たれていない（末尾へ足しただけで先頭は動かないはず）"
-    );
+        assert!(
+            !engine.sorted_by_path(),
+            "{form}: 全体の整列が崩れていない（この fixture は崩れる形で組んである）"
+        );
+        assert_eq!(
+            engine.sorted_prefix_len(),
+            base_len,
+            "{form}: マージ前の範囲が保たれていない（末尾へ足しただけで先頭は動かないはず）"
+        );
+    }
 }
 
 /// **PATH マージが整列済みフラグを下ろすのは、足すエントリが非空のときに限る。**
@@ -496,9 +505,9 @@ fn path_merge_after_cache_miss_agrees_with_deriving_over_the_extended_tree() {
 
 /// **派生データを持たない材料でもツリーは伸びる**（`IndexMaterial::extend_with_path_entries`）。
 ///
-/// **この分岐は到達可能な製品経路である。** 到達する条件は**初回起動**（`main` が空のツリーから材料を作る）、`Config::config_dir` が引けず `indexer::rebuild_and_save` が派生データを返さないとき、そして `load_cache_in` の**旧版の分岐を `Skip` で読んだとき**（旧版の派生の列は運ばない・`indexer/cache.rs` の `LegacyRead` の doc）である。条件の正本は `load_cache_in` の分岐である。**「起こりえない状態のテスト」として削らないこと。**
+/// **この分岐は到達可能な製品経路である。** どの経路がツリーの形を返すかの正本は、`indexer/cache.rs` の `save_cache_sorted` と `load_cache_in` の分岐である。**「起こりえない状態のテスト」として削らないこと。**
 ///
-/// 守るのは 1 つ: ツリーへの追加が `masks` の有無に**引きずられない**こと。追加を `if let Some` の内側へ書いてしまうと、`None` の分岐では PATH エントリが索引から丸ごと落ちる——**panic も型エラーも出ず、PATH 経由でしか届かないプログラムが検索から静かに消える**だけである（上の検知器は `Some` の分岐しか通らないので、この誤りには当たらない）。
+/// 守るのは 1 つ: ツリーの形でも PATH エントリがツリーへ足されること。落ちると **panic も型エラーも出ず、PATH 経由でしか届かないプログラムが検索から静かに消える**だけである（上の検知器は列ファイルの形しか通らないので、この誤りには当たらない）。
 ///
 /// **効いているのは `tree.len()` の等値検査だけである。** 下の A/B 比較は、この分岐では A 側と同じ計算になるので**原理的に失敗しない**——`extend_with_roots` を共有しているため、その関数を変えれば A と B が同じだけ動く。**「根として足すべきものを親解決して足す変更を見逃す」と書いてはならない**（かつてそう書いていた・ラウンド 2 の指摘への修正で持ち込み、ラウンド 3 が「消えた」と誤判定し、`/code-review` の再実行が現存を実測した）: `IndexTree::build` の doc が「**結果は変わらず、記憶域が増えるだけである**」と書くとおり、根か親解決かは `materialize` を通した像に差を生まない。
 ///
@@ -540,7 +549,7 @@ fn path_merge_extends_the_tree_even_without_derived_data() {
         assert_eq!(
             material.len(),
             total,
-            "派生データが無いときツリーが伸びていない（追加が `if let Some` の内側に入った合図）"
+            "ツリーの形の材料でツリーが伸びていない"
         );
         let b = SearchEngine::from_material(material, migemo_enabled);
 

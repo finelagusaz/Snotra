@@ -1,10 +1,8 @@
-//! 索引の材料を組のまま運ぶ器（[`IndexMaterial`]）と、スキャン・`index.bin` 入出力・PATH 走査を
+//! 索引の材料（[`IndexMaterial`]）と、スキャン・`index.bin` 入出力・PATH 走査を
 //! 責務ごとに分けた子モジュールの索引。
 //!
-//! ツリーと派生データを 1 つの型へ束ねるのはこのファイルの責務である——**両者の長さが揃うこと**
-//! を、消費側の規約ではなく型で持つ（組を作るのは導出だけで、`index.bin` から派生の列を読んだ組は
-//! 作らない）。索引を建てる側は `crate::search` にあり、そちらは組を
-//! ほどかずに受け取る（理由は [`IndexMaterial`] の doc）。
+//! 材料の形（ツリーか、列ファイルを解析した索引か）をほどくのは、索引を建てる側
+//! （`crate::search` の `SearchEngine::from_material`）だけである。
 //!
 //! **crate の外から見える名前はここの re-export が決める。** 子モジュールは private ゆえ、
 //! `snotra_core::indexer::X` という呼び出しの形はこのファイルを通って保たれる。子モジュールの
@@ -49,13 +47,13 @@ pub struct AppEntry {
 
 /// 索引の材料。**形は 2 つある**（#1563）。
 ///
-/// - ツリー: 派生データを持たない。組み立て（`SearchEngine::from_material`）がツリーから導く。
-///   空の材料・保存先の無い走査・旧版の `index.bin` を読んだとき（`indexer/cache.rs` の `LegacyRead`）が作る
+/// - ツリー: 派生データを持たない。組み立て（`SearchEngine::from_material`）がツリーから導く。どの経路が
+///   この形を返すかの正本は、`indexer/cache.rs` の `save_cache_sorted` と `load_cache_in` の分岐である
 /// - 列ファイルを解析して全件を検証した索引（`index.bin` の列ファイルをメモリマップしたもの）。PATH エントリは
 ///   組み立てまで持ち越し、`SearchEngine::from_material` が末尾へ足す
 ///
 /// **ツリーに派生データを添えた形は無い。** 製品は導出した派生データを列ファイルの形で返すので、その形は
-/// 製品から届かなかった（#1567 の後で外した）。
+/// 製品から届かなくなっていた（#1642 で最後の作り手が消え、その後で外した）。
 pub struct IndexMaterial {
     inner: Material,
 }

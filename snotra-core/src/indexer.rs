@@ -29,7 +29,7 @@ pub use cache::{
     rebuild_and_save, scan_identity_hash,
 };
 pub use columns::{CachedMasks, LowerFileName};
-pub(crate) use columns::{derive_columns, derive_entry_collapsed, extend_cached_masks};
+pub(crate) use columns::{derive_columns, derive_entry_collapsed};
 pub(crate) use keys::normalize_file_name_key_into;
 pub use keys::{normalize_entry_key, normalize_entry_key_into};
 pub(crate) use path_env::reject_path_candidates_over;
@@ -47,18 +47,15 @@ pub struct AppEntry {
     pub is_folder: bool,
 }
 
-/// 索引の材料。**ツリーと、そのツリーに対して導出した派生データを組のまま運ぶ。**
+/// 索引の材料。**形は 2 つある**（#1563）。
 ///
-/// **ほどいて 2 つの値として持ち回してはならない。** 束ねる理由は [`CachedMasks`] が 4 本を束ねるのと同じ（`SearchEngine::new_with_cached_masks` の doc「境界を跨ぐ手前でほどかない」）で、こちらが消すのは「**ツリーを伸ばしたのにマスクへ追記し忘れる**」誤りである。フィールドが private ゆえツリーだけを伸ばす経路は書けない——その誤りは `SearchEngine` の長さ検証が `debug_assert` ゆえ **release で沈黙し**、再構築を終えた後の初回検索で並列 Vec の添字外 panic として出る（`panic = "abort"` ゆえプロセスごと終了）。
+/// - ツリー: 派生データを持たない。組み立て（`SearchEngine::from_material`）がツリーから導く。
+///   空の材料・保存先の無い走査・旧版の `index.bin` を読んだとき（`indexer/cache.rs` の `LegacyRead`）が作る
+/// - 列ファイルを解析して全件を検証した索引（`index.bin` の列ファイルをメモリマップしたもの）。PATH エントリは
+///   組み立てまで持ち越し、`SearchEngine::from_material` が末尾へ足す
 ///
-/// **`Option` を消費側へ配らない。** かつては呼び出し点が `match` で `Some` / `None` を捌き、同じ分岐が `PrebuiltIndex` / `Engine` / `SearchEngine` の **3 層 5 か所**へ写っていた。`PrebuiltIndex::from_parts` を足すだけの案は**そのうち 1 か所しか直せない**（根は最下層の 2 コンストラクタで、上の 2 層はその写しだから）ので採らなかった。
-///
-/// **ツリーとマスクの組は、ディスクからは来ない。** 組を作るのは `derive_columns` の出力だけで（構成上 4 本の長さが揃う）、
-/// 旧版の `index.bin` から読んだ派生の列は運ばない（`indexer/cache.rs` の `LegacyRead` の doc）。
-///
-/// **形は 2 つある**（#1563）。ツリーとマスクの組（製品ではマスクは常に `None`。マスクを持つ組はテストだけが作る）と、列ファイルを
-/// 解析して全件を検証した索引（`index.bin` の列ファイルをメモリマップしたもの）である。後者では PATH エントリを
-/// 組み立てまで持ち越し、`SearchEngine::from_material` が末尾へ足す。
+/// **ツリーに派生データを添えた形は無い。** 製品は導出した派生データを列ファイルの形で返すので、その形は
+/// 製品から届かなかった（#1567 の後で外した）。
 pub struct IndexMaterial {
     inner: Material,
 }
@@ -69,7 +66,6 @@ pub struct IndexMaterial {
 pub(crate) enum Material {
     Tree {
         tree: IndexTree,
-        masks: Option<CachedMasks>,
     },
     /// 列ファイルを解析した索引と、組み立てで末尾へ足す PATH エントリ。
     Prepared {
@@ -82,21 +78,7 @@ impl IndexMaterial {
     /// 派生データを持たない材料。
     pub fn from_tree(tree: IndexTree) -> Self {
         Self {
-            inner: Material::Tree { tree, masks: None },
-        }
-    }
-
-    /// 導出した直後の組。**長さを検証しない**——[`derive_columns`] が 1 周で 4 本を埋めるので構成上一致する。
-    ///
-    /// **製品はこの組を作らない**（列ファイルの形を返す）。テストが、列ファイルの形と独立に PATH の追記と
-    /// 組み立てを検算するために組む（#1567 で残した検算役）。
-    #[cfg(test)]
-    pub(crate) fn derived(tree: IndexTree, masks: CachedMasks) -> Self {
-        Self {
-            inner: Material::Tree {
-                tree,
-                masks: Some(masks),
-            },
+            inner: Material::Tree { tree },
         }
     }
 
@@ -110,9 +92,9 @@ impl IndexMaterial {
         }
     }
 
-    /// PATH スキャンが見つけたエントリをマージする。**マスクへの追記とツリーへの追加を対で行う唯一の場所である。**
+    /// PATH スキャンが見つけたエントリをマージする。
     ///
-    /// 起動経路（`src-tauri` の `main`）と背景の再構築（同 `drain_index`）が同じここを通る。片方だけ書く形は**この型の外からは書けない**——それがフィールドを private にしてある理由である。検知器は `search/tests/build.rs` の `path_merge_after_cache_miss_agrees_with_deriving_over_the_extended_tree` と `path_merge_extends_the_tree_even_without_derived_data`（**どちらも変異を注入して落ちることを実測してある**）。
+    /// 起動経路（`src-tauri` の `main`）と背景の再構築（同 `drain_index`）が同じここを通る。
     ///
     /// **スキャンは呼び出し側に残してある。** 実 PATH 環境変数を読む [`Self::scan_path_env`] を内側へ入れると、この操作が決定的なユニットテストに乗らない。スキャンの呼び忘れは `entries` が手元に無いという形で目に見えるので、閉じる価値があるのはマージの側だけである。
     ///
@@ -120,13 +102,7 @@ impl IndexMaterial {
     /// 組み立ての入力であり、ここでは分からない。足すのは `SearchEngine::from_material` である。
     pub fn extend_with_path_entries(&mut self, entries: Vec<AppEntry>) {
         match &mut self.inner {
-            Material::Tree { tree, masks } => {
-                // **追記が先に来るのは所有権の帰結であって規約ではない。** `extend_with_roots` は `entries` を move で取るため、逆順に書くと clone が要る——順序の取り違えは「うっかり」では書けない。ゆえにこの順序に検知器を置いていない。
-                if let Some(masks) = masks.as_mut() {
-                    extend_cached_masks(masks, &entries);
-                }
-                tree.extend_with_roots(entries);
-            }
+            Material::Tree { tree } => tree.extend_with_roots(entries),
             Material::Prepared { path_entries, .. } => path_entries.extend(entries),
         }
     }
@@ -187,24 +163,12 @@ impl IndexMaterial {
         self.inner
     }
 
-    /// ツリーとマスクの組の形をほどく（テストが組の中身を確かめるため）。列ファイルの形なら panic。
+    /// ツリーの形をほどく（テストが中身を確かめるため）。列ファイルの形なら panic。
     #[cfg(test)]
-    pub(crate) fn into_parts(self) -> (IndexTree, Option<CachedMasks>) {
+    pub(crate) fn into_tree(self) -> IndexTree {
         match self.inner {
-            Material::Tree { tree, masks } => (tree, masks),
+            Material::Tree { tree } => tree,
             Material::Prepared { .. } => panic!("列ファイルを解析した材料はツリーを持たない"),
-        }
-    }
-
-    /// 派生データを持っているか。**検知器と計測ハーネスのためだけに在る**（`SearchEngine::footprint_rows` と同じ `#[doc(hidden)] pub` の扱い）。
-    ///
-    /// **製品コードはこれを読んで分岐してはならない。** 建て方の分岐は `SearchEngine::from_material` の 1 か所に閉じており、そこへ戻すために `Option` を外へ出していない。ここが要るのは 2 つの理由による: (1) `extend_with_path_entries` が**マスクを取り落とさない**ことを検知器が名指しで測れるようにする——落とすと `from_material` が黙ってツリーからの導出へ切り替わり、A/B 一致は**成立したまま**削減だけが消える（挙動テストでは検出されない類の退行）。(2) `tests/memory_footprint.rs` が「どちらの分岐を測ったか」を出力に添える——添えないとその数字は読めない。
-    #[doc(hidden)]
-    pub fn has_masks(&self) -> bool {
-        match &self.inner {
-            Material::Tree { masks, .. } => masks.is_some(),
-            // 列ファイルはマスクを必ず持つ。
-            Material::Prepared { .. } => true,
         }
     }
 }

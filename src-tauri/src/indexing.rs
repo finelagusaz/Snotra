@@ -137,7 +137,7 @@ pub(crate) fn build_index_from_material(
         let path_entries = material.scan_path_env(inputs.show_hidden_system);
         material.extend_with_path_entries(path_entries);
     }
-    // **ここで分岐しない。** 派生データの有無で建て方が分かれるのは
+    // **ここで分岐しない。** 材料の形で建て方が分かれるのは
     // `SearchEngine::from_material` の 1 か所だけである。
     PrebuiltIndex::from_material(material, inputs.migemo_enabled)
 }

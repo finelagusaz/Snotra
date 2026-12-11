@@ -448,17 +448,13 @@ impl SearchEngine {
 
     /// [`IndexMaterial`] から構築する。**crate 外から索引を建てる入口はこれだけである**——`new_from_tree` / `new_with_cached_masks` は `pub(crate)` へ下げてある（`new` / `new_with_migemo` は `Vec<AppEntry>` から建てる別系統で、テストと計測ハーネスが使う）。**「唯一の入口」と無条件に書いてはならない**（かつてそう書いていた）: 下げる前はツリーとマスクをほどいた組を crate 外から渡せ、**長さの検証は `assemble` の `debug_assert` だけ＝release では何も守っていなかった**。
     ///
-    /// **派生データの有無で分岐するのはここだけである。** かつては同じ `match` が `PrebuiltIndex` / `Engine` / `SearchEngine` の 3 層・5 か所の呼び出し点へ写っていた（そのうち 1 か所だけを直す案を却下した経緯は [`IndexMaterial`] の doc）。
+    /// **材料の形で分岐するのはここだけである。** かつては派生データの有無で分岐する同じ `match` が `PrebuiltIndex` / `Engine` / `SearchEngine` の 3 層・5 か所の呼び出し点へ写っていた（そのうち 1 か所だけを直す案を却下した経緯は [`IndexMaterial`] の doc）。
     ///
     /// **列ファイルを解析した材料は組み直さない**——kana を migemo に合わせ
     /// （[`Self::set_kana`]）、PATH エントリを末尾へ足すだけである（#1563）。
     pub fn from_material(material: IndexMaterial, migemo_enabled: bool) -> Self {
         match material.into_inner() {
-            Material::Tree {
-                tree,
-                masks: Some(masks),
-            } => Self::new_with_cached_masks(tree, masks, migemo_enabled).into_column_file_form(),
-            Material::Tree { tree, masks: None } => {
+            Material::Tree { tree } => {
                 Self::new_from_tree(tree, migemo_enabled).into_column_file_form()
             }
             Material::Prepared {

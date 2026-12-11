@@ -213,10 +213,9 @@ fn bitmask_filter_keeps_fuzzy_matches_when_needle_drops_alnum() {
             })
             .collect()
     };
-    // `new` と `from_material` では、マスクを作る関数が違う。
+    // `new` と、保存の経路（`new_with_cached_masks`）では、マスクを作る関数が違う。
     let (tree, masks) = crate::indexer::derive_columns(entries()).into_cached_masks();
-    let cached =
-        SearchEngine::from_material(crate::indexer::IndexMaterial::derived(tree, masks), false);
+    let cached = SearchEngine::new_with_cached_masks(tree, masks, false).into_column_file_form();
     for (label, mut engine) in [("new", SearchEngine::new(entries())), ("cached", cached)] {
         for (i, c) in hiding.iter().enumerate() {
             for (query, name) in [

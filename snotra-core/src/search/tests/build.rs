@@ -157,7 +157,7 @@ fn assert_engines_agree(
 
 /// 1 つの索引の `range` について潰れの 4 種を数える。
 ///
-/// **範囲を切るのは呼び出し側である。** PATH マージ版は追記した範囲だけを数えたい——全件で数えると base のエントリだけでカウンタが埋まり、**追記側が 1 度も判定を下さなくても非空虚検査が緑になる**（`extend_cached_masks` を検算しているつもりで検算していない状態）。
+/// **範囲を切るのは呼び出し側である。** PATH マージ版は追記した範囲だけを数えたい——全件で数えると base のエントリだけでカウンタが埋まり、**追記が 1 度も判定を下さなくても非空虚検査が緑になる**（追記を検算しているつもりで検算していない状態）。
 ///
 /// **3 種は排他である**ことを `else if` の連なりで表す。独立した 3 本の加算にして否定を
 /// 各ケースへ配る形だと、4 種目を足すときに 1 本忘れれば二重計上になり、合計を誰も検算して
@@ -280,8 +280,7 @@ fn path_merge_keeps_the_sorted_prefix_even_though_the_whole_tree_is_no_longer_so
     crate::indexer::sort_entries_canonical(&mut base);
     let base_len = base.len();
 
-    let (tree, masks) = crate::indexer::derive_columns(base).into_cached_masks();
-    let mut material = crate::indexer::IndexMaterial::derived(tree, masks);
+    let mut material = crate::indexer::IndexMaterial::from_tree(IndexTree::build(base));
     // **バイト順で既存より前に来る根**を足す（`C:\Users` < `C:\apps`——大文字は小文字より前）。
     // 実運用点の PATH エントリと同じ形であり、末尾へ足しても全体の整列は崩れる。
     material.extend_with_path_entries(vec![AppEntry {
@@ -347,8 +346,7 @@ fn path_merge_lowers_the_sort_flag_only_when_it_actually_adds_entries() {
     // ——同じにするとケース 1 とケース 3 が 1 行も違わなくなり、「マージ前からフラグが偽」という退行と
     // 「空マージがフラグを下ろす」という退行を区別できなくなる（どちらでも 2 ケースが同時に落ちる）。
     let build = |path_entries: Option<Vec<AppEntry>>| {
-        let (tree, masks) = crate::indexer::derive_columns(base.clone()).into_cached_masks();
-        let mut material = crate::indexer::IndexMaterial::derived(tree, masks);
+        let mut material = crate::indexer::IndexMaterial::from_tree(IndexTree::build(base.clone()));
         if let Some(entries) = path_entries {
             material.extend_with_path_entries(entries);
         }
@@ -418,15 +416,16 @@ fn path_merge_lowers_the_sort_flag_only_when_it_actually_adds_entries() {
     );
 }
 
-/// **保存が返した派生データの直後に PATH エントリをマージする経路**（`IndexMaterial::extend_with_path_entries`）。
+/// **列ファイルを解析した索引へ PATH エントリをマージする経路**（`IndexMaterial::extend_with_path_entries` で
+/// 持ち越し、`SearchEngine::from_material` が `SearchEngine::extend_with_path_entries` で足す）。
 ///
-/// **この組み合わせは反復 11 で初めて生きた。** それ以前は保存側が派生データを返さず `extend_cached_masks` は**呼ばれず**、`new_from_tree` が拡張後のツリーから Wave 1/2 を導出していた——PATH エントリぶんも自動的に整合していた。今は返るので「マスクへ追記 → ツリーへ根として追加 → `from_material`」の順に変わる。**上の 2 本の検知器はどちらもここを迂回する**（`new_with_cached_masks` を直接呼び、PATH マージを通らない）。
+/// 守るのは 2 つ。(1) 追記の潰し方とマスクが、拡張後のツリーから導出した結果と一致すること。(2) **追記した列と
+/// ツリーの長さが揃うこと**——`assemble` の長さ検証は `debug_assert` ゆえ release では消え、ずれは添字 panic か
+/// 気づかれない食い違いになる。
 ///
-/// 守るのは 2 つ。(1) 追記側（`extend_cached_masks`）の潰し方が、拡張後のツリーから導出した結果と一致すること。(2) **追記した 2 列とツリーの長さが揃うこと**——`assemble` の長さ検証は `debug_assert` ゆえ release では消え、ずれは添字 panic か気づかれない食い違いになる。**追記を欠く変異で実際に赤くなることを確かめてある**（`migemo_enabled` の両設定で）。
-///
-/// **起動経路と背景の再構築（`drain_index`）は同じ `IndexMaterial::extend_with_path_entries` を通る**ので、この 1 本が両方を覆う。**crate 外からそこを迂回するコードは書けない**——ツリーとマスクは `IndexMaterial` の private フィールドで、`IndexTree::extend_with_roots` も `pub(crate)` である。**ただし crate 内では書ける**（`snotra-core` の中に PATH マージの呼び出し点は無いので、現状は残余ではなく余地である）。
-///
-/// **派生データを持たない分岐はここを通らない。** [`path_merge_extends_the_tree_even_without_derived_data`] がそちらを持つ——ツリーへの追加が `if let Some` の内側へ入る誤りに、この検知器は原理的に当たらない（派生データを持つ分岐しか通らないため。変異を注入して、あちらだけが赤くなることを実測した）。
+/// **起動経路と背景の再構築（`drain_index`）は同じ `IndexMaterial::extend_with_path_entries` を通る**ので、この 1 本が
+/// 両方を覆う。**ツリーの形の材料はここを通らない。** [`path_merge_extends_the_tree_even_without_derived_data`] が
+/// そちらを持つ。
 #[test]
 fn path_merge_after_cache_miss_agrees_with_deriving_over_the_extended_tree() {
     let mut base = vec![
@@ -444,7 +443,7 @@ fn path_merge_after_cache_miss_agrees_with_deriving_over_the_extended_tree() {
     crate::indexer::sort_entries_canonical(&mut base);
 
     // PATH エントリは**すべて根として**足される（親を解決しない・`extend_with_roots` の doc）。
-    // 潰れの 3 種を通す形にしてある——`name` の大小と file name の一致／不一致で、追記側が
+    // 潰れの 3 種を通す形にしてある——`name` の大小と file name の一致／不一致で、追記が
     // 実際に判定を下す。
     let path_entries = vec![
         // `lower_name` が実体を持ち（大文字）、file name は拡張子ぶん別物 → `Text`
@@ -469,30 +468,27 @@ fn path_merge_after_cache_miss_agrees_with_deriving_over_the_extended_tree() {
     let total = base.len() + path_entries.len();
 
     for migemo_enabled in [false, true] {
-        // B: 現行の製品経路。**マージは `IndexMaterial::extend_with_path_entries` そのものを通す**——手で 2 手を並べると、この検知器が測るのは製品コードではなく「テストの中の写し」になる（起動経路と drain 経路が同じ関数を通ることが長さの揃う根拠なので、その関数を迂回した検算には意味が無い）。
+        // B: 現行の製品経路。列ファイルを解析した索引へ、**マージは `IndexMaterial::extend_with_path_entries` そのものを通す**——手で 2 手を並べると、この検知器が測るのは製品コードではなく「テストの中の写し」になる（起動経路と drain 経路が同じ関数を通ることが長さの揃う根拠なので、その関数を迂回した検算には意味が無い）。
         let (tree, masks) = crate::indexer::derive_columns(base.clone()).into_cached_masks();
-        let mut material = crate::indexer::IndexMaterial::derived(tree, masks);
+        let column_file =
+            SearchEngine::new_with_cached_masks(tree, masks, false).into_column_file_form();
+        let mut material = crate::indexer::IndexMaterial::prepared(column_file);
         material.extend_with_path_entries(path_entries.clone());
-        // **マスクを取り落としていないことを名指しで測る。** 落ちていると `from_material` が黙ってツリーからの導出へ切り替わり、下の A/B 一致は**成立したまま**削減だけが消える（理由は `IndexMaterial::has_masks` の doc）。
-        assert!(
-            material.has_masks(),
-            "マージがマスクを取り落としている（`from_material` がツリーからの導出へ切り替わる）"
-        );
         let b = SearchEngine::from_material(material, migemo_enabled);
 
-        // A: 変更前の cache-miss。拡張後のツリーから Wave 1/2 を導出する。
+        // A: 拡張後のツリーから Wave 1/2 を導出する。
         let mut tree_a = IndexTree::build(base.clone());
         tree_a.extend_with_roots(path_entries.clone());
         let a = SearchEngine::new_from_tree(tree_a, migemo_enabled);
 
         assert_engines_agree("path-merge", migemo_enabled, &a, &b, total);
         // **数えるのは追記した範囲だけである。** 全件で数えると base の 2 件だけで
-        // カウンタが埋まり、**追記側が 1 度も判定を下さなくても緑になる**——この検知器が
+        // カウンタが埋まり、**追記が 1 度も判定を下さなくても緑になる**——この検知器が
         // 名指ししている当の相手を見ないまま「空虚ではない」と報告する形になる。
         let c = collapse_census(&b, base.len()..total);
         assert!(
             c.shared_name > 0 && c.shared_file > 0 && c.text > 0,
-            "追記側（`extend_cached_masks`）が判定を 1 つも下していない fixture では\
+            "追記（`SearchEngine::extend_with_path_entries`）が判定を 1 つも下していない fixture では\
              一致が空虚である（追記範囲で {c:?}）"
         );
     }

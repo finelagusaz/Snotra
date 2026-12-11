@@ -1,8 +1,9 @@
 //! 索引の派生データ——文字ビットマスク 2 本と、小文字化した派生文字列 2 本の列——の型と導出。
 //!
-//! 記録側（[`derive_columns`]）と追記側（[`extend_cached_masks`]）をここに同居させてあるのは、
-//! 潰しの判定（`crate::query::measure_derived_sharing`）を両者が同じ経路で通ることが、ディスクと
-//! メモリで潰れ方が一致する根拠だからである（正本は [`CachedMasks`] の doc）。
+//! 1 件ぶんの導出（[`derive_entry_collapsed`]）を、記録側（[`derive_columns`]）と、列ファイルを解析した
+//! 索引への PATH エントリの追記（`SearchEngine::extend_with_path_entries`）が共に通る。同じ経路で潰しの
+//! 判定（`crate::query::measure_derived_sharing`）を通ることが、ディスクとメモリで潰れ方が一致する根拠である
+//! （正本は [`CachedMasks`] の doc）。
 
 use serde::{Deserialize, Serialize};
 
@@ -104,8 +105,8 @@ impl DerivedColumns {
 pub(crate) fn derive_columns(entries: Vec<AppEntry>) -> DerivedColumns {
     // マスクをここで計算するのは、受け取った側が再計算せずに索引の表現へそのまま使うためである（運ぶ器は [`crate::indexer::IndexMaterial`] であり、受け取る経路をここで数えない）。
     //
-    // **per-entry の導出そのものは [`derive_entry_collapsed`] が持つ。** 追記側
-    // （`extend_cached_masks`）と同じ関数を通ることだけが、ディスクとメモリで潰れ方と
+    // **per-entry の導出そのものは [`derive_entry_collapsed`] が持つ。** PATH の追記
+    // （`SearchEngine::extend_with_path_entries`）と同じ関数を通ることだけが、ディスクとメモリで潰れ方と
     // マスクが一致する根拠である。ここに列ごとの別実装を書き起こしてはならない。
     //
     // 4 本を 1 周で埋める。列ごとの `collect` に分けると、潰す前の `Vec<String>` /
@@ -159,8 +160,8 @@ fn derive_entry_lowers(entry: &AppEntry) -> (u64, u64, String, Option<String>) {
 /// エントリ 1 件の派生（**潰した形**）。マスク 2 本と、畳んだ派生文字列 1 組を返す。
 ///
 /// **潰す前にマスクを取るという順序は、この 1 か所にしかない。**（`derive_entry_lowers` が
-/// 返した後でだけ `collapse_lower_pair` を当てる。）記録側（[`derive_columns`]）と追記側
-/// （`extend_cached_masks`）が同じここを通ることが、ディスクとメモリで
+/// 返した後でだけ `collapse_lower_pair` を当てる。）記録側（[`derive_columns`]）と PATH の追記
+/// （`SearchEngine::extend_with_path_entries`）が同じここを通ることが、ディスクとメモリで
 /// 潰れ方とマスクが一致する根拠である。検知器は `derived_masks_come_from_the_uncollapsed_strings`。
 pub(crate) fn derive_entry_collapsed(
     entry: &AppEntry,
@@ -172,7 +173,7 @@ pub(crate) fn derive_entry_collapsed(
 
 /// 派生文字列 1 組を、`measure_derived_sharing` の判定に従って潰した形へ畳む。
 ///
-/// **唯一の呼び出し元は [`derive_entry_collapsed`] である**（記録側・追記側はそこを通る）。
+/// **唯一の呼び出し元は [`derive_entry_collapsed`] である**（記録側と PATH の追記はそこを通る）。
 /// 別実装で書き起こすと、その経路の分だけが索引の読み替えとずれる——`assemble` は
 /// 潰し済みの列を測り直さないので、ずれは**検索結果のスコアという形で静かに現れる**。
 fn collapse_lower_pair(
@@ -192,21 +193,4 @@ fn collapse_lower_pair(
         Some(lower_name)
     };
     (name, file)
-}
-
-/// CachedMasks の各 Vec に新しいエントリの分を追記する。
-/// インデックスキャッシュの恩恵を維持しつつ、PATH エントリ等の追加分を補完する。
-///
-/// 4 本を同じ 1 件の導出から追記する。`kana_lower_names` は SearchEngine 側で entries から直接計算
-/// されるためここでは扱わない。
-pub(crate) fn extend_cached_masks(masks: &mut CachedMasks, new_entries: &[AppEntry]) {
-    for entry in new_entries {
-        // per-entry の導出は記録側（`derive_columns`）と同じ [`derive_entry_collapsed`] を通す。
-        // ここに関数列を書き起こしてはならない（潰し済みの列へは、同じ判定を通した値だけを足す）。
-        let (char_mask, file_mask, name, file) = derive_entry_collapsed(entry);
-        masks.char_masks.push(char_mask);
-        masks.file_name_char_masks.push(file_mask);
-        masks.lower_names.push(name.as_deref());
-        masks.lower_file_names.push(file.as_slot());
-    }
 }

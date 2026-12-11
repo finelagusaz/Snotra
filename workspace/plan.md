@@ -67,11 +67,12 @@
 
 ### Phase 3 — 検証
 
-- [ ] カテゴリ A を `npm run verify:tree` で回し、すべて緑であることを確かめる
+- [x] カテゴリ A を `npm run verify:tree` で回し、すべて緑であることを確かめる（R2 の sha `cf23c76b` で green）
 
 #### ラウンドの記録
 
 - R1 — sha `7048031d` / ツール green（A・E・F、warnings なし） / 3a の check: /dry-check（色の選択の重複は残らない）・/symmetric-check（押せる/押せないの両分岐を検査が縛る）で指摘 0 / 委譲の指摘 4 件（High 1・Low 3）→ 直した 1（High-1: 検査の doc「不透明度で淡くしない」が過大。egui の `Painter::transform_shape` は頂点色を書き換え、`opacity_factor` と `TextFormat` は変えない。頂点色を読む補助は作らず、doc を見る範囲へ弱めた）・残した 3（Low-1 doc の「淡色」の言い回し・Low-2 新しい doc 行が呼び出し元の写し・Low-3 `enabled` と `color` が独立した引数。いずれも挙動を変えない） / 変異: 生き残り 2 — M4b（意図した対照）・M6（`multiply_opacity(0.5)`。High-1 と同じ穴で、doc を弱めて受容） / 実地の確かめ: egui の fallback の挙動を tessellator のソースと M1 で確認、`cargo test -p snotra -q toast` を実行
+- R2 — sha `cf23c76b` / ツール green（A・E・F、warnings なし） / 3a の check: 修正は doc だけで、トリガーに新しく当たるものなし（/dry-check・/symmetric-check の結論は変わらない） / 委譲: High-1 は M6 を当て直して解消を確認、新しい指摘 1 件（Low-4: ヘルパの doc「淡くした文字は測れない」は、色を override・fallback で付ける実装なら測れるので控えめすぎる。誤って通す向きではなく、挙動を変えないので残した） / 変異: M1・M2 赤（assert）、M5 緑（実効色で測れている）、M6 は宣言した範囲どおり生き残り、M5+M6 は赤 / 実地の確かめ: doc の egui の挙動を `transform_shape` → `adjust_colors` のソースで確認 / 軸の違うレビュー: 該当なし — (1) 委譲の所見は High を委譲先が示した案 b で直し、Low は skill の「挙動を変えない指摘」の規則で残した（主が独自の裁定で退けた所見は無い）(2) 安全機構・回復機構を足していない (3) 規範・ADR の前提を変えていない
 
 ## 未確定（実装前に潰す）
 

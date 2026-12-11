@@ -54,16 +54,16 @@
 
 ### Phase 1 — Red
 
-- [ ] `mod tests` に `effective_text_color` を足す
-- [ ] `toast_row_sits_below_the_bar_on_the_spacing_grammar` にボタンの文字の実効色の assert を足し、doc の一文を直す
-- [ ] 修正前の実装で、押せないケースが assert で赤になることを確かめる
+- [x] `mod tests` に `effective_text_color` を足す
+- [x] `toast_row_sits_below_the_bar_on_the_spacing_grammar` にボタンの文字の実効色の assert を足し、doc の一文を直す
+- [x] 修正前の実装で、押せないケースが assert で赤になることを確かめる（実測: `押せない: ボタンの文字の色と不透明度` の assert で、left `[#E0_C0_A0_FF]`（name_color）/ right `[#70_70_70_FF]`（path_color）。押せる 3 ケースは通過）
 
 ### Phase 2 — Green
 
-- [ ] `toast_button_color` を新設する
-- [ ] `toast_button_galley` に `color` 引数を足す
-- [ ] `draw_toast_button` の `theme` 引数を `color` に替え、色の選択を消す（doc を合わせる）
-- [ ] `bar_rows_ui` で色を 1 回求めて両方へ渡す
+- [x] `toast_button_color` を新設する
+- [x] `toast_button_galley` に `color` 引数を足す
+- [x] `draw_toast_button` の `theme` 引数を `color` に替え、色の選択を消す（doc を合わせる）
+- [x] `bar_rows_ui` で色を 1 回求めて両方へ渡す
 
 ### Phase 3 — 検証
 

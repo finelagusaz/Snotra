@@ -261,8 +261,8 @@ fn mapped_index_with_path_tail_matches_an_owned_build() {
 
             let mut all = rebuild_fixture_entries();
             sort_entries_canonical(&mut all);
-            let (tree, masks) = derive_columns(all).into_cached_masks();
-            let mut owned = IndexMaterial::derived(tree, masks);
+            // 所有の側はツリーから導く（列ファイルの読みとも、その追記とも別の導出）。
+            let mut owned = IndexMaterial::from_tree(IndexTree::build(all));
             owned.extend_with_path_entries(path_entries());
 
             let mut a = SearchEngine::from_material(prepared, migemo);

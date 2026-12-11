@@ -157,7 +157,7 @@ fn assert_engines_agree(
 
 /// 1 つの索引の `range` について潰れの 4 種を数える。
 ///
-/// **範囲を切るのは呼び出し側である。** PATH マージ版は追記した範囲だけを数えたい——全件で数えると base のエントリだけでカウンタが埋まり、**追記側が 1 度も判定を下さなくても非空虚検査が緑になる**（`extend_cached_masks` を検算しているつもりで検算していない状態）。
+/// **範囲を切るのは呼び出し側である。** PATH マージ版は追記した範囲だけを数えたい——全件で数えると base のエントリだけでカウンタが埋まり、**追記が 1 度も判定を下さなくても非空虚検査が緑になる**（追記を検算しているつもりで検算していない状態）。
 ///
 /// **3 種は排他である**ことを `else if` の連なりで表す。独立した 3 本の加算にして否定を
 /// 各ケースへ配る形だと、4 種目を足すときに 1 本忘れれば二重計上になり、合計を誰も検算して
@@ -280,26 +280,34 @@ fn path_merge_keeps_the_sorted_prefix_even_though_the_whole_tree_is_no_longer_so
     crate::indexer::sort_entries_canonical(&mut base);
     let base_len = base.len();
 
-    let (tree, masks) = crate::indexer::derive_columns(base).into_cached_masks();
-    let mut material = crate::indexer::IndexMaterial::derived(tree, masks);
-    // **バイト順で既存より前に来る根**を足す（`C:\Users` < `C:\apps`——大文字は小文字より前）。
-    // 実運用点の PATH エントリと同じ形であり、末尾へ足しても全体の整列は崩れる。
-    material.extend_with_path_entries(vec![AppEntry {
-        name: "Node".to_string(),
-        target_path: "C:\\Users\\node.exe".to_string(),
-        is_folder: false,
-    }]);
-    let engine = SearchEngine::from_material(material, false);
+    // 材料の形は 2 つある（ツリーと、列ファイルを解析した索引）。PATH を足す実装が別なので両方を見る。
+    let tree = || crate::indexer::IndexMaterial::from_tree(IndexTree::build(base.clone()));
+    let prepared = || {
+        let (tree, masks) = crate::indexer::derive_columns(base.clone()).into_cached_masks();
+        let column_file =
+            SearchEngine::new_with_cached_masks(tree, masks, false).into_column_file_form();
+        crate::indexer::IndexMaterial::prepared(column_file)
+    };
+    for (form, mut material) in [("tree", tree()), ("prepared", prepared())] {
+        // **バイト順で既存より前に来る根**を足す（`C:\Users` < `C:\apps`——大文字は小文字より前）。
+        // 実運用点の PATH エントリと同じ形であり、末尾へ足しても全体の整列は崩れる。
+        material.extend_with_path_entries(vec![AppEntry {
+            name: "Node".to_string(),
+            target_path: "C:\\Users\\node.exe".to_string(),
+            is_folder: false,
+        }]);
+        let engine = SearchEngine::from_material(material, false);
 
-    assert!(
-        !engine.sorted_by_path(),
-        "全体の整列が崩れていない（この fixture は崩れる形で組んである）"
-    );
-    assert_eq!(
-        engine.sorted_prefix_len(),
-        base_len,
-        "マージ前の範囲が保たれていない（末尾へ足しただけで先頭は動かないはず）"
-    );
+        assert!(
+            !engine.sorted_by_path(),
+            "{form}: 全体の整列が崩れていない（この fixture は崩れる形で組んである）"
+        );
+        assert_eq!(
+            engine.sorted_prefix_len(),
+            base_len,
+            "{form}: マージ前の範囲が保たれていない（末尾へ足しただけで先頭は動かないはず）"
+        );
+    }
 }
 
 /// **PATH マージが整列済みフラグを下ろすのは、足すエントリが非空のときに限る。**
@@ -309,11 +317,11 @@ fn path_merge_keeps_the_sorted_prefix_even_though_the_whole_tree_is_no_longer_so
 /// 出力に添えられなければ、パスクエリのフレームコストは読めない**（tie-break の経路が
 /// 分からないため）。
 ///
-/// **変異を注入して落ちることを実測してある**（2026-08-13）。`extend_with_roots` の早期 return を
-/// `if false && entries.is_empty()` へ潰すと、**ケース 3 だけが落ちる**（ケース 1 はマージを通らないので
-/// 通過する）。**ケース 1 とケース 3 を同じ計算にしてはならない理由がここにある**——同じにすると
-/// この変異で 2 ケースが同時に落ち、「空マージがフラグを下ろす」退行と「マージ前からフラグが偽」の退行を
-/// 区別できなくなる（レビュー M-2）。
+/// **早期 return を外す変異では落ちない**（2026-12-11 実測。tree・prepared の両方の形）。今の実装では
+/// フラグを `sorted_prefix_len == len()` から導くので、空の追記はフラグを動かさない。ケース 3 が
+/// 捕まえるのは、空のマージでフラグを下ろす（範囲を落とす・`len` を変える）退行である。
+/// **ケース 1 とケース 3 を同じ計算にしてはならない**——同じにすると「空マージがフラグを下ろす」退行と
+/// 「マージ前からフラグが偽」の退行を区別できなくなる（レビュー M-2）。
 /// **`Engine::sorted_by_path` の本体を `true` リテラルへ潰す変異でも実測してある**——
 /// ケース 4 の**偽の側だけ**が落ちる（真の側は検出されない）。恒真の退行を検出するのはこの 1 本である。
 ///
@@ -346,87 +354,99 @@ fn path_merge_lowers_the_sort_flag_only_when_it_actually_adds_entries() {
     // **`None` は「マージを 1 度も通さない」である。** `Some(vec![])` と同じにしてはならない
     // ——同じにするとケース 1 とケース 3 が 1 行も違わなくなり、「マージ前からフラグが偽」という退行と
     // 「空マージがフラグを下ろす」という退行を区別できなくなる（どちらでも 2 ケースが同時に落ちる）。
-    let build = |path_entries: Option<Vec<AppEntry>>| {
-        let (tree, masks) = crate::indexer::derive_columns(base.clone()).into_cached_masks();
-        let mut material = crate::indexer::IndexMaterial::derived(tree, masks);
-        if let Some(entries) = path_entries {
-            material.extend_with_path_entries(entries);
-        }
-        material
-    };
-
-    // 1. **基準線**——マージを 1 度も通さない。整列済みの入力ゆえフラグは立つ（速い経路）。
-    assert!(
-        SearchEngine::from_material(build(None), false).sorted_by_path(),
-        "整列済みの入力でフラグが立っていない（`sort_entries_canonical` を通してある）"
-    );
-
-    let path_entry = || {
-        vec![AppEntry {
-            name: "Node".to_string(),
-            target_path: "C:\\tools\\node.exe".to_string(),
-            is_folder: false,
-        }]
-    };
-
-    // 2. 非空のマージ = 範囲を測り直さないので「全体が整列している」の主張だけが下りる。
     //
-    //    **この fixture はバイト順を崩していない**（`C:\tools\node.exe` は `C:\apps\...` より後ろ・
-    //    実測）。**それが要点である**——フラグが下りる理由は順序が崩れたことではなく、
-    //    **マージ後に測り直さないこと**である。崩れる fixture を使うと 2 つの理由が同居して、
-    //    どちらで下りたのか区別できなくなる（崩れる側は
-    //    `path_merge_keeps_the_sorted_prefix_even_though_the_whole_tree_is_no_longer_sorted` が持つ）。
-    assert!(
-        !SearchEngine::from_material(build(Some(path_entry())), false).sorted_by_path(),
-        "PATH エントリを足したのに全体の整列が主張されたまま（範囲を測り直す実装が入った？\
+    // 材料の形は 2 つある（ツリーと、列ファイルを解析した索引）。PATH を足す実装が別なので両方を見る。
+    for form in ["tree", "prepared"] {
+        let build = |path_entries: Option<Vec<AppEntry>>| {
+            let mut material = if form == "tree" {
+                crate::indexer::IndexMaterial::from_tree(IndexTree::build(base.clone()))
+            } else {
+                let (tree, masks) =
+                    crate::indexer::derive_columns(base.clone()).into_cached_masks();
+                crate::indexer::IndexMaterial::prepared(
+                    SearchEngine::new_with_cached_masks(tree, masks, false).into_column_file_form(),
+                )
+            };
+            if let Some(entries) = path_entries {
+                material.extend_with_path_entries(entries);
+            }
+            material
+        };
+
+        // 1. **基準線**——マージを 1 度も通さない。整列済みの入力ゆえフラグは立つ（速い経路）。
+        assert!(
+            SearchEngine::from_material(build(None), false).sorted_by_path(),
+            "{form}: 整列済みの入力でフラグが立っていない（`sort_entries_canonical` を通してある）"
+        );
+
+        let path_entry = || {
+            vec![AppEntry {
+                name: "Node".to_string(),
+                target_path: "C:\\tools\\node.exe".to_string(),
+                is_folder: false,
+            }]
+        };
+
+        // 2. 非空のマージ = 範囲を測り直さないので「全体が整列している」の主張だけが下りる。
+        //
+        //    **この fixture はバイト順を崩していない**（`C:\tools\node.exe` は `C:\apps\...` より後ろ・
+        //    実測）。**それが要点である**——フラグが下りる理由は順序が崩れたことではなく、
+        //    **マージ後に測り直さないこと**である。崩れる fixture を使うと 2 つの理由が同居して、
+        //    どちらで下りたのか区別できなくなる（崩れる側は
+        //    `path_merge_keeps_the_sorted_prefix_even_though_the_whole_tree_is_no_longer_sorted` が持つ）。
+        assert!(
+            !SearchEngine::from_material(build(Some(path_entry())), false).sorted_by_path(),
+            "{form}: PATH エントリを足したのに全体の整列が主張されたまま（範囲を測り直す実装が入った？\
          入れるなら `extend_with_roots` の doc が却下の理由を持っている）"
-    );
+        );
 
-    // 3. **空のマージはフラグを下ろさない。** ここが代理指標との分かれ目である
-    //    ——ケース 1 と違い、`extend_with_path_entries` を**実際に通したうえで**フラグが残る。
-    assert!(
-        SearchEngine::from_material(build(Some(Vec::new())), false).sorted_by_path(),
-        "空の PATH マージがフラグを下ろした（`extend_with_roots` の早期 return が壊れている）"
-    );
+        // 3. **空のマージはフラグを下ろさない。** ここが代理指標との分かれ目である
+        //    ——ケース 1 と違い、`extend_with_path_entries` を**実際に通したうえで**フラグが残る。
+        assert!(
+            SearchEngine::from_material(build(Some(Vec::new())), false).sorted_by_path(),
+            "{form}: 空の PATH マージがフラグを下ろした"
+        );
 
-    // 4. **`Engine` 段の passthrough を両方向で通す。** 計測コードが読むのはこの段であり、ここが
-    //    壊れると出力の諸元が静かに嘘をつく——`cargo test` がこの 1 段を一度も評価しない
-    //    状態にしない。
-    //
-    //    **真の側だけでは足りない。** 恒真への退行（`true` リテラル・別の `bool` フィールドへの
-    //    誤配線）は真の側では検出されないが、**実運用点で正しい値は偽**なので、そのとき計測コードは
-    //    「PATH マージ あり（+100 件）/ sorted_by_path = true」と刷って**支配項の帰属を逆にする**
-    //    ——遅い経路（フルパス組み立て）を測ったのに速い経路を測ったと読める。危ないのは
-    //    通らない側であり、そちらを覆わない検知器は一番効く向きを見ていない（レビュー R2-1）。
-    let engine_sorted = crate::engine::Engine::from_material(
-        build(None),
-        crate::history::HistoryStore::empty(),
-        crate::config::Config::default(),
-    );
-    assert!(
-        engine_sorted.sorted_by_path(),
-        "`Engine` の passthrough が真を返せていない（`SearchEngine` 段とずれている）"
-    );
-    let engine_unsorted = crate::engine::Engine::from_material(
-        build(Some(path_entry())),
-        crate::history::HistoryStore::empty(),
-        crate::config::Config::default(),
-    );
-    assert!(
-        !engine_unsorted.sorted_by_path(),
-        "`Engine` の passthrough が恒真になっている（計測コードが遅い経路を速い経路として刷る）"
-    );
+        // 4. **`Engine` 段の passthrough を両方向で通す。** 計測コードが読むのはこの段であり、ここが
+        //    壊れると出力の諸元が静かに嘘をつく——`cargo test` がこの 1 段を一度も評価しない
+        //    状態にしない。
+        //
+        //    **真の側だけでは足りない。** 恒真への退行（`true` リテラル・別の `bool` フィールドへの
+        //    誤配線）は真の側では検出されないが、**実運用点で正しい値は偽**なので、そのとき計測コードは
+        //    「PATH マージ あり（+100 件）/ sorted_by_path = true」と刷って**支配項の帰属を逆にする**
+        //    ——遅い経路（フルパス組み立て）を測ったのに速い経路を測ったと読める。危ないのは
+        //    通らない側であり、そちらを覆わない検知器は一番効く向きを見ていない（レビュー R2-1）。
+        let engine_sorted = crate::engine::Engine::from_material(
+            build(None),
+            crate::history::HistoryStore::empty(),
+            crate::config::Config::default(),
+        );
+        assert!(
+            engine_sorted.sorted_by_path(),
+            "{form}: `Engine` の passthrough が真を返せていない（`SearchEngine` 段とずれている）"
+        );
+        let engine_unsorted = crate::engine::Engine::from_material(
+            build(Some(path_entry())),
+            crate::history::HistoryStore::empty(),
+            crate::config::Config::default(),
+        );
+        assert!(
+            !engine_unsorted.sorted_by_path(),
+            "{form}: `Engine` の passthrough が恒真になっている（計測コードが遅い経路を速い経路として刷る）"
+        );
+    }
 }
 
-/// **保存が返した派生データの直後に PATH エントリをマージする経路**（`IndexMaterial::extend_with_path_entries`）。
+/// **列ファイルを解析した索引へ PATH エントリをマージする経路**（`IndexMaterial::extend_with_path_entries` で
+/// 持ち越し、`SearchEngine::from_material` が `SearchEngine::extend_with_path_entries` で足す）。
 ///
-/// **この組み合わせは反復 11 で初めて生きた。** それ以前は保存側が派生データを返さず `extend_cached_masks` は**呼ばれず**、`new_from_tree` が拡張後のツリーから Wave 1/2 を導出していた——PATH エントリぶんも自動的に整合していた。今は返るので「マスクへ追記 → ツリーへ根として追加 → `from_material`」の順に変わる。**上の 2 本の検知器はどちらもここを迂回する**（`new_with_cached_masks` を直接呼び、PATH マージを通らない）。
+/// 守るのは 2 つ。(1) 追記の潰し方とマスクが、拡張後のツリーから導出した結果と一致すること。(2) **追記した列と
+/// ツリーの長さが揃うこと**——`assemble` の長さ検証は `debug_assert` ゆえ release では消え、ずれは添字 panic か
+/// 気づかれない食い違いになる。
 ///
-/// 守るのは 2 つ。(1) 追記側（`extend_cached_masks`）の潰し方が、拡張後のツリーから導出した結果と一致すること。(2) **追記した 2 列とツリーの長さが揃うこと**——`assemble` の長さ検証は `debug_assert` ゆえ release では消え、ずれは添字 panic か気づかれない食い違いになる。**追記を欠く変異で実際に赤くなることを確かめてある**（`migemo_enabled` の両設定で）。
-///
-/// **起動経路と背景の再構築（`drain_index`）は同じ `IndexMaterial::extend_with_path_entries` を通る**ので、この 1 本が両方を覆う。**crate 外からそこを迂回するコードは書けない**——ツリーとマスクは `IndexMaterial` の private フィールドで、`IndexTree::extend_with_roots` も `pub(crate)` である。**ただし crate 内では書ける**（`snotra-core` の中に PATH マージの呼び出し点は無いので、現状は残余ではなく余地である）。
-///
-/// **派生データを持たない分岐はここを通らない。** [`path_merge_extends_the_tree_even_without_derived_data`] がそちらを持つ——ツリーへの追加が `if let Some` の内側へ入る誤りに、この検知器は原理的に当たらない（派生データを持つ分岐しか通らないため。変異を注入して、あちらだけが赤くなることを実測した）。
+/// **起動経路と背景の再構築（`drain_index`）は同じ `IndexMaterial::extend_with_path_entries` を通る**ので、この 1 本が
+/// 両方を覆う。**ツリーの形の材料はここを通らない。** [`path_merge_extends_the_tree_even_without_derived_data`] が
+/// そちらを持つ。
 #[test]
 fn path_merge_after_cache_miss_agrees_with_deriving_over_the_extended_tree() {
     let mut base = vec![
@@ -444,7 +464,7 @@ fn path_merge_after_cache_miss_agrees_with_deriving_over_the_extended_tree() {
     crate::indexer::sort_entries_canonical(&mut base);
 
     // PATH エントリは**すべて根として**足される（親を解決しない・`extend_with_roots` の doc）。
-    // 潰れの 3 種を通す形にしてある——`name` の大小と file name の一致／不一致で、追記側が
+    // 潰れの 3 種を通す形にしてある——`name` の大小と file name の一致／不一致で、追記が
     // 実際に判定を下す。
     let path_entries = vec![
         // `lower_name` が実体を持ち（大文字）、file name は拡張子ぶん別物 → `Text`
@@ -469,30 +489,27 @@ fn path_merge_after_cache_miss_agrees_with_deriving_over_the_extended_tree() {
     let total = base.len() + path_entries.len();
 
     for migemo_enabled in [false, true] {
-        // B: 現行の製品経路。**マージは `IndexMaterial::extend_with_path_entries` そのものを通す**——手で 2 手を並べると、この検知器が測るのは製品コードではなく「テストの中の写し」になる（起動経路と drain 経路が同じ関数を通ることが長さの揃う根拠なので、その関数を迂回した検算には意味が無い）。
+        // B: 現行の製品経路。列ファイルを解析した索引へ、**マージは `IndexMaterial::extend_with_path_entries` そのものを通す**——手で 2 手を並べると、この検知器が測るのは製品コードではなく「テストの中の写し」になる（起動経路と drain 経路が同じ関数を通ることが長さの揃う根拠なので、その関数を迂回した検算には意味が無い）。
         let (tree, masks) = crate::indexer::derive_columns(base.clone()).into_cached_masks();
-        let mut material = crate::indexer::IndexMaterial::derived(tree, masks);
+        let column_file =
+            SearchEngine::new_with_cached_masks(tree, masks, false).into_column_file_form();
+        let mut material = crate::indexer::IndexMaterial::prepared(column_file);
         material.extend_with_path_entries(path_entries.clone());
-        // **マスクを取り落としていないことを名指しで測る。** 落ちていると `from_material` が黙ってツリーからの導出へ切り替わり、下の A/B 一致は**成立したまま**削減だけが消える（理由は `IndexMaterial::has_masks` の doc）。
-        assert!(
-            material.has_masks(),
-            "マージがマスクを取り落としている（`from_material` がツリーからの導出へ切り替わる）"
-        );
         let b = SearchEngine::from_material(material, migemo_enabled);
 
-        // A: 変更前の cache-miss。拡張後のツリーから Wave 1/2 を導出する。
+        // A: 拡張後のツリーから Wave 1/2 を導出する。
         let mut tree_a = IndexTree::build(base.clone());
         tree_a.extend_with_roots(path_entries.clone());
         let a = SearchEngine::new_from_tree(tree_a, migemo_enabled);
 
         assert_engines_agree("path-merge", migemo_enabled, &a, &b, total);
         // **数えるのは追記した範囲だけである。** 全件で数えると base の 2 件だけで
-        // カウンタが埋まり、**追記側が 1 度も判定を下さなくても緑になる**——この検知器が
+        // カウンタが埋まり、**追記が 1 度も判定を下さなくても緑になる**——この検知器が
         // 名指ししている当の相手を見ないまま「空虚ではない」と報告する形になる。
         let c = collapse_census(&b, base.len()..total);
         assert!(
             c.shared_name > 0 && c.shared_file > 0 && c.text > 0,
-            "追記側（`extend_cached_masks`）が判定を 1 つも下していない fixture では\
+            "追記（`SearchEngine::extend_with_path_entries`）が判定を 1 つも下していない fixture では\
              一致が空虚である（追記範囲で {c:?}）"
         );
     }
@@ -500,9 +517,9 @@ fn path_merge_after_cache_miss_agrees_with_deriving_over_the_extended_tree() {
 
 /// **派生データを持たない材料でもツリーは伸びる**（`IndexMaterial::extend_with_path_entries`）。
 ///
-/// **この分岐は到達可能な製品経路である。** 到達する条件は**初回起動**（`main` が空のツリーから材料を作る）、`Config::config_dir` が引けず `indexer::rebuild_and_save` が派生データを返さないとき、そして `load_cache_in` の**旧版の分岐を `Skip` で読んだとき**（旧版の派生の列は運ばない・`indexer/cache.rs` の `LegacyRead` の doc）である。条件の正本は `load_cache_in` の分岐である。**「起こりえない状態のテスト」として削らないこと。**
+/// **この分岐は到達可能な製品経路である。** 初回起動（`main` が空のツリーから材料を作る）がそうであり、ほかの作り手は `IndexMaterial::from_tree` の呼び出し元である。**「起こりえない状態のテスト」として削らないこと。**
 ///
-/// 守るのは 1 つ: ツリーへの追加が `masks` の有無に**引きずられない**こと。追加を `if let Some` の内側へ書いてしまうと、`None` の分岐では PATH エントリが索引から丸ごと落ちる——**panic も型エラーも出ず、PATH 経由でしか届かないプログラムが検索から静かに消える**だけである（上の検知器は `Some` の分岐しか通らないので、この誤りには当たらない）。
+/// 守るのは 1 つ: ツリーの形でも PATH エントリがツリーへ足されること。落ちると **panic も型エラーも出ず、PATH 経由でしか届かないプログラムが検索から静かに消える**だけである（上の検知器は列ファイルの形しか通らないので、この誤りには当たらない）。
 ///
 /// **効いているのは `tree.len()` の等値検査だけである。** 下の A/B 比較は、この分岐では A 側と同じ計算になるので**原理的に失敗しない**——`extend_with_roots` を共有しているため、その関数を変えれば A と B が同じだけ動く。**「根として足すべきものを親解決して足す変更を見逃す」と書いてはならない**（かつてそう書いていた・ラウンド 2 の指摘への修正で持ち込み、ラウンド 3 が「消えた」と誤判定し、`/code-review` の再実行が現存を実測した）: `IndexTree::build` の doc が「**結果は変わらず、記憶域が増えるだけである**」と書くとおり、根か親解決かは `materialize` を通した像に差を生まない。
 ///
@@ -544,7 +561,7 @@ fn path_merge_extends_the_tree_even_without_derived_data() {
         assert_eq!(
             material.len(),
             total,
-            "派生データが無いときツリーが伸びていない（追加が `if let Some` の内側に入った合図）"
+            "ツリーの形の材料でツリーが伸びていない"
         );
         let b = SearchEngine::from_material(material, migemo_enabled);
 

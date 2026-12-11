@@ -290,9 +290,9 @@ fn measure_real_index_footprint() {
         );
     }
     println!(
-        "  entries = {n}, cache_hit = {}, has_masks = {}",
+        "  entries = {n}, cache_hit = {}, prepared = {}",
         result.stats.cache_hit,
-        result.material.has_masks()
+        result.material.is_prepared()
     );
     // **どの版を測ったかを出さないと、この数字は読めない。** 旧版の `index.bin` は
     // フォールバック分岐で読まれ、ツリーは `target_path` を実体化してから建て直される

@@ -198,7 +198,7 @@ fn frozen_v6_bytes_load_through_load_cache_in() {
         result.version, 6,
         "「読めた版」を運ぶ（`Write` のときは昇格の判断材料にもなる。`LegacyUpgrade` の doc）"
     );
-    let (tree, masks) = result.material.into_parts();
+    let tree = result.material.into_tree();
     assert_eq!(tree.len(), 3);
     // `Skip` も正規の並びへ整えるので、添字ではなく名前で引く。
     let firefox = (0..tree.len())
@@ -210,8 +210,6 @@ fn frozen_v6_bytes_load_through_load_cache_in() {
     let mut buf = String::new();
     tree.path_into(&mut buf, firefox);
     assert_eq!(buf, "C:\\apps\\firefox.lnk");
-
-    assert!(masks.is_none(), "v6 の派生の列を運んではならない");
 
     // config_hash が違えば stale 扱いで None（他の版の分岐と同じ規律）。
     assert!(load_cache_in(&dir, 12346, LegacyUpgrade::Skip).is_none());
@@ -247,12 +245,10 @@ fn frozen_v5_bytes_load_through_load_cache_in() {
         result.version, 5,
         "「読めた版」を運ぶ（`Write` のときは昇格の判断材料にもなる。`LegacyUpgrade` の doc）"
     );
-    let (tree, masks) = result.material.into_parts();
+    let tree = result.material.into_tree();
     assert_eq!(tree.len(), 2);
     // `Skip` も正規の並びへ整えるので、添字ではなく名前で引く。
     assert!((0..tree.len()).any(|i| tree.name_at(i) == "Firefox"));
-
-    assert!(masks.is_none(), "v5 の派生の列を運んではならない");
 
     // config_hash が違えば stale 扱いで None（v6 経路と同じ規律）。
     assert!(load_cache_in(&dir, 12346, LegacyUpgrade::Skip).is_none());
@@ -312,11 +308,10 @@ fn v4_index_bin_loads_through_load_cache_in() {
 
     let result =
         load_cache_in(&dir, 12345, LegacyUpgrade::Skip).expect("v4 の index.bin が読めること");
-    let (tree, masks) = result.material.into_parts();
+    let tree = result.material.into_tree();
     assert_eq!(tree.len(), 2);
     // `Skip` も正規の並びへ整えるので、添字ではなく名前で引く。
     assert!((0..tree.len()).any(|i| tree.name_at(i) == "Firefox"));
-    assert!(masks.is_none(), "v4 の派生の列を運んではならない");
 
     // config_hash が違えば stale 扱いで None（v6 経路と同じ規律）。
     assert!(load_cache_in(&dir, 12346, LegacyUpgrade::Skip).is_none());
@@ -1049,11 +1044,9 @@ fn load_or_scan_with_stats_reports_upgrade_save_in_cache_save() {
     let _ = fs::remove_dir_all(&current_dir);
 }
 
-/// **v2 の `Write` 分岐を独立に固定する。** v2 はマスクを持たない唯一の版であり、
-/// `finish_legacy_read` の `LegacyRead { masks: None, .. }` を通る構造的に他と違う分岐
-/// （`Skip` なら `from_tree`、`Write` なら `upgrade_legacy_cache_in` 経由で `derived`）。
-/// v4〜v6 の `Write` テストだけでは、`masks: None` を渡したときも `upgrade_legacy_cache_in`
-/// が正しく呼ばれることまでは固定されない（レビューの ⚠️ 指摘）。
+/// **v2 の `Write` 分岐を独立に固定する。** v2 はマスクを持たない唯一の版である。v4〜v6 の
+/// `Write` テストだけでは、マスクを持たない版でも `upgrade_legacy_cache_in` が正しく呼ばれる
+/// ことまでは固定されない（レビューの ⚠️ 指摘）。
 #[test]
 fn load_cache_upgrades_a_legacy_v2_format_in_place() {
     // `Write` は `INDEX_WRITE_LOCK` を取る（上のテストと同じ理由）。
@@ -1081,12 +1074,11 @@ fn load_cache_upgrades_a_legacy_v2_format_in_place() {
     let result = load_cache_in(&dir, 42, LegacyUpgrade::Write).expect("v2 が読めること");
     assert_eq!(result.version, 2, "`version` は**読めた**版のままである");
     assert_eq!(result.material.len(), 1, "材料が正しいこと");
-    // v2 は本来マスクを持たないが、`Write` で昇格した後は現行版として derive し直され、
-    // 必ずマスクを持つ（`Skip` の `!has_masks()` と対になる非対称——`load_cache_in`
-    // の doc を参照）。
+    // `Write` で昇格した後は、書き戻した列ファイルの形で返す（`Skip` はツリーの形で返す——
+    // `load_cache_in` の doc を参照）。
     assert!(
-        result.material.has_masks(),
-        "昇格後は derive し直したマスクを持つこと"
+        result.material.is_prepared(),
+        "昇格後は書き戻した列ファイルの形で返すこと"
     );
 
     // ディスクは現行版になっていること。
@@ -1328,7 +1320,7 @@ fn skip_reload_of_a_legacy_file_rederives_the_derived_columns() {
         for migemo in [false, true] {
             let read = || load_cached_material_in(&dir, 12345).expect("旧版が読めること");
             let built = SearchEngine::from_material(read(), migemo);
-            let (tree, _) = read().into_parts();
+            let tree = read().into_tree();
             let expected = SearchEngine::from_material(IndexMaterial::from_tree(tree), migemo);
             assert!(
                 colfile::write(&built.columns_ref(), 0, 0).bytes()
@@ -1348,6 +1340,10 @@ fn skip_reload_of_a_legacy_file_rederives_the_derived_columns() {
 /// 行の順序が食い違う。起動の経路と同じく migemo を渡して読む（kana の節を書く昇格も通す）。
 #[test]
 fn skip_reload_of_a_legacy_file_matches_the_write_upgrade() {
+    // `Write` は `INDEX_WRITE_LOCK` を取る（`test_support` のガードで直列化する契約）。
+    let _guard = INDEX_LOCK_TEST_GUARD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let entries = vec![
         AppEntry {
             name: "Firefox".into(),
@@ -1476,9 +1472,8 @@ fn index_built_at_reads_a_legacy_version_too() {
 }
 
 #[test]
-fn load_cache_v2_migrates_to_no_masks() {
-    // v2 フォーマット（マスクなし）のキャッシュを読み込んだとき
-    // cached_masks が None で返ることを確認する。
+fn index_cache_v2_struct_round_trips() {
+    // v2 フォーマット（マスクなし）の struct として読めることを確かめる。
     let entries = vec![AppEntry {
         name: "Firefox".to_string(),
         target_path: "C:\\apps\\firefox.lnk".to_string(),
@@ -1501,9 +1496,8 @@ fn load_cache_v2_migrates_to_no_masks() {
 }
 
 #[test]
-fn load_cache_v3_fallback_yields_masks_without_lower_names() {
-    // v3 フォーマット（ビットマスクあり、lower names なし）のキャッシュを読み込んだとき
-    // CachedMasks に char_masks が入り、lower_names が None で返ることを確認する。
+fn index_cache_v3_struct_round_trips() {
+    // v3 フォーマット（ビットマスクあり、lower names なし）の struct として読めることを確かめる。
     let entries = vec![AppEntry {
         name: "Firefox".to_string(),
         target_path: "C:\\apps\\firefox.lnk".to_string(),
@@ -1713,8 +1707,8 @@ fn load_cache_in_reports_the_version_it_actually_read() {
     let v2_result = load_cache_in(&dir, config_hash, LegacyUpgrade::Skip).expect("v2 が読めること");
     assert_eq!(v2_result.version, 2);
     assert!(
-        !v2_result.material.has_masks(),
-        "v2 はマスクを持たない（分岐を取り違えていないことの裏取り）"
+        !v2_result.material.is_prepared(),
+        "旧版の `Skip` はツリーの形で返す（どの版の分岐かは `version` が見分ける）"
     );
     let _ = fs::remove_dir_all(&dir);
 }

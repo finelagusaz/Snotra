@@ -297,7 +297,7 @@ fn main() {
     };
     let initial_indexing = initial.initial_indexing();
 
-    // PATH エントリのスキャン + マージ（`indexing::build_index_from_material` と同じ手順の別実装——規則を変えるなら両方）。**ツリーとマスクは組のまま持つ**ので、片方だけ伸ばす形はここでは書けない（正本は `IndexMaterial` の doc）。**空の場合のガードは持たない**——追記もツリーへの追加も、空なら何もしない。
+    // PATH エントリのスキャン + マージ（`indexing::build_index_from_material` と同じ手順の別実装——規則を変えるなら両方）。**空の場合のガードは持たない**——空なら何も足さない。
     if config.search.include_path_env {
         // 列挙のスレッドを作れなかったときは、ここで、このスレッドのまま列挙する。
         let candidates = match path_enumeration {

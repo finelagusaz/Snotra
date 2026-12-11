@@ -2,9 +2,8 @@
 //!
 //! Wave 1（文字列正規化）→ Wave 2（文字ビットマスク）→ kana マスクの並列構築と、
 //! 導出済みの派生データ（`CachedMasks`）から組む経路（Wave 1 をスキップ）を担う。
-//! **版の番号を書かない**——版と経路の対応は [`DerivedStrings`] と `indexer` の読み込みが持ち、
-//! 番号を書くと版を上げるたびにこの散文だけが古くなる（[`crate::indexer::INDEX_CACHE_VERSION`] の
-//! doc が名指しで禁じている）。全コンストラクタは
+//! **版の番号を書かない**——番号を書くと版を上げるたびにこの散文だけが古くなる
+//! （[`crate::indexer::INDEX_CACHE_VERSION`] の doc が名指しで禁じている）。全コンストラクタは
 //! `assemble` に集約し、並列 Vec 長・kana 系 2 本の {0, entries.len()} 不変条件を一元検証する。
 //! 検索ホットパス（`search_with_options` 系）は親 `search.rs` に残す。
 //!
@@ -46,8 +45,7 @@ use super::{IncrementalCache, PathStore, SearchEngine, kana_char_mask};
 // 1 回の構築に 1 つしか作らない値ゆえ、variant の大きさの差は問題にならない。
 #[allow(clippy::large_enum_variant)]
 enum DerivedStrings {
-    /// Wave 1 の出力。全要素が実体を
-    /// 持つので `assemble` が測って潰す。
+    /// Wave 1 の出力。全要素が実体を持つので `assemble` が測って潰す。
     Measured {
         lower_names: Vec<Box<str>>,
         lower_file_names: Vec<Option<Box<str>>>,
@@ -133,11 +131,10 @@ fn compute_wave1(entries: &[AppEntry], migemo_enabled: bool) -> Wave1Strings {
         || {
             // migemo 無効時は kana を構築しない（空のアリーナ）。
             if migemo_enabled {
-                // **ここは逐次のままでよい。** キャッシュヒット起動と、保存が派生データを返した
-                // cache-miss は `new_with_cached_masks` の `kana_for_cached` を通る——**あちらは並列を保つ**
-                // （そちらの doc が理由を持つ）。ここへ来るのは派生データを持たない材料だけである
-                // （どの分岐がそれを返すかの正本は `indexer::save_cache_sorted` の分岐と
-                // `SearchEngine::new_from_tree` の doc）。並列化の額と却下の理由は
+                // **ここは逐次のままでよい。** キャッシュヒット起動は `set_kana`（`kana_arena_par`）を、
+                // 保存が派生データを返した cache-miss は `new_with_cached_masks` の `kana_for_cached` を通る
+                // ——**あちらは並列を保つ**（そちらの doc が理由を持つ）。ここへ来るのは派生データを持たない材料だけである
+                // （作り手の正本は `IndexMaterial::from_tree` の呼び出し元）。並列化の額と却下の理由は
                 // `PERFORMANCE.md`「却下: `compute_wave1` の kana 分岐を並列にする（#1526）」。
                 //
                 // 合計バイト数は見込まない（`with_capacity` の第 2 引数が 0）——先に知るには
@@ -448,17 +445,13 @@ impl SearchEngine {
 
     /// [`IndexMaterial`] から構築する。**crate 外から索引を建てる入口はこれだけである**——`new_from_tree` / `new_with_cached_masks` は `pub(crate)` へ下げてある（`new` / `new_with_migemo` は `Vec<AppEntry>` から建てる別系統で、テストと計測ハーネスが使う）。**「唯一の入口」と無条件に書いてはならない**（かつてそう書いていた）: 下げる前はツリーとマスクをほどいた組を crate 外から渡せ、**長さの検証は `assemble` の `debug_assert` だけ＝release では何も守っていなかった**。
     ///
-    /// **派生データの有無で分岐するのはここだけである。** かつては同じ `match` が `PrebuiltIndex` / `Engine` / `SearchEngine` の 3 層・5 か所の呼び出し点へ写っていた（そのうち 1 か所だけを直す案を却下した経緯は [`IndexMaterial`] の doc）。
+    /// **建て方を材料の形で分けるのはここだけである。** かつては派生データの有無で分岐する同じ `match` が `PrebuiltIndex` / `Engine` / `SearchEngine` の 3 層・5 か所の呼び出し点へ写っていた。
     ///
     /// **列ファイルを解析した材料は組み直さない**——kana を migemo に合わせ
     /// （[`Self::set_kana`]）、PATH エントリを末尾へ足すだけである（#1563）。
     pub fn from_material(material: IndexMaterial, migemo_enabled: bool) -> Self {
         match material.into_inner() {
-            Material::Tree {
-                tree,
-                masks: Some(masks),
-            } => Self::new_with_cached_masks(tree, masks, migemo_enabled).into_column_file_form(),
-            Material::Tree { tree, masks: None } => {
+            Material::Tree { tree } => {
                 Self::new_from_tree(tree, migemo_enabled).into_column_file_form()
             }
             Material::Prepared {
@@ -480,7 +473,7 @@ impl SearchEngine {
 
     /// 派生文字列を持たないツリーから構築する。**入口は [`Self::from_material`] であり、ここはその「派生データ無し」側の実装である。**
     ///
-    /// **「cache-miss はもうここを通らない」と無条件に書いてはならない**（かつてそう書いていた）。保存側が派生データを返さなかった cache-miss は今もここへ来る——条件の正本は `indexer::save_cache_sorted` の分岐である。
+    /// **「cache-miss はもうここを通らない」と無条件に書いてはならない**（かつてそう書いていた）。保存側が派生データを返さなかった cache-miss は今もここへ来る——ここへ来る材料の作り手の正本は `IndexMaterial::from_tree` の呼び出し元（`IndexMaterial` の doc）である。
     ///
     /// **Wave 1 の材料はフルパスを要求する**（`lower_file_name` は `target_path` を取る）ため、
     /// 導出のあいだだけ実体へ戻す。**ツリー専用の導出を書き起こさない**——規則が 2 つになると
@@ -511,10 +504,10 @@ impl SearchEngine {
     ///   **全経路で**このフラグを反映する
     ///
     /// 不変条件: **`kana_lower_names` をアリーナへの逐次 push で組み直してはならない**（#1056）——
-    /// ここはキャッシュヒット起動が毎回通る経路であり、逐次化すると `to_kana` の全件適用が秒オーダーで
-    /// 起動に乗る（額は `PERFORMANCE.md`「採用: `kana_lower_names` も文字列アリーナで持つ」が正本）。
+    /// ここは走査して保存する経路（cache-miss・再構築・昇格）が通り、逐次化すると `to_kana` の全件適用が
+    /// 秒オーダーで乗る（キャッシュヒット起動の kana は [`Self::set_kana`] が建てる）（額は `PERFORMANCE.md`「採用: `kana_lower_names` も文字列アリーナで持つ」が正本）。
     /// v11 の列ファイルは、migemo が有効で
-    /// 建てたときだけ kana を連結バイト列のまま持つ（#1563）。ここ（ツリーとマスクの材料から建てる
+    /// 建てたときだけ kana を連結バイト列のまま持つ（#1563）。ここ（導出した派生データから建てる
     /// 経路）は毎回組む。塊併合の結線（順序保存と底上げ）を
     /// 守るのは `kana_column_survives_chunked_parallel_merge` である——A/B 突き合わせの fixture は
     /// 数件しか無く [`KANA_CHUNK`] に届かないので、塊の順序を反転しても緑のまま通る（実測）。
@@ -547,8 +540,8 @@ impl SearchEngine {
                 // 得るものは同じ分割である）。
                 //
                 // **塊ごとに組んでから併合する。** アリーナへの push は逐次だが、
-                // **ここを逐次化してはならない**——この経路はキャッシュヒット起動が毎回通り、
-                // `to_kana` の全件適用が秒オーダーで**毎起動に**乗る（額は `PERFORMANCE.md`「採用: `kana_lower_names` も文字列アリーナで持つ」が正本）。
+                // **ここを逐次化してはならない**——この経路は走査して保存するたびに通り、
+                // `to_kana` の全件適用が秒オーダーで乗る（額は `PERFORMANCE.md`「採用: `kana_lower_names` も文字列アリーナで持つ」が正本）。
                 // `chunks` + `collect` は順序を保つので、併合は受け取った順に繋ぐだけでよい。
                 //
                 // **この結線を守るのは `kana_column_survives_chunked_parallel_merge` である**

@@ -845,8 +845,11 @@ fn sorted_prefix_fast_path_changes_nothing_over_real_index() {
     };
     let config = read_real_config_read_only().expect("real_index_entries が読めた config");
     let build = || {
+        // 製品と同じく、列ファイルを解析した索引の形で PATH を足す。
         let (tree, masks) = crate::indexer::derive_columns(entries.clone()).into_cached_masks();
-        let mut material = crate::indexer::IndexMaterial::derived(tree, masks);
+        let column_file =
+            SearchEngine::new_with_cached_masks(tree, masks, false).into_column_file_form();
+        let mut material = crate::indexer::IndexMaterial::prepared(column_file);
         let path_entries = material.scan_path_env(config.search.show_hidden_system);
         material.extend_with_path_entries(path_entries);
         SearchEngine::from_material(material, false)

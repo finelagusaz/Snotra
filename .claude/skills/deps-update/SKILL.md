@@ -37,7 +37,7 @@ cargo / npm の依存関係を一括で更新する。ローカル検証 → PR 
 - Rust の toolchain も見る（`cargo` または空のとき・#1161）。`rust-toolchain.toml` が版を固定しているので、新しい版が出ても CI は赤にならない。固定したことで、更新を知らせる合図が消えた。そこでこの手順を代わりの確認の場にする:
   - `rustup check` で最新の stable を見る
   - `rust-toolchain.toml` の `channel` と差があれば上げる。ローカルと CI はこの 1 行で揃う（rustup が両方で override し、未インストールなら自動で取得する）
-  - rust-analyzer は `rust-toolchain.toml` の `components` が入れる（#1239）。手で `rustup component add` を打つ手順は撤去した。`channel` の行を変えないパッチ更新でも toolchain は入れ替わるので、手順では漏れを防げなかった。toolchain が入れ替わった後、セッションが既に LSP の起動失敗を上限まで数えていると、component が入り直してもそのセッションでは LSP は戻らない。Claude Code を再起動すれば戻る（2026-08-25 に両方向とも実測）。再起動の直後は索引の構築が終わっておらず、最初の 1 回は「見つからない」を返すことがある。これはクラッシュとは別のものなので、構築が終わるまで待ってから測り直す
+  - rust-analyzer は `rust-toolchain.toml` の `components` が入れる（#1239）。手で `rustup component add` を打つ手順には頼らない。`channel` の行を変えないパッチ更新でも toolchain は入れ替わるので、手順では漏れを防げない。toolchain が入れ替わった後、セッションが既に LSP の起動失敗を上限まで数えていると、component が入り直してもそのセッションでは LSP は戻らない。Claude Code を再起動すれば戻る。再起動の直後は索引の構築が終わっておらず、最初の 1 回は「見つからない」を返すことがある。これはクラッシュとは別のものなので、構築が終わるまで待ってから測り直す
   - 新しい lint が出ても、この PR では直さず別の PR へ切り出す。直すと、toolchain を上げた差分へ無関係な lint 対応が混ざる。また、切り出さないと他の PR はブロックされたままになる（#1159・#1160）。clippy はエラーの出た crate でコンパイルを止めるので、CI のログだけでは全数が見えない。`git grep` で母集団を数える。新しい版の clippy をローカルへ入れて（`rustup toolchain install <版> --profile minimal --component clippy`・既定は変えない）、`docs/build-commands.md` カテゴリ A の clippy 行を `cargo +<版>` で走らせて検算する
 
 ## Step 3 — ローカル検証（最大5サイクル）
@@ -81,6 +81,6 @@ smoke はローカルで実行せず、`Smoke` workflow（`smoke.yml`）に任�
 2. ローカル検証の結果（修復サイクルがあればその内容）
 3. PR の URL
 4. CI の結果。緑なら「マージ可能」、赤なら失敗したチェックとログ
-5. open な Dependabot PR の吸収状況（#1226）。`gh pr list --state open` で列挙する。各 PR が狙う版に `Cargo.lock` / `package-lock.json` が既に達しているかを見て、吸収された（＝この更新で不要になった）ものと、残るものに分ける。`cargo update` は semver 互換の範囲しか上げない。そのため `0.x` の x 更新や major bump は残る側であり、別途 `Cargo.toml` の変更が要る。残る側については、上流の変更がこちらの文書の前提を壊していないかまで見る（#1225）
+5. open な Dependabot PR の吸収状況（#1226）。`gh pr list --state open` で列挙する。各 PR が狙う版に `Cargo.lock` / `package-lock.json` が既に達しているかを見て、吸収された（＝この更新で不要になった）ものと、残るものに分ける。`cargo update` は semver 互換の範囲しか上げない。そのため `0.x` の x 更新や major bump は残る側であり、別途 `Cargo.toml` の変更が要る。残る側については、上流の変更がこちらの文書（`src-tauri/Cargo.toml` のコメントに書いた直接依存の根拠など）の前提を壊していないかまで見る（#1225）
 
 吸収された PR を、このスキルで閉じない。Dependabot が自分で閉じることがある（#1213）。閉じる主体を増やすと、どちらが閉じたのかが記録から読めなくなる。報告に留め、判断は人が行う。

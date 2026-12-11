@@ -95,6 +95,15 @@ impl BinFile {
     /// the filesystem I/O after releasing it.
     #[must_use]
     pub(crate) fn save_bytes(&self, bytes: &[u8]) -> bool {
+        self.save_bytes_with(bytes, |from, to| fs::rename(from, to))
+    }
+
+    /// [`Self::save_bytes`] の本体。`rename` が置き換えを担う（テストが失敗を注入する）。
+    fn save_bytes_with(
+        &self,
+        bytes: &[u8],
+        rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+    ) -> bool {
         if let Some(dir) = self.path.parent() {
             let _ = fs::create_dir_all(dir);
         }
@@ -102,8 +111,9 @@ impl BinFile {
         if fs::write(&tmp, bytes).is_err() {
             return false;
         }
-        let _ = fs::remove_file(&self.path);
-        fs::rename(&tmp, &self.path).is_ok()
+        // **元を先に消さない。** `rename` は既存のファイルを置き換えるので、失敗しても元が残る
+        // （先に消すと、置き換えの失敗で元が消えたままになる）。
+        rename(&tmp, &self.path).is_ok()
     }
 
     /// ヘッダーを検証し、**その直後の最初のフィールドだけ**を復号する。
@@ -492,6 +502,25 @@ mod tests {
         // 版が一致しなくても先頭フィールドは読める（版に依らない口である）。
         assert_eq!(bf.peek_first_field::<u64>(16), Some(1_700_000_000));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **置き換えに失敗しても、元のファイルは残る。** 先に元を消してから置き換えると、置き換えの
+    /// 失敗（ウイルス対策ソフトが書いた直後の tmp を掴むなど）で元が消えたままになる——
+    /// `history.bin` なら学習データを失う。
+    #[test]
+    fn a_failed_replace_keeps_the_previous_file() {
+        let dir = temp_dir("binfile_failed_replace");
+        let bf = BinFile::new_in(&dir, *b"TEST", 1, "data.bin");
+        assert!(bf.save(&Dummy { value: 1 }), "save");
+
+        let replaced = bf.save_bytes_with(&[9, 9, 9], |_, _| {
+            Err(std::io::Error::other("置き換えの失敗を注入する"))
+        });
+
+        assert!(!replaced, "失敗を返すこと");
+        let kept: Dummy = bf.load().expect("元のファイルが残っていること");
+        assert_eq!(kept.value, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

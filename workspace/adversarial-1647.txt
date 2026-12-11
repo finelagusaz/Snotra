@@ -1,0 +1,58 @@
+adversarial-1647 (cargo 未実行。読み・grep・od のみ。main は origin/main で読んだ)
+
+争点 1 壊せなかった
+  SegVec::tail_mut は i>=base を assert する (columns.rs)。base は読み取り専用 mmap か、Arc 共有後の Owned で、書き口は無い。
+  補強: bit2 を立てると PathStore::columns() 経由で書き出され、entries_valid (flags & !3 == 0) が次回の読みを落とす。
+  偽にする手順: parse 前の Owned (Backing::bytes_mut) へ flags を書く口を足す。現状は無い。
+
+争点 2 壊せなかった
+  PathStore の &mut self の口は mark_file_name_is_lower_name / shrink_to_fit / force_unsorted_for_test / extend_with_roots だけ。
+  構築口は adopt と from_parts の 2 つ。`git grep 'PathStore {'` に他の構築は無い。
+  追加所見: 製品では adopt が作る PathStore は必ず捨てられる。new_with_migemo と from_material(Tree) は into_column_file_form が drop(self) して
+  from_columns -> from_parts で組み直す。new_with_cached_masks も save_columns_in 経由で組み直す。
+  ゆえに spike が adopt でも全件計算するのは、製品の cache-miss では 1.7M 名の二重走査になる。adopt を生で使うのは cfg(test) の PathStore::build だけ。
+
+争点 3 壊せなかった (3a・3b とも)
+  child_match (scoring.rs) は Found/Miss で name/ext を読まない。boundary_match の順序 (根 -> plain -> parent_match) も spike で保たれる。
+  bit = (親あり && table[aux] が plain && name が plain) は元の述語と同値 (spike の plain_bits で確認)。
+  ⚠️ テストの穴: path_boundary_* の fixture に ext が非 ASCII のエントリが無い (grep '\.[A-Za-z]*\\u{' が 0 件)。
+  with_name_for_test も name しか替えない。bit が ext を無視する変異は path_boundary_* で検知できない見込み (実行はしていない)。
+  「全入力で一致」を言うには、ext が非 ASCII・区切り入りの fixture か変異検査が要る。
+
+争点 4 壊せなかった (ただし帰属に注意)
+  `\zzz-no-such-path\` は has_path_sep なので bitmask 事前フィルタを飛ばす (scoring.rs score_one_entry 冒頭)。パスクエリは incremental 再利用もしない。
+  skip_name か不一致で name 照合は None になり、全非根が with_parent_match に入る。根 (PATH 262 件) は先に None。同じ分岐を測っている。
+  ⚠️ 変更は name/ext の読みを Boundary まで遅らせる。0 件では Miss がほぼ全てなので、読み自体が消える。
+     issue の 0.9 ms は plain の走査の値で、遅延読みの効果は別に乗る。効果の帰属は分けられない。
+  ⚠️ 0.9 ms の根拠は issue 文だけ。PERFORMANCE.md の #1635 節は「内訳は分けていない」と書き、この判定を「測っていないもの」に挙げている。
+     同節の 0 件 p50 は基準 6.2〜6.4 ms / 変更後 5.6〜5.8 ms で、2 ビルド間の揺れは約 0.2 ms。
+
+争点 5a 壊せた: 「from_parts は構築の区間に入る」は偽 (cache-HIT 経路)
+  cache.rs の load_cache_in_with の現行版分岐が `SearchEngine::from_columns(parsed.columns)` を呼ぶ。これは load_or_scan_with_stats の内側。
+  よって from_parts の費用は memory_footprint.rs の「ロード」(load_ms / cache_load) に入る。
+  「構築」(SearchEngine::from_material) は、Prepared 材料では set_kana と extend_with_path_entries だけ。
+  #1634 の PERFORMANCE.md「対価」も、ロード 12〜15 ms・構築 0 ms で同じ構造。
+  帰結: 読み込み時計算の費用は構築の壁時計には出ない。research.md の案の比較表「起動の費用: 構築の区間」と、読み先の指示を直す。
+  ロード基準が約 12〜15 ms なので、1.7M 名の走査が数 ms 乗れば比は小さくない。揺れと区別できるかは未測。
+  この所見を偽にする手順: cache.rs の from_columns 呼び出しのうち、load_cache_in_with の中に無いことを示す (現行版分岐に在るので示せない)。
+
+争点 5b 壊せなかった (推論)
+  実 config (設定値のみ): normal_mode=substring / migemo_enabled=true / include_path_env=true / show_hidden_system=true / result_limit=200 / scan 5 本。
+  index.bin: 先頭 8 バイト = "INDX" + 版 12 (INDEX_CACHE_VERSION=12 と一致)。件数 (オフセット 16 の u64) = 1,696,676、列数 16。
+  サイズ 143,457,789 B、mtime 12/8 11:47。
+  HIT の根拠: PERFORMANCE.md の #1635 節は 12/11 の計測で config/index の md5 が前後一致、ツリー 1,696,676 件と記す。index.bin の mtime が 12/8 のまま = 書き直されていない = HIT。
+  ⚠️ config.toml の mtime は 12/9 23:59 で index.bin より後。config_hash の入力が変わったかは、cargo 無しでは断定できない。
+     12/11 の計測が HIT だった推論は強いが、12/12 時点は未確認 (measure_real_index_footprint が cache_hit を出力するので、それで確かめる)。
+  小さな誤り: research.md と issue の「約 171 万件」は、実測 1,696,676 (約 169.7 万) が正。
+
+争点 6 壊せなかった
+  start-issue「5c. 承認」は「戻せない変更」を AGENTS.md の永続形式の行に当たることと定義する。列ファイルの版上げは当たる。
+  #1640 は OPEN。snotra-core/CLAUDE.md は「導き直す経路はまだ無く、最初にこの版上げをする PR で作る」と書く。
+  補足: flags の bit2 でも新しい列でも版上げになる (列ファイルの目次が変わる、または entries_valid が変わる)。
+
+research.md のその他
+  壊せた (小): PathStore::footprint_rows は Self{..} 網羅なのでコンパイルは止まるが、行を足さないと memory_footprint の「未帰属」が約 0.2 MiB 増える。
+              research は「コンパイルが止まる」までで、行の追加に触れない。常駐 0.2 MiB の見積り (1,696,676/8 バイト) は正しい。
+  未検証: 「spike で cargo test --lib path_ が 105 件通った」は cargo 禁止のため再現していない。
+  壊せなかった: Bits の公開面、Bits::get の i<len 契約、colfile.parse の any_name_has_path_sep 測り直し、
+                #1634 の「対価」節、child_match と with_parent_match の doc、entries_valid の flags & !3。

@@ -1,0 +1,124 @@
+# 計画: issue #1647 — パスクエリの近道で、1 段が ASCII で区切りを含まないかの判定を構築時の 1 ビットにする
+
+## 目的と受け入れ条件
+
+`PathCursor::boundary_match` の葉ごとのバイト走査（`plain`）を、`PathStore` が構築時に全件ぶん求めて持つビット列の参照に置き換える。
+置き方は「読み込み時に求める」を採る（永続形式を変えない。比較と理由は `workspace/research.md`「案の比較」）。
+あわせて、近道で `name`・`ext` を読むのを `ParentMatch::Boundary` のときだけにする（`Found`・`Miss` では `child_match` が読まない）。
+
+受け入れ条件:
+
+1. ビット列の値が、すべてのエントリで「根でなく、名前と拡張子がどちらも ASCII で `\` も `/` も含まない」と一致する。
+   fixture は、非 ASCII の名前・非 ASCII の拡張子・区切り入りの名前（`with_name_for_test`）・PATH の根を足した後の末尾・64 件の語境界を含む
+2. `boundary_match` の返り値が、置き換え前と全入力で一致する（既存の `path_boundary_*` がすべて通る。実 `index.bin` がある開発機では
+   `path_boundary_shortcut_matches_reference_over_real_index` も通る）
+3. `measure_path_query_frame_cost_at_operating_point` で、0 件のクエリ（`\zzz-no-such-path\`）の p50 が、基準 2 ビルドの揺れを超えて縮む
+4. `measure_real_index_footprint` のロードの壁時計の伸びを測り、`PERFORMANCE.md` に記録する。常駐の増分（約 0.2 MiB）が内訳に
+   `PathStore` の行として帰属する（未帰属に入らない）
+
+## 変更するファイル
+
+- `snotra-core/src/search/path_store.rs`
+  - `PathStore` にフィールド `plain_segments: Bits` を足す（doc: 何を表すか・長さは `entries` と常に等しい・構築時にだけ決まる）
+  - 導出関数 `plain_segment_bits(entries, names, table) -> Bits` を新設する（拡張子は `table` の添字ごとに 1 度だけ判定し、名前は
+    rayon で 64 件ずつの語に並列）。判定述語 `segment_is_plain(&[u8]) -> bool` はこの 1 か所に置く
+  - `PathStore::adopt`・`PathStore::from_parts` から `plain_segment_bits` を呼ぶ。`PathStore::extend_with_roots` は根を足すたびに `false` を足す
+  - `PathCursor::boundary_match`: バイト走査をビットの参照へ置き換え、`name`・`ext` の読みを `ParentMatch::Boundary` の腕へ移す
+  - `PathStore::footprint_rows`: `plain_segments` の行（末尾の語の確保量）を足す
+  - `PathStore::shrink_to_fit`: `plain_segments` も縮める（`Bits::shrink_to_fit` を呼ぶ）
+  - `with_parent_match` の doc: 条件の述べ方は変えず、判定が構築時のビットであることを `plain_segments` で名指す
+- `snotra-core/src/str_arena.rs`
+  - `Bits` に、所有の語から組む口 `from_words(words: Vec<u64>, len: usize)` を足す（`pub(crate)`）。`push` を `pub(crate)` にする。
+    `shrink_to_fit` を `pub(crate)` にする
+- `snotra-core/src/search/scoring.rs`
+  - `child_match` の doc の「呼び出し側が確かめる」を、確かめる所在（`PathStore` の `plain_segments`）で名指す
+- `snotra-core/src/search/tests/path.rs`
+  - 新規テスト `plain_segment_bits_match_byte_scan`（受け入れ条件 1。参照のバイト走査はテストの中に置く）
+- `PERFORMANCE.md`
+  - 節「採用: パスクエリの近道で、1 段が ASCII で区切りを含まないかを構築時の 1 ビットで判定する（#1647・<日付>計測・HAL9000）」を足す。
+    #1635 の節の「測っていないもの」にある #1647 の行は、歴史の記述として真なので残す
+
+## 実装の順序
+
+1. `Bits` の口を足す
+2. `plain_segment_bits` と `segment_is_plain` を足し、`PathStore` の 3 つの構築口から使う。`footprint_rows`・`shrink_to_fit` を直す
+3. 失敗するテスト `plain_segment_bits_match_byte_scan` を先に書き（ビット列がまだ無い状態ではコンパイルが通らない形で Red）、Green にする
+4. `boundary_match` を置き換える
+5. doc を直す
+6. 計測して `PERFORMANCE.md` に記録する
+
+## 不変条件と異常系
+
+- **ビット列の長さは `entries` と常に等しい。** `Bits::get` は範囲外で release では黙って `false` を返しうる。`false` は「近道を使わない」
+  側で結果は変わらないが、`debug_assert` で長さを確かめる（`adopt`・`from_parts`・`extend_with_roots` の末尾）
+- **ビットが偽陽性を出してはならない**（区切り入りの段で近道を使うと、一致の位置が変わる）。偽陰性は速さだけが落ちる。
+  受け入れ条件 1 のテストが両向きを見る
+- 根のビットは `false`（`boundary_match` は根を先に `None` で返すので、値は使われない。`extend_with_roots` が足すのはすべて根）
+- 製品の cache-miss 経路では `adopt` と `from_parts` の両方で求める（`adopt` の索引は `into_column_file_form` で組み直される）。
+  `adopt` は `cfg(test)` の fixture も通るので、導出を 1 か所に置いて両方から呼ぶ形を保つ。重複は背景で走査を待つ経路の名前 1 パスである
+- `PathStore::generation`: ビットは構築時にだけ決まり、構築後に書き換える口は `extend_with_roots` だけ（既に世代を進めている）
+- 永続形式・`INDEX_CACHE_VERSION`・`colfile` は変えない
+
+## テスト方針と検証コマンド
+
+- 単体: `cargo test -p snotra-core --lib path_` と `plain_segment_bits_match_byte_scan`
+- 変異（`/implement`「3b. 委譲へ渡すもの」の委譲先が行う）: ビットが拡張子を無視する／区切りを見ない／ASCII を見ない／`extend_with_roots` で
+  `true` を足す、の各変異が `plain_segment_bits_match_byte_scan` か `path_boundary_*` で赤になること
+- 計測: `docs/build-commands.md` の `path_query_cost at_operating_point` と `memory_footprint` の行。基準（`origin/main`）2 ビルドと変更後を、
+  別の worktree・別の `CARGO_TARGET_DIR` で、A N B N B N A N の順に 8 本ずつ。実 `config.toml`・`index.bin`・`history.bin` の md5 を前後で比べる
+- 変更後の検証: `docs/build-commands.md`「変更後の検証チェックリスト」の当てはまるカテゴリ
+
+## SPEC.md・関連文書の更新
+
+- `SPEC.md`: 不要（挙動を変えない）
+- `snotra-core/CLAUDE.md`: 不要（ファイルを足さない。「`normalize_entry_key` の冪等性契約」の近道の記述は判定の所在を述べていない）
+- `PERFORMANCE.md`: 上記
+
+## 作業項目
+
+### Phase 1: ビット列
+
+- [ ] `Bits::from_words` を足し、`push`・`shrink_to_fit` を `pub(crate)` にする
+- [ ] `segment_is_plain`・`plain_segment_bits` を足し、`adopt`・`from_parts`・`extend_with_roots` から使う
+- [ ] `footprint_rows`・`shrink_to_fit` に `plain_segments` を足す
+- [ ] `plain_segment_bits_match_byte_scan` を書き、通す
+
+### Phase 2: 近道の置き換え
+
+- [ ] `boundary_match` をビットの参照へ置き換え、`name`・`ext` の読みを `Boundary` の腕へ移す
+- [ ] `with_parent_match`・`child_match` の doc を直す
+- [ ] `cargo test -p snotra-core` を通す
+
+### Phase 3: 計測と記録
+
+- [ ] 基準 2 ビルドと変更後で、`measure_path_query_frame_cost_at_operating_point` と `measure_real_index_footprint` を交互に 8 本ずつ測る
+- [ ] `PERFORMANCE.md` に節を足す
+- [ ] 計測の足場（基準の worktree・`CARGO_TARGET_DIR`）を撤去する（`git worktree remove`。計画の段で作った scratchpad の `base`・`tA`・`tB`・`tN` が
+  残っていればそれも消す）。spike のローカルブランチ `spike/path-plain-bit-1647` を消す（`git branch -D`）
+
+## 未確定（実装前に潰す）
+
+- [x] 0 件のパスクエリの p50 が縮むか — spike を基準 2 ビルドと交互に 8 本測った。基準 6,192〜7,576 µs → spike 4,713〜5,762 µs で、4 構成すべてで
+  spike の最大が基準の最小を下回った（`workspace/research.md`「計測」）。読み込み時に求める案で実装する
+- [x] ロードの壁時計の伸びが #1634 の前例（数 ms・揺れの幅）の内側か — 同じ 8 本で、基準 15〜16 ms → spike 17 ms（各 1 標本）。伸びは 1〜2 ms で前例の内側。
+  列ファイル案（戻せない変更・#1640 の経路の新設が要る）は採らない
+
+## 承認
+
+- [x] 自己承認 — 2026-12-12 / 仕様変更: なし — `SPEC.md` を変更ファイルに含まない（照合の結果を変えない最適化） / 戻せない変更: なし — 永続形式・`INDEX_CACHE_VERSION`・列ファイルを変えない（ビットは読み込み時に求め、ディスクに持たない） / 人の裁定: なし
+
+## セルフレビュー
+
+- リスク: 通常（永続形式・状態遷移・並行処理・ガバナンス文書・モジュール間インターフェースのどれも変えない。`Bits` の口を 1 つ足すのは crate 内）
+- plan-review: 該当なし（通常リスク）
+- エージェント数: 0（3b の敵対的調査の 1 体は別に数える）
+- 要対処: 0 件（3b の所見 3 件と ⚠️ 2 件は計画へ反映済み・`workspace/research.md`「敵対的調査（3b）の所見と採否」）
+- 未検証: なし（効果とロードの費用は spike で測った）
+- check スキル: /dry-check（新設の `segment_is_plain`・`plain_segment_bits`・`Bits::from_words`）。同じ述語の手書きは `boundary_match` の `plain` だけで、
+  置き換えで消える。`query::contains_path_sep` は `¥` も区切りに数えるクエリ側の述語で、ASCII の段では同じ値になるが、走査が 3 回になるので
+  使わない（ロードに乗る費用のため）。`PathAutomaton::feed` の `/` → `\` は正規化キーの規則の写しで、別の概念である
+- 散文の全件列挙: 該当なし（通常リスク）
+- 5a の照合: issue の要件（ビットへの置き換え・全件一致・p50 の縮み・ロードの伸びの計測）はすべて作業項目に対応する。境界条件（非 ASCII の名前と拡張子・区切り入りの名前・根・
+  PATH の末尾・64 件の語境界）は受け入れ条件 1 のテストが持つ。新しい状態（ビット列）は 3 つの構築口で作られ、`PathStore` と一緒に捨てられる。
+  より単純な既存パターン: `any_name_has_path_sep` と同じ「ディスクに持たず読み込み時に測る」を使う。壊してはならない不変条件（ビットが偽陽性を出さない・
+  長さが `entries` と等しい）は、テストと `debug_assert` が見る

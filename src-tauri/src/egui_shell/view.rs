@@ -312,12 +312,9 @@ pub(crate) struct InputVisuals {
 
 /// `search_input_ui` が要る 1 フレーム分の値（`RuntimeFrame` も controller も含まない）。
 pub(crate) struct SearchInputParams {
-    pub(crate) input_id: egui::Id,
-    /// フォルダ絞り込みから展開前 query へバッファ全体を復元したフレームか（#840）。
-    pub(crate) restored_search: bool,
-    /// ウィンドウが OS の focus を持つか（`RawInput::focused`）。**focus 要求の条件である。**
-    pub(crate) window_focused: bool,
-    pub(crate) input_editable: bool,
+    /// 呼び出し側が渡す状態。**欄を写し替えずにそのまま持つ**——同じ型の `bool` を 1 つずつ写すと、
+    /// 取り違えても型が通る（#1649）。
+    pub(crate) inputs: SearchBarInputs,
     /// バー帯の内側の余白（`Metrics::bar_inset`）。`Frame` は `layout::surface_inset` で整数 px へ
     /// 丸めて置く。
     pub(crate) inset: f32,
@@ -431,8 +428,8 @@ pub(crate) fn search_input_ui(
             // 同じ widget id に残る egui のキャレットも query 末尾へ同期する。TextEdit の
             // 構築前に行うことで、同一フレームの文字イベントも復元後の末尾から処理される。
             // tool は入力不可の一時表示で元の編集位置を保つため、この経路へは入れない。
-            if params.restored_search {
-                move_text_cursor_to_end(ctx, params.input_id, buf);
+            if params.inputs.restored_search {
+                move_text_cursor_to_end(ctx, params.inputs.input_id, buf);
             }
             // **入力欄の focus は TextEdit の構築より前に要求する**（#872/#936）。
             // `TextEdit` は自分が走る時点の focus でイベントを消費するか決めるため、
@@ -454,27 +451,30 @@ pub(crate) fn search_input_ui(
             // 戻り値は要求を済ませた後のフォーカスの有無で、枠線を描くかを決める。要求する前の値を
             // 使うと、要求したフレームだけ枠線が消える。
             let has_focus = ctx.memory_mut(|m| {
-                if params.window_focused && params.input_editable && !m.has_focus(params.input_id) {
-                    m.request_focus(params.input_id);
+                if params.inputs.window_focused
+                    && params.inputs.input_editable
+                    && !m.has_focus(params.inputs.input_id)
+                {
+                    m.request_focus(params.inputs.input_id);
                 }
-                m.has_focus(params.input_id)
+                m.has_focus(params.inputs.input_id)
             });
             let frame = search_input_frame(
                 ui.visuals(),
                 params.focus_ring,
                 params.inset,
-                params.input_editable && has_focus,
+                params.inputs.input_editable && has_focus,
             );
             let hint_text = hint(ui);
             ui.add_sized(
                 egui::vec2(ui.available_width(), params.field_height),
                 egui::TextEdit::singleline(buf)
-                    .id(params.input_id)
+                    .id(params.inputs.input_id)
                     // §18.5 ツール選択中の入力は無効化。add_enabled（全体グレーアウト）でなく
                     // interactive(false)（通常描画のまま読み取り専用・changed 不発火）——外観維持。
                     // launching 中も同様に打鍵を止める（Escape/blur/Alt+Q・↑↓は通す・
                     // #532。↑↓は空リストゆえ自然 no-op）。
-                    .interactive(params.input_editable)
+                    .interactive(params.inputs.input_editable)
                     // **文字を欄の縦中央へ置く。** egui の `TextEdit` は `Align2::LEFT_TOP` を
                     // 既定に持ち、`add_sized` が欄を `field_height` へ引き伸ばしても galley は
                     // 上端に留まる——余りが全部下へ落ち、既定 config で上 2px / 下 10px の偏りに
@@ -505,10 +505,13 @@ pub(crate) fn search_input_ui(
         .inner
 }
 
-/// 検索バー（入力欄）を描くのに要る値のうち、テーマから導かないもの（controller と OS から来る値）。
+/// 検索バー（入力欄）を描くのに要る値のうち、テーマから導かないもの（呼び出し側が渡す。入力欄の
+/// egui の id と、controller と OS から来る状態）。
 pub(crate) struct SearchBarInputs {
     pub(crate) input_id: egui::Id,
+    /// フォルダ絞り込みから展開前 query へバッファ全体を復元したフレームか（#840）。
     pub(crate) restored_search: bool,
+    /// ウィンドウが OS の focus を持つか（`RawInput::focused`）。**focus 要求の条件である。**
     pub(crate) window_focused: bool,
     pub(crate) input_editable: bool,
 }
@@ -545,10 +548,7 @@ pub(crate) fn search_bar_ui(
     // `layout::field_height`（丸めた余白で引く）に固定することで帯をちょうど埋める（ウィンドウ高は
     // bar_height ゆえ、下に取り残しも溢れも出ない）。余白部はドラッグ掴み領域になる。
     let params = SearchInputParams {
-        input_id: inputs.input_id,
-        restored_search: inputs.restored_search,
-        window_focused: inputs.window_focused,
-        input_editable: inputs.input_editable,
+        inputs,
         inset: metrics.bar_inset as f32,
         field_height: crate::egui_shell::layout::field_height(metrics.bar_height, metrics.bar_inset)
             as f32,
@@ -574,7 +574,7 @@ pub(crate) fn search_bar_ui(
 pub(crate) fn bar_rows_ui(
     ui: &mut egui::Ui,
     visual: &crate::egui_shell::visual::VisualSnapshot,
-    lang: snotra_core::config::Language,
+    l: snotra_core::config::Language,
     status: Option<&str>,
     toast: Option<&crate::egui_shell::notify::ToastRow>,
 ) -> Option<ToastAction> {
@@ -603,7 +603,6 @@ pub(crate) fn bar_rows_ui(
     }
 
     let row = toast?;
-    let l = lang;
     let theme = &visual.row;
     let toast_h = metrics.toast_height as f32;
     let (rect, _) = ui.allocate_exact_size(
@@ -1568,8 +1567,9 @@ mod tests {
     use egui::text_edit::TextEditState;
 
     use super::{
-        InputVisuals, SearchInputParams, bar_row_text_left, move_text_cursor_to_end,
-        search_input_ui, status_fill_rect, toast_button_corner_radius, toast_buttons, toast_layout,
+        InputVisuals, SearchBarInputs, SearchInputParams, bar_row_text_left,
+        move_text_cursor_to_end, search_input_ui, status_fill_rect, toast_button_corner_radius,
+        toast_buttons, toast_layout,
     };
 
     /// #1582: 入力欄の `TextEdit` の左右の margin は、文法の文字の余白（`layout::TEXT_INSET`）と
@@ -1769,10 +1769,12 @@ mod tests {
     /// フォーカスを要求でき、編集できる。各検査は違うフィールドだけを `..test_params()` で上書きする。
     fn test_params() -> SearchInputParams {
         SearchInputParams {
-            input_id: egui::Id::unique("search_input"),
-            restored_search: false,
-            window_focused: true,
-            input_editable: true,
+            inputs: SearchBarInputs {
+                input_id: egui::Id::unique("search_input"),
+                restored_search: false,
+                window_focused: true,
+                input_editable: true,
+            },
             inset: 7.0,
             field_height: 29.0,
             font: egui::FontId::proportional(15.0),
@@ -2023,9 +2025,12 @@ mod tests {
             .build_ui_state(
                 move |ui, st: &mut CaretState| {
                     let params = SearchInputParams {
-                        input_id: id,
-                        restored_search: st.restored,
-                        window_focused: st.window_focused,
+                        inputs: SearchBarInputs {
+                            input_id: id,
+                            restored_search: st.restored,
+                            window_focused: st.window_focused,
+                            ..test_params().inputs
+                        },
                         inset: 0.0,
                         field_height: 20.0,
                         font: egui::FontId::proportional(12.0),
@@ -2265,9 +2270,12 @@ mod tests {
         let mut out = None;
         for &input_editable in editable {
             let params = SearchInputParams {
-                input_id,
-                window_focused,
-                input_editable,
+                inputs: SearchBarInputs {
+                    input_id,
+                    window_focused,
+                    input_editable,
+                    ..test_params().inputs
+                },
                 text_color: TEST_TEXT_COLOR,
                 ..test_params()
             };
@@ -2648,6 +2656,22 @@ mod tests {
         font: egui::FontId,
     }
 
+    /// 1 pass 分の入力: 入力欄の編集の可否・バッファを復元したフレームか・その pass のイベント。
+    struct Pass {
+        input_editable: bool,
+        restored_search: bool,
+        events: Vec<egui::Event>,
+    }
+
+    /// 編集でき、復元していない pass。
+    fn pass(events: Vec<egui::Event>) -> Pass {
+        Pass {
+            input_editable: true,
+            restored_search: false,
+            events,
+        }
+    }
+
     /// 1 回の描画の結果: 最後の pass の shapes（平らにしたもの）、hint が見たもの、pass ごとの
     /// `bar_rows_ui` の返り値。
     struct Column {
@@ -2659,15 +2683,16 @@ mod tests {
     }
 
     /// `update()` と同じ順に `search_bar_ui` → `bar_rows_ui` を描く。`passes` の要素ごとに 1 pass
-    /// 回し、その pass の入力欄の編集の可否と入力を使う。Context には runtime の `setup` と同じ
-    /// 当たり判定の style を当て、ウィンドウの幅を固定する。
+    /// 回し、その pass の [`Pass`] を使う。Context には runtime の `setup` と同じ
+    /// 当たり判定の style を当て、ウィンドウの幅を固定する。`lang` は `bar_rows_ui` へ渡す言語。
     fn draw_column_with(
         visual: &crate::egui_shell::visual::VisualSnapshot,
+        lang: snotra_core::config::Language,
         text: &str,
         window_focused: bool,
         status: Option<&str>,
         toast: Option<&crate::egui_shell::notify::ToastRow>,
-        passes: Vec<(bool, Vec<egui::Event>)>,
+        passes: Vec<Pass>,
     ) -> Column {
         let ctx = egui::Context::default();
         super::apply_exact_hit_test_style(&ctx);
@@ -2675,7 +2700,12 @@ mod tests {
         let mut seen = None;
         let mut out = None;
         let mut actions = Vec::new();
-        for (input_editable, pass_events) in passes {
+        for Pass {
+            input_editable,
+            restored_search,
+            events: pass_events,
+        } in passes
+        {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -2688,7 +2718,7 @@ mod tests {
             out = Some(run_pass(&ctx, input, |ui| {
                 let inputs = super::SearchBarInputs {
                     input_id: egui::Id::unique("search_input"),
-                    restored_search: false,
+                    restored_search,
                     window_focused,
                     input_editable,
                 };
@@ -2702,13 +2732,7 @@ mod tests {
                     });
                     "hint".to_owned()
                 });
-                actions.push(super::bar_rows_ui(
-                    ui,
-                    visual,
-                    snotra_core::config::Language::En,
-                    status,
-                    toast,
-                ));
+                actions.push(super::bar_rows_ui(ui, visual, lang, status, toast));
             }));
         }
         fn flatten(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
@@ -2737,7 +2761,15 @@ mod tests {
         status: Option<&str>,
         toast: Option<&crate::egui_shell::notify::ToastRow>,
     ) -> Column {
-        draw_column_with(visual, text, true, status, toast, vec![(true, vec![])])
+        draw_column_with(
+            visual,
+            snotra_core::config::Language::En,
+            text,
+            true,
+            status,
+            toast,
+            vec![pass(vec![])],
+        )
     }
 
     fn rects(shapes: &[egui::Shape]) -> Vec<egui::epaint::RectShape> {
@@ -2890,35 +2922,45 @@ mod tests {
     }
 
     /// #1649: トーストの本文は `ToastKind` の種類ごとの文言で、Available は版を、Failed は理由を含む。
+    /// 文言は呼び出し側が渡した言語で描く（英語と日本語の両方で見る）。
     #[test]
     fn toast_body_follows_the_kind() {
         use crate::egui_shell::ToastKind;
+        use snotra_core::config::Language;
         let visual = column_visual();
-        let l = snotra_core::config::Language::En;
-        for (kind, expected) in [
-            (
-                available(),
-                crate::egui_shell::ui_strings::update_available(l, "9.9.9"),
-            ),
-            (
-                ToastKind::Installing,
-                crate::egui_shell::ui_strings::update_installing(l).to_owned(),
-            ),
-            (
-                ToastKind::Failed {
-                    message: "boom".to_owned(),
-                },
-                crate::egui_shell::ui_strings::update_failed(l, "boom"),
-            ),
-        ] {
-            let row = toast_row(kind, false, true);
-            let c = draw_column(&visual, "", None, Some(&row));
-            let body: Vec<_> = texts(&c.shapes)
-                .into_iter()
-                .filter(|t| t.pos.y >= 43.0 && t.pos.x < 100.0)
-                .map(|t| t.galley.job.text.clone())
-                .collect();
-            assert_eq!(body, vec![expected], "トーストの本文の文言");
+        // 前提: 2 つの言語で文言が違う。
+        assert_ne!(
+            crate::egui_shell::ui_strings::update_available(Language::En, "9.9.9"),
+            crate::egui_shell::ui_strings::update_available(Language::Ja, "9.9.9"),
+            "検査の前提: 言語で文言が変わらない"
+        );
+        for l in [Language::En, Language::Ja] {
+            for (kind, expected) in [
+                (
+                    available(),
+                    crate::egui_shell::ui_strings::update_available(l, "9.9.9"),
+                ),
+                (
+                    ToastKind::Installing,
+                    crate::egui_shell::ui_strings::update_installing(l).to_owned(),
+                ),
+                (
+                    ToastKind::Failed {
+                        message: "boom".to_owned(),
+                    },
+                    crate::egui_shell::ui_strings::update_failed(l, "boom"),
+                ),
+            ] {
+                let row = toast_row(kind, false, true);
+                let c =
+                    draw_column_with(&visual, l, "", true, None, Some(&row), vec![pass(vec![])]);
+                let body: Vec<_> = texts(&c.shapes)
+                    .into_iter()
+                    .filter(|t| t.pos.y >= 43.0 && t.pos.x < 100.0)
+                    .map(|t| t.galley.job.text.clone())
+                    .collect();
+                assert_eq!(body, vec![expected], "{l:?}: トーストの本文の文言");
+            }
         }
     }
 
@@ -2936,9 +2978,9 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             };
             vec![
-                (true, vec![]),
-                (true, vec![egui::Event::PointerMoved(pos), button(true)]),
-                (true, vec![button(false)]),
+                pass(vec![]),
+                pass(vec![egui::Event::PointerMoved(pos), button(true)]),
+                pass(vec![button(false)]),
             ]
         };
         let l = snotra_core::config::Language::En;
@@ -2978,7 +3020,7 @@ mod tests {
                 button.center().y,
                 "{label}: ボタンの文字がボタンの縦中央に無い"
             );
-            let c = draw_column_with(&visual, "", true, None, Some(&row), click(target));
+            let c = draw_column_with(&visual, l, "", true, None, Some(&row), click(target));
             let got: Vec<_> = c
                 .actions
                 .iter()
@@ -3029,11 +3071,12 @@ mod tests {
 
         let unfocused = draw_column_with(
             &visual,
+            snotra_core::config::Language::En,
             "",
             false,
             None,
             None,
-            vec![(true, vec![]), (true, vec![])],
+            vec![pass(vec![]), pass(vec![])],
         );
         assert_eq!(
             frame_strokes(&unfocused),
@@ -3042,16 +3085,20 @@ mod tests {
         );
 
         // フォーカスを取った後に編集できなくなったら（ツール選択中・起動中）、枠を消し、打鍵を
-        // 受けない（`input_editable` を `SearchInputParams` の同じ名前の欄へ詰める）。
+        // 受けない。
         let locked = draw_column_with(
             &visual,
+            snotra_core::config::Language::En,
             "",
             true,
             None,
             None,
             vec![
-                (true, vec![]),
-                (false, vec![egui::Event::Text("x".to_owned())]),
+                pass(vec![]),
+                Pass {
+                    input_editable: false,
+                    ..pass(vec![egui::Event::Text("x".to_owned())])
+                },
             ],
         );
         assert_eq!(
@@ -3066,5 +3113,39 @@ mod tests {
             .map(|t| t.galley.job.sections[0].format.color)
             .collect();
         assert_eq!(body_colors, vec![visual.row.name_color], "本文の色");
+    }
+
+    /// #1649: `search_bar_ui` は `restored_search` を入力欄へ届ける——バッファを復元したフレームでは、
+    /// キャレットがどこにあっても、次の文字は末尾へ入る（#840）。復元していないフレームでは
+    /// キャレットの位置に入る（対照）。
+    #[test]
+    fn search_bar_ui_moves_the_caret_to_the_end_on_restored_search() {
+        let visual = column_visual();
+        let home = egui::Event::Key {
+            key: egui::Key::Home,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for (restored_search, expected) in [(true, "alphaz"), (false, "zalpha")] {
+            let c = draw_column_with(
+                &visual,
+                snotra_core::config::Language::En,
+                "alpha",
+                true,
+                None,
+                None,
+                vec![
+                    pass(vec![]),
+                    pass(vec![home.clone()]),
+                    Pass {
+                        restored_search,
+                        ..pass(vec![egui::Event::Text("z".to_owned())])
+                    },
+                ],
+            );
+            assert_eq!(c.buf, expected, "restored_search = {restored_search}");
+        }
     }
 }

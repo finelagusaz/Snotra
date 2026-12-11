@@ -87,6 +87,7 @@
 - [x] 軸の違うレビュー（/code-review high test/main-view-headless・9ea10683）: 立った条件は (1)（委譲先の L4 を主の裁定で残した）。所見 6: 既存の不具合 1（押せないボタンの文字の色 = #1653）／nit 5。直した 4: `bar_rows_ui` に `#[must_use]`、`lang()` を毎フレーム読み直さず同じフレームの `l` を渡す（今回の差分が増やした config の読み）、`search_input_ui` の doc の残余の所在に `search_bar_ui` を加える、`search_bar_ui` の doc にあった呼び出し側の構造（領域を取らない前提）を `update()` の呼び出し点へ移す（L4 と同じ所見で、2 つの枠組みが独立に挙げたので裁定を改めた）。捨てた 1: 前提の色の比較に `selection_on_surface` が入っていない（挙動を変えない）
 - [x] ラウンド 5（6cc3804f）: verify:tree green（A/E/F・単独）・main の撮影は画素一致。委譲のレビュー: 出口の条件を満たす（`l` の替え方・移した doc・`#[must_use]` の配置を確認し、V1 で must_use の発火を実測）。⚠️ Low 1（`search_input_ui` の doc が `search_bar_ui` について言い過ぎ）は自分の文が偽なので直した。Info 2（status 行の `lang()` 読み直し＝既存・must_use の規範の括弧の言い換え＝セーフティネット文書で範囲外）
 - [x] 軸の違うレビュー 2 回目（6cc3804f）: 所見 5（nit）。直した 4: status 行の文言にも同じフレームの `l` を渡す、`search_bar_ui` の doc に「呼び出し側の `item_spacing.y` を 0 のまま返す」を足す、前提の色の比較に `selection_on_surface` を足す（`InputVisuals` の doc の主張を真にする）、plan の verify:tree の項目を消し込む。捨てた 1: `let l = lang;` の冗長（挙動を変えない）
+- [x] 軸の違うレビュー 3 回目（11993153）: 所見 4（nit）。5 ラウンドを越えたのでユーザーに問い、「1 と 3 を直す」→「2 と 4 も直す・根治を目指す」の回答を得て 4 件とも直した: テストが英語だけで描き、言語の配線を見ていない（`draw_column_with` に言語を渡し、日本語でも本文の文言を見る。LG で赤）／`restored_search` の配線を見ていない（根治として `SearchInputParams` が `SearchBarInputs` をそのまま持ち、欄の写し替えを無くした——X10 のような取り違えは書けなくなり、注入点が 0 件になった。あわせて `restored_search` のテストを足し、R1・R2 で赤）／`SearchBarInputs` の doc が `input_id` の出所を外している／`let l = lang;` の冗長（引数を `l` にした）。変異 24 本を当て直し、24 本とも assert で赤・巻き戻し sha256 一致
 
 ## 未確定（実装前に潰す）
 

@@ -103,8 +103,8 @@
 
 - [x] `SPEC.md` §11 の規範と as-built
 - [x] `snotra-settings/CLAUDE.md` 例外 4 の要否を確かめる — 不要（例として 1 件を挙げる書き方で、列挙ではない）
-- [ ] `verify:tree`（カテゴリ A・E・F）
-- [ ] カテゴリ D: 4 プリセットのフォーカス枠を撮影して画素で読む（1px の線がアンチエイリアスで薄まっていないかも見る）
+- [x] `verify:tree`（カテゴリ A・E・F） — R1 abe22e1a: green（A 9 本・E・F 全 exit 0、warnings 0）。委譲: 指摘 Critical/High/Medium 0・Low 3（いずれも挙動を変えない ⚠️: 下限 2.9 を core は前提の assert でしか捕まえず settings が捕まえる／1px のAAは撮影でしか見えない／update() の詰め違いは検知器なし）。変異 11 本中 10 本赤（assert）、緑 1 本は update() で focus_ring に hint を詰める変異（予想どおり・#1649）。巻き戻しは sha256 で一致。実地の確かめは該当なし（手順・ツールの挙動を述べない）
+- [x] カテゴリ D: 4 プリセットのフォーカス枠を撮影して画素で読む（1px の線がアンチエイリアスで薄まっていないかも見る） — 開発版・倍率 100%・隔離プロファイル。4 辺とも外側 1px が枠の色（±1）、内側 1px がパネルとの中間色。期待色は Obsidian #838383・Paper #666666・Solarized #697D82・Monokai #8E8A7A で一致し、hint の文字はヒント色のまま。ラスタの ±1 の揺れ込みの実画素の比は Obsidian 3.05・Paper 5.13・Solarized 2.96〜3.01・Monokai 3.12（Solarized は名目 3.006 の余裕を ±1 が食う。PR の残余へ）
 
 ## 範囲外として PR に書くもの
 

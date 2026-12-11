@@ -1,0 +1,60 @@
+adversarial review of research.md (#1637)
+測定治具: scratchpad/wk2（debug=overflow 検査あり。wana_kana =5.0.0 と、query.rs の normalize_for_match の写し＝NFC・fold_char・fold_once を icu_normalizer 2.4 / nucleo-matcher 0.3.1 で再実装）。
+
+== 壊せなかった（research の主張が測定で残った）==
+[争点1 述語] 乱数 300 万列（正規化後の列。結合文字 U+3099/309A/0301・VS16・各種空白・全角ＡＩ・ー・・・半角 63 字を含む長さ 1〜12）で、
+  オラクル（to_hiragana が panic）と述語「直前が木で遷移を持つ基底字でない FF9E/FF9F」が両方向で一致:
+  hang 1,173,901 件、述語に当たらない hang 0 件（述語の取りこぼし 0）、候補案が panic した件 0（基底字の過不足なし）。
+  偽にする手順: 上の乱数列に述語の外で止まる入力が出ればよい。出なかった。
+[機序] katakana_to_hiragana.rs の分岐を読んだ。FF9E/FF9F は slash_dot・先頭長音・ヶヵ・is_char_katakana(30A1..30FC)・内側長音のどれにも当たらず、
+  必ず is_char_halfwidth_katakana の枝（木の根に遷移無し→消費 0→ count += 0-1）へ落ちる。木は深さ 2 で、基底字の判定は直前 1 字だけ
+  （基底字自身が別の枝で処理される経路は無い）。だから長さ 3 超でも、述語は「直前の 1 字」だけに依存し長さに依存しない。
+  異体字セレクタ・結合文字・全角カナ（カﾞ）が直前に来ても「基底字でない」ので止まる（述語と一致）。
+  偽にする手順: 基底字なのに別の枝で消費される字を 1 つ見つける。is_char_* を全部読んだ範囲では無い。
+[争点2 置換案] 分岐判定を読んだ: is_mixed は is_char_hiragana/is_char_katakana(全角 30A1..30FC)/is_char_romaji（ASCII+マクロン 5 組）だけで、
+  FF9E/FF9F も U+E000 台も 3 つのどれにも入らない。is_romaji も同じ。先頭の英語句読点も同じ。romaji_to_hiragana は to_lowercase してから
+  木に通すだけで、未知の字は素通し（両者とも小文字化で不変）。カタカナ経路の else は素通し + previous_kana=None（PR #27 の consumed==0 枝と同じ意味）。
+  実測（乱数 300 万列＋全字母 737,190 列＝research の照合）: 止まらない列での候補とオラクルの差 0 件。
+  「lone を含むのに止まらない」列は 55,538 件あり（先頭が英語句読点のローマ字経路）、すべて出力一致。
+  偽にする手順: 私用領域字が出力で変わる字を出す（to_lowercase・木の遷移・is_uppercase）。PUA 字は小文字化で不変、木に遷移なし。
+[争点3 版上げ不要] git で確認: kana 列が index.bin に載るのは v11（2026-12-01・#1563）から。wana_kana 5.0.0 への上げは 2026-06-02 で、
+  それ以前は kana を保存する版が無い（v4〜v10 は SearchEngine 側で都度導出。2f03cafe 以前の cache.rs/indexer に kana 無し）。
+  よって保存された kana はすべて 5.0.0 で戻った入力のもの。debug の panic は catch_unwind で構築失敗、release は戻らず保存に至らない。
+  migemo 無効→有効の再読みは「読み込み時に kana_arena_par で導出」なので、同じ関数を通り、それ自体が今回の症状（保存済みではない）。
+  偽にする手順: 止まる入力の kana を保存した版が 1 つあること。wana_kana 4.x では FF9E は素通しで止まらず、4.x の出力は保存されうるが、
+  4.x の時期に kana の保存は無かった（上記）。
+[争点4 唯一の箇所] git grep で wana_kana / ConvertJapanese / to_hiragana / to_kana( を全 .rs・.toml から探した。製品の呼び出しは query.rs の to_kana 1 か所だけ。
+  to_kana の製品側の呼び元は build.rs の entry_kana と query_plan.rs:132 の 2 か所。後者は options.migemo_enabled && norm_query.is_ascii() で
+  ガードされ、FF9E/FF9F（非 ASCII）は来ない。tests/migemo.rs の wana_kana 直呼びは ASCII 入力のテスト。
+[争点5 release] wk2 を research と同じ profile（opt 3・lto・strip・cgu 1・panic=abort）で release ビルドして実測:
+  "ｱﾞ"・"ﾞ" は timeout 5 で exit 124（無限ループ）、"ｶﾞ" は戻る。debug は 'attempt to subtract with overflow' で panic（katakana_to_hiragana.rs:128）。
+  root の output が "" なので hira は伸びず、メモリは増えない無限ループ。catch_unwind はそもそも panic しない release では効かない（abort でも同じ）。
+[測定環境] 計測コード(wk)が測る分岐と製品が触る分岐の差: normalize_for_match の写しで確かめた。
+  (a) 全コードポイント（0..=10FFFF）で normalize(c) が FF9E/FF9F を新たに作る・消す・変える字: 0 件。
+  (b) 半角 63 字 b × c（0..3400・FE00..FFFF・1D000..1D3FF 全字）× 印 m の 3 字列で、正規化後が (b, fold(c), m) 以外になるもの: 0 件
+  （正規化は印の隣接関係を変えない。空白は ' ' に畳まれるが、基底字でない字なので lone のまま）。
+  (c) 製品経路 to_kana(normalize(s)) に当てた乱数列でも (争点1・2) の結果は同じ。つまり製品の母集団でも照合器と同じ判定。
+  debug ビルドで走っている: wk2 は cfg!(debug_assertions)=true を出力。overflow 検査ありの panic を実測（上の debug 出力）。wk は cargo run -q（dev）で、同じ。
+[上流] gh で確認: PSeitz/wana_kana_rust issue #26 open、PR #27 open（updatedAt 2026-11-22）、最新コミットは 2026-05-08 の 5.0.0 準備、cargo search は 5.0.0。
+  PR の差分を読んだ: consumed==0 なら input_char をそのまま push して previous_kana=None（案 2 のカタカナ経路と同じ意味）。to_romaji も直す（Snotra は未使用）。
+
+== 壊せた / 弱い所見 ==
+[壊せた 1・軽] 「止まる入力の kana は、構築が終わらないので保存されたことが無い」は、v11 以降についてだけ真。
+  理由づけに「v11 以降は wana_kana 5.0.0 のみ」「v11 より前は kana を保存しない」の 2 前提がある（上の git 実測）。research には前提が書かれていない。
+  結論（版上げ不要）は変わらない。研究メモへ前提を足すべき。
+[壊せた 2・軽] research の「ﾞ の基底字 21 字・ﾟ 5 字」は述語の定義だが、wana_kana の木の写しになる。両方向（取りこぼし・過剰）の差は
+  乱数 300 万列で 0 件だが、字母は半角 63 字を全部含み、基底字の過不足は 63×(63+…)全 2 字列で網羅されている（research の 737,190 件に含まれる）。
+  壊せなかったが、候補案の写し（21/5 字）は「wana_kana を上げて木が変わると静かにずれる」という research 自身の指摘どおり。
+  偽にする手順: 木に基底字を足す版を作る。ずれは照合（debug のみ）でしか検知されない。release で回すとオラクルが無限ループする点も research のとおり。
+[⚠️ 1] 測定の範囲: 乱数は長さ 1〜12・字母 約 50 字。任意長・全 Unicode の全称は検証していない。述語の依存が「直前 1 字だけ」であることはソースの読みで裏付けたが、
+  実測は有限。
+[⚠️ 2] normalize_for_match は repo のコードを写した再実装（wk2）で、製品の関数そのものを呼んでいない（snotra-core は workspace 継承で scratchpad の外から依存にできない）。
+  読んだ範囲（NFC→fold_once の反復・trim・空白統一）の写しだが、写しの誤りが(a)(b)を偽の 0 にしている可能性はゼロではない。
+  偽にする手順: snotra-core の既存テスト（`normalize_for_match_agrees_with_the_owned_reference_on_every_codepoint` 等）の周りに、FF9E/FF9F を含む入力の
+  `normalize_for_match(x) == x` を 1 本足して cargo test で赤くなるか見る。
+[⚠️ 3] 案 2 の置換案自身の性能: placeholder() は私用領域を先頭から走査して s に含まれない字を探す。lone を含む稀な入力だけが通るので影響は小さいが、
+  S に私用領域字が 6,400 字全部ある入力で unwrap が panic する（現実的でない）。
+
+== 結論 ==
+research の全主張（実測・案の比較・上流・関連箇所・制約）のうち、壊せたのは前提の書き漏れ（壊せた 1）だけ。偽の主張は見つからなかった。
+照合器の母集団のずれ（照合器が to_hiragana を直接呼ぶ点）は、normalize_for_match が FF9E/FF9F とその隣接を変えないことで解消された（⚠️ 2 を除く）。

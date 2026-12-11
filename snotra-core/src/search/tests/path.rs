@@ -1917,3 +1917,93 @@ fn path_boundary_falls_back_when_needle_is_too_long_for_automaton() {
         );
     }
 }
+
+/// **近道が読むビット（`PathStore` の `plain_segments`）が、全件で、根でなく名前と拡張子がどちらも ASCII で
+/// `\` も `/` も含まないことと一致する**（#1647）。ビットが偽陽性を出すと、区切り入りの段や合成（NFC）が当たる段で近道を
+/// 使い、一致の位置が変わる。偽陰性は速さだけが落ちる。両向きを、索引を組む口（`build` を通る `adopt`・
+/// `with_name_for_test` を通る `from_parts`・`extend_with_roots`）の後で見る。
+///
+/// fixture は、非 ASCII の名前・非 ASCII の拡張子・非 ASCII の親の下の ASCII の葉（ビットは自分の 1 段だけを見る）・
+/// 区切り入りの名前・PATH の根を含み、64 件の語の境界を跨ぐ（根を足すのは、語の途中から）。`build` を通る根には、
+/// フルパスが ASCII で区切りを含まないもの（`tool`）も置く——根の 1 段（`table` のフルパス）だけでは偽にならず、
+/// `plain_segment_bits` が根を除くことで偽になる形である。
+#[test]
+fn plain_segment_bits_match_byte_scan() {
+    use crate::index_tree::NO_PARENT;
+    use crate::search::path_store::PathStore;
+    use std::collections::HashMap;
+
+    let mut paths: Vec<(String, bool)> = vec![
+        ("C:\\".into(), true),
+        ("C:\\a".into(), true),
+        ("C:\\日本".into(), true),
+        ("tool".into(), true),
+        ("C:\\a\\é.txt".into(), false),
+        ("C:\\a\\x.tñt".into(), false),
+        ("C:\\a\\xy.exe".into(), false),
+        ("C:\\日本\\b.exe".into(), false),
+    ];
+    paths.extend((0..70).map(|k| (format!("C:\\a\\f{k:02}.exe"), false)));
+    let borrowed: Vec<(&str, bool)> = paths.iter().map(|(p, f)| (p.as_str(), *f)).collect();
+    let entries = entries_from_paths(&borrowed);
+    // 参照: パスごとの (名前, 拡張子)。拡張子は末尾の段から名前を除いた残り（フォルダは空）。
+    let mut segments: HashMap<String, (String, String)> = entries
+        .iter()
+        .map(|e| {
+            let tail = e.target_path.rsplit('\\').next().unwrap();
+            let ext = tail.strip_prefix(e.name.as_str()).unwrap().to_string();
+            (e.target_path.clone(), (e.name.clone(), ext))
+        })
+        .collect();
+    let plain = |s: &str| s.bytes().all(|b| b.is_ascii() && b != b'\\' && b != b'/');
+    let check = |store: &PathStore, segments: &HashMap<String, (String, String)>, label: &str| {
+        assert!(store.len() > 64, "前提: 64 件の語の境界を跨ぐ");
+        for i in 0..store.len() {
+            let path = store.to_path(i);
+            let (name, ext) = &segments[&path];
+            assert_eq!(
+                store.name_at(i),
+                name,
+                "前提: 参照の名前が索引と同じ（{path:?}）"
+            );
+            let want = store.get(i).parent != NO_PARENT && plain(name) && plain(ext);
+            assert_eq!(
+                store.plain_segment_at(i),
+                want,
+                "{label}: {path:?}（名前 {name:?}・拡張子 {ext:?}）のビットが違う"
+            );
+        }
+    };
+
+    let store = PathStore::build(entries.clone());
+    check(&store, &segments, "build");
+    // 区切りを含む名前は、列ファイルから組む口でだけ作れる（`build` の経路は区切りを含む段を作らない）。
+    for name in ["x/y", "x\\y"] {
+        let leaf = (0..store.len())
+            .find(|&i| store.to_path(i) == "C:\\a\\xy.exe")
+            .unwrap();
+        let renamed = PathStore::build(entries.clone()).with_name_for_test(leaf, name);
+        let mut renamed_segments = segments.clone();
+        renamed_segments.remove("C:\\a\\xy.exe");
+        renamed_segments.insert(
+            renamed.to_path(leaf),
+            (name.to_string(), ".exe".to_string()),
+        );
+        check(&renamed, &renamed_segments, "from_parts");
+        assert!(
+            !renamed.plain_segment_at(leaf),
+            "前提: 区切り入りの名前 {name:?} が偽になる"
+        );
+    }
+    // PATH の根を足す（PATH 由来の形: 表示名はファイル名、`target_path` はフルパス）。
+    let roots = [
+        make_entry("node.exe", "C:\\Program Files\\nodejs\\node.exe"),
+        make_entry("git.exe", "C:\\Program Files\\Git\\cmd\\git.exe"),
+    ];
+    let mut extended = PathStore::build(entries);
+    extended.extend_with_roots(&roots);
+    for root in &roots {
+        segments.insert(root.target_path.clone(), (root.name.clone(), String::new()));
+    }
+    check(&extended, &segments, "extend_with_roots");
+}

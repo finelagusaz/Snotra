@@ -60,6 +60,7 @@ use crate::index_tree::{
     walk_to_root,
 };
 use crate::indexer::AppEntry;
+use crate::str_arena::Bits;
 
 use super::scoring::{ParentMatch, child_match};
 
@@ -188,6 +189,51 @@ pub(super) struct PathStore {
     /// 置かれうる（ABA）。**構築後に親子関係・名前・`table` を書き換える口を足すなら、そこで
     /// 世代も進める**（機械的な検知は無い）。
     generation: u64,
+    /// `i` のビットは、`i` が根でなく、自分の 1 段（名前と拡張子）がどちらも ASCII で `\` も `/` も含まないこと
+    /// （[`segment_is_plain`]）。パスクエリの近道（[`PathCursor::boundary_match`]）が、葉ごとにバイトを走査する代わりに読む（#1647）。
+    ///
+    /// **ディスクに持たず、組むたびに求める**（[`plain_segment_bits`]）。列ファイルの版を上げずに済ませるためで、
+    /// 費用はロードに乗る（`PERFORMANCE.md` の #1647 の節）。**長さは `entries` と常に等しい**——[`Bits::get`] は
+    /// 範囲外で黙って `false` を返しうる。
+    plain_segments: Bits,
+}
+
+/// 1 段（名前か拡張子）が ASCII で、`\` も `/` も含まないか。含めば正規化キーでの区切りの位置が変わり、
+/// 非 ASCII なら合成（NFC）が当たりうるので、どちらも近道を使わない（[`with_parent_match`]）。
+fn segment_is_plain(s: &str) -> bool {
+    s.bytes().all(|b| b.is_ascii() && b != b'\\' && b != b'/')
+}
+
+/// [`PathStore::plain_segments`] を全件ぶん求める。
+///
+/// 拡張子は `table` の添字ごとに 1 度だけ判定する。名前は 64 件（ビット列の 1 語）ずつ並列に舐める——起動のたびに
+/// 全件の名前を 1 パス舐めるので、費用はロードの壁時計に乗る。
+fn plain_segment_bits(
+    entries: &SegVec<CompactEntry>,
+    names: &NameArena,
+    table: &[Box<str>],
+) -> Bits {
+    use rayon::prelude::*;
+
+    let table_plain: Vec<bool> = table.iter().map(|s| segment_is_plain(s)).collect();
+    let n = entries.len();
+    let words = (0..n.div_ceil(64))
+        .into_par_iter()
+        .map(|w| {
+            let mut word = 0u64;
+            for i in w * 64..n.min(w * 64 + 64) {
+                let e = &entries[i];
+                if e.parent != NO_PARENT
+                    && table_plain[e.aux as usize]
+                    && segment_is_plain(names.get(i))
+                {
+                    word |= 1u64 << (i % 64);
+                }
+            }
+            word
+        })
+        .collect();
+    Bits::from_words(words, n)
 }
 
 /// [`PathStore::generation`] の採番元。1 から振る（0 は [`PathCursor::new`] の初期値）。
@@ -226,6 +272,15 @@ impl PathStore {
         self.entries.shrink_to_fit();
         self.names.shrink_to_fit();
         self.table.shrink_to_fit();
+        self.plain_segments.shrink_to_fit();
+    }
+
+    /// `i` の [`Self::plain_segments`] のビット（**テスト専用**）。根のビットは近道の返り値に現れないので、
+    /// ビットそのものを読む口が要る（`search/tests/path.rs` の `plain_segment_bits_match_byte_scan`）。
+    #[cfg(test)]
+    pub(super) fn plain_segment_at(&self, i: usize) -> bool {
+        assert_eq!(self.plain_segments.len(), self.entries.len());
+        self.plain_segments.get(i)
     }
 
     /// 整列している範囲を 0 へ潰す（**A/B 検知器専用**）。
@@ -258,6 +313,7 @@ impl PathStore {
             table,
             sorted_prefix_len: _,
             generation: _,
+            plain_segments,
         } = self;
         // **アリーナは 2 行に割る。** 連結バイト列と切り出しのオフセットは削減の効き方が違う
         // ——前者は表現を変えても減らず（同じ文字が居る）、後者はアリーナ化で新しく足した額
@@ -287,6 +343,13 @@ impl PathStore {
             "PathStore: table（Vec 本体）",
             table.capacity(),
         ));
+        let plain_bytes = plain_segments.footprint_bytes();
+        rows.push(FootprintRow {
+            label: "PathStore: plain_segments（ビット列）",
+            bytes: plain_bytes,
+            blocks: usize::from(plain_bytes > 0),
+            count: plain_segments.len(),
+        });
     }
 
     /// `i` のフルパスを**原文のまま**組み立てる（小文字化も `/` → `\` 変換も trim もしない）。
@@ -802,13 +865,19 @@ impl PathCursor {
         if entry.parent == NO_PARENT {
             return None;
         }
-        let name = store.names.get(i).as_bytes();
-        let ext = store.table[entry.aux as usize].as_bytes();
-        let plain = |s: &[u8]| s.iter().all(|&b| b.is_ascii() && b != b'\\' && b != b'/');
-        if !plain(name) || !plain(ext) {
+        if !store.plain_segments.get(i) {
             return None;
         }
         let state = self.parent_match(store, entry.parent as usize, needle)?;
+        // 1 段のバイトを読むのは `Boundary` のときだけにする。`child_match` は `Found`・`Miss` では 1 段を読まないので、
+        // 空のスライスを渡しても結果は同じである（0 件のクエリでは、ほぼ全件が `Miss` になる）。
+        let (name, ext): (&[u8], &[u8]) = match state {
+            ParentMatch::Boundary(_) => (
+                store.names.get(i).as_bytes(),
+                store.table[entry.aux as usize].as_bytes(),
+            ),
+            ParentMatch::Found(_) | ParentMatch::Miss => (&[], &[]),
+        };
         Some(child_match(state, name, ext, needle.tail))
     }
 
@@ -850,7 +919,8 @@ impl PathCursor {
 /// `None` は近道を使えないことを表す。呼び出し側は、キーを組み立てて `find` する経路へ戻す
 /// （戻すと結果は同じで、速さだけが落ちる）。`Some(None)` は一致しないこと、`Some(Some(pos))` は
 /// 一致の位置である。近道を使うのは、根でなく、親のキーと自分の 1 段がどちらも ASCII で（合成〈NFC〉
-/// が当たらない）、1 段が `\` も `/` も含まないときだけである。正しさの論証は
+/// が当たらない）、1 段が `\` も `/` も含まないときだけである。自分の 1 段の条件は、葉ごとに走査せず、構築時に
+/// 求めたビット（[`PathStore::plain_segments`]）で判定する。正しさの論証は
 /// [`crate::search::scoring::ParentMatch`] の doc が指す。
 ///
 /// 借用の規則は [`with_cursor`] と同じで、入れ子にしてはならない（同じカーソルを借りる）。
@@ -968,13 +1038,18 @@ impl PathStore {
             // ツリーは `target_path` の形しか知らないので判定できない。
             .map(|((is_folder, parent), aux)| CompactEntry::new(parent, aux, is_folder))
             .collect();
+        let table: Vec<Box<str>> = table.into_iter().map(String::into_boxed_str).collect();
+        // 製品の cache-miss では、この索引は列ファイルの形へ書き出して `from_parts` で組み直すので、ここで求めた分は
+        // 捨てられる（`SearchEngine::into_column_file_form`）。テストの fixture はこの索引をそのまま使うので、省かない。
+        let plain_segments = plain_segment_bits(&entries, &names, &table);
         Self {
             entries,
             names,
-            table: table.into_iter().map(String::into_boxed_str).collect(),
+            table,
             sorted_prefix_len,
             // 要るのは値の一意性だけで、他のメモリ操作との順序づけは要らない（ゆえに `Relaxed`）。
             generation: NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            plain_segments,
         }
     }
 
@@ -986,12 +1061,16 @@ impl PathStore {
         table: Vec<Box<str>>,
         sorted_prefix_len: usize,
     ) -> Self {
+        // 列ファイルは名前の区切りを検証しない（`any_name_has_path_sep` は測るだけ）。区切り入りの段を近道から
+        // 除くのは、ここで求めるビットである。
+        let plain_segments = plain_segment_bits(&entries, &names, &table);
         Self {
             entries,
             names,
             table,
             sorted_prefix_len,
             generation: NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            plain_segments,
         }
     }
 
@@ -1022,7 +1101,10 @@ impl PathStore {
                 (self.table.len() - 1) as u32,
                 entry.is_folder,
             ));
+            // 根のビットは偽（[`Self::plain_segments`]）。
+            self.plain_segments.push(false);
         }
+        debug_assert_eq!(self.plain_segments.len(), self.entries.len());
         self.generation = NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 

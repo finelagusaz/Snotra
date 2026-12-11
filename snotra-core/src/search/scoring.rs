@@ -241,9 +241,13 @@ pub(super) fn parent_match_state(key: &[u8], found: Option<usize>, head: &[u8]) 
 /// 親の照合状態 `state` から、子の 1 段（`name` の後に `ext` を継いだもの。大文字を含みうる）での
 /// 一致の位置を求める。`tail` は needle の最後の `\` より後（`t`・小文字化済み）。
 ///
-/// **子の 1 段が `\` も `/` も含まないことは呼び出し側が確かめる**（含めば区切りの位置が変わる）。
+/// **子の 1 段が `\` も `/` も含まないことは呼び出し側が確かめる**（含めば区切りの位置が変わる。
+/// 呼び出し側は `PathStore` の `plain_segments` で確かめる）。
 /// 1 段は ASCII 小文字化して比べる（正規化キーの組み立てと同じ規則・[`super::path_store`] の
 /// `push_segment`）。
+///
+/// **`Found`・`Miss` では `name`・`ext` を読まない。** 呼び出し側（`PathCursor::boundary_match`）はこれに頼り、
+/// `Boundary` 以外では 1 段を引かずに空のスライスを渡す。
 pub(super) fn child_match(
     state: ParentMatch,
     name: &[u8],

@@ -78,13 +78,15 @@
 
 ### Phase 4 — 検証
 
-- [ ] `verify:tree`（カテゴリ A・E・F）
+- [x] `verify:tree`（カテゴリ A・E・F）— 各ラウンドの行に sha と判定を記録
 - [x] カテゴリ D: 後の版を撮影し、前の版と画素が一致する — default 5A0F00B9B4831777・solarized 7998372146812B66 で一致
 - [x] ラウンド 1（b1ad3fd5）: verify:tree 赤（snotra-core のテストのリンクがメモリ不足で落ちた・委譲先のビルドと並走）。委譲のレビュー: Medium 2（ボタンを押したときの配線・status/トースト行の色と角丸と大きさを見ていない）/ Low 4（2 pass の記述が実測と食い違う・window_focused と input_editable の入れ替えが緑・トースト本文の縦位置と ToastKind の文言・doc が呼び出し側の構造を写す）。L4 は計画が意図した前提なので残し、他の 5 件はテストを足して直した。委譲の変異 19 本のうち生き残り 11（うち 1 本は等価変異、3 本は update() 側でテストから届かない残余）。主の手元で生き残りを含む 19 本を当て直し、19 本とも assert で赤・巻き戻しは sha256 一致。実地の確かめ: 該当なし（手順・ツールの挙動を述べない）
 - [x] ラウンド 2（ba435839）: verify:tree green（A/E/F・単独）。委譲のレビュー: 前回の指摘は L4 以外すべて解消（委譲先が別の形の変異 Y1〜Y10・F1・C1/C2 で測定）。新しい指摘 2: Medium⚠️ N-1（押せないトーストのボタンの文字が path_color でなく name_color で描かれる。origin/main からの既存の挙動で、直すと描画が変わり本 issue の「画素一致」の受け入れ条件に反するので範囲外として別 issue へ送る。主が view.rs の `toast_button_galley` と `painter().galley` の第 3 引数が fallback であることを読んで確かめた）/ Low N-2（ボタンの文言と操作の対応を見ていない。assert を足し、Y12（文言の入れ替え）が「ボタンの文言」の assert で赤・巻き戻し sha256 一致を主の手元で確かめた）。生き残った変異 0（N-1 は製品の欠陥で変異ではない）。実地の確かめ: 該当なし
 - [x] ラウンド 3（deb97780）: verify:tree green（A/E/F・単独）。N-1 は #1653 へ起票（ユーザーの指示）。委譲のレビュー: N-2 解消（Z2・Z3 で赤）。新しい指摘 Low 2（`rect.contains(t.pos)` が左上の 1 点しか見ず、ボタンの幅を文字幅から取る配線（Z4）とボタンの文字の縦位置（Z5）が緑）。文字の矩形が丸ごとボタンに収まることと縦中央の assert を足して直し、主の手元で Z4・Z5・Y12 が assert で赤・巻き戻し sha256 一致。実地の確かめ: 該当なし
 - [x] ラウンド 4（9ea10683）: verify:tree green（A/E/F・単独）。委譲のレビュー: Z4・Z5 解消（W2・W3 で赤）、出口の条件を満たす。残った Low W1（ボタンの中の文字の左の余白を見ていない）は挙動を変えないので捨てた
 - [x] 軸の違うレビュー（/code-review high test/main-view-headless・9ea10683）: 立った条件は (1)（委譲先の L4 を主の裁定で残した）。所見 6: 既存の不具合 1（押せないボタンの文字の色 = #1653）／nit 5。直した 4: `bar_rows_ui` に `#[must_use]`、`lang()` を毎フレーム読み直さず同じフレームの `l` を渡す（今回の差分が増やした config の読み）、`search_input_ui` の doc の残余の所在に `search_bar_ui` を加える、`search_bar_ui` の doc にあった呼び出し側の構造（領域を取らない前提）を `update()` の呼び出し点へ移す（L4 と同じ所見で、2 つの枠組みが独立に挙げたので裁定を改めた）。捨てた 1: 前提の色の比較に `selection_on_surface` が入っていない（挙動を変えない）
+- [x] ラウンド 5（6cc3804f）: verify:tree green（A/E/F・単独）・main の撮影は画素一致。委譲のレビュー: 出口の条件を満たす（`l` の替え方・移した doc・`#[must_use]` の配置を確認し、V1 で must_use の発火を実測）。⚠️ Low 1（`search_input_ui` の doc が `search_bar_ui` について言い過ぎ）は自分の文が偽なので直した。Info 2（status 行の `lang()` 読み直し＝既存・must_use の規範の括弧の言い換え＝セーフティネット文書で範囲外）
+- [x] 軸の違うレビュー 2 回目（6cc3804f）: 所見 5（nit）。直した 4: status 行の文言にも同じフレームの `l` を渡す、`search_bar_ui` の doc に「呼び出し側の `item_spacing.y` を 0 のまま返す」を足す、前提の色の比較に `selection_on_surface` を足す（`InputVisuals` の doc の主張を真にする）、plan の verify:tree の項目を消し込む。捨てた 1: `let l = lang;` の冗長（挙動を変えない）
 
 ## 未確定（実装前に潰す）
 

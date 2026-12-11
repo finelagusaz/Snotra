@@ -357,9 +357,9 @@ pub(crate) struct SearchInputParams {
 /// `src-tauri/clippy.toml` の `disallowed-methods` が禁じる（#900）。
 ///
 /// **適用位置は、3 値の唯一の消費者（下の `TextEdit`）を描くこの関数の入口に固定する**（#949）
-/// ——`update()` の中に置くと規範だけで守られ、破っても検知されない（#751）。**検査が守るのは「この関数の中」だけである**——呼び出し側（[`search_bar_ui`] と
-/// `update()`）でこの関数を呼ぶより前に visuals を読むウィジェットを足す退行は、検査から**原理的に見えない**（受容する残余・
-/// #949）。
+/// ——`update()` の中に置くと規範だけで守られ、破っても検知されない（#751）。**この関数の検査が守るのは「この関数の中」だけである**——呼び出し側（[`search_bar_ui`] と
+/// `update()`）でこの関数を呼ぶより前に visuals を読むウィジェットを足す退行は、この関数の検査
+/// からは**原理的に見えない**（受容する残余・#949）。
 ///
 /// **観測点は `hint` クロージャである**——実コードのクロージャが子 `Ui` を受け取るのを流用する。
 /// 代価として、本来必要な「子 `Ui` の生成より前」より 1 段強い「`hint` の呼び出しより前」まで
@@ -520,6 +520,9 @@ pub(crate) struct SearchBarInputs {
 ///
 /// `hint` には、入力欄を描くのと同じ font を渡す。hint を測る font と描く font が食い違うと、
 /// フォルダ現在地の中間省略が egui の省略と二重になる（#870）。
+///
+/// **呼び出し側の `ui` の `item_spacing.y` を 0 にしたまま返す**——下に積む行（[`bar_rows_ui`]）は
+/// この行間 0 に頼って置かれる（理由は本体のコメント）。`ui.scope` などで包むと行間が既定へ戻る。
 pub(crate) fn search_bar_ui(
     ui: &mut egui::Ui,
     visual: &crate::egui_shell::visual::VisualSnapshot,
@@ -1294,12 +1297,12 @@ impl EguiView for SearchWindowView {
                 ui.ctx()
                     .request_repaint_after(crate::egui_shell::SCAN_PROGRESS_REPAINT);
                 Some(crate::egui_shell::ui_strings::indexing_hint(
-                    self.controller.lang(),
+                    l,
                     scan_progress,
                 ))
             }
             Some(crate::egui_shell::OverlayKind::Launching) => {
-                Some(crate::egui_shell::ui_strings::launching(self.controller.lang()).to_string())
+                Some(crate::egui_shell::ui_strings::launching(l).to_string())
             }
             Some(crate::egui_shell::OverlayKind::Notice) => notice_now,
             None => None,
@@ -2620,6 +2623,7 @@ mod tests {
             visual.hint,
             visual.focus_ring,
             visual.row.name_color,
+            visual.selection_on_surface,
         ];
         for (i, a) in colors.iter().enumerate() {
             for b in &colors[i + 1..] {

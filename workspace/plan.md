@@ -19,7 +19,7 @@
   - `toast_button_galley` — 引数に `color: egui::Color32` を足し、`layout_no_wrap` の色に使う（`theme.name_color` 固定をやめる）。`theme` は `button_size` のために残す
   - `draw_toast_button` — 引数の `theme: &RowTheme` を `color: egui::Color32` に替え、`if enabled {…}` の色の選択を消す。枠（`rect_stroke`）と `painter().galley` の fallback に同じ `color` を使う。`enabled` はクリックの判定（`enabled && response.clicked()`）のために残す。doc の「disabled は淡色 + 無反応」は、文字も枠も `color` で描く旨が読めるよう、必要なら一句直す
   - `bar_rows_ui` — トーストのボタンを並べる前に `let button_color = toast_button_color(row.buttons_enabled, theme);` を 1 回求め、`toast_button_galley(ui, label, theme, button_color)` と `draw_toast_button(…, row.buttons_enabled, button_color, button_radius)` へ渡す
-  - テスト `toast_row_sits_below_the_bar_on_the_spacing_grammar` — ボタンごとに、ボタン矩形に交わる `TextShape`（`toast_buttons_report_the_clicked_action` と同じ取り出し方）を 1 つ取り、その**実効の文字色**が `stroke`（押せるとき `name_color`・押せないとき `path_color`）と等しいこと、あわせて `opacity_factor == 1.0` であること（不透明度で淡くする実装を素通ししないため・3b の所見）を assert する。doc コメントの「枠の色は…」の一文を「枠と文字の色は…」へ直す
+  - テスト `toast_row_sits_below_the_bar_on_the_spacing_grammar` — ボタンごとに、ボタン矩形に交わる `TextShape`（`toast_buttons_report_the_clicked_action` と同じ取り出し方）を 1 つ取り、その**実効の文字色**が `stroke`（押せるとき `name_color`・押せないとき `path_color`）と等しいこと、あわせて `opacity_factor == 1.0` であること（3b の所見）を assert する。ただし `Painter` の不透明度・淡色化は `opacity_factor` でも `TextFormat` でもなく頂点色を書き換えるので、この assert では捕まらない（ラウンド 1 の High-1。検査の doc を見る範囲に合わせた）。doc コメントの「枠の色は…」の一文を「枠と文字の色は…」へ直す
   - テスト補助（`mod tests` 内）新設 `fn effective_text_color(t: &egui::epaint::TextShape) -> Vec<egui::Color32>` — section ごとに、`t.override_text_color` があればそれ、なければ `format.color`（`Color32::PLACEHOLDER` なら `t.fallback_color`）を返す。epaint 0.37.0 の tessellator の決め方（`tessellator.rs` の `fallback_color` の置き換え）をなぞる。修正の方式（galley の色 / override）に依らず、描かれる色で測るため
 
 ## 実装の順序
@@ -68,6 +68,10 @@
 ### Phase 3 — 検証
 
 - [ ] カテゴリ A を `npm run verify:tree` で回し、すべて緑であることを確かめる
+
+#### ラウンドの記録
+
+- R1 — sha `7048031d` / ツール green（A・E・F、warnings なし） / 3a の check: /dry-check（色の選択の重複は残らない）・/symmetric-check（押せる/押せないの両分岐を検査が縛る）で指摘 0 / 委譲の指摘 4 件（High 1・Low 3）→ 直した 1（High-1: 検査の doc「不透明度で淡くしない」が過大。egui の `Painter::transform_shape` は頂点色を書き換え、`opacity_factor` と `TextFormat` は変えない。頂点色を読む補助は作らず、doc を見る範囲へ弱めた）・残した 3（Low-1 doc の「淡色」の言い回し・Low-2 新しい doc 行が呼び出し元の写し・Low-3 `enabled` と `color` が独立した引数。いずれも挙動を変えない） / 変異: 生き残り 2 — M4b（意図した対照）・M6（`multiply_opacity(0.5)`。High-1 と同じ穴で、doc を弱めて受容） / 実地の確かめ: egui の fallback の挙動を tessellator のソースと M1 で確認、`cargo test -p snotra -q toast` を実行
 
 ## 未確定（実装前に潰す）
 

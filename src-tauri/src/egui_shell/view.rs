@@ -2807,7 +2807,8 @@ mod tests {
     /// 文字の shape が実際に描かれる色（section ごと）。epaint の tessellator と同じ順で決める——
     /// `override_text_color` があればそれ、無ければ section の `TextFormat` の色で、それが
     /// `Color32::PLACEHOLDER` のときだけ `fallback_color`。`TextFormat` の色だけを見ると、
-    /// override で描く実装を測り損ねる。
+    /// override で描く実装を測り損ねる。galley の頂点色は読まない——`Painter` の不透明度や淡色化
+    /// （`multiply_opacity`・`fade_to_color`）が書き換えるのはそちらなので、それで淡くした文字は測れない。
     fn effective_text_color(t: &egui::epaint::TextShape) -> Vec<egui::Color32> {
         t.galley
             .job
@@ -2896,7 +2897,7 @@ mod tests {
     /// #1649: トースト行は、バー（と status 行）のすぐ下に置く。本文は文字の線（11）から行の縦中央に、
     /// 文字の色で描く。ボタン群の右端はウィンドウの右端から面の余白（7）、ボタンの上下は行から面の余白、
     /// ボタンの角丸は入力欄と同じ値、ボタンの枠と文字の色は押せるとき文字の色・押せないとき控えめな色
-    /// （`path_color`・#1653。不透明度で淡くしない）。
+    /// （`path_color`・#1653。文字の色は [`effective_text_color`] が見る範囲で測る）。
     /// ボタンが 1 つ・2 つのとき、status 行があるときも同じ。
     #[test]
     fn toast_row_sits_below_the_bar_on_the_spacing_grammar() {

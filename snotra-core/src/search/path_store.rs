@@ -330,16 +330,25 @@ impl PathStore {
     ///
     /// 正規化キーの 1 段の書き方。[`Self::key_tail_into`]・参照実装の `normalized_into`・[`PathCursor`] の根が
     /// ここを通る（カーソルの `materialize` だけは根でない段を直に書く。理由は同メソッド）。根だけ `trim` する
-    /// （現物の `normalize_entry_key` は全体へ当てるが、末尾側は最終セグメントが担う）。根の `trim` は、
-    /// オートマトンへ根を流す `PathCursor::parent_match` にも写してある。
+    /// （現物の `normalize_entry_key` は全体へ当てるが、末尾側は最終セグメントが担う）。
     #[inline]
     fn push_own_segment(&self, buf: &mut String, i: usize) {
+        for part in self.own_segment_parts(i) {
+            push_segment(buf, part);
+        }
+    }
+
+    /// `i` 自身のセグメントを作る 2 片（`/` → `\` と小文字化の前）。根は前後の空白を落とした 1 片、
+    /// それ以外は名前と拡張子。キーを書く [`Self::push_own_segment`] と、キーを書かずにオートマトンへ
+    /// 流す `PathCursor::parent_match` が共有する。
+    #[inline]
+    fn own_segment_parts(&self, i: usize) -> [&str; 2] {
         let entry = &self.entries[i];
+        let aux = &self.table[entry.aux as usize];
         if entry.parent == NO_PARENT {
-            push_segment(buf, self.table[entry.aux as usize].trim());
+            [aux.trim(), ""]
         } else {
-            push_segment(buf, self.names.get(i));
-            push_segment(buf, &self.table[entry.aux as usize]);
+            [self.names.get(i), aux]
         }
     }
 
@@ -522,7 +531,7 @@ enum SegMatch {
     Run { q: u32, front_len: u32 },
 }
 
-/// パスクエリの needle の照合オートマトン（KMP の DFA）。検索 1 回に 1 度だけ作る（`QueryPlan::path_automaton`）。
+/// パスクエリの needle の照合オートマトン（KMP の DFA）。検索 1 回に 1 度だけ作る（`QueryPlan::path_split`）。
 ///
 /// 親の照合状態をこの状態で持つと、子の段の状態は、親の状態に子の 1 段のバイトだけを流して求まる。
 /// 子を持つフォルダごとにキー全体を組み立てて `find` する仕事が、段の長さに比例する仕事に替わる。
@@ -645,7 +654,7 @@ impl PathAutomaton {
 pub(super) struct BoundaryNeedle<'a> {
     /// 検索 1 回ごとの通し番号。
     pub(super) search_id: u64,
-    /// needle の照合オートマトン（`QueryPlan::path_automaton`）。
+    /// needle の照合オートマトン（`QueryPlan::path_split`）。
     pub(super) automaton: &'a PathAutomaton,
     /// needle の最後の `\` より前。
     pub(super) head: &'a [u8],
@@ -763,7 +772,8 @@ impl PathCursor {
             let idx = self.stack[k].index as usize;
             let start = if k == 0 {
                 // チェーンの先頭は常に根である（根だけが `load_root` で先頭に積まれる）。
-                self.buf.clear();
+                // `written` が 0 に戻るのは `clear` だけで、`buf` もそこで空になっている。
+                debug_assert!(self.buf.is_empty());
                 store.push_own_segment(&mut self.buf, idx);
                 0
             } else {
@@ -815,33 +825,18 @@ impl PathCursor {
         let automaton = needle.automaton;
         let last = self.stack.len() - 1;
         if self.stack[last].match_id != id {
-            let mut k = last;
-            while k > 0 && self.stack[k - 1].match_id != id {
-                k -= 1;
-            }
-            let (mut st, from) = if k == 0 {
-                let root = self.stack[0].index as usize;
-                // 根の 1 段は `push_own_segment` と同じく前後の空白を落とす。
-                let seg = store.table[store.entries[root].aux as usize]
-                    .trim()
-                    .as_bytes();
-                let st = automaton.feed(SegMatch::Run { q: 0, front_len: 0 }, false, [seg, b""]);
-                self.stack[0].state = st;
-                self.stack[0].match_id = id;
-                (st, 1)
-            } else {
-                (self.stack[k - 1].state, k)
+            let from = self.stack[..last]
+                .iter()
+                .rposition(|s| s.match_id == id)
+                .map_or(0, |p| p + 1);
+            let mut st = match from {
+                0 => SegMatch::Run { q: 0, front_len: 0 },
+                _ => self.stack[from - 1].state,
             };
-            for seg in &mut self.stack[from..=last] {
-                let idx = seg.index as usize;
-                st = automaton.feed(
-                    st,
-                    true,
-                    [
-                        store.names.get(idx).as_bytes(),
-                        store.table[store.entries[idx].aux as usize].as_bytes(),
-                    ],
-                );
+            for (k, seg) in (from..).zip(&mut self.stack[from..=last]) {
+                // チェーンの先頭（`k == 0`）は根で、区切りを前に置かない。
+                let parts = store.own_segment_parts(seg.index as usize);
+                st = automaton.feed(st, k > 0, parts.map(str::as_bytes));
                 seg.state = st;
                 seg.match_id = id;
             }
@@ -910,8 +905,7 @@ pub(super) fn key_tail(key: &str) -> &str {
 /// `make_ascii_lowercase` でまとめて当てる。
 ///
 /// **ASCII の規則（`/` → `\` と小文字化）の写しが [`PathAutomaton::feed`] にある**——キーを書かずに
-/// バイトを流すためである。根の `trim`（[`PathStore::push_own_segment`]）の写しも `PathCursor::parent_match`
-/// にある。規則を変えたら両方を直す（一致は `search/tests/path.rs` の
+/// バイトを流すためである。規則を変えたら両方を直す（一致は `search/tests/path.rs` の
 /// `path_boundary_automaton_matches_reference_exhaustively` が守る）。
 #[inline]
 fn push_segment(buf: &mut String, s: &str) {

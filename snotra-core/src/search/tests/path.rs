@@ -1709,11 +1709,10 @@ fn automaton_fixture() -> crate::search::path_store::PathStore {
     for root in ["C:\\", " D:\\r"] {
         paths.push((root.to_string(), true));
         let join = |base: &str, seg: &str| {
-            if base.ends_with('\\') {
-                format!("{base}{seg}")
-            } else {
-                format!("{base}\\{seg}")
-            }
+            let mut path = base.to_string();
+            crate::index_tree::push_separator(&mut path);
+            path.push_str(seg);
+            path
         };
         let mut layer = vec![root.to_string()];
         for _ in 0..3 {
@@ -1764,7 +1763,9 @@ fn automaton_fixture() -> crate::search::path_store::PathStore {
 /// needle は字母 `a` `b` `\` の 1〜4 文字で `\` を含むものの全部と、`h` が自己重複するもの
 /// （`a\a\b` 形。KMP の DFA の戻り先が誤ると外れる）。参照のキーは [`automaton_fixture`] の
 /// `PathStore::normalized_into` で組むので、オートマトンに流すバイトの直し方
-/// （`/` → `\`・小文字化・根の `trim`）が正規化キーの規則と一致することも、ここで確かめる。
+/// （`/` → `\`・小文字化）が正規化キーの規則と一致することも、ここで確かめる（根の `trim` は
+/// 参照と同じ `own_segment_parts` を通るので、ここでは測れない。現物と照らすのは
+/// `key_tail_into_matches_cursor_key_tail`）。
 /// 1 本のカーソルで needle を替えながら、順と逆順に走査する。
 #[test]
 fn path_boundary_automaton_matches_reference_exhaustively() {

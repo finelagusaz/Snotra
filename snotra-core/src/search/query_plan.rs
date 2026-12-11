@@ -28,14 +28,15 @@ use super::{SearchMode, SearchOptions, kana_char_mask};
 /// [`QueryPlan::path_split`] の通し番号の採番元。1 から振る（0 は、照合の状態をまだ求めていない段の印）。
 static NEXT_SEARCH_ID: AtomicU64 = AtomicU64::new(1);
 
-/// パスクエリの needle の割り方と、それに付けた検索 1 回ごとの通し番号（#1631）。
-#[derive(Clone, Copy, Debug)]
+/// パスクエリの needle の割り方と、それに付けた検索 1 回ごとの通し番号（#1631）と、
+/// needle の照合オートマトン（#1635）。
 pub(super) struct PathSplit {
     /// needle（[`QueryPlan::path_query`]）の最後の `\` の位置。
     pub(super) last_sep: usize,
     /// 検索 1 回ごとの通し番号。**親の照合状態は needle ごとの値なので、この番号で持ち主を見分ける**——
     /// 状態を持つカーソルはスレッドに住み、検索をまたいで残る（[`super::path_store::with_parent_match`]）。
     pub(super) search_id: u64,
+    pub(super) automaton: PathAutomaton,
 }
 
 /// 1 回の検索呼び出しでクエリから 1 度だけ導出する、スコアリング共有データ。
@@ -90,21 +91,19 @@ pub(super) struct QueryPlan<'a> {
     /// `path_query` の照合器（`path_query` が `Some` のときだけ `Some`）。**`path_query` の
     /// 有無の判定は `path_query` の側で行う**——同じ意味の述語を 2 つの名前に分けない。
     pub(super) path_finder: Option<Finder<'static>>,
-    /// `path_query` を最後の `\` で割った位置と通し番号。`path_query` が `\` を含むときだけ `Some`。
+    /// `path_query` を最後の `\` で割った位置・通し番号・照合オートマトン。`path_query` が `\` を含み、
+    /// 長さが [`PathAutomaton::MAX_NEEDLE_LEN`] 以下のときだけ `Some`。
     pub(super) path_split: Option<PathSplit>,
-    /// `path_query` の照合オートマトン（#1635）。`path_split` が `Some` で、needle が
-    /// [`PathAutomaton::MAX_NEEDLE_LEN`] 以下のときだけ `Some`。
-    pub(super) path_automaton: Option<PathAutomaton>,
 }
 
 impl QueryPlan<'_> {
     /// 親の照合状態を使う近道へ渡すもの（[`super::path_store::with_parent_match`]）。パスクエリでなければ `None`。
     pub(super) fn boundary_needle(&self) -> Option<BoundaryNeedle<'_>> {
-        let split = self.path_split?;
+        let split = self.path_split.as_ref()?;
         let needle = self.path_query.as_deref()?.as_bytes();
         Some(BoundaryNeedle {
             search_id: split.search_id,
-            automaton: self.path_automaton.as_ref()?,
+            automaton: &split.automaton,
             head: &needle[..split.last_sep],
             tail: &needle[split.last_sep + 1..],
         })
@@ -176,20 +175,15 @@ pub(super) fn prepare_query_plan<'a>(
     let (kana_finder, kana_has_path_sep) = kana_query.as_deref().map(kana_matcher_inputs).unzip();
     let kana_has_path_sep = kana_has_path_sep.unwrap_or(false);
     let path_finder = path_query.as_deref().map(|p| Finder::new(p).into_owned());
-    let path_split = path_query
-        .as_deref()
-        .and_then(|p| p.rfind('\\'))
-        .map(|last_sep| PathSplit {
-            last_sep,
+    let path_split = path_query.as_deref().and_then(|p| {
+        Some(PathSplit {
+            last_sep: p.rfind('\\')?,
+            automaton: PathAutomaton::new(p.as_bytes())?,
             search_id: NEXT_SEARCH_ID.fetch_add(1, Ordering::Relaxed),
-        });
-
-    let path_automaton = path_split
-        .and(path_query.as_deref())
-        .and_then(|p| PathAutomaton::new(p.as_bytes()));
+        })
+    });
 
     Some(QueryPlan {
-        path_automaton,
         substring_finder,
         kana_finder,
         kana_has_path_sep,

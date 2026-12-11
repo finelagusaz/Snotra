@@ -16,6 +16,6 @@ paths:
 
 ## トリガー → 検査
 
-- incremental・キャッシュの再利用・前回の状態（`IncrementalCache`）・`has_dot`/`has_path_sep` に触れたら、正本（`IncrementalCache::can_reuse` の doc）を読む。再利用の述語ごとに、単調であるか（true から false の向きにしか変わらないか）を確かめる。述語を足すときは、`can_reuse`（read）と `update`（write）を対で変更する（#894 で旧スキルから移した）。
+- incremental・キャッシュの再利用・前回の状態（`IncrementalCache`）・`has_dot`/`has_path_sep` に触れたら、正本（`IncrementalCache::can_reuse` の doc）を読む。再利用の述語ごとに、単調であるか（true から false の向きにしか変わらないか）を確かめる。述語を足すときは、`can_reuse`（read）と `update`（write）を対で変更する（#894）。
 - 新しいマッチ種別を追加するときは、bitmask pre-filter と矛盾しないかを、`compute_wave2` の doc（false-negative の不変条件）で確かめる。
 - Wave 1/2 や kana の構築に触れたら、`compute_wave1` / `new_with_cached_masks` の doc（#337）を読む。

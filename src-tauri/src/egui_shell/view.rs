@@ -2621,7 +2621,7 @@ mod tests {
             ..Default::default()
         };
         let visual = crate::egui_shell::visual::visual_snapshot(&v, false, "");
-        // 前提: 4 色が相異なる。
+        // 前提: 色が相異なり、文字の大きさも相異なる（`row.path_color` は `hint` と同じ値である）。
         let colors = [
             visual.input_bg,
             visual.hint,
@@ -2633,6 +2633,10 @@ mod tests {
                 assert_ne!(a, b, "検査の前提: テーマの色が重なっている");
             }
         }
+        assert_ne!(
+            visual.row.name_size, visual.row.status_size,
+            "検査の前提: 文字の大きさが重なっている"
+        );
         visual
     }
 
@@ -2647,35 +2651,49 @@ mod tests {
         font: egui::FontId,
     }
 
-    /// `update()` と同じ順に `search_bar_ui` → `bar_rows_ui` を 2 pass 描き（入力欄がフォーカスを
-    /// 取るのは 2 pass 目）、最後の pass の shapes を平らにして返す。Context には runtime の
-    /// `setup` と同じ当たり判定の style を当て、ウィンドウの幅を固定する。
-    fn draw_column(
+    /// 1 回の描画の結果: 最後の pass の shapes（平らにしたもの）、hint が見たもの、pass ごとの
+    /// `bar_rows_ui` の返り値。
+    struct Column {
+        shapes: Vec<egui::Shape>,
+        seen: SeenByHint,
+        actions: Vec<Option<super::ToastAction>>,
+        /// 最後の pass の後の入力欄の文字列。
+        buf: String,
+    }
+
+    /// `update()` と同じ順に `search_bar_ui` → `bar_rows_ui` を描く。`passes` の要素ごとに 1 pass
+    /// 回し、その pass の入力欄の編集の可否と入力を使う。Context には runtime の `setup` と同じ
+    /// 当たり判定の style を当て、ウィンドウの幅を固定する。
+    fn draw_column_with(
         visual: &crate::egui_shell::visual::VisualSnapshot,
         text: &str,
+        window_focused: bool,
         status: Option<&str>,
         toast: Option<&crate::egui_shell::notify::ToastRow>,
-    ) -> (Vec<egui::Shape>, SeenByHint) {
+        passes: Vec<(bool, Vec<egui::Event>)>,
+    ) -> Column {
         let ctx = egui::Context::default();
         super::apply_exact_hit_test_style(&ctx);
         let mut buf = text.to_owned();
         let mut seen = None;
         let mut out = None;
-        for _ in 0..2 {
+        let mut actions = Vec::new();
+        for (input_editable, pass_events) in passes {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
                     egui::vec2(COLUMN_WIDTH, 400.0),
                 )),
-                focused: true,
+                focused: window_focused,
+                events: pass_events,
                 ..Default::default()
             };
             out = Some(run_pass(&ctx, input, |ui| {
                 let inputs = super::SearchBarInputs {
                     input_id: egui::Id::unique("search_input"),
                     restored_search: false,
-                    window_focused: true,
-                    input_editable: true,
+                    window_focused,
+                    input_editable,
                 };
                 let _ = super::search_bar_ui(ui, visual, inputs, &mut buf, |child, font| {
                     let v = child.visuals();
@@ -2687,13 +2705,13 @@ mod tests {
                     });
                     "hint".to_owned()
                 });
-                let _ = super::bar_rows_ui(
+                actions.push(super::bar_rows_ui(
                     ui,
                     visual,
                     snotra_core::config::Language::En,
                     status,
                     toast,
-                );
+                ));
             }));
         }
         fn flatten(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
@@ -2703,10 +2721,26 @@ mod tests {
             }
         }
         let mut shapes = Vec::new();
-        for c in &out.expect("2 pass 走らせた").shapes {
+        for c in &out.expect("1 pass 以上走らせた").shapes {
             flatten(&c.shape, &mut shapes);
         }
-        (shapes, seen.expect("hint が呼ばれた"))
+        Column {
+            shapes,
+            seen: seen.expect("hint が呼ばれた"),
+            actions,
+            buf,
+        }
+    }
+
+    /// 入力なしの 1 pass、ウィンドウにフォーカスあり、入力欄は編集可。入力欄は最初の pass でフォーカスを取り、
+    /// 枠を描く（`search_input_ui` は focus を要求した直後に `has_focus` を読む）。
+    fn draw_column(
+        visual: &crate::egui_shell::visual::VisualSnapshot,
+        text: &str,
+        status: Option<&str>,
+        toast: Option<&crate::egui_shell::notify::ToastRow>,
+    ) -> Column {
+        draw_column_with(visual, text, true, status, toast, vec![(true, vec![])])
     }
 
     fn rects(shapes: &[egui::Shape]) -> Vec<egui::epaint::RectShape> {
@@ -2719,73 +2753,103 @@ mod tests {
             .collect()
     }
 
-    /// 文字の shape の左上の位置。
-    fn text_positions(shapes: &[egui::Shape]) -> Vec<egui::Pos2> {
+    /// 文字の shape。
+    fn texts(shapes: &[egui::Shape]) -> Vec<egui::epaint::TextShape> {
         shapes
             .iter()
             .filter_map(|s| match s {
-                egui::Shape::Text(t) => Some(t.pos),
+                egui::Shape::Text(t) => Some(t.clone()),
                 _ => None,
             })
             .collect()
     }
 
-    fn toast_row(show_install: bool) -> crate::egui_shell::notify::ToastRow {
+    /// トーストのボタン（塗りの無い矩形）のうち、上端が `top` 以下でないもの。
+    fn toast_buttons_below(shapes: &[egui::Shape], top: f32) -> Vec<egui::epaint::RectShape> {
+        rects(shapes)
+            .into_iter()
+            .filter(|r| r.fill == egui::Color32::TRANSPARENT && r.rect.top() >= top)
+            .collect()
+    }
+
+    fn toast_row(
+        kind: crate::egui_shell::ToastKind,
+        show_install: bool,
+        buttons_enabled: bool,
+    ) -> crate::egui_shell::notify::ToastRow {
         crate::egui_shell::notify::ToastRow {
-            kind: crate::egui_shell::ToastKind::Available {
-                version: "9.9.9".to_owned(),
-            },
+            kind,
             show_install,
-            buttons_enabled: true,
+            buttons_enabled,
+        }
+    }
+
+    fn available() -> crate::egui_shell::ToastKind {
+        crate::egui_shell::ToastKind::Available {
+            version: "9.9.9".to_owned(),
         }
     }
 
     /// #1649: status 行は、バーのすぐ下（行間 0）に置き、塗りは行から左右と下へ面の余白（7）だけ
-    /// 内側にする。文字の左端は文字の線（面の余白 + 文字の余白 = 11）。値は既定の寸法のリテラルで書く
-    /// ——関数から導くと、呼び出し点の取り違えが同じ式どうしで一致して見えなくなる。
+    /// 内側で、角丸は入力欄と同じ値である。文字は文字の線（面の余白 + 文字の余白 = 11）から、塗りの
+    /// 縦中央に、控えめな文字の色と status の大きさで描く。値は既定の寸法のリテラルで書く——関数から
+    /// 導くと、呼び出し点の取り違えが同じ式どうしで一致して見えなくなる。
     #[test]
     fn status_row_sits_right_below_the_bar_on_the_spacing_grammar() {
         let visual = column_visual();
-        let (shapes, _) = draw_column(&visual, "", Some("status"), None);
-        let fills: Vec<_> = rects(&shapes)
+        let c = draw_column(&visual, "", Some("status"), None);
+        let fills: Vec<_> = rects(&c.shapes)
             .into_iter()
             .filter(|r| r.fill == visual.input_bg && r.rect.top() >= 43.0 - 3.0)
-            .map(|r| r.rect)
+            .map(|r| (r.rect, r.corner_radius))
             .collect();
         let expected = egui::Rect::from_min_max(
             egui::pos2(7.0, 43.0),
             egui::pos2(COLUMN_WIDTH - 7.0, 43.0 + 43.0 - 7.0),
         );
+        let radius = egui::CornerRadius::from(crate::egui_shell::layout::input_corner_radius(7.0));
         assert_eq!(
             fills,
-            vec![expected],
-            "status 行の塗りが、バーの直下・面の余白だけ内側に無い"
+            vec![(expected, radius)],
+            "status 行の塗りが、バーの直下・面の余白だけ内側・入力欄と同じ角丸に無い"
         );
-        let status_text: Vec<_> = text_positions(&shapes)
+        let status_text: Vec<_> = texts(&c.shapes)
             .into_iter()
-            .filter(|p| p.y >= 43.0)
+            .filter(|t| t.pos.y >= 43.0 - 3.0)
             .collect();
-        assert_eq!(status_text.len(), 1, "status 行の文字: {status_text:?}");
-        assert_eq!(status_text[0].x, 11.0, "status 行の文字が文字の線に無い");
+        assert_eq!(status_text.len(), 1, "status 行の文字の数");
+        let t = &status_text[0];
+        assert_eq!(t.pos.x, 11.0, "status 行の文字が文字の線に無い");
+        assert_eq!(
+            t.pos.y + t.galley.size().y / 2.0,
+            expected.center().y,
+            "status 行の文字が塗りの縦中央に無い"
+        );
+        let format = &t.galley.job.sections[0].format;
+        assert_eq!(
+            (format.color, format.font_id.size),
+            (visual.hint, visual.row.status_size),
+            "status 行の文字の色と大きさ"
+        );
     }
 
-    /// #1649: トースト行は、バー（と status 行）のすぐ下に置く。本文の左端は文字の線（11）、
-    /// ボタン群の右端はウィンドウの右端から面の余白（7）、ボタンの上下は行から面の余白、ボタンの角丸は
-    /// 入力欄と同じ値である。ボタンが 1 つ・2 つのとき、status 行があるときも同じ。
+    /// #1649: トースト行は、バー（と status 行）のすぐ下に置く。本文は文字の線（11）から行の縦中央に、
+    /// 文字の色で描く。ボタン群の右端はウィンドウの右端から面の余白（7）、ボタンの上下は行から面の余白、
+    /// ボタンの角丸は入力欄と同じ値、枠の色は押せるとき文字の色・押せないとき控えめな色（`path_color`）。
+    /// ボタンが 1 つ・2 つのとき、status 行があるときも同じ。
     #[test]
     fn toast_row_sits_below_the_bar_on_the_spacing_grammar() {
         let visual = column_visual();
         let radius = egui::CornerRadius::from(crate::egui_shell::layout::input_corner_radius(7.0));
-        for (label, status, show_install, top) in [
-            ("ボタン 2 つ", None, true, 43.0),
-            ("ボタン 1 つ", None, false, 43.0),
-            ("status 行の下", Some("status"), true, 86.0),
+        for (label, status, show_install, enabled, top) in [
+            ("ボタン 2 つ", None, true, true, 43.0),
+            ("ボタン 1 つ", None, false, true, 43.0),
+            ("押せない", None, true, false, 43.0),
+            ("status 行の下", Some("status"), true, true, 86.0),
         ] {
-            let (shapes, _) = draw_column(&visual, "", status, Some(&toast_row(show_install)));
-            let buttons: Vec<_> = rects(&shapes)
-                .into_iter()
-                .filter(|r| r.fill == egui::Color32::TRANSPARENT && r.rect.top() >= top)
-                .collect();
+            let row = toast_row(available(), show_install, enabled);
+            let c = draw_column(&visual, "", status, Some(&row));
+            let buttons = toast_buttons_below(&c.shapes, top);
             assert_eq!(
                 buttons.len(),
                 if show_install { 2 } else { 1 },
@@ -2796,52 +2860,186 @@ mod tests {
                 .map(|b| b.rect.right())
                 .fold(f32::MIN, f32::max);
             assert_eq!(right, COLUMN_WIDTH - 7.0, "{label}: ボタン群の右端");
+            let stroke = if enabled {
+                visual.row.name_color
+            } else {
+                visual.row.path_color
+            };
             for b in &buttons {
                 assert_eq!(b.rect.top(), top + 7.0, "{label}: ボタンの上端");
                 assert_eq!(b.rect.bottom(), top + 43.0 - 7.0, "{label}: ボタンの下端");
                 assert_eq!(b.corner_radius, radius, "{label}: ボタンの角丸");
+                assert_eq!(b.stroke.color, stroke, "{label}: ボタンの枠の色");
             }
-            let body: Vec<_> = text_positions(&shapes)
+            let body: Vec<_> = texts(&c.shapes)
                 .into_iter()
-                .filter(|p| p.y >= top && p.x < 100.0)
+                .filter(|t| t.pos.y >= top && t.pos.x < 100.0)
                 .collect();
-            assert_eq!(body.len(), 1, "{label}: トーストの本文: {body:?}");
-            assert_eq!(body[0].x, 11.0, "{label}: トーストの本文が文字の線に無い");
+            assert_eq!(body.len(), 1, "{label}: トーストの本文の数");
+            let t = &body[0];
+            assert_eq!(t.pos.x, 11.0, "{label}: トーストの本文が文字の線に無い");
+            assert_eq!(
+                t.pos.y + t.galley.size().y / 2.0,
+                top + 43.0 / 2.0,
+                "{label}: トーストの本文が行の縦中央に無い"
+            );
+            let format = &t.galley.job.sections[0].format;
+            assert_eq!(
+                (format.color, format.font_id.size),
+                (visual.row.name_color, visual.row.status_size),
+                "{label}: トーストの本文の色と大きさ"
+            );
+        }
+    }
+
+    /// #1649: トーストの本文は `ToastKind` の種類ごとの文言で、Available は版を、Failed は理由を含む。
+    #[test]
+    fn toast_body_follows_the_kind() {
+        use crate::egui_shell::ToastKind;
+        let visual = column_visual();
+        let l = snotra_core::config::Language::En;
+        for (kind, expected) in [
+            (
+                available(),
+                crate::egui_shell::ui_strings::update_available(l, "9.9.9"),
+            ),
+            (
+                ToastKind::Installing,
+                crate::egui_shell::ui_strings::update_installing(l).to_owned(),
+            ),
+            (
+                ToastKind::Failed {
+                    message: "boom".to_owned(),
+                },
+                crate::egui_shell::ui_strings::update_failed(l, "boom"),
+            ),
+        ] {
+            let row = toast_row(kind, false, true);
+            let c = draw_column(&visual, "", None, Some(&row));
+            let body: Vec<_> = texts(&c.shapes)
+                .into_iter()
+                .filter(|t| t.pos.y >= 43.0 && t.pos.x < 100.0)
+                .map(|t| t.galley.job.text.clone())
+                .collect();
+            assert_eq!(body, vec![expected], "トーストの本文の文言");
+        }
+    }
+
+    /// #1649: トーストのボタンを押すと、`bar_rows_ui` はその操作を返す（右端が閉じる・その左が
+    /// 今すぐ更新）。押せないときは何も返さない。押していない pass も何も返さない。
+    #[test]
+    fn toast_buttons_report_the_clicked_action() {
+        use super::ToastAction;
+        let visual = column_visual();
+        let click = |pos: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            vec![
+                (true, vec![]),
+                (true, vec![egui::Event::PointerMoved(pos), button(true)]),
+                (true, vec![button(false)]),
+            ]
+        };
+        for (label, enabled, nth_from_right, expected) in [
+            ("閉じる", true, 0, Some("dismiss")),
+            ("今すぐ更新", true, 1, Some("install")),
+            ("押せない閉じる", false, 0, None),
+        ] {
+            let row = toast_row(available(), true, enabled);
+            let first = draw_column(&visual, "", None, Some(&row));
+            let mut buttons = toast_buttons_below(&first.shapes, 43.0);
+            buttons.sort_by(|a, b| b.rect.right().total_cmp(&a.rect.right()));
+            let target = buttons[nth_from_right].rect.center();
+            let c = draw_column_with(&visual, "", true, None, Some(&row), click(target));
+            let got: Vec<_> = c
+                .actions
+                .iter()
+                .map(|a| match a {
+                    Some(ToastAction::Dismiss) => Some("dismiss"),
+                    Some(ToastAction::Install) => Some("install"),
+                    None => None,
+                })
+                .collect();
+            assert_eq!(
+                got,
+                vec![None, None, expected],
+                "{label}: pass ごとの返り値"
+            );
         }
     }
 
     /// #1649: `search_bar_ui` は入力欄の色を `VisualSnapshot` の対応する値で詰める——塗りは
     /// `input_bg`、フォーカス中の枠は `focus_ring`（hint の色ではない・#1648）、子 `Ui` の 3 値は
     /// `input_bg`・`selection_on_surface`・`hint`、本文の色は `row.name_color`。hint へは入力欄を
-    /// 描くのと同じ font を渡す。
+    /// 描くのと同じ font を渡す。ウィンドウがフォーカスを持たないとき・編集できないときは枠を描かない。
     #[test]
     fn search_bar_ui_fills_the_input_with_the_snapshot_values() {
         let visual = column_visual();
-        let (shapes, seen) = draw_column(&visual, "", None, None);
-        let frames: Vec<_> = rects(&shapes)
-            .into_iter()
-            .filter(|r| r.fill == visual.input_bg)
-            .map(|r| r.stroke.color)
-            .collect();
-        assert_eq!(frames, vec![visual.focus_ring], "入力欄の塗りと枠の色");
+        let frame_strokes = |c: &Column| -> Vec<egui::Color32> {
+            rects(&c.shapes)
+                .into_iter()
+                .filter(|r| r.fill == visual.input_bg)
+                .map(|r| r.stroke.color)
+                .collect()
+        };
+        let c = draw_column(&visual, "", None, None);
         assert_eq!(
-            (seen.extreme_bg, seen.selection, seen.weak_text),
+            frame_strokes(&c),
+            vec![visual.focus_ring],
+            "入力欄の塗りと枠の色"
+        );
+        assert_eq!(
+            (c.seen.extreme_bg, c.seen.selection, c.seen.weak_text),
             (visual.input_bg, visual.selection_on_surface, visual.hint),
             "子 Ui の 3 値"
         );
         assert_eq!(
-            seen.font,
+            c.seen.font,
             egui::FontId::proportional(visual.row.name_size),
             "hint へ渡す font"
         );
 
-        let (shapes, _) = draw_column(&visual, "abc", None, None);
-        let body_colors: Vec<_> = shapes
-            .iter()
-            .filter_map(|s| match s {
-                egui::Shape::Text(t) => Some(t.galley.job.sections[0].format.color),
-                _ => None,
-            })
+        let unfocused = draw_column_with(
+            &visual,
+            "",
+            false,
+            None,
+            None,
+            vec![(true, vec![]), (true, vec![])],
+        );
+        assert_eq!(
+            frame_strokes(&unfocused),
+            vec![egui::Color32::TRANSPARENT],
+            "ウィンドウがフォーカスを持たないのに枠を描いている"
+        );
+
+        // フォーカスを取った後に編集できなくなったら（ツール選択中・起動中）、枠を消し、打鍵を
+        // 受けない（`input_editable` を `SearchInputParams` の同じ名前の欄へ詰める）。
+        let locked = draw_column_with(
+            &visual,
+            "",
+            true,
+            None,
+            None,
+            vec![
+                (true, vec![]),
+                (false, vec![egui::Event::Text("x".to_owned())]),
+            ],
+        );
+        assert_eq!(
+            (frame_strokes(&locked), locked.buf.as_str()),
+            (vec![egui::Color32::TRANSPARENT], ""),
+            "編集できない入力欄が枠を描くか、打鍵を受けている"
+        );
+
+        let c = draw_column(&visual, "abc", None, None);
+        let body_colors: Vec<_> = texts(&c.shapes)
+            .into_iter()
+            .map(|t| t.galley.job.sections[0].format.color)
             .collect();
         assert_eq!(body_colors, vec![visual.row.name_color], "本文の色");
     }

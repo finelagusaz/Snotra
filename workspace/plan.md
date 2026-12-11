@@ -156,9 +156,10 @@
 - [x] `PathCursor` の `buf` とチェーンを分け、`materialize` を入れる
 - [x] `PathCursor::parent_match` をオートマトンへ替え、`BoundaryNeedle` と `QueryPlan` を替える
 - [x] `parent_match_state` を `#[cfg(test)]` にする
-- [ ] 検証チェックリストを通す
+- [x] 検証チェックリストを通す
   - ラウンド 1（アンカー `2632d5ad`）: verify:tree A,E,F,G green。委譲のレビュー: High 1（M8 の検知漏れ・fixture に親のファイルが無い）・Medium 1（消えた `append` を指す doc）・Low 2（長い needle の境界が未固定・`u16` の上限）・⚠️ 2（`Poison` の doc の厳密さ＝挙動を変えないので残す、訳語「縮める」＝「導く」へ替えた）。変異 14 本で赤 10・生き残り 4（M5a・M11 は結果を変えない、M8・M10' は検知器の穴）。直した 5 件はすべて採り、M8・M10' が赤になることを主ツリーで測った（内容ハッシュで巻き戻しを照合）。実地の確かめ: 該当なし（手順・ツールの挙動を述べる差分ではない）。check スキル: /symmetric-check（`materialize` ↔ `truncate_to`・`clear`・`load_root`、`ChainSeg::new` ↔ `parent_match` の書き込み、すべて対あり）・/dry-check（`feed` の `/`→`\`・小文字化と根の `trim` は意図した写しで、所在を doc に書いた。新たな重複なし）
   - ラウンド 2（アンカー `28556dad`）: verify:tree A,E,F,G green。委譲: 前ラウンドの 5 件はすべて解消。変異 14 本と追加 3 本（M8b・M10''・Mu16）を当て直し、赤 15・生き残り 2（M5a・M11 は結果を変えない）。新しい指摘は Low ⚠️ 2。①`snotra-core/CLAUDE.md` が写しの所在として `push_segment` の doc だけを指すので、根の `trim` の写しにたどり着けない（読み手の行動を変える）→ `push_segment` の doc に所在を足して直した。②fixture のコメントの「型は」の厳密さ（言い回しだけ）→ 直さない。実地の確かめ: 該当なし
+  - ラウンド 3（アンカー `2a570d00`）: verify:tree A,E,F,G green（12 コマンドすべて exit 0・warnings なし）。委譲: ⚠️ 1 は解消。新しい指摘は Low 1（「両方」の言い回し）→ 挙動を変えないので直さない。⚠️（private な intra-doc link の着地）→ `cargo doc --document-private-items` が緑。変異注入: 該当なし（差分は `///` と plan.md だけ）。実地の確かめ: 該当なし。軸の違うレビュー: 該当なし（(1) 退けた所見は挙動を変えないものだけ (2) 安全機構・回復機構を足していない (3) 規範・ADR の前提を反転させていない）
 
 ### フェーズ 3: 計測と文書
 

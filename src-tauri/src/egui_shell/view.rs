@@ -296,10 +296,9 @@ fn move_text_cursor_to_end(ctx: &egui::Context, id: egui::Id, text: &str) {
 /// **`SearchInputParams` と分けてある**——あちらは `TextEdit` へ**渡す**値、こちらは `ui` へ
 /// **適用する**値であり、順序の不変条件を負うのはこちらだけである（理由は `search_input_ui` の doc）。
 ///
-/// **3 フィールドは同型（`Color32`）ゆえ、構築時に取り違えても型は通る。** `search_input_ui` の
-/// **中**での取り違えは同関数の検査が検出するが、**呼び出し側で `VisualSnapshot` から詰めるとき**の
-/// 取り違えは型でもテストでも検出されない——区別できる観測は非既定色での目視だけである
-/// （`docs/build-commands.md`「`[visual]` の色を変える変更は、**非既定色で**目視する」）。
+/// **3 フィールドは同型（`Color32`）ゆえ、構築時に取り違えても型は通る。** `VisualSnapshot` から
+/// 詰めるのは [`search_bar_ui`] の 1 か所で、そこでの取り違えは
+/// `search_bar_ui_fills_the_input_with_the_snapshot_values` が検出する（#1649）。
 pub(crate) struct InputVisuals {
     /// `TextEdit` の背景（`Visuals::extreme_bg_color`）。
     pub(crate) input_bg: egui::Color32,
@@ -504,6 +503,195 @@ pub(crate) fn search_input_ui(
             )
         })
         .inner
+}
+
+/// 検索バー（入力欄）を描くのに要る値のうち、テーマから導かないもの（controller と OS から来る値）。
+pub(crate) struct SearchBarInputs {
+    pub(crate) input_id: egui::Id,
+    pub(crate) restored_search: bool,
+    pub(crate) window_focused: bool,
+    pub(crate) input_editable: bool,
+}
+
+/// 検索バーを描く（#1649）。`VisualSnapshot` から入力欄の色・寸法を詰め、[`search_input_ui`] を
+/// 呼ぶ。**`RuntimeFrame` にも `LauncherController` にも触らない**ので、テストから実コードのまま
+/// 駆動できる——詰め違い（`InputVisuals` の 3 値・枠・文字の色の取り違え）と、下の行との間隔を
+/// `mod tests` の検査が見る。
+///
+/// `hint` には、入力欄を描くのと同じ font を渡す。hint を測る font と描く font が食い違うと、
+/// フォルダ現在地の中間省略が egui の省略と二重になる（#870）。
+///
+/// **バーの下に積む行（[`bar_rows_ui`]）との間に、`update()` は `ui` へ領域を取らない。** テストは
+/// 2 つの関数を続けて呼んで並びを再現するので、間に領域を取るウィジェットを足すと、その退行は
+/// テストから見えない。
+pub(crate) fn search_bar_ui(
+    ui: &mut egui::Ui,
+    visual: &crate::egui_shell::visual::VisualSnapshot,
+    inputs: SearchBarInputs,
+    buf: &mut String,
+    hint: impl FnOnce(&mut egui::Ui, &egui::FontId) -> String,
+) -> egui::Response {
+    let metrics = &visual.metrics;
+    // **バーと、その下に積む行（status 行・トースト行）の間に行間を入れない**（#1580）。ウィンドウ高
+    // （`layout::main_window_height`）は行の高さを足すだけで行間を勘定していないため、egui 既定の
+    // `item_spacing.y`（3.0）が入ると行が 3px ずつ下へずれ、最後の行がウィンドウの下端から
+    // はみ出す（status 行の塗りを内側に置いて、隙間が上 10・下 4 と食い違ったことで見つかった）。
+    // results の行ピッチと同じ処置である（`results_view::results_list_ui`）。egui は置き終えた
+    // ウィジェットの後ろで行間を進めるので、バーを置く前に書く（バーの中は `TextEdit` 1 つで、
+    // 行間を読む相手がいない）。
+    ui.spacing_mut().item_spacing.y = 0.0;
+    // 入力欄はバー帯の内側に四辺一様の余白（`Metrics::bar_inset`）を残して置く
+    //（#646）。egui の既定配置では上と左が詰まり余りが下だけに
+    // 溜まる。Frame の inner_margin で四辺の枠を作り、中身の高さを
+    // `layout::field_height`（丸めた余白で引く）に固定することで帯をちょうど埋める（ウィンドウ高は
+    // bar_height ゆえ、下に取り残しも溢れも出ない）。余白部はドラッグ掴み領域になる。
+    let params = SearchInputParams {
+        input_id: inputs.input_id,
+        restored_search: inputs.restored_search,
+        window_focused: inputs.window_focused,
+        input_editable: inputs.input_editable,
+        inset: metrics.bar_inset as f32,
+        field_height: crate::egui_shell::layout::field_height(metrics.bar_height, metrics.bar_inset)
+            as f32,
+        font: egui::FontId::proportional(visual.row.name_size),
+        text_color: visual.row.name_color,
+        focus_ring: visual.focus_ring,
+    };
+    let input_visuals = InputVisuals {
+        input_bg: visual.input_bg,
+        selection: visual.selection_on_surface,
+        hint: visual.hint,
+    };
+    search_input_ui(ui, input_visuals, buf, &params, |ui| hint(ui, &params.font))
+}
+
+/// バーの下に積む 2 つの行——status 行とトースト行——を、この順に描く（#1649）。どちらも
+/// `None` なら何も描かない。トーストのボタンが押されたら、その操作を返す（処理は呼び出し側）。
+///
+/// **`RuntimeFrame` にも `LauncherController` にも触らない**ので、テストから実コードのまま
+/// 駆動できる。status 行の文言と、トーストを出すかは呼び出し側が決める——どちらも controller の
+/// 遷移の後の状態と、1 フレーム 1 回だけ読む値から作るため（`update()` の該当箇所）。
+pub(crate) fn bar_rows_ui(
+    ui: &mut egui::Ui,
+    visual: &crate::egui_shell::visual::VisualSnapshot,
+    lang: snotra_core::config::Language,
+    status: Option<&str>,
+    toast: Option<&crate::egui_shell::notify::ToastRow>,
+) -> Option<ToastAction> {
+    let metrics = &visual.metrics;
+    if let Some(text) = status {
+        let status_h = metrics.toast_height as f32;
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), status_h),
+            egui::Sense::hover(),
+        );
+        // 色は `visual` から（#673）。**ここは style を読まない**——config の値を
+        // painter へ直接渡すので、3 値の適用との前後関係に意味は無い（#751・#949）。
+        let fill = status_fill_rect(rect, metrics.bar_inset);
+        ui.painter().rect_filled(
+            fill,
+            crate::egui_shell::layout::input_corner_radius(metrics.bar_inset),
+            visual.input_bg,
+        );
+        ui.painter().text(
+            egui::pos2(bar_row_text_left(rect, metrics.bar_inset), fill.center().y),
+            egui::Align2::LEFT_CENTER,
+            text,
+            egui::FontId::proportional(visual.row.status_size),
+            visual.hint,
+        );
+    }
+
+    let row = toast?;
+    let l = lang;
+    let theme = &visual.row;
+    let toast_h = metrics.toast_height as f32;
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), toast_h),
+        egui::Sense::hover(),
+    );
+    let line1 = match &row.kind {
+        crate::egui_shell::ToastKind::Available { version } => {
+            crate::egui_shell::ui_strings::update_available(l, version)
+        }
+        crate::egui_shell::ToastKind::Installing => {
+            crate::egui_shell::ui_strings::update_installing(l).to_string()
+        }
+        // `..` で受けない（#654）——payload を足して描き忘れる経路を compile-fail に
+        // 残すため。整形（空理由でコロンを残さない）は `update_failed` の責務。
+        crate::egui_shell::ToastKind::Failed { message } => {
+            crate::egui_shell::ui_strings::update_failed(l, message)
+        }
+    };
+    // メッセージとボタンは**同じ行の中央**に揃える（#700）。行高は
+    // toast_height（= bar_height・既定 43px）しか無く、2 行に積むと間隔が取れずに
+    // 「左上のテキストと右下のボタン」というちぐはぐな配置になる。
+    //
+    // **ボタンを先に並べる**——[`toast_layout`] が右から詰めて、本文の右の限界を返すので、
+    // それをメッセージの省略の境界に使える。1 行に置くので、
+    // 「長いメッセージがボタンへ潜り込む」衝突が生じうる
+    // （ボタンは stroke だけで塗り潰さないため、下のテキストが透けて重なる）。
+    // 寸法の導き方は `toast_layout` の doc（#1582）。
+    let button_radius = toast_button_corner_radius(metrics.bar_inset);
+    let buttons: Vec<_> = toast_buttons(row.show_install)
+        .into_iter()
+        .map(|action| {
+            let label = match action {
+                ToastAction::Dismiss => crate::egui_shell::ui_strings::update_dismiss(l),
+                ToastAction::Install => crate::egui_shell::ui_strings::update_install_now(l),
+            };
+            let galley = toast_button_galley(ui, label, theme);
+            let width = galley.size().x;
+            ((action, label, galley), width)
+        })
+        .collect();
+    let (placed, text_right) = toast_layout(rect, metrics.bar_inset, buttons);
+    let mut toast_action = None;
+    for ((action, label, galley), button_rect) in placed {
+        if draw_toast_button(
+            ui,
+            button_rect,
+            galley,
+            label,
+            row.buttons_enabled,
+            theme,
+            button_radius,
+        ) {
+            toast_action = Some(action);
+        }
+    }
+    // メッセージはボタン群の左端から面の余白だけ手前（`text_right`）で**末尾省略**する
+    // （衝突回避）。
+    //
+    // クリップではなく省略にするのは、失敗理由（#654）が幅を超えたときに「続きがある」
+    // ことを読者へ伝えるため——クリップは文字の途中でぶつ切りにし、切れたことを示さない。
+    // `…` は epaint の既定（`TextWrapping` の `overflow_character`）が付ける。
+    //
+    // **3 variant 共通の描画点である**: Available / Installing の溢れも
+    // 省略で表す（既定幅では両者とも可用幅に収まる）。
+    // 「Failed だけ省略」は分岐を足さないと書けず、その分岐に価値が無い。
+    let text_x = bar_row_text_left(rect, metrics.bar_inset);
+    let avail = (text_right - text_x).max(0.0);
+    let mut job = egui::text::LayoutJob::single_section(
+        line1,
+        egui::TextFormat {
+            font_id: egui::FontId::proportional(theme.status_size),
+            color: theme.name_color,
+            ..Default::default()
+        },
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(avail);
+    // `single_section` の既定は `break_on_newline: true` だが、`max_rows: 1` と組むと、
+    // 改行を含む失敗理由が**幅と無関係に**そこで切れて `…` になる。ゆえに
+    // `painter().text()` が使う `simple_singleline` と同じ false にする。
+    job.break_on_newline = false;
+    let galley = ui.painter().layout_job(job);
+    ui.painter().galley(
+        egui::pos2(text_x, rect.center().y - galley.size().y / 2.0),
+        galley,
+        theme.name_color,
+    );
+    toast_action
 }
 
 /// 検索入力欄の枠線の太さ。フォーカスの有無で変えない（変えると中身が 1px 動く）。
@@ -952,30 +1140,16 @@ impl EguiView for SearchWindowView {
         // **どちらも「色リテラルを書かない」だけでは守れない**（#654 で 2 様態とも実在した。
         // SPEC §11 は「指定したつもりで届かない経路」とだけ述べ、機序は本コメントを正本に
         // 指す・#888）。片方を直してもう片方を放置しない。
-        let bar_theme = &visual.row;
-        let bar_font = egui::FontId::proportional(bar_theme.name_size);
-        // 入力欄はバー帯の内側に四辺一様の余白（`Metrics::bar_inset`）を残して置く
-        //（#646）。egui の既定配置では上と左が詰まり余りが下だけに
-        // 溜まる。Frame の inner_margin で四辺の枠を作り、中身の高さを
-        // `layout::field_height`（丸めた余白で引く）に固定することで帯をちょうど埋める（ウィンドウ高は
-        // bar_height ゆえ、下に取り残しも溢れも出ない）。余白部はドラッグ掴み領域になる。
-        let inset = metrics.bar_inset as f32;
-        let field_height =
-            crate::egui_shell::layout::field_height(metrics.bar_height, metrics.bar_inset) as f32;
+        // 入力欄の色・寸法は `search_bar_ui` が `visual` から詰める（#1649）。
         let input_id = ui.make_persistent_id("search_input");
-        // **hint の分岐が読む `buf` は、`search_input_ui` が `&mut` で借りるので先に測る。**
+        // **hint の分岐が読む `buf` は、`search_bar_ui` が `&mut` で借りるので先に測る。**
         // hint が計算されるのは `TextEdit` の構築より前ゆえ、ここで測った値と同じである。
         let buf_is_empty = buf.is_empty();
-        let params = SearchInputParams {
+        let inputs = SearchBarInputs {
             input_id,
             restored_search,
             window_focused: pre.focused,
             input_editable,
-            inset,
-            field_height,
-            font: bar_font.clone(),
-            text_color: bar_theme.name_color,
-            focus_ring: visual.focus_ring,
         };
         // **テーマ 3 値の適用点はこの下——`search_input_ui` の入口である**（#949）。
         // **ここより前で新しいウィジェット・子 `Ui` を作るなら、visuals を読まないことを
@@ -985,21 +1159,8 @@ impl EguiView for SearchWindowView {
         // 単独で駆動するので、ここには届かない。残るのは**カテゴリ D の非既定色目視**だけである
         //（受容する残余・#949）。現時点でこの区間に visuals を読む描画は
         // 無い: `ui.interact` は `create_widget` を呼ぶが（`ui.rs:906` → `:920`）ヒットテストの
-        // 矩形を積むだけで visuals を読まず、status 行と toast は raw painter へ色を明示渡しする。
-        let input_visuals = InputVisuals {
-            input_bg: visual.input_bg,
-            selection: visual.selection_on_surface,
-            hint: visual.hint,
-        };
-        // **バーと、その下に積む行（status 行・トースト行）の間に行間を入れない**（#1580）。ウィンドウ高
-        // （`layout::main_window_height`）は行の高さを足すだけで行間を勘定していないため、egui 既定の
-        // `item_spacing.y`（3.0）が入ると行が 3px ずつ下へずれ、最後の行がウィンドウの下端から
-        // はみ出す（status 行の塗りを内側に置いて、隙間が上 10・下 4 と食い違ったことで見つかった）。
-        // results の行ピッチと同じ処置である（`results_view::results_list_ui`）。egui は置き終えた
-        // ウィジェットの後ろで行間を進めるので、バーを置く前に書く（バーの中は `TextEdit` 1 つで、
-        // 行間を読む相手がいない）。
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let response = search_input_ui(ui, input_visuals, &mut buf, &params, |ui| {
+        // 矩形を積むだけで visuals を読まない。
+        let response = search_bar_ui(ui, &visual, inputs, &mut buf, |ui, bar_font| {
             // hint の書式化（#870）。**フォルダ現在地だけが幅を要る**——収まらないパスを
             // 中間省略し、ドライブと leaf の両方を残す。`add_sized` に渡すのと同じ
             // `ui.available_width()` から `TextEdit` の左右 margin を引いたものが、
@@ -1009,10 +1170,10 @@ impl EguiView for SearchWindowView {
             //（日本語の接尾辞・英語の接頭辞 + 接尾辞）の幅を別に推定しなくて済む**のが
             // 要点で、省略は `dir` にだけ当たるため接尾辞は必ず残る。
             //
-            // **測る font と描く font は同じ `bar_font` でなければならない。** 片方だけ
-            // 替えると、広く測れば egui が末尾を削って `…` が二重に付き（leaf が消える）、
-            // 狭く測れば要らぬ省略が入る——**どちらも検出器を持たない**（型でも
-            // テストでも検出されず、カテゴリ D の目視だけが見る受容残余である）。
+            // **測る font は、`search_bar_ui` が入力欄を描くのと同じ `bar_font` を受け取る**（#1649）。
+            // 片方だけ替えると、広く測れば egui が末尾を削って `…` が二重に付き（leaf が消える）、
+            // 狭く測れば要らぬ省略が入る——別々に導くとこの食い違いは検出器を持たないので、
+            // 描く側から渡して構造で揃える。
             // 色（`name_color`）は galley の寸法に効かないので、描画側の
             // `weak_text_color`（egui が無条件に上書きする）との食い違いは無害である。
             let hint: String = match hint_plan {
@@ -1033,7 +1194,7 @@ impl EguiView for SearchWindowView {
                         crate::egui_shell::layout::fit_middle_by_measure(dir, avail, |cand| {
                             let text = crate::egui_shell::ui_strings::folder_hint(l, cand);
                             ui.painter()
-                                .layout_no_wrap(text, bar_font.clone(), bar_theme.name_color)
+                                .layout_no_wrap(text, bar_font.clone(), visual.row.name_color)
                                 .size()
                                 .x
                         });
@@ -1162,127 +1323,20 @@ impl EguiView for SearchWindowView {
             launching_now,
             has_notice_now,
         );
-        if let Some(text) = overlay_text {
-            let status_h = metrics.toast_height as f32;
-            let (rect, _) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width(), status_h),
-                egui::Sense::hover(),
-            );
-            // 色はフレーム冒頭の `visual` から（#673）。**ここは style を読まない**——config の値を
-            // painter へ直接渡すので、3 値の適用との前後関係に意味は無い（#751・#949）。
-            let fill = status_fill_rect(rect, metrics.bar_inset);
-            ui.painter().rect_filled(
-                fill,
-                crate::egui_shell::layout::input_corner_radius(metrics.bar_inset),
-                visual.input_bg,
-            );
-            ui.painter().text(
-                egui::pos2(bar_row_text_left(rect, metrics.bar_inset), fill.center().y),
-                egui::Align2::LEFT_CENTER,
-                &text,
-                egui::FontId::proportional(visual.row.status_size),
-                visual.hint,
-            );
-        }
-
         // updater toast（§20.3・#532）: 検索バー直下の toast_height（= bar_height・#646）行・モード非依存
         //（folder/tool/instant 中も表示）。
         let toast_row = app
             .try_state::<crate::egui_shell::UpdaterUiState>()
             .and_then(|st| st.0.lock().unwrap().toast());
         let has_toast = toast_row.is_some();
-        let mut toast_action: Option<ToastAction> = None;
-        if let Some(row) = toast_row {
-            let l = self.controller.lang();
-            let theme = &visual.row;
-            let toast_h = metrics.toast_height as f32;
-            let (rect, _) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width(), toast_h),
-                egui::Sense::hover(),
-            );
-            let line1 = match &row.kind {
-                crate::egui_shell::ToastKind::Available { version } => {
-                    crate::egui_shell::ui_strings::update_available(l, version)
-                }
-                crate::egui_shell::ToastKind::Installing => {
-                    crate::egui_shell::ui_strings::update_installing(l).to_string()
-                }
-                // `..` で受けない（#654）——payload を足して描き忘れる経路を compile-fail に
-                // 残すため。整形（空理由でコロンを残さない）は `update_failed` の責務。
-                crate::egui_shell::ToastKind::Failed { message } => {
-                    crate::egui_shell::ui_strings::update_failed(l, message)
-                }
-            };
-            // メッセージとボタンは**同じ行の中央**に揃える（#700）。行高は
-            // toast_height（= bar_height・既定 43px）しか無く、2 行に積むと間隔が取れずに
-            // 「左上のテキストと右下のボタン」というちぐはぐな配置になる。
-            //
-            // **ボタンを先に並べる**——[`toast_layout`] が右から詰めて、本文の右の限界を返すので、
-            // それをメッセージの省略の境界に使える。1 行に置くので、
-            // 「長いメッセージがボタンへ潜り込む」衝突が生じうる
-            // （ボタンは stroke だけで塗り潰さないため、下のテキストが透けて重なる）。
-            // 寸法の導き方は `toast_layout` の doc（#1582）。
-            let button_radius = toast_button_corner_radius(metrics.bar_inset);
-            let buttons: Vec<_> = toast_buttons(row.show_install)
-                .into_iter()
-                .map(|action| {
-                    let label = match action {
-                        ToastAction::Dismiss => crate::egui_shell::ui_strings::update_dismiss(l),
-                        ToastAction::Install => {
-                            crate::egui_shell::ui_strings::update_install_now(l)
-                        }
-                    };
-                    let galley = toast_button_galley(ui, label, theme);
-                    let width = galley.size().x;
-                    ((action, label, galley), width)
-                })
-                .collect();
-            let (placed, text_right) = toast_layout(rect, metrics.bar_inset, buttons);
-            for ((action, label, galley), button_rect) in placed {
-                if draw_toast_button(
-                    ui,
-                    button_rect,
-                    galley,
-                    label,
-                    row.buttons_enabled,
-                    theme,
-                    button_radius,
-                ) {
-                    toast_action = Some(action);
-                }
-            }
-            // メッセージはボタン群の左端から面の余白だけ手前（`text_right`）で**末尾省略**する
-            // （衝突回避）。
-            //
-            // クリップではなく省略にするのは、失敗理由（#654）が幅を超えたときに「続きがある」
-            // ことを読者へ伝えるため——クリップは文字の途中でぶつ切りにし、切れたことを示さない。
-            // `…` は epaint の既定（`TextWrapping` の `overflow_character`）が付ける。
-            //
-            // **3 variant 共通の描画点である**: Available / Installing の溢れも
-            // 省略で表す（既定幅では両者とも可用幅に収まる）。
-            // 「Failed だけ省略」は分岐を足さないと書けず、その分岐に価値が無い。
-            let text_x = bar_row_text_left(rect, metrics.bar_inset);
-            let avail = (text_right - text_x).max(0.0);
-            let mut job = egui::text::LayoutJob::single_section(
-                line1,
-                egui::TextFormat {
-                    font_id: egui::FontId::proportional(theme.status_size),
-                    color: theme.name_color,
-                    ..Default::default()
-                },
-            );
-            job.wrap = egui::text::TextWrapping::truncate_at_width(avail);
-            // `single_section` の既定は `break_on_newline: true` だが、`max_rows: 1` と組むと、
-            // 改行を含む失敗理由が**幅と無関係に**そこで切れて `…` になる。ゆえに
-            // `painter().text()` が使う `simple_singleline` と同じ false にする。
-            job.break_on_newline = false;
-            let galley = ui.painter().layout_job(job);
-            ui.painter().galley(
-                egui::pos2(text_x, rect.center().y - galley.size().y / 2.0),
-                galley,
-                theme.name_color,
-            );
-        }
+        // 2 つの行の描画は `bar_rows_ui`（#1649）。
+        let toast_action = bar_rows_ui(
+            ui,
+            &visual,
+            self.controller.lang(),
+            overlay_text.as_deref(),
+            toast_row.as_ref(),
+        );
         if let Some(action) = toast_action {
             self.controller.handle_toast_action(action, &ctx);
         }
@@ -2550,5 +2604,245 @@ mod tests {
                 );
             }
         }
+    }
+
+    // ---- バーとその下の行（#1649・`search_bar_ui` → `bar_rows_ui` を update() と同じ順で描く）----
+
+    /// 検査用のテーマ。**色は既定と違い、互いにも違う**——取り違えが偶然一致しないようにする。
+    /// hint はパネルの上で 3:1 に届かない色にして、枠の色（`focus_ring`）が hint と別の値になるようにする。
+    /// 寸法は既定（font_size 15・bar_padding 28）なので、バーの高さ 43・面の余白 7・文字の線 11。
+    fn column_visual() -> crate::egui_shell::visual::VisualSnapshot {
+        let v = snotra_core::config::VisualConfig {
+            background_color: "#102030".to_owned(),
+            input_background_color: "#303030".to_owned(),
+            text_color: "#E0C0A0".to_owned(),
+            selected_row_color: "#206040".to_owned(),
+            hint_text_color: "#707070".to_owned(),
+            ..Default::default()
+        };
+        let visual = crate::egui_shell::visual::visual_snapshot(&v, false, "");
+        // 前提: 4 色が相異なる。
+        let colors = [
+            visual.input_bg,
+            visual.hint,
+            visual.focus_ring,
+            visual.row.name_color,
+        ];
+        for (i, a) in colors.iter().enumerate() {
+            for b in &colors[i + 1..] {
+                assert_ne!(a, b, "検査の前提: テーマの色が重なっている");
+            }
+        }
+        visual
+    }
+
+    /// 検査用のウィンドウの幅。
+    const COLUMN_WIDTH: f32 = 600.0;
+
+    /// 子 `Ui` が見た visuals と、hint へ渡された font。
+    struct SeenByHint {
+        weak_text: egui::Color32,
+        extreme_bg: egui::Color32,
+        selection: egui::Color32,
+        font: egui::FontId,
+    }
+
+    /// `update()` と同じ順に `search_bar_ui` → `bar_rows_ui` を 2 pass 描き（入力欄がフォーカスを
+    /// 取るのは 2 pass 目）、最後の pass の shapes を平らにして返す。Context には runtime の
+    /// `setup` と同じ当たり判定の style を当て、ウィンドウの幅を固定する。
+    fn draw_column(
+        visual: &crate::egui_shell::visual::VisualSnapshot,
+        text: &str,
+        status: Option<&str>,
+        toast: Option<&crate::egui_shell::notify::ToastRow>,
+    ) -> (Vec<egui::Shape>, SeenByHint) {
+        let ctx = egui::Context::default();
+        super::apply_exact_hit_test_style(&ctx);
+        let mut buf = text.to_owned();
+        let mut seen = None;
+        let mut out = None;
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(COLUMN_WIDTH, 400.0),
+                )),
+                focused: true,
+                ..Default::default()
+            };
+            out = Some(run_pass(&ctx, input, |ui| {
+                let inputs = super::SearchBarInputs {
+                    input_id: egui::Id::unique("search_input"),
+                    restored_search: false,
+                    window_focused: true,
+                    input_editable: true,
+                };
+                let _ = super::search_bar_ui(ui, visual, inputs, &mut buf, |child, font| {
+                    let v = child.visuals();
+                    seen = Some(SeenByHint {
+                        weak_text: v.weak_text_color(),
+                        extreme_bg: v.extreme_bg_color,
+                        selection: v.selection.bg_fill,
+                        font: font.clone(),
+                    });
+                    "hint".to_owned()
+                });
+                let _ = super::bar_rows_ui(
+                    ui,
+                    visual,
+                    snotra_core::config::Language::En,
+                    status,
+                    toast,
+                );
+            }));
+        }
+        fn flatten(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| flatten(s, out)),
+                s => out.push(s.clone()),
+            }
+        }
+        let mut shapes = Vec::new();
+        for c in &out.expect("2 pass 走らせた").shapes {
+            flatten(&c.shape, &mut shapes);
+        }
+        (shapes, seen.expect("hint が呼ばれた"))
+    }
+
+    fn rects(shapes: &[egui::Shape]) -> Vec<egui::epaint::RectShape> {
+        shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Rect(r) => Some(r.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 文字の shape の左上の位置。
+    fn text_positions(shapes: &[egui::Shape]) -> Vec<egui::Pos2> {
+        shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Text(t) => Some(t.pos),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn toast_row(show_install: bool) -> crate::egui_shell::notify::ToastRow {
+        crate::egui_shell::notify::ToastRow {
+            kind: crate::egui_shell::ToastKind::Available {
+                version: "9.9.9".to_owned(),
+            },
+            show_install,
+            buttons_enabled: true,
+        }
+    }
+
+    /// #1649: status 行は、バーのすぐ下（行間 0）に置き、塗りは行から左右と下へ面の余白（7）だけ
+    /// 内側にする。文字の左端は文字の線（面の余白 + 文字の余白 = 11）。値は既定の寸法のリテラルで書く
+    /// ——関数から導くと、呼び出し点の取り違えが同じ式どうしで一致して見えなくなる。
+    #[test]
+    fn status_row_sits_right_below_the_bar_on_the_spacing_grammar() {
+        let visual = column_visual();
+        let (shapes, _) = draw_column(&visual, "", Some("status"), None);
+        let fills: Vec<_> = rects(&shapes)
+            .into_iter()
+            .filter(|r| r.fill == visual.input_bg && r.rect.top() >= 43.0 - 3.0)
+            .map(|r| r.rect)
+            .collect();
+        let expected = egui::Rect::from_min_max(
+            egui::pos2(7.0, 43.0),
+            egui::pos2(COLUMN_WIDTH - 7.0, 43.0 + 43.0 - 7.0),
+        );
+        assert_eq!(
+            fills,
+            vec![expected],
+            "status 行の塗りが、バーの直下・面の余白だけ内側に無い"
+        );
+        let status_text: Vec<_> = text_positions(&shapes)
+            .into_iter()
+            .filter(|p| p.y >= 43.0)
+            .collect();
+        assert_eq!(status_text.len(), 1, "status 行の文字: {status_text:?}");
+        assert_eq!(status_text[0].x, 11.0, "status 行の文字が文字の線に無い");
+    }
+
+    /// #1649: トースト行は、バー（と status 行）のすぐ下に置く。本文の左端は文字の線（11）、
+    /// ボタン群の右端はウィンドウの右端から面の余白（7）、ボタンの上下は行から面の余白、ボタンの角丸は
+    /// 入力欄と同じ値である。ボタンが 1 つ・2 つのとき、status 行があるときも同じ。
+    #[test]
+    fn toast_row_sits_below_the_bar_on_the_spacing_grammar() {
+        let visual = column_visual();
+        let radius = egui::CornerRadius::from(crate::egui_shell::layout::input_corner_radius(7.0));
+        for (label, status, show_install, top) in [
+            ("ボタン 2 つ", None, true, 43.0),
+            ("ボタン 1 つ", None, false, 43.0),
+            ("status 行の下", Some("status"), true, 86.0),
+        ] {
+            let (shapes, _) = draw_column(&visual, "", status, Some(&toast_row(show_install)));
+            let buttons: Vec<_> = rects(&shapes)
+                .into_iter()
+                .filter(|r| r.fill == egui::Color32::TRANSPARENT && r.rect.top() >= top)
+                .collect();
+            assert_eq!(
+                buttons.len(),
+                if show_install { 2 } else { 1 },
+                "{label}: ボタンの数"
+            );
+            let right = buttons
+                .iter()
+                .map(|b| b.rect.right())
+                .fold(f32::MIN, f32::max);
+            assert_eq!(right, COLUMN_WIDTH - 7.0, "{label}: ボタン群の右端");
+            for b in &buttons {
+                assert_eq!(b.rect.top(), top + 7.0, "{label}: ボタンの上端");
+                assert_eq!(b.rect.bottom(), top + 43.0 - 7.0, "{label}: ボタンの下端");
+                assert_eq!(b.corner_radius, radius, "{label}: ボタンの角丸");
+            }
+            let body: Vec<_> = text_positions(&shapes)
+                .into_iter()
+                .filter(|p| p.y >= top && p.x < 100.0)
+                .collect();
+            assert_eq!(body.len(), 1, "{label}: トーストの本文: {body:?}");
+            assert_eq!(body[0].x, 11.0, "{label}: トーストの本文が文字の線に無い");
+        }
+    }
+
+    /// #1649: `search_bar_ui` は入力欄の色を `VisualSnapshot` の対応する値で詰める——塗りは
+    /// `input_bg`、フォーカス中の枠は `focus_ring`（hint の色ではない・#1648）、子 `Ui` の 3 値は
+    /// `input_bg`・`selection_on_surface`・`hint`、本文の色は `row.name_color`。hint へは入力欄を
+    /// 描くのと同じ font を渡す。
+    #[test]
+    fn search_bar_ui_fills_the_input_with_the_snapshot_values() {
+        let visual = column_visual();
+        let (shapes, seen) = draw_column(&visual, "", None, None);
+        let frames: Vec<_> = rects(&shapes)
+            .into_iter()
+            .filter(|r| r.fill == visual.input_bg)
+            .map(|r| r.stroke.color)
+            .collect();
+        assert_eq!(frames, vec![visual.focus_ring], "入力欄の塗りと枠の色");
+        assert_eq!(
+            (seen.extreme_bg, seen.selection, seen.weak_text),
+            (visual.input_bg, visual.selection_on_surface, visual.hint),
+            "子 Ui の 3 値"
+        );
+        assert_eq!(
+            seen.font,
+            egui::FontId::proportional(visual.row.name_size),
+            "hint へ渡す font"
+        );
+
+        let (shapes, _) = draw_column(&visual, "abc", None, None);
+        let body_colors: Vec<_> = shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Text(t) => Some(t.galley.job.sections[0].format.color),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(body_colors, vec![visual.row.name_color], "本文の色");
     }
 }

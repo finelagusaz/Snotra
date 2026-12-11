@@ -58,28 +58,28 @@
 
 ### Phase 0 — 前の版
 
-- [ ] 既定 config で main を撮影し、画像の sha256 を控える
+- [x] 既定 config で main を撮影し、画像の sha256 を控える — 開発版・倍率 100%・隔離プロファイル・フォーカスあり・752x56。画素の sha256（先頭 16 桁）: default 5A0F00B9B4831777・solarized 7998372146812B66。2 回撮って一致（キャレットの点滅で揺れない）
 
 ### Phase 1 — 切り出し
 
-- [ ] `SearchBarInputs` と `search_bar_ui` を足し、`update()` から呼ぶ
-- [ ] `bar_rows_ui` を足し、`update()` から呼ぶ
-- [ ] `cargo test -p snotra egui_shell` が緑
+- [x] `SearchBarInputs` と `search_bar_ui` を足し、`update()` から呼ぶ
+- [x] `bar_rows_ui` を足し、`update()` から呼ぶ（`ToastRow` は `notify::ToastRow` を参照で受ける）
+- [x] `cargo test -p snotra egui_shell` が緑（263 本・切り出しだけの段）
 
 ### Phase 2 — テスト
 
-- [ ] 上の 3 本のテストを足して緑
-- [ ] 5 本の変異（M9・M10・N1・P4・focus_ring の詰め違い）を 1 件ずつ当て、テストの assert で赤になることを確かめて巻き戻す。P3 も当てて赤を確かめる
+- [x] 上の 3 本のテストを足して緑（`status_row_sits_right_below_the_bar_on_the_spacing_grammar`・`toast_row_sits_below_the_bar_on_the_spacing_grammar`・`search_bar_ui_fills_the_input_with_the_snapshot_values`。266 本）
+- [x] 5 本の変異（M9・M10・N1・P4・focus_ring の詰め違い）を 1 件ずつ当て、テストの assert で赤になることを確かめて巻き戻す。P3 も当てて赤を確かめる — 8 本（M9・M10・N1・P3・P4・FR・本文の色 TC・hint の 3 値 IV）すべて assert で赤、コンパイルエラーなし、巻き戻しは sha256 一致
 
 ### Phase 3 — 文書
 
-- [ ] `InputVisuals` の doc・`update()` の区間コメント・hint closure の font の段落・`search_input_ui` の doc の検査表を直す
-- [ ] `prose:sweep` で、変更で偽になる散文が残っていないかを確かめる
+- [x] `InputVisuals` の doc・`update()` の区間コメント・hint closure の font の段落・`search_input_ui` の doc の検査表を直す（`search_input_ui` の doc は「この関数の中」の順序の検査表で、偽になる文が無いので直さない）
+- [x] `prose:sweep` で、変更で偽になる散文が残っていないかを確かめる — 語 7 / 88 行 / ★未掲載 11（いずれも settings の kittest・results の行ピッチ・Cargo.toml の説明で、偽にならない）/ ☆ 0
 
 ### Phase 4 — 検証
 
 - [ ] `verify:tree`（カテゴリ A・E・F）
-- [ ] カテゴリ D: 後の版を撮影し、前の版と画素が一致する
+- [x] カテゴリ D: 後の版を撮影し、前の版と画素が一致する — default 5A0F00B9B4831777・solarized 7998372146812B66 で一致
 
 ## 未確定（実装前に潰す）
 

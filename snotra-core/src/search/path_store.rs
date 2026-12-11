@@ -910,7 +910,8 @@ pub(super) fn key_tail(key: &str) -> &str {
 /// `make_ascii_lowercase` でまとめて当てる。
 ///
 /// **ASCII の規則（`/` → `\` と小文字化）の写しが [`PathAutomaton::feed`] にある**——キーを書かずに
-/// バイトを流すためである。規則を変えたら両方を直す（一致は `search/tests/path.rs` の
+/// バイトを流すためである。根の `trim`（[`PathStore::push_own_segment`]）の写しも `PathCursor::parent_match`
+/// にある。規則を変えたら両方を直す（一致は `search/tests/path.rs` の
 /// `path_boundary_automaton_matches_reference_exhaustively` が守る）。
 #[inline]
 fn push_segment(buf: &mut String, s: &str) {

@@ -2926,7 +2926,7 @@ mod tests {
     }
 
     /// #1649: トーストのボタンを押すと、`bar_rows_ui` はその操作を返す（右端が閉じる・その左が
-    /// 今すぐ更新）。押せないときは何も返さない。押していない pass も何も返さない。
+    /// 今すぐ更新で、それぞれその文言を描く）。押せないときは何も返さない。押していない pass も何も返さない。
     #[test]
     fn toast_buttons_report_the_clicked_action() {
         use super::ToastAction;
@@ -2944,16 +2944,25 @@ mod tests {
                 (true, vec![button(false)]),
             ]
         };
-        for (label, enabled, nth_from_right, expected) in [
-            ("閉じる", true, 0, Some("dismiss")),
-            ("今すぐ更新", true, 1, Some("install")),
-            ("押せない閉じる", false, 0, None),
+        let l = snotra_core::config::Language::En;
+        let dismiss = crate::egui_shell::ui_strings::update_dismiss(l);
+        let install = crate::egui_shell::ui_strings::update_install_now(l);
+        for (label, enabled, nth_from_right, caption, expected) in [
+            ("閉じる", true, 0, dismiss, Some("dismiss")),
+            ("今すぐ更新", true, 1, install, Some("install")),
+            ("押せない閉じる", false, 0, dismiss, None),
         ] {
             let row = toast_row(available(), true, enabled);
             let first = draw_column(&visual, "", None, Some(&row));
             let mut buttons = toast_buttons_below(&first.shapes, 43.0);
             buttons.sort_by(|a, b| b.rect.right().total_cmp(&a.rect.right()));
             let target = buttons[nth_from_right].rect.center();
+            let shown: Vec<_> = texts(&first.shapes)
+                .into_iter()
+                .filter(|t| buttons[nth_from_right].rect.contains(t.pos))
+                .map(|t| t.galley.job.text.clone())
+                .collect();
+            assert_eq!(shown, vec![caption.to_owned()], "{label}: ボタンの文言");
             let c = draw_column_with(&visual, "", true, None, Some(&row), click(target));
             let got: Vec<_> = c
                 .actions

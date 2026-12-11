@@ -1,0 +1,42 @@
+adversarial-1649: 反証の結果
+HEAD = 2cfeb25f（worktree）。view.rs の sha256 = 1027a28a...cecdfef4（各変異のあと巻き戻して一致を確認、5 回とも True）
+テスト = cargo test -p snotra egui_shell（基準線: 263 passed / 0 failed / 1 ignored）。
+
+## 1. 5 件の変異（現行 main に当てた実測）
+- M9  item_spacing.y = 0.0 の行を消す                   : 緑（263 passed）
+- M10 `let fill = status_fill_rect(rect, ..)` を `rect`   : 緑
+- N1  `let text_x = bar_row_text_left(..)` を `rect.left()`: 緑
+- P3  toast_layout の右端を row.right() に              : 赤。toast_buttons_are_laid_out_on_the_spacing_grammar の
+       assert_eq!(dismiss.right(), 593.0)（view.rs:1551）。ランタイムの panic でコンパイルエラーではない
+- P4  toast_button_corner_radius(..) を 0.0 に           : 緑
+→ 調査の予想（P3 は既に赤）は壊せなかった。現行 main で未検知なのは M9・M10・N1・P4 の 4 件。
+  M10・N1・P4 は update() の呼び出し点で、既存テストは関数単体の値しか見ない（測る分岐と変更が触る分岐が違う）。
+  P3 は toast_layout の内部の式なので単体テストが届く。フィルタ egui_shell が空振りしているわけではない（P3 が赤）。
+
+## 2. 命題ごと
+命題 1: 「P3 は赤」は成立（壊せず）。「5 件とも緑」は壊せた。
+命題 2（領域割り当てなし）: 壊せなかった。入力欄〜status 行の間は ui.painter()/ui.ctx() だけ。トースト行より後は ui.ctx().request_repaint() と
+  ui.input(..) だけ。冒頭の ui.interact(ui.max_rect(), ..) は cursor を進めない。
+  ⚠️ grep は別名経由（let u = &mut *ui;）を拾えない。目視の範囲では無い。search_input_ui の中は見ていない（切り出しでは同梱）。
+命題 3（束ねると順序が変わるので 2 関数に分ける必要）: 一部壊せた。「順序が変わりうる」は成立（on_input_changed が status 行の読みより前）。
+  「必要」は言い過ぎ: 束ねた関数が on_changed: impl FnOnce を受け、入力欄の直後に呼べば順序は保てる。2 関数に分ける本当の理由は
+  借用（&mut controller）と AppHandle を要する読みを関数の外に置くことだ、と言い換えるのが正確。偽にする手順: クロージャ版を書いて同じ順序で緑になることを示す。
+命題 4（run_pass の root Ui は update() と同じ）: 一部壊せた。
+  - 同じ: どちらも Context::run_ui → root_ui（egui 0.37）。runtime は余白・spacing を足さない。runtime/src-tauri が Context の style を
+    書くのは setup の apply_exact_hit_test_style（interact_radius = 0.0）と日本語フォントだけ。
+  - 違う 1: 素の Context は interact_radius 既定（5）。矩形・色の検査には無関係だが、クリック・ヒットを書くなら apply_exact_hit_test_style を呼ぶ。
+  - 違う 2: screen_rect。runtime は inner_size と ppp を RawInput へ入れる。RawInput::default() だと screen_rect が None で
+    ui.available_width() が製品と違い、toast_layout の右端が変わる。テストは screen_rect を明示する。
+  - 違う 3: フォント。素の Context は日本語グリフを持たず、文字幅（ボタン幅）が製品と違う。レイアウトの文法は検査できるが実幅の値は検査できない。
+命題 5: 壊せなかった（galley_margins が素の Context で実測済み）。⚠️ visual_snapshot(&VisualConfig::default(), ..) の引数の型は
+  コンパイルして確かめていない。
+
+## 3. research.md の主張ごと
+壊せた: 「P3 は未検知の 5 件の 1 つ」（現行 main で赤）／「束ねると順序が変わる、ゆえに分ける必要」（必要は言い過ぎ）／
+  「run_pass の root Ui は update() と同じ」（screen_rect・interact_radius・フォント）。
+壊せなかった: M9・M10・N1・P4 が緑／変異点の所在／AppHandle がテストから作れない／領域割り当て無し／素の Context で panic しない。
+未検証（⚠️）: kittest の Harness の既定 panic／#1648 の focus_ring 詰め違いが緑という主張（5 件の外。受け入れ条件へ入れる前に
+  `params.focus_ring = visual.focus_ring` を消して測ること）／#1579 の ui.scope の範囲外判断。
+⚠️ M9 の注意: 切り出した後、item_spacing.y = 0 を「入力欄側の関数の冒頭」へ置かないと、テストが自前で 0 を書く形になり M9 を捕まえない。
+⚠️ 切り出し後は式の綴りが変わる。5 件の注入は切り出し後のコードへ取り直すこと。P4 は radius が draw_toast_button 経由で
+  shapes の Rect の corner_radius に出るところまで見ないと捕まらない。

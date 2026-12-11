@@ -1061,8 +1061,8 @@ impl PathStore {
         table: Vec<Box<str>>,
         sorted_prefix_len: usize,
     ) -> Self {
-        // 列ファイルは名前の区切りを検証しない（`any_name_has_path_sep` は測るだけ）ので、ここで求めるビットが
-        // 区切り入りの段を除く唯一の判定である。
+        // 列ファイルは名前の区切りを検証しない（`any_name_has_path_sep` は測るだけ）。区切り入りの段を近道から
+        // 除くのは、ここで求めるビットである。
         let plain_segments = plain_segment_bits(&entries, &names, &table);
         Self {
             entries,

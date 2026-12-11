@@ -106,6 +106,14 @@
   `origin/main` の detached として載っている）、`git worktree remove` で消す。その隣の `tA`・`tB`・`tN`（target）も消す。
   spike のローカルブランチ `spike/path-plain-bit-1647` を消す（`git branch -D`）
 
+### 検証のラウンド
+
+- [x] ラウンド 1 — アンカー `95901f6b` / verify:tree green（A・E・F） / 委譲レビュー: Critical・High・Medium 0、Low 5、⚠️ 4 / 変異 16 本中 生存 3
+  （f 根を除かない・o 拡張子の区切りを見ない・m は契約どおりの生存） / 実地の確かめ: `measure_real_index_footprint` を release で打ち、記録と一致。
+  直したもの 3（Low-1: 根の除外を観測できる根を fixture に足す、Low-4: テストの doc から経路の数を外す、⚠️-1: 「唯一の」を落とす）。
+  残したもの: Low-2（拡張子の区切り。製品の走査は作らず、測るにはテスト用の口が要る）・Low-3（長さの一致は `Bits::from_words` の
+  `debug_assert` が見る）・Low-5・⚠️-2〜4（挙動を変えない）
+
 ## 未確定（実装前に潰す）
 
 - [x] 0 件のパスクエリの p50 が縮むか — spike を基準 2 ビルドと交互に 8 本測った。基準 6,192〜7,576 µs → spike 4,713〜5,762 µs で、4 構成すべてで

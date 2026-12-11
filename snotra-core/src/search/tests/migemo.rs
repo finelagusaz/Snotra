@@ -514,10 +514,8 @@ fn incremental_with_kana_disabled_build_no_panic() {
     );
 }
 
-/// 直前の字と合成できない半角の濁点・半濁点を名前に持つエントリでも、migemo 有効の索引の構築が
-/// 戻る（#1637）。wana_kana 5.0.0 の `to_hiragana` はこの入力で戻らない（debug ではパニック、
-/// release では無限ループ）ので、`to_kana` の回避を外すとこのテストが debug でパニックする。
-/// kana の列には、合成できない印がそのまま残る。
+/// 回帰テスト: 合成できない半角の濁点・半濁点を名前に持つエントリでも、migemo 有効の索引の構築が
+/// 戻る（#1637）。`to_kana` の回避を外すと、debug でパニックする。
 #[test]
 fn migemo_build_returns_on_halfwidth_marks_that_cannot_combine() {
     let cases = [("ｱﾞ", "あﾞ"), ("ﾞ", "ﾞ"), ("aﾞ", "aﾞ"), ("ｶﾞﾞ", "がﾞ")];

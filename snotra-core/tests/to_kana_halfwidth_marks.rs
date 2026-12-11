@@ -1,17 +1,13 @@
-//! `query::to_kana` と wana_kana 5.0.0 の `to_hiragana` の差分照合（#1637）。
+//! `query::to_kana` と wana_kana 5.0.0 の `to_hiragana` の差分照合（#1637）。欠陥と、出力を
+//! 変えない理由は `to_kana` の doc にある。次を検出する。
 //!
-//! `to_kana` は、直前の字と合成できない半角の濁点・半濁点（U+FF9E・U+FF9F）で `to_hiragana` が
-//! 戻らない欠陥を回避している。この照合は次を確かめる。
+//! - `to_kana` がパニックする入力。
+//! - `to_hiragana` が戻るのに、`to_kana` の出力が違う入力。
+//! - `to_kana` が写した、合成できる字の集合のずれ（差かパニックとして出る）。
 //!
-//! - `to_kana` は全入力で戻る（パニックしない）。
-//! - `to_hiragana` が戻る入力では、`to_kana` の出力が 1 字も変わらない。kana の列は `index.bin` に
-//!   保存されるので、ここがずれると保存済みの列の意味が変わる。
-//! - `to_kana` が写している、印と合成できる字の集合が、wana_kana の変換の木とずれない
-//!   （ずれると、差かパニックが出る）。
-//!
-//! オラクルの「戻らない」は debug の overflow のパニックで観測する。release ではオラクルが無限ループ
-//! するので、テストは debug でだけ回す。パニックのフックを差し替えるので、ほかのテストと
-//! プロセスを分けるためにこのファイルに置く。
+//! オラクルが戻らないことは、debug の overflow のパニックで観測する。release ではオラクルが
+//! 無限ループするので、debug でだけ回す。パニックのフックを差し替えるので、ほかのテストと
+//! プロセスを分けるために、独立したファイルに置く。
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Mutex;
@@ -19,10 +15,9 @@ use std::sync::Mutex;
 use snotra_core::query::to_kana;
 use wana_kana::ConvertJapanese;
 
-/// パニックのフックを差し替える区間を、このファイルのテストどうしで重ねない。
+/// このファイルのテストどうしで、パニックのフックの差し替えを重ねない。
 static HOOK: Mutex<()> = Mutex::new(());
 
-/// パニックの出力を黙らせて `f` を回し、フックを戻す。
 fn with_silent_panics<T>(f: impl FnOnce() -> T) -> T {
     let _guard = HOOK.lock().unwrap_or_else(|e| e.into_inner());
     let prev = panic::take_hook();
@@ -36,14 +31,13 @@ fn oracle(s: &str) -> Option<String> {
     panic::catch_unwind(AssertUnwindSafe(|| s.to_hiragana())).ok()
 }
 
-/// 字母: 半角カナの全字と、wana_kana の分岐を変える字類の代表。
+/// 半角カナの全字と、wana_kana の分岐を変える字類の代表。
 fn alphabet() -> Vec<char> {
     let mut chars: Vec<char> = (0xFF61u32..=0xFF9F).filter_map(char::from_u32).collect();
     chars.extend("akntsuyo.!-' ーカガあ漢゛\\/1\u{E000}\u{E001}Āā“".chars());
     chars
 }
 
-/// `alphabet` から `len` 字の列をすべて回す。
 fn for_each_string(alphabet: &[char], len: usize, mut f: impl FnMut(&str)) {
     let mut idx = vec![0usize; len];
     let mut buf = String::new();
@@ -116,9 +110,8 @@ fn to_kana_matches_wana_kana_wherever_it_returns() {
     );
 }
 
-/// 回避の撤去条件の検知器。wana_kana を上流の修正（PSeitz/wana_kana_rust#26）を含む版へ上げると、
-/// 生の `to_hiragana` が単独の `ﾞ` で戻るようになり、このテストが赤くなる。そのとき `to_kana` の
-/// 回避ごと外す。
+/// 撤去条件の検知器。PSeitz/wana_kana_rust#26 の修正を含む wana_kana へ上げると、赤になる。
+/// そのとき `to_kana` の回避ごと外す。
 #[test]
 #[cfg_attr(
     not(debug_assertions),

@@ -5,7 +5,7 @@
 //! 無ければ `Cow` で借用）、パスマッチの照合用の合成 `compose_for_path_match`、
 //! 履歴クエリキー正規化 `normalize_history_query_key`、検索/インデクサ
 //! 双方が使う `char_bitmask`（bits 0-25 = a-z, 26-35 = 0-9）、migemo のかな変換 `to_kana`
-//! （wana_kana の欠陥の回避を含む）を一元定義する。正規化が冪等である
+//! を一元定義する。正規化が冪等である
 //! ことは全コードポイントの検知器と 2 字の列の検知器で固定してある。
 
 use std::borrow::Cow;
@@ -17,56 +17,40 @@ use nucleo_matcher::chars::{normalize as nucleo_normalize, to_lower_case};
 /// ASCII ローマ字をひらがなに変換する（カタカナもひらがなに正規化）。
 /// 非 ASCII 文字（漢字など）はそのまま通過する。
 ///
-/// # 合成できない半角の濁点・半濁点の回避
+/// wana_kana 5.0.0 の `to_hiragana` は、直前の字と合成できない半角の濁点・半濁点（U+FF9E・U+FF9F）で
+/// 戻らない（debug はパニック、release は無限ループ。PSeitz/wana_kana_rust#26・#1637）。そこで、
+/// その印と入力に元からある U+E000 を、私用領域（Private Use Area）の字 U+E000 に置き換えて変換し、
+/// 出力の U+E000 を元の字へ前から順に戻す。U+E000 は変換で順序を保って素通しされる。
+/// 合成できない印は、出力にそのまま残る。
 ///
-/// wana_kana 5.0.0 の `to_hiragana` は、直前の字と合成できない半角の濁点・半濁点（U+FF9E・U+FF9F。
-/// `ｱﾞ` や先頭の `ﾞ`）で戻らない（debug ではパニック、release では無限ループ・上流 issue
-/// PSeitz/wana_kana_rust#26・#1637）。そこで、合成できない印を私用領域（Private Use Area）の字
-/// U+E000 に置き換えてから変換し、出力の U+E000 を元の字へ前から順に戻す。印は、変換しない字
-/// （漢字など）と同じく出力にそのまま残る（`ｱﾞｰ` → `あﾞー`）。入力に元からある U+E000 も同じく置き換えの対象として覚えておく
-/// （U+E000 は変換で 1 字ずつ順序を保って素通しされるので、順で戻せる）。
-///
-/// `to_hiragana` が戻る入力の出力は 1 字も変えない。kana の列は `index.bin` に保存されるので、
-/// 変えると保存済みの列の意味が変わる。この一致と、合成できる字の集合の写しのずれは、
-/// `tests/to_kana_halfwidth_marks.rs` の差分照合が守る。
-///
-/// 撤去条件: wana_kana を上流の修正を含む版へ上げたら、同じファイルの
-/// `raw_wana_kana_still_fails_on_a_lone_halfwidth_dakuten` が赤くなる。そのとき回避ごと外す。
+/// `to_hiragana` が戻る入力の出力は変えない。kana 列が `index.bin` に保存されるからである。
+/// 一致の検証と撤去条件は `tests/to_kana_halfwidth_marks.rs` にある。
 pub fn to_kana(s: &str) -> String {
     use wana_kana::ConvertJapanese;
-    if !s.contains([HALFWIDTH_DAKUTEN, HALFWIDTH_HANDAKUTEN]) {
+    if !marks_that_cannot_combine(s).any(|(_, mark)| mark) {
         return s.to_hiragana();
     }
-    let mut replaced = String::with_capacity(s.len());
     let mut originals = Vec::new();
-    let mut any_mark = false;
-    let mut prev = None;
-    for c in s.chars() {
-        let mark = is_mark_that_cannot_combine(prev, c);
-        any_mark |= mark;
+    let mut replaced = String::with_capacity(s.len());
+    replaced.extend(marks_that_cannot_combine(s).map(|(c, mark)| {
         if mark || c == PRIVATE_USE_STANDIN {
             originals.push(c);
-            replaced.push(PRIVATE_USE_STANDIN);
+            PRIVATE_USE_STANDIN
         } else {
-            replaced.push(c);
+            c
         }
-        prev = Some(c);
-    }
-    if !any_mark {
-        return s.to_hiragana();
-    }
+    }));
     let converted = replaced.to_hiragana();
+    // 戻す字はどれも UTF-8 で 3 バイトなので、出力の長さは `converted` と同じ。
+    let mut out = String::with_capacity(converted.len());
     let mut originals = originals.into_iter();
-    let out: String = converted
-        .chars()
-        .map(|c| {
-            if c == PRIVATE_USE_STANDIN {
-                originals.next().unwrap_or(PRIVATE_USE_STANDIN)
-            } else {
-                c
-            }
-        })
-        .collect();
+    for c in converted.chars() {
+        out.push(if c == PRIVATE_USE_STANDIN {
+            originals.next().unwrap_or(PRIVATE_USE_STANDIN)
+        } else {
+            c
+        });
+    }
     debug_assert!(
         originals.next().is_none(),
         "to_hiragana が U+E000 を素通ししなかった: {s:?}"
@@ -74,22 +58,23 @@ pub fn to_kana(s: &str) -> String {
     out
 }
 
-const HALFWIDTH_DAKUTEN: char = '\u{FF9E}';
-const HALFWIDTH_HANDAKUTEN: char = '\u{FF9F}';
-
-/// [`to_kana`] が合成できない印の代わりに置く私用領域の字。
 const PRIVATE_USE_STANDIN: char = '\u{E000}';
 
-/// 半角の濁点・半濁点 `c` が、直前の字 `prev` と合成できないか。
-///
-/// 字の集合は wana_kana 5.0.0 の半角の変換の木の写しである。木は深さ 2 で 2 段目は印の葉だけなので、
-/// 合成できるかは直前の 1 字だけで決まる。写しのずれは `tests/to_kana_halfwidth_marks.rs` が検知する。
+fn marks_that_cannot_combine(s: &str) -> impl Iterator<Item = (char, bool)> + '_ {
+    let mut prev = None;
+    s.chars().map(move |c| {
+        let mark = is_mark_that_cannot_combine(prev, c);
+        prev = Some(c);
+        (c, mark)
+    })
+}
+
+/// 字の集合は wana_kana 5.0.0 の半角の変換の木の写しである。木は深さ 2 で、2 段目は印の葉だけなので、
+/// 合成できるかは直前の 1 字で決まる。写しのずれは `tests/to_kana_halfwidth_marks.rs` が検知する。
 fn is_mark_that_cannot_combine(prev: Option<char>, c: char) -> bool {
-    const DAKUTEN_BASES: &str = "ｳｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾊﾋﾌﾍﾎ";
-    const HANDAKUTEN_BASES: &str = "ﾊﾋﾌﾍﾎ";
     let bases = match c {
-        HALFWIDTH_DAKUTEN => DAKUTEN_BASES,
-        HALFWIDTH_HANDAKUTEN => HANDAKUTEN_BASES,
+        '\u{FF9E}' => "ｳｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾊﾋﾌﾍﾎ",
+        '\u{FF9F}' => "ﾊﾋﾌﾍﾎ",
         _ => return false,
     };
     !prev.is_some_and(|p| bases.contains(p))
@@ -642,9 +627,9 @@ mod tests {
 
     #[test]
     fn to_kana_keeps_halfwidth_marks_that_cannot_combine() {
-        // 直前の字と合成できない半角の濁点・半濁点は、変換しない字と同じくそのまま残る（#1637）。
-        // wana_kana 5.0.0 の to_hiragana はこれらの入力で戻らないので、比べる相手が無い。
-        // 入力に元からある U+E000 は、印と同じ字に置き換えて順で戻すので、印との順も見る。
+        // 回帰テスト: 合成できない半角の濁点・半濁点がそのまま残る（#1637）。to_hiragana はこれらの
+        // 入力で戻らず、差分照合では出力を比べられないので、ここで期待値を固定する。U+E000 を含む
+        // 2 件は、元からある U+E000 と印の順が入れ替わらないことを見る。
         assert_eq!(to_kana("ｱﾞ"), "あﾞ");
         assert_eq!(to_kana("\u{E000}ﾞ"), "\u{E000}ﾞ");
         assert_eq!(to_kana("ﾞ\u{E000}ﾟ"), "ﾞ\u{E000}ﾟ");

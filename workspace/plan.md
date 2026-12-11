@@ -23,7 +23,11 @@
   - 導出関数 `plain_segment_bits(entries, names, table) -> Bits` を新設する（拡張子は `table` の添字ごとに 1 度だけ判定し、名前は
     rayon で 64 件ずつの語に並列）。判定述語 `segment_is_plain(&[u8]) -> bool` はこの 1 か所に置く
   - `PathStore::adopt`・`PathStore::from_parts` から `plain_segment_bits` を呼ぶ。`PathStore::extend_with_roots` は根を足すたびに `false` を足す
-  - `PathCursor::boundary_match`: バイト走査をビットの参照へ置き換え、`name`・`ext` の読みを `ParentMatch::Boundary` の腕へ移す
+  - `PathCursor::boundary_match`: バイト走査をビットの参照へ置き換える。`name`・`ext` は `ParentMatch::Boundary` のときだけ引き、
+    それ以外では空のスライスを `child_match` へ渡す（`child_match` は `Found`・`Miss` の腕で `name`・`ext` を読まない）。
+    `Found`・`Miss` の結果を `boundary_match` 側で書き写さない（`child_match` の腕の写しになり、Lean のモデルが写した関数の外に判定が出る）
+  - `#[cfg(test)] pub(super) fn plain_segment_at(&self, i: usize) -> bool` — テストがビットを直に読む口（`search/tests/path.rs` は
+    `path_store` の子ではなく、根のビットは `boundary_match` の返り値に現れないため）
   - `PathStore::footprint_rows`: `plain_segments` の行（末尾の語の確保量）を足す
   - `PathStore::shrink_to_fit`: `plain_segments` も縮める（`Bits::shrink_to_fit` を呼ぶ）
   - `with_parent_match` の doc: 条件の述べ方は変えず、判定が構築時のビットであることを `plain_segments` で名指す
@@ -31,7 +35,9 @@
   - `Bits` に、所有の語から組む口 `from_words(words: Vec<u64>, len: usize)` を足す（`pub(crate)`）。`push` を `pub(crate)` にする。
     `shrink_to_fit` を `pub(crate)` にする
 - `snotra-core/src/search/scoring.rs`
-  - `child_match` の doc の「呼び出し側が確かめる」を、確かめる所在（`PathStore` の `plain_segments`）で名指す
+  - `child_match` の doc の「呼び出し側が確かめる」を、確かめる所在（`PathStore` の `plain_segments`）で名指し、
+    「`Found`・`Miss` では `name`・`ext` を読まない」を呼び出し側が頼る契約として書く。**本体（字句）は変えない**——
+    `formal/Snotra/Search/PathBoundary.lean` の `-- 対応:` が `child_match` の指紋を持つ（指紋はコメントを数えないので、doc だけなら変わらない）
 - `snotra-core/src/search/tests/path.rs`
   - 新規テスト `plain_segment_bits_match_byte_scan`（受け入れ条件 1。参照のバイト走査はテストの中に置く）
 - `PERFORMANCE.md`
@@ -41,8 +47,9 @@
 ## 実装の順序
 
 1. `Bits` の口を足す
-2. `plain_segment_bits` と `segment_is_plain` を足し、`PathStore` の 3 つの構築口から使う。`footprint_rows`・`shrink_to_fit` を直す
-3. 失敗するテスト `plain_segment_bits_match_byte_scan` を先に書き（ビット列がまだ無い状態ではコンパイルが通らない形で Red）、Green にする
+2. `PathStore` に `plain_segments` と読み口 `plain_segment_at` を足し、構築口ではまず全件 `false` で埋める仮実装にする。
+   `plain_segment_bits_match_byte_scan` を書き、仮実装で赤になることを見る（Red）
+3. `plain_segment_bits` と `segment_is_plain` を実装し、`adopt`・`from_parts`・`extend_with_roots` から使う（Green）。`footprint_rows`・`shrink_to_fit` を直す
 4. `boundary_match` を置き換える
 5. doc を直す
 6. 計測して `PERFORMANCE.md` に記録する
@@ -62,10 +69,12 @@
 ## テスト方針と検証コマンド
 
 - 単体: `cargo test -p snotra-core --lib path_` と `plain_segment_bits_match_byte_scan`
+- 形式: `npm run governance:check`（G-formal-links が `child_match` の指紋を照合する。本体を変えないので緑のままのはず。赤なら `formal/CLAUDE.md`「指紋が赤になったら」）
 - 変異（`/implement`「3b. 委譲へ渡すもの」の委譲先が行う）: ビットが拡張子を無視する／区切りを見ない／ASCII を見ない／`extend_with_roots` で
   `true` を足す、の各変異が `plain_segment_bits_match_byte_scan` か `path_boundary_*` で赤になること
 - 計測: `docs/build-commands.md` の `path_query_cost at_operating_point` と `memory_footprint` の行。基準（`origin/main`）2 ビルドと変更後を、
-  別の worktree・別の `CARGO_TARGET_DIR` で、A N B N B N A N の順に 8 本ずつ。実 `config.toml`・`index.bin`・`history.bin` の md5 を前後で比べる
+  別の worktree・別の `CARGO_TARGET_DIR` で、A N B N B N A N の順に 8 本ずつ。実 `config.toml`・`index.bin`・`history.bin` の md5 を前後で比べる。
+  **計測中は委譲先やサブエージェントに cargo を走らせない**（計画の段の spike 計測は、敵対的調査の枠の読み作業と並走していた）
 - 変更後の検証: `docs/build-commands.md`「変更後の検証チェックリスト」の当てはまるカテゴリ
 
 ## SPEC.md・関連文書の更新
@@ -79,22 +88,23 @@
 ### Phase 1: ビット列
 
 - [ ] `Bits::from_words` を足し、`push`・`shrink_to_fit` を `pub(crate)` にする
-- [ ] `segment_is_plain`・`plain_segment_bits` を足し、`adopt`・`from_parts`・`extend_with_roots` から使う
+- [ ] `plain_segments`・`plain_segment_at` を仮実装（全件 `false`）で足し、`plain_segment_bits_match_byte_scan` が赤になることを見る
+- [ ] `segment_is_plain`・`plain_segment_bits` を足し、`adopt`・`from_parts`・`extend_with_roots` から使い、テストを緑にする
 - [ ] `footprint_rows`・`shrink_to_fit` に `plain_segments` を足す
-- [ ] `plain_segment_bits_match_byte_scan` を書き、通す
 
 ### Phase 2: 近道の置き換え
 
-- [ ] `boundary_match` をビットの参照へ置き換え、`name`・`ext` の読みを `Boundary` の腕へ移す
-- [ ] `with_parent_match`・`child_match` の doc を直す
-- [ ] `cargo test -p snotra-core` を通す
+- [ ] `boundary_match` をビットの参照へ置き換え、`name`・`ext` を `Boundary` のときだけ引く（それ以外は空のスライスを `child_match` へ渡す）
+- [ ] `with_parent_match`・`child_match` の doc を直す（`child_match` の本体は変えない）
+- [ ] `cargo test -p snotra-core` と `npm run governance:check` を通す
 
 ### Phase 3: 計測と記録
 
 - [ ] 基準 2 ビルドと変更後で、`measure_path_query_frame_cost_at_operating_point` と `measure_real_index_footprint` を交互に 8 本ずつ測る
 - [ ] `PERFORMANCE.md` に節を足す
-- [ ] 計測の足場（基準の worktree・`CARGO_TARGET_DIR`）を撤去する（`git worktree remove`。計画の段で作った scratchpad の `base`・`tA`・`tB`・`tN` が
-  残っていればそれも消す）。spike のローカルブランチ `spike/path-plain-bit-1647` を消す（`git branch -D`）
+- [ ] 計測の足場（基準の worktree・`CARGO_TARGET_DIR`）を撤去する。worktree の場所は `git worktree list` で引き（計画の段で作った基準の worktree も
+  `origin/main` の detached として載っている）、`git worktree remove` で消す。その隣の `tA`・`tB`・`tN`（target）も消す。
+  spike のローカルブランチ `spike/path-plain-bit-1647` を消す（`git branch -D`）
 
 ## 未確定（実装前に潰す）
 
@@ -118,6 +128,9 @@
   置き換えで消える。`query::contains_path_sep` は `¥` も区切りに数えるクエリ側の述語で、ASCII の段では同じ値になるが、走査が 3 回になるので
   使わない（ロードに乗る費用のため）。`PathAutomaton::feed` の `/` → `\` は正規化キーの規則の写しで、別の概念である
 - 散文の全件列挙: 該当なし（通常リスク）
+- `formal/` のトリガー: `formal/Snotra/Search/PathBoundary.lean` の `-- 対応:` が `child_match` を名指す。本体を変えず doc だけを直すので指紋は変わらない
+  見込みで、`governance:check` で確かめる。`boundary_match` に `Found`・`Miss` の判定を書き写さない形にしたのはこのため（判定を Lean のモデルが写した関数の内側に残す）
+- 承認の当て直し: 上の修正（`boundary_match` の形・テストの読み口・順序・計測の条件）の後に 3 基準を当て直した。どれも立たない
 - 5a の照合: issue の要件（ビットへの置き換え・全件一致・p50 の縮み・ロードの伸びの計測）はすべて作業項目に対応する。境界条件（非 ASCII の名前と拡張子・区切り入りの名前・根・
   PATH の末尾・64 件の語境界）は受け入れ条件 1 のテストが持つ。新しい状態（ビット列）は 3 つの構築口で作られ、`PathStore` と一緒に捨てられる。
   より単純な既存パターン: `any_name_has_path_sep` と同じ「ディスクに持たず読み込み時に測る」を使う。壊してはならない不変条件（ビットが偽陽性を出さない・

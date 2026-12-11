@@ -78,6 +78,8 @@ issue の値で約 0.9 ms（0 件のパスクエリ・実 `index.bin` 1,696,676 
 2026-12-12 / HAL9000 / release / 基準 `2cfeb25f`（`origin/main`）を別の worktree に置き、別の `CARGO_TARGET_DIR` で 2 度ビルド（A・B）/ spike（N）/
 実 `%APPDATA%\Snotra` を直読（Substring・migemo 有効・`include_path_env = true`・`result_limit = 200`・履歴 global 21 件）/ ツリー 1,696,676 件 /
 A N B N B N A N の順に 8 本。実 `config.toml`・`index.bin`・`history.bin` の md5 は前後で一致した。`cache_hit = true`。
+計測は、敵対的調査の枠（読み・grep だけで cargo は走らせない）と自分の grep に並走していた。基準が #1635 の記録（同じ系統で 5.6〜5.8 ms）より
+高く出たのは、その負荷と整合する。順を交互にしたので A/B の判定には使えるが、絶対値は読まない。
 
 `measure_path_query_frame_cost_at_operating_point` の p50（µs。4 構成の範囲）:
 

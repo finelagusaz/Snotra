@@ -48,12 +48,13 @@
 
 ### Phase 3: 検証
 
-- [ ] `docs/build-commands.md`「変更後の検証チェックリスト」カテゴリ A を回す（`cargo test -p snotra-core` を含む）。
-- [ ] `bench_new_migemo_on_off`（`search/tests/performance.rs`）を、変更前（`origin/main`）と変更後で release で 1 回ずつ回し、migemo on の構築時間が雑音の幅を超えて増えないことを確かめる。結果は PR 本文に書く（`PERFORMANCE.md` には記録しない。新しい採否の判断ではないため）。
+- [x] `docs/build-commands.md`「変更後の検証チェックリスト」カテゴリ A を回す（`cargo test -p snotra-core` を含む）。
+- [x] `bench_new_migemo_on_off`（`search/tests/performance.rs`）を、変更前（`origin/main`）と変更後で release で 1 回ずつ回し、migemo on の構築時間が雑音の幅を超えて増えないことを確かめる。結果は PR 本文に書く（`PERFORMANCE.md` には記録しない。新しい採否の判断ではないため）。 結果（release・5 回平均・A = origin/main ae575d08 / B = 4886cea8）: migemo on 1k 5.24→5.10 ms・10k 41.9→40.0 ms・50k 241.6→211.9 ms・100k 461.6→446.8 ms。off も ±10% 内で、増えていない。
 
 ### 検証のラウンド
 
 - [x] R1 — sha 462ab90a / ツール green（A・E・F）/ 指摘 Low 5（⚠️4）・直した 3（L1: doc の「前後の字の変換に影響しない」が偽〈`ｱﾞｰ` → `あﾞー`〉、L2: 止まる入力での U+E000 と印の順を見る単体テストが無い、L3: 撤去の日に差分照合の前提の assert が壊れたように読める）・捨てた 2（L4 `!any_mark` の早期 return も性能だけの分岐、L5「字母」の用語集）/ 生き残った変異 0（m1・m2・m3・m5a 赤、m4・m5b は性能だけの分岐で緑が期待どおり）/ 実地: release で統合テスト 2 本が ignore、上流の修正を再実装した複製で撤去条件の検知器が赤になること
+- [x] R2 — sha 4886cea8 / ツール green（A・E・F）/ R1 の L1〜L3 解消・新しい指摘 Low⚠️ 3（N1 doc の例に対照が無い・N2 追加 2 行の後者が単独で m3 を捕まえるかは未観測・N3 L3 の文言は複製で回し直していない）はどれも挙動を変えないので捨てた / 生き残った変異 0（m3 が単体テストでも赤に・m1・m2 赤）
 
 ## 不変条件と異常系
 

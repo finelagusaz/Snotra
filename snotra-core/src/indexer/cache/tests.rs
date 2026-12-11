@@ -179,15 +179,16 @@ const GOLDEN_V6: &[u8] = &[
 ///
 /// **`index_tree_raw_matches_frozen_v6_specimen` では代用できない。** あちらは
 /// `try_deserialize_with_header` を直接呼ぶので、`load_cache_in` の分岐選択・`config_hash` の
-/// 判定・`CachedLower` の variant・`version` の帰属を 1 つも通らない。
+/// 判定・派生の列を運ばないこと・`version` の帰属を 1 つも通らない。
 ///
 /// **v6 は、v7 が現行になったときにフォールバック分岐へ落ちた版である。** そのとき
 /// この分岐は新設であり、かつ**最初に通る人が最も多い**分岐でもあった。
 ///
-/// **`CachedLower::Collapsed` で返らなければならない。** v6 の列は記録側が潰したものであり、
-/// 未測定の全件を表す `Raw` ではない（分ける理由は `CachedLower` の doc）。
+/// **派生の列（マスク・照合用の名前）は返らない。** v6 の列は今と違う照合の規則で書かれている
+/// （`LegacyRead` の doc）。導き直した索引が今の規則と一致することは
+/// `skip_reload_of_a_legacy_file_rederives_the_derived_columns` が測る。
 #[test]
-fn frozen_v6_bytes_load_as_collapsed_through_load_cache_in() {
+fn frozen_v6_bytes_load_through_load_cache_in() {
     let dir = temp_dir("v6_frozen_through_load_cache_in");
     fs::write(dir.join("index.bin"), GOLDEN_V6).expect("write v6 index.bin");
 
@@ -199,35 +200,18 @@ fn frozen_v6_bytes_load_as_collapsed_through_load_cache_in() {
     );
     let (tree, masks) = result.material.into_parts();
     assert_eq!(tree.len(), 3);
-    assert_eq!(tree.name_at(0), "Firefox");
+    // `Skip` も正規の並びへ整えるので、添字ではなく名前で引く。
+    let firefox = (0..tree.len())
+        .find(|&i| tree.name_at(i) == "Firefox")
+        .expect("Firefox が読めること");
 
     // ツリーは `target_path` から建て直される。原文へ戻せることまで見る——v6 の実体を
     // 捨ててツリーにした段で取りこぼせば、以後この索引のパスは静かに壊れる。
     let mut buf = String::new();
-    tree.path_into(&mut buf, 0);
+    tree.path_into(&mut buf, firefox);
     assert_eq!(buf, "C:\\apps\\firefox.lnk");
 
-    let masks = masks.expect("v6 でもマスクは返る");
-    match masks.lower {
-        Some(CachedLower::Collapsed {
-            lower_names,
-            lower_file_names,
-        }) => {
-            assert_eq!(
-                lower_names.iter().collect::<Vec<_>>(),
-                vec![Some("firefox"), Some("projects"), None]
-            );
-            assert_eq!(
-                lower_file_names.iter().collect::<Vec<_>>(),
-                vec![
-                    LowerFileSlot::Text("firefox.lnk"),
-                    LowerFileSlot::Absent,
-                    LowerFileSlot::SameAsLowerName,
-                ]
-            );
-        }
-        other => panic!("v6 は Collapsed で返らなければならない（実際: {other:?}）"),
-    }
+    assert!(masks.is_none(), "v6 の派生の列を運んではならない");
 
     // config_hash が違えば stale 扱いで None（他の版の分岐と同じ規律）。
     assert!(load_cache_in(&dir, 12346, LegacyUpgrade::Skip).is_none());
@@ -251,10 +235,9 @@ const GOLDEN_V5: &[u8] = &[
 /// 「既存ユーザーの `index.bin` が読めるか」は独立には証明しない
 /// （`snotra-core/CLAUDE.md`「データ永続化の注意」）。
 ///
-/// **`CachedLower::Raw` で返らなければならない。** `Collapsed` で返すと `assemble` が
-/// 測り直しをスキップし、全件実体の列を「潰し済み」と誤解して読み替える。
+/// 派生の列は返らない（v6 の `frozen_v6_bytes_load_through_load_cache_in` と同じ理由）。
 #[test]
-fn frozen_v5_bytes_load_as_raw_through_load_cache_in() {
+fn frozen_v5_bytes_load_through_load_cache_in() {
     let dir = temp_dir("v5_frozen_through_load_cache_in");
     fs::write(dir.join("index.bin"), GOLDEN_V5).expect("write v5 index.bin");
 
@@ -266,25 +249,10 @@ fn frozen_v5_bytes_load_as_raw_through_load_cache_in() {
     );
     let (tree, masks) = result.material.into_parts();
     assert_eq!(tree.len(), 2);
-    assert_eq!(tree.name_at(0), "Firefox");
+    // `Skip` も正規の並びへ整えるので、添字ではなく名前で引く。
+    assert!((0..tree.len()).any(|i| tree.name_at(i) == "Firefox"));
 
-    let masks = masks.expect("v5 でもマスクは返る");
-    match masks.lower {
-        Some(CachedLower::Raw {
-            lower_names,
-            lower_file_names,
-        }) => {
-            assert_eq!(
-                lower_names,
-                vec!["firefox".to_string(), "projects".to_string()]
-            );
-            assert_eq!(
-                lower_file_names,
-                vec![Some("firefox.lnk".to_string()), None]
-            );
-        }
-        other => panic!("v5 は Raw で返らなければならない（実際: {other:?}）"),
-    }
+    assert!(masks.is_none(), "v5 の派生の列を運んではならない");
 
     // config_hash が違えば stale 扱いで None（v6 経路と同じ規律）。
     assert!(load_cache_in(&dir, 12346, LegacyUpgrade::Skip).is_none());
@@ -312,7 +280,7 @@ const GOLDEN_V4: &[u8] = &[
 /// 示せない。**旧形式の凍結バイトを入力にして初めて後方互換の証拠になる**
 /// （`snotra-core/CLAUDE.md`「データ永続化の注意」）。
 ///
-/// 対になる `v4_index_bin_loads_through_load_cache_in_with_wave1_skipped` が、同じ
+/// 対になる `v4_index_bin_loads_through_load_cache_in` が、同じ
 /// バイト列を **`load_cache_in` 経由で**読む（分岐の選択と戻り値まで含めて測る）。
 #[test]
 fn frozen_v4_bytes_still_load_with_lower_names() {
@@ -334,13 +302,11 @@ fn frozen_v4_bytes_still_load_with_lower_names() {
 }
 
 /// **v4 の `index.bin` を `load_cache_in` 経由で読む。** 上の struct 単体テストとは層が違う
-/// ——こちらは「どの分岐が選ばれ、`CachedMasks` に何が入って返るか」を測る。
-///
-/// `lower_names` / `lower_file_names` が Some で返ることが、**v4 ユーザーの初回起動で
-/// Wave 1 が走らない**ことの根拠である（`new_with_cached_masks` のスキップ判定はこの
-/// 2 本が揃っているかで決まる）。v4 分岐を消すと struct 単体テストは通ったままここが落ちる。
+/// ——こちらは「どの分岐が選ばれ、何が返るか」を測る。派生の列は返らない（v6 の
+/// `frozen_v6_bytes_load_through_load_cache_in` と同じ理由）。v4 分岐を消すと struct 単体テストは
+/// 通ったままここが落ちる。
 #[test]
-fn v4_index_bin_loads_through_load_cache_in_with_wave1_skipped() {
+fn v4_index_bin_loads_through_load_cache_in() {
     let dir = temp_dir("v4_fallback_through_load_cache_in");
     fs::write(dir.join("index.bin"), GOLDEN_V4).expect("write v4 index.bin");
 
@@ -348,26 +314,9 @@ fn v4_index_bin_loads_through_load_cache_in_with_wave1_skipped() {
         load_cache_in(&dir, 12345, LegacyUpgrade::Skip).expect("v4 の index.bin が読めること");
     let (tree, masks) = result.material.into_parts();
     assert_eq!(tree.len(), 2);
-    assert_eq!(tree.name_at(0), "Firefox");
-    let masks = masks.expect("v4 でもマスクは返る");
-    assert_eq!(masks.char_masks, vec![0xABu64, 0xCD]);
-    match masks.lower {
-        Some(CachedLower::Raw {
-            lower_names,
-            lower_file_names,
-        }) => {
-            assert_eq!(
-                lower_names,
-                vec!["firefox".to_string(), "projects".to_string()],
-                "v4 から lower_names が復元されないと Wave 1 が走り、初回起動が遅くなる"
-            );
-            assert_eq!(
-                lower_file_names,
-                vec![Some("firefox.lnk".to_string()), None]
-            );
-        }
-        other => panic!("v4 は Raw で返らなければならない（実際: {other:?}）"),
-    }
+    // `Skip` も正規の並びへ整えるので、添字ではなく名前で引く。
+    assert!((0..tree.len()).any(|i| tree.name_at(i) == "Firefox"));
+    assert!(masks.is_none(), "v4 の派生の列を運んではならない");
 
     // config_hash が違えば stale 扱いで None（v6 経路と同じ規律）。
     assert!(load_cache_in(&dir, 12346, LegacyUpgrade::Skip).is_none());
@@ -1330,6 +1279,143 @@ fn load_cache_skip_does_not_upgrade_a_legacy_format() {
     );
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// **走査しない再構築（`load_cached_material` → `Skip`）で旧版（v3〜v6）を読んでも、派生の列は
+/// 今の規則で導き直す。** 旧版の派生の列は、今と違う照合の規則で書かれている（`load_cache_in_with` の
+/// 旧版の分岐のコメント）。それを使うと、全走査や `Write` の昇格で建てた索引と黙って違う索引になる。
+///
+/// 期待値は、同じ読み込みが返すツリーから派生の列を持たずに組んだ索引である（`Write` の昇格は整列を
+/// 挟むので、並びの違う旧版ではバイト列を比べられない）。凍結バイト列の派生の列は今の導出と一致しない値
+/// なので、読んだ列を使えば一致しない。v3 だけは凍結バイト列が無いので、0 のマスクで書いて読む。
+#[test]
+fn skip_reload_of_a_legacy_file_rederives_the_derived_columns() {
+    let v3 = {
+        let entries = vec![
+            AppEntry {
+                name: "Firefox".into(),
+                target_path: "C:\\apps\\firefox.lnk".into(),
+                is_folder: false,
+            },
+            AppEntry {
+                name: "Docs".into(),
+                target_path: "C:\\Docs".into(),
+                is_folder: true,
+            },
+        ];
+        try_serialize_with_header(
+            INDEX_MAGIC,
+            3,
+            &IndexCacheV3 {
+                built_at: 1_700_000_000,
+                char_masks: vec![0; entries.len()],
+                file_name_char_masks: vec![0; entries.len()],
+                entries,
+                config_hash: 12345,
+            },
+        )
+        .expect("serialize")
+    };
+    let cases: [(&str, &[u8]); 4] = [
+        ("v3", &v3),
+        ("v4", GOLDEN_V4),
+        ("v5", GOLDEN_V5),
+        ("v6", GOLDEN_V6),
+    ];
+    for (label, bytes) in cases {
+        let dir = temp_dir(&format!("skip_rederives_{label}"));
+        fs::write(dir.join("index.bin"), bytes).expect("write legacy index.bin");
+        for migemo in [false, true] {
+            let read = || load_cached_material_in(&dir, 12345).expect("旧版が読めること");
+            let built = SearchEngine::from_material(read(), migemo);
+            let (tree, _) = read().into_parts();
+            let expected = SearchEngine::from_material(IndexMaterial::from_tree(tree), migemo);
+            assert!(
+                colfile::write(&built.columns_ref(), 0, 0).bytes()
+                    == colfile::write(&expected.columns_ref(), 0, 0).bytes(),
+                "{label}（migemo {migemo}）: 旧版の派生の列を使わず、今の規則で導き直すこと"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+/// **旧版を `Skip` で読み直した索引は、`Write` で昇格させた索引と同じである。**
+///
+/// 昇格の保存に失敗しても `cache_in_sync` を真のままにしてよい根拠である——後の走査しない
+/// 再構築は同じファイルを `Skip` で読み直すので、ここが違えば起動の索引と再構築の索引が食い違う。
+/// 入力は**正規の並びでない**旧版である——`Write` は整列を挟むので、`Skip` が並べ忘れると
+/// 行の順序が食い違う。起動の経路と同じく migemo を渡して読む（kana の節を書く昇格も通す）。
+#[test]
+fn skip_reload_of_a_legacy_file_matches_the_write_upgrade() {
+    let entries = vec![
+        AppEntry {
+            name: "Firefox".into(),
+            target_path: "C:\\apps\\firefox.lnk".into(),
+            is_folder: false,
+        },
+        AppEntry {
+            name: "My Docs".into(),
+            target_path: "C:\\Users\\me\\My Docs".into(),
+            is_folder: true,
+        },
+        AppEntry {
+            name: "メモ帳".into(),
+            target_path: "C:\\apps\\メモ帳.lnk".into(),
+            is_folder: false,
+        },
+        AppEntry {
+            name: "notes".into(),
+            target_path: "C:\\apps\\notes.txt".into(),
+            is_folder: false,
+        },
+    ];
+    let mut canonical = entries.clone();
+    sort_entries_canonical(&mut canonical);
+    assert!(
+        canonical
+            .iter()
+            .map(|e| &e.target_path)
+            .ne(entries.iter().map(|e| &e.target_path)),
+        "前提: 入力は正規の並びでない"
+    );
+    let bytes = try_serialize_with_header(
+        INDEX_MAGIC,
+        3,
+        &IndexCacheV3 {
+            built_at: 1_700_000_000,
+            char_masks: vec![0; entries.len()],
+            file_name_char_masks: vec![0; entries.len()],
+            entries,
+            config_hash: 12345,
+        },
+    )
+    .expect("serialize");
+
+    for migemo in [false, true] {
+        let skip_dir = temp_dir(&format!("skip_matches_write_skip_{migemo}"));
+        let write_dir = temp_dir(&format!("skip_matches_write_write_{migemo}"));
+        fs::write(skip_dir.join("index.bin"), &bytes).expect("write");
+        fs::write(write_dir.join("index.bin"), &bytes).expect("write");
+
+        let skip = SearchEngine::from_material(
+            load_cached_material_in(&skip_dir, 12345).expect("Skip で読めること"),
+            migemo,
+        );
+        let write = SearchEngine::from_material(
+            load_cache_in_with(&write_dir, 12345, LegacyUpgrade::Write, migemo)
+                .expect("Write で読めること")
+                .material,
+            migemo,
+        );
+        assert!(
+            colfile::write(&skip.columns_ref(), 0, 0).bytes()
+                == colfile::write(&write.columns_ref(), 0, 0).bytes(),
+            "migemo {migemo}: Skip の読み直しと Write の昇格で索引が違う"
+        );
+        let _ = fs::remove_dir_all(&skip_dir);
+        let _ = fs::remove_dir_all(&write_dir);
+    }
 }
 
 /// 設定アプリが最終構築日時を出すための口。**17 MiB を読まない**ことが要点で、

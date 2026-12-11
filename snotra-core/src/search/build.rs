@@ -1,8 +1,8 @@
 //! `SearchEngine` の構築（インデックス構築時のみ実行される責務を search.rs から分離・#598）。
 //!
 //! Wave 1（文字列正規化）→ Wave 2（文字ビットマスク）→ kana マスクの並列構築と、
-//! IndexCache 復元経路（派生文字列が在れば Wave 1 スキップ、無ければ通常構築）を担う。
-//! **版の番号を書かない**——版と variant の対応は [`CachedLower`] / [`DerivedStrings`] が持ち、
+//! 導出済みの派生データ（`CachedMasks`）から組む経路（Wave 1 をスキップ）を担う。
+//! **版の番号を書かない**——版と経路の対応は [`DerivedStrings`] と `indexer` の読み込みが持ち、
 //! 番号を書くと版を上げるたびにこの散文だけが古くなる（[`crate::indexer::INDEX_CACHE_VERSION`] の
 //! doc が名指しで禁じている）。全コンストラクタは
 //! `assemble` に集約し、並列 Vec 長・kana 系 2 本の {0, entries.len()} 不変条件を一元検証する。
@@ -21,9 +21,7 @@ use std::sync::Arc;
 use crate::columns::SegVec;
 use crate::index_tree::{IndexTree, NameArena};
 use crate::indexer::colfile::{self, ColumnsRef, EngineColumns};
-use crate::indexer::{
-    AppEntry, CachedLower, CachedMasks, IndexMaterial, Material, derive_entry_collapsed,
-};
+use crate::indexer::{AppEntry, CachedMasks, IndexMaterial, Material, derive_entry_collapsed};
 use crate::query::{
     contains_path_sep, file_char_mask, lower_file_name, measure_derived_sharing, name_char_mask,
     normalize_for_match, to_kana,
@@ -48,16 +46,16 @@ use super::{IncrementalCache, PathStore, SearchEngine, kana_char_mask};
 // 1 回の構築に 1 つしか作らない値ゆえ、variant の大きさの差は問題にならない。
 #[allow(clippy::large_enum_variant)]
 enum DerivedStrings {
-    /// Wave 1 の出力、または**潰していない**キャッシュ（[`CachedLower::Raw`]）。全要素が実体を
+    /// Wave 1 の出力。全要素が実体を
     /// 持つので `assemble` が測って潰す。
     Measured {
         lower_names: Vec<Box<str>>,
         lower_file_names: Vec<Option<Box<str>>>,
     },
-    /// **潰し済み**のキャッシュ（[`CachedLower::Collapsed`]）。記録時に `measure_derived_sharing` で
+    /// **潰し済み**の列（[`CachedMasks`]）。記録時に `measure_derived_sharing` で
     /// 測って潰してある。**測り直さない。**
     ///
-    /// **列はアリーナである**（`crate::str_arena`）——ディスクから読んだ形がそのまま索引の
+    /// **列はアリーナである**（`crate::str_arena`）——導出が組んだ形がそのまま索引の
     /// 表現になるので、`assemble` は詰め替えない。
     Collapsed {
         lower_names: LowerNameColumn,
@@ -108,8 +106,7 @@ type Wave1Strings = (Vec<Box<str>>, Vec<Option<Box<str>>>, NameArena);
 /// **ツリー専用の導出を書き起こさない**——`lower_file_name` は `target_path` を取るので材料は
 /// フルパスを要求する。規則が 2 つになると、片方の経路だけが静かにすれる。
 ///
-/// 通るのは [`SearchEngine::new_from_tree`] と、[`SearchEngine::new_with_cached_masks`] の
-/// 派生文字列を持たない分岐（`cached_lower` が `None`）である。**1 本に寄せてあるのは、実体化するという判断を 2 部出荷しないためである**——コメントごと二重化していると、片方だけ直したときに文面の食い違いが「説明の違い」に見えてしまう。
+/// 通るのは [`SearchEngine::new_from_tree`] だけである（`new_with_cached_masks` は派生文字列を受け取るので通らない）。
 fn wave1_from_tree(tree: &IndexTree, migemo_enabled: bool) -> Wave1Strings {
     let materialized = tree.materialize();
     compute_wave1(&materialized, migemo_enabled)
@@ -506,12 +503,10 @@ impl SearchEngine {
         )
     }
 
-    /// キャッシュから読み込んだデータを使って SearchEngine を構築する。
+    /// 導出済みの派生データ（[`CachedMasks`]）を使って SearchEngine を構築する。
     ///
     /// - `char_masks` / `file_name_char_masks`: Wave 2 の再計算をスキップ
-    /// - `cached_lower`: `Some` なら Wave 1 の再計算もスキップ。**variant が意味を分ける**
-    ///   ——`Collapsed` は共有判定もスキップし、`Raw` は `assemble` が測って潰す。
-    ///   `None`（派生文字列を持たない旧版からのフォールバック）は Wave 1 を通常通り並列実行する
+    /// - `lower_names` / `lower_file_names`: 潰し済みなので Wave 1 も共有判定もスキップ
     /// - `migemo_enabled`: false のとき kana_lower_names を構築しない（空、issue #337）。
     ///   **全経路で**このフラグを反映する
     ///
@@ -527,9 +522,7 @@ impl SearchEngine {
     /// 跨げているかを確かめる。
     ///
     /// **`normalized_keys` は受け取らない。** v5 でオンディスク形式から落とし、検索時に
-    /// `target_path` から導出する形へ移した。v4 バイト列を読んだ場合も当該フィールドは
-    /// 捨てるだけで、`lower_names` / `lower_file_names` が揃っていれば Wave 1 は
-    /// スキップされたままである（v4 ユーザーの初回起動が遅くならない）。
+    /// `target_path` から導出する形へ移した。
     pub(crate) fn new_with_cached_masks(
         tree: IndexTree,
         masks: CachedMasks,
@@ -543,7 +536,8 @@ impl SearchEngine {
         let CachedMasks {
             char_masks,
             file_name_char_masks,
-            lower: cached_lower,
+            lower_names,
+            lower_file_names,
         } = masks;
         // kana は毎起動再計算する（キャッシュに持たない）。migemo 無効時は空のアリーナのまま。
         let kana_for_cached = |tree: &IndexTree| {
@@ -567,58 +561,12 @@ impl SearchEngine {
             }
         };
 
-        let (derived, kana_lower_names) = match cached_lower {
-            // 潰し済み。`assemble` は測り直さない。
-            Some(CachedLower::Collapsed {
-                lower_names,
-                lower_file_names,
-            }) => {
-                let kana = kana_for_cached(&tree);
-                (
-                    DerivedStrings::Collapsed {
-                        lower_names,
-                        lower_file_names,
-                    },
-                    kana,
-                )
-            }
-            // 潰していない: Wave 1 はスキップできるが、共有判定は `assemble` が行う。
-            // postcard デシリアライズ後の String は capacity == len のため
-            // into_boxed_str は再アロケーションを伴わない。
-            Some(CachedLower::Raw {
-                lower_names,
-                lower_file_names,
-            }) => {
-                let kana = kana_for_cached(&tree);
-                (
-                    DerivedStrings::Measured {
-                        lower_names: lower_names
-                            .into_iter()
-                            .map(String::into_boxed_str)
-                            .collect(),
-                        lower_file_names: lower_file_names
-                            .into_iter()
-                            .map(|o| o.map(String::into_boxed_str))
-                            .collect(),
-                    },
-                    kana,
-                )
-            }
-            // 派生文字列を持たない版からのフォールバック: Wave 1 を並列実行（migemo フラグを反映）。
-            None => {
-                // 派生文字列が一切無いので Wave 1 を走らせる（実体へ戻す理由は
-                // [`wave1_from_tree`] の doc）。**ロードの旧版の分岐が現行版へ書き戻すまでの
-                // 1 回だけ通る経路である**（書き戻しの契機は `indexer` の `load_cache_in`）。
-                let (lower_names, lower_file_names, kana) = wave1_from_tree(&tree, migemo_enabled);
-                (
-                    DerivedStrings::Measured {
-                        lower_names,
-                        lower_file_names,
-                    },
-                    kana,
-                )
-            }
+        // 潰し済み。`assemble` は測り直さない。
+        let derived = DerivedStrings::Collapsed {
+            lower_names,
+            lower_file_names,
         };
+        let kana_lower_names = kana_for_cached(&tree);
 
         let kana_char_masks = compute_kana_char_masks(&kana_lower_names);
         Self::assemble(

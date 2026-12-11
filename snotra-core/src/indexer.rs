@@ -2,8 +2,8 @@
 //! 責務ごとに分けた子モジュールの索引。
 //!
 //! ツリーと派生データを 1 つの型へ束ねるのはこのファイルの責務である——**両者の長さが揃うこと**
-//! を、消費側の規約ではなく型で持つ（`index.bin` から来た組は `IndexMaterial::from_untrusted`
-//! が検証し、揃わなければ全走査へ落とす）。索引を建てる側は `crate::search` にあり、そちらは組を
+//! を、消費側の規約ではなく型で持つ（組を作るのは導出だけで、`index.bin` から派生の列を読んだ組は
+//! 作らない）。索引を建てる側は `crate::search` にあり、そちらは組を
 //! ほどかずに受け取る（理由は [`IndexMaterial`] の doc）。
 //!
 //! **crate の外から見える名前はここの re-export が決める。** 子モジュールは private ゆえ、
@@ -28,7 +28,7 @@ pub use cache::{
     load_cache_with_stats, load_cached_entries, load_cached_material, load_or_scan_with_stats,
     rebuild_and_save, scan_identity_hash,
 };
-pub use columns::{CachedLower, CachedMasks, LowerFileName};
+pub use columns::{CachedMasks, LowerFileName};
 pub(crate) use columns::{derive_columns, derive_entry_collapsed, extend_cached_masks};
 pub(crate) use keys::normalize_file_name_key_into;
 pub use keys::{normalize_entry_key, normalize_entry_key_into};
@@ -39,8 +39,6 @@ pub(crate) use scan::{is_hidden_or_system, sort_entries_canonical};
 
 #[cfg(test)]
 mod test_support;
-#[cfg(test)]
-mod tests;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppEntry {
@@ -55,9 +53,10 @@ pub struct AppEntry {
 ///
 /// **`Option` を消費側へ配らない。** かつては呼び出し点が `match` で `Some` / `None` を捌き、同じ分岐が `PrebuiltIndex` / `Engine` / `SearchEngine` の **3 層 5 か所**へ写っていた。`PrebuiltIndex::from_parts` を足すだけの案は**そのうち 1 か所しか直せない**（根は最下層の 2 コンストラクタで、上の 2 層はその写しだから）ので採らなかった。
 ///
-/// **ディスクから来た組は `from_untrusted` を通す**（列長を検証する）。構成上正しいのは `derive_columns` の出力だけである。
+/// **ツリーとマスクの組は、ディスクからは来ない。** 組を作るのは `derive_columns` の出力だけで（構成上 4 本の長さが揃う）、
+/// 旧版の `index.bin` から読んだ派生の列は運ばない（`indexer/cache.rs` の `LegacyRead` の doc）。
 ///
-/// **形は 2 つある**（#1563）。ツリーとマスクの組（走査した直後・旧版を読んだとき）と、列ファイルを
+/// **形は 2 つある**（#1563）。ツリーとマスクの組（製品ではマスクは常に `None`。マスクを持つ組はテストだけが作る）と、列ファイルを
 /// 解析して全件を検証した索引（`index.bin` の列ファイルをメモリマップしたもの）である。後者では PATH エントリを
 /// 組み立てまで持ち越し、`SearchEngine::from_material` が末尾へ足す。
 pub struct IndexMaterial {
@@ -80,7 +79,7 @@ pub(crate) enum Material {
 }
 
 impl IndexMaterial {
-    /// 派生データを持たない材料（初回起動と、保存側がマスクを返さなかったとき）。
+    /// 派生データを持たない材料。
     pub fn from_tree(tree: IndexTree) -> Self {
         Self {
             inner: Material::Tree { tree, masks: None },
@@ -88,6 +87,10 @@ impl IndexMaterial {
     }
 
     /// 導出した直後の組。**長さを検証しない**——[`derive_columns`] が 1 周で 4 本を埋めるので構成上一致する。
+    ///
+    /// **製品はこの組を作らない**（列ファイルの形を返す）。テストが、列ファイルの形と独立に PATH の追記と
+    /// 組み立てを検算するために組む（#1567 で残した検算役）。
+    #[cfg(test)]
     pub(crate) fn derived(tree: IndexTree, masks: CachedMasks) -> Self {
         Self {
             inner: Material::Tree {
@@ -105,28 +108,6 @@ impl IndexMaterial {
                 path_entries: Vec::new(),
             },
         }
-    }
-
-    /// **ディスクから読んだ組を検証してから受け取る。** 列長がツリーと揃わなければ `None` を返し、呼び出し側は全走査へ落ちる。
-    ///
-    /// **見るのは列の長さだけである。** マスクの中身が正しいかは検証できない（正しさの定義が「そのツリーから導出した値と一致する」であり、それを確かめるには導出し直すことになる——検証のために削減を捨てる形になる）。検証をここに置くのは、当時の `load_cache_in` がツリーを組む検証（v11 からは `crate::index_tree::tree_shape_valid`）で**ツリーの整合しか**見ていなかったためである——切り詰められた `index.bin` は「ツリーより短いマスク」として起動経路へ入り、`SearchEngine` の長さ検証は `debug_assert` ゆえ release で消えて初回検索の添字外 panic になっていた。**版が読めたことは中身が健全であることを意味しない**（`crate::index_tree::tree_shape_valid` の doc と同じ理屈）。
-    pub(crate) fn from_untrusted(tree: IndexTree, masks: CachedMasks) -> Option<Self> {
-        let n = tree.len();
-        if masks.char_masks.len() != n || masks.file_name_char_masks.len() != n {
-            return None;
-        }
-        let lower_ok = match &masks.lower {
-            None => true,
-            Some(CachedLower::Collapsed {
-                lower_names,
-                lower_file_names,
-            }) => lower_names.len() == n && lower_file_names.len() == n,
-            Some(CachedLower::Raw {
-                lower_names,
-                lower_file_names,
-            }) => lower_names.len() == n && lower_file_names.len() == n,
-        };
-        lower_ok.then_some(Self::derived(tree, masks))
     }
 
     /// PATH スキャンが見つけたエントリをマージする。**マスクへの追記とツリーへの追加を対で行う唯一の場所である。**

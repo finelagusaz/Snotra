@@ -2,52 +2,9 @@
 
 use super::*;
 
-#[test]
-fn extend_cached_masks_grows_raw_vecs() {
-    let mut masks = CachedMasks {
-        char_masks: vec![0xAB],
-        file_name_char_masks: vec![0xCD],
-        lower: Some(CachedLower::Raw {
-            lower_names: vec!["existing".to_string()],
-            lower_file_names: vec![Some("existing.lnk".to_string())],
-        }),
-    };
-
-    let new_entries = vec![AppEntry {
-        name: "tool".to_string(),
-        target_path: "C:\\bin\\tool.exe".to_string(),
-        is_folder: false,
-    }];
-
-    extend_cached_masks(&mut masks, &new_entries);
-
-    assert_eq!(masks.char_masks.len(), 2);
-    assert_eq!(masks.file_name_char_masks.len(), 2);
-    match masks.lower {
-        Some(CachedLower::Raw {
-            lower_names,
-            lower_file_names,
-        }) => {
-            assert_eq!(
-                lower_names,
-                vec!["existing".to_string(), "tool".to_string()]
-            );
-            assert_eq!(
-                lower_file_names,
-                vec![
-                    Some("existing.lnk".to_string()),
-                    Some("tool.exe".to_string())
-                ],
-                "Raw へは潰さずそのまま足す（`assemble` が後で測る）"
-            );
-        }
-        other => panic!("variant は保たれなければならない（実際: {other:?}）"),
-    }
-}
-
 /// **潰し済みの列へは、同じ判定を通した値だけを足す。**
 ///
-/// `assemble` は `Collapsed` を測り直さないので、ここで生の値を混ぜると PATH エントリの
+/// `assemble` は潰し済みの列を測り直さないので、ここで生の値を混ぜると PATH エントリの
 /// 分だけが索引の読み替えとずれる——`entry_view` はディスクの潰し方を信じるため、
 /// **クラッシュも検索の失敗も起こさず、スコアだけが変わる**。
 #[test]
@@ -55,10 +12,8 @@ fn extend_cached_masks_collapses_before_appending_to_collapsed_vecs() {
     let mut masks = CachedMasks {
         char_masks: vec![0xAB],
         file_name_char_masks: vec![0xCD],
-        lower: Some(CachedLower::Collapsed {
-            lower_names: [None].into_iter().collect(),
-            lower_file_names: [LowerFileSlot::SameAsLowerName].into_iter().collect(),
-        }),
+        lower_names: [None].into_iter().collect(),
+        lower_file_names: [LowerFileSlot::SameAsLowerName].into_iter().collect(),
     };
 
     let new_entries = vec![
@@ -79,27 +34,19 @@ fn extend_cached_masks_collapses_before_appending_to_collapsed_vecs() {
     extend_cached_masks(&mut masks, &new_entries);
 
     assert_eq!(masks.char_masks.len(), 3);
-    match masks.lower {
-        Some(CachedLower::Collapsed {
-            lower_names,
-            lower_file_names,
-        }) => {
-            assert_eq!(
-                lower_names.iter().collect::<Vec<_>>(),
-                vec![None, None, Some("docs")],
-                "`name` と同一なら追記側でも落とす"
-            );
-            assert_eq!(
-                lower_file_names.iter().collect::<Vec<_>>(),
-                vec![
-                    LowerFileSlot::SameAsLowerName,
-                    LowerFileSlot::Text("tool.exe"),
-                    LowerFileSlot::SameAsLowerName,
-                ]
-            );
-        }
-        other => panic!("variant は保たれなければならない（実際: {other:?}）"),
-    }
+    assert_eq!(
+        masks.lower_names.iter().collect::<Vec<_>>(),
+        vec![None, None, Some("docs")],
+        "`name` と同一なら追記側でも落とす"
+    );
+    assert_eq!(
+        masks.lower_file_names.iter().collect::<Vec<_>>(),
+        vec![
+            LowerFileSlot::SameAsLowerName,
+            LowerFileSlot::Text("tool.exe"),
+            LowerFileSlot::SameAsLowerName,
+        ]
+    );
 
     // **マスクは潰す前の文字列から取る**（記録側の
     // `derived_masks_come_from_the_uncollapsed_strings` と同じ不変条件を追記側でも見る）。
@@ -204,25 +151,4 @@ fn derived_masks_come_from_the_uncollapsed_strings() {
         derived.file_name_char_masks[3], 0,
         "file name 成分が無い件だけが 0 である"
     );
-}
-
-#[test]
-fn extend_cached_masks_handles_absent_lower() {
-    let mut masks = CachedMasks {
-        char_masks: vec![0xAB],
-        file_name_char_masks: vec![0xCD],
-        lower: None,
-    };
-
-    let new_entries = vec![AppEntry {
-        name: "tool".to_string(),
-        target_path: "C:\\bin\\tool.exe".to_string(),
-        is_folder: false,
-    }];
-
-    extend_cached_masks(&mut masks, &new_entries);
-
-    assert_eq!(masks.char_masks.len(), 2);
-    assert_eq!(masks.file_name_char_masks.len(), 2);
-    assert!(masks.lower.is_none());
 }

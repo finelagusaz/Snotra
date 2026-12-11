@@ -19,11 +19,10 @@ mod tests;
 
 /// 事前計算済みの派生データ。SearchEngine の構築時に渡すことで起動時の計算をスキップする。
 ///
-/// 出所は `index.bin` から読んだもの（キャッシュヒット）と、`save_cache_sorted_in` が書いた直後に、そのまま返したもの（反復 11 以降）である。**出所を数え上げてはならない**——かつて「**出所は 2 つある**」と書きながら**同じ段落の次の文で数え上げを禁じていた**（`docs/comment-guidelines.md`「第一原則: コメントは理由を書く」が経路の数を書かないよう定めているのに、自分で反した形）。正本は `save_cache_sorted` と `load_cache_in` の分岐であり、数えた散文は分岐が増えるたびに古くなる。**出所によって表現は変わらない**——潰し方の判定は `query::measure_derived_sharing` の 1 か所を通るので、消費側は出所を区別しない（区別するのは `lower` の variant だけである）。
-///
-/// - `char_masks` / `file_name_char_masks`: この型が在るなら必ず在る
-/// - `lower`: 派生文字列を持たない古い版を読んだときは `None` → Wave 1 計算が走る。
-///   **版の番号を書かない**（`Engine::from_material` の doc と同じ理由で、番号を書くと版を上げるたびにこの散文だけが古くなる）
+/// [`DerivedColumns::into_cached_masks`] が、[`derive_columns`] がこの場で導いた列を畳んで作る。
+/// ディスクから読んだ派生の列は運ばない（旧版の派生の列は今と違う照合の規則で書かれている・
+/// `indexer/cache.rs` の `LegacyRead` の doc）。ゆえに 4 本は常に揃っていて、派生文字列は常に
+/// `query::measure_derived_sharing` で潰してある（`assemble` は測り直さない）。
 ///
 /// `normalized_keys` は持たない——`target_path` からの導出へ移して索引・オンディスクの
 /// 双方から外した（`PERFORMANCE.md`「パスクエリ全走査のコスト — `normalized_keys` を保持するか導出するか」）。
@@ -34,8 +33,9 @@ mod tests;
 pub struct CachedMasks {
     pub char_masks: Vec<u64>,
     pub file_name_char_masks: Vec<u64>,
-    /// v4+ キャッシュ時のみ `Some`。存在すれば `SearchEngine` の Wave 1 をスキップする。
-    pub lower: Option<CachedLower>,
+    /// 潰し済みの照合用の名前。`None` = `entries[i].name` と同一。`SearchEngine` は Wave 1 を飛ばす。
+    pub lower_names: LowerNameColumn,
+    pub lower_file_names: LowerFileColumn,
 }
 
 /// `lower_file_names` のオンディスク表現（v6）。
@@ -70,34 +70,6 @@ impl LowerFileName {
     }
 }
 
-/// キャッシュから復元した派生文字列。**潰し済みか未測定かを型で区別する。**
-///
-/// **分ける理由は「測り直しが無駄だから」である**（`search/build.rs` の `DerivedStrings` の doc
-/// が機序の正本）。潰し済みの列を測定経路へ流しても結果は変わらないが、312,690 回の比較が
-/// 丸ごと無駄になる。variant を分けることで、その取り違えはコンパイルを通らない。
-#[derive(Debug)]
-#[cfg_attr(test, derive(PartialEq))]
-// 1 回のロードに 1 つしか作らない値ゆえ、variant の大きさの差は問題にならない（`SegStr` の本体を持つ
-// 分だけ `Collapsed` が大きい・#1563）。
-#[allow(clippy::large_enum_variant)]
-pub enum CachedLower {
-    /// v6 以降。記録時に `query::measure_derived_sharing` で測って潰してある。
-    /// `assemble` は測り直さず、この潰し方をそのまま索引の表現として使う。
-    Collapsed {
-        /// `None` = `entries[i].name` と同一。
-        ///
-        /// **型は `Vec<Option<String>>` ではなく [`LowerNameColumn`] だが、線上のバイト列は
-        /// 変わっていない**（正本は `crate::str_arena` の doc）——`lower_file_names` も同じ。
-        lower_names: LowerNameColumn,
-        lower_file_names: LowerFileColumn,
-    },
-    /// v5 / v4。全件が実体を持つ未測定の列。`assemble` が測って潰す。
-    Raw {
-        lower_names: Vec<String>,
-        lower_file_names: Vec<Option<String>>,
-    },
-}
-
 /// ツリーと派生 4 本を導出しただけの中間の姿。**I/O もロック契約も持たない。**
 ///
 /// 分けてあるのは、`index.bin` を書く関数と「潰しの導出」を突き合わせたい検知器が別物だから
@@ -115,21 +87,14 @@ pub(crate) struct DerivedColumns {
 }
 
 impl DerivedColumns {
-    /// 列を [`CachedMasks`] へ畳む。
-    ///
-    /// **`index.bin` へ書き終えた後に呼ぶ。** 書く側は素の列を `Cow::Borrowed` で借りるので、
-    /// enum（[`CachedLower`]）へ包むのは借用が終わってからでなければならない——逆順にすると
-    /// 包んだ中身を取り出すために `unreachable!()` 付きの `match` が要る。
+    /// 列を [`CachedMasks`] へ畳む。列は `collapse_lower_pair`（= `measure_derived_sharing`）を
+    /// 通してあり、`assemble` はこれを測り直さない。
     pub(crate) fn into_cached_masks(self) -> (IndexTree, CachedMasks) {
         let masks = CachedMasks {
             char_masks: self.char_masks,
             file_name_char_masks: self.file_name_char_masks,
-            // **`Collapsed` で渡す。** 列は `collapse_lower_pair`（= `measure_derived_sharing`）
-            // を通してあり、`assemble` はこれを測り直さない（variant の意味は [`CachedLower`]）。
-            lower: Some(CachedLower::Collapsed {
-                lower_names: self.lower_names,
-                lower_file_names: self.lower_file_names,
-            }),
+            lower_names: self.lower_names,
+            lower_file_names: self.lower_file_names,
         };
         (self.tree, masks)
     }
@@ -182,8 +147,7 @@ pub(crate) fn derive_columns(entries: Vec<AppEntry>) -> DerivedColumns {
 /// （`search/build.rs` の `compute_wave2` と同じ不変条件——あちらは「ビットマスクより後に
 /// 潰す」という順序で守っており、ここでは「潰す前に導出する」という順序で守る）。
 ///
-/// 潰さない列（`CachedLower::Raw`）へ追記する経路と、マスクだけを要する経路（`lower` が
-/// `None`）がこれを直接呼ぶ。潰した形が要るなら [`derive_entry_collapsed`] を呼ぶ。
+/// 呼ぶのは [`derive_entry_collapsed`] だけである（潰す前の値を外へ出さない）。
 fn derive_entry_lowers(entry: &AppEntry) -> (u64, u64, String, Option<String>) {
     let lower_name = normalize_for_match(&entry.name).into_owned();
     let lower_file = lower_file_name(&entry.target_path);
@@ -196,7 +160,7 @@ fn derive_entry_lowers(entry: &AppEntry) -> (u64, u64, String, Option<String>) {
 ///
 /// **潰す前にマスクを取るという順序は、この 1 か所にしかない。**（`derive_entry_lowers` が
 /// 返した後でだけ `collapse_lower_pair` を当てる。）記録側（[`derive_columns`]）と追記側
-/// （`extend_cached_masks` の `Collapsed` 分岐）が同じここを通ることが、ディスクとメモリで
+/// （`extend_cached_masks`）が同じここを通ることが、ディスクとメモリで
 /// 潰れ方とマスクが一致する根拠である。検知器は `derived_masks_come_from_the_uncollapsed_strings`。
 pub(crate) fn derive_entry_collapsed(
     entry: &AppEntry,
@@ -210,7 +174,7 @@ pub(crate) fn derive_entry_collapsed(
 ///
 /// **唯一の呼び出し元は [`derive_entry_collapsed`] である**（記録側・追記側はそこを通る）。
 /// 別実装で書き起こすと、その経路の分だけが索引の読み替えとずれる——`assemble` は
-/// `Collapsed` を測り直さないので、ずれは**検索結果のスコアという形で静かに現れる**。
+/// 潰し済みの列を測り直さないので、ずれは**検索結果のスコアという形で静かに現れる**。
 fn collapse_lower_pair(
     name: &str,
     lower_name: String,
@@ -233,43 +197,16 @@ fn collapse_lower_pair(
 /// CachedMasks の各 Vec に新しいエントリの分を追記する。
 /// インデックスキャッシュの恩恵を維持しつつ、PATH エントリ等の追加分を補完する。
 ///
-/// `char_masks` / `file_name_char_masks` は常に追記。派生文字列は `lower` が `Some` の場合のみ、
-/// **その variant が持つ表現に合わせて**追記する。`kana_lower_names` は SearchEngine 側で
-/// entries から直接計算されるためここでは扱わない。
+/// 4 本を同じ 1 件の導出から追記する。`kana_lower_names` は SearchEngine 側で entries から直接計算
+/// されるためここでは扱わない。
 pub(crate) fn extend_cached_masks(masks: &mut CachedMasks, new_entries: &[AppEntry]) {
     for entry in new_entries {
-        // per-entry の導出は記録側（`derive_columns`）と同じ [`derive_entry_lowers`] /
-        // [`derive_entry_collapsed`] を通す。ここに関数列を書き起こしてはならない。
-        match masks.lower {
-            // v3 以下: 派生文字列を持たない（Wave 1 が全件を計算する）。マスクだけ足す。
-            None => {
-                let (char_mask, file_mask, _, _) = derive_entry_lowers(entry);
-                masks.char_masks.push(char_mask);
-                masks.file_name_char_masks.push(file_mask);
-            }
-            // 潰さない列。**この分岐は潰す段を持たないので順序の不変条件も持たない**
-            // （`assemble` が後で測る）。
-            Some(CachedLower::Raw {
-                ref mut lower_names,
-                ref mut lower_file_names,
-            }) => {
-                let (char_mask, file_mask, lower, lower_file) = derive_entry_lowers(entry);
-                masks.char_masks.push(char_mask);
-                masks.file_name_char_masks.push(file_mask);
-                lower_names.push(lower);
-                lower_file_names.push(lower_file);
-            }
-            // **潰し済みの列へは、同じ判定を通した値だけを足す。**
-            Some(CachedLower::Collapsed {
-                ref mut lower_names,
-                ref mut lower_file_names,
-            }) => {
-                let (char_mask, file_mask, name, file) = derive_entry_collapsed(entry);
-                masks.char_masks.push(char_mask);
-                masks.file_name_char_masks.push(file_mask);
-                lower_names.push(name.as_deref());
-                lower_file_names.push(file.as_slot());
-            }
-        }
+        // per-entry の導出は記録側（`derive_columns`）と同じ [`derive_entry_collapsed`] を通す。
+        // ここに関数列を書き起こしてはならない（潰し済みの列へは、同じ判定を通した値だけを足す）。
+        let (char_mask, file_mask, name, file) = derive_entry_collapsed(entry);
+        masks.char_masks.push(char_mask);
+        masks.file_name_char_masks.push(file_mask);
+        masks.lower_names.push(name.as_deref());
+        masks.lower_file_names.push(file.as_slot());
     }
 }

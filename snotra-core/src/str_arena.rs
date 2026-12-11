@@ -111,7 +111,7 @@ impl Bits {
     ///
     /// ここに長さ検査を置かないのは全件走査のホットパスだからで、担保は上位に在る——
     /// `search/build.rs` の `assemble` が並列列の長さを揃え、
-    /// [`crate::indexer::IndexMaterial::from_untrusted`] がディスクから来た組の列長を検証する。
+    /// ディスクから来た列は `crate::indexer::colfile::parse` が全件を検証する（旧版の派生の列は読んで捨てる）。
     #[inline]
     pub(crate) fn get(&self, i: usize) -> bool {
         debug_assert!(

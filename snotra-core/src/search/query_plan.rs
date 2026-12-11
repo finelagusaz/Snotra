@@ -22,7 +22,7 @@ use crate::query::{
     normalize_history_query_key, to_kana,
 };
 
-use super::path_store::BoundaryNeedle;
+use super::path_store::{BoundaryNeedle, PathAutomaton};
 use super::{SearchMode, SearchOptions, kana_char_mask};
 
 /// [`QueryPlan::path_split`] の通し番号の採番元。1 から振る（0 は、照合の状態をまだ求めていない段の印）。
@@ -92,6 +92,9 @@ pub(super) struct QueryPlan<'a> {
     pub(super) path_finder: Option<Finder<'static>>,
     /// `path_query` を最後の `\` で割った位置と通し番号。`path_query` が `\` を含むときだけ `Some`。
     pub(super) path_split: Option<PathSplit>,
+    /// `path_query` の照合オートマトン（#1635）。`path_split` が `Some` で、needle が
+    /// [`PathAutomaton::MAX_NEEDLE_LEN`] 以下のときだけ `Some`。
+    pub(super) path_automaton: Option<PathAutomaton>,
 }
 
 impl QueryPlan<'_> {
@@ -101,7 +104,7 @@ impl QueryPlan<'_> {
         let needle = self.path_query.as_deref()?.as_bytes();
         Some(BoundaryNeedle {
             search_id: split.search_id,
-            finder: self.path_finder.as_ref()?,
+            automaton: self.path_automaton.as_ref()?,
             head: &needle[..split.last_sep],
             tail: &needle[split.last_sep + 1..],
         })
@@ -181,7 +184,12 @@ pub(super) fn prepare_query_plan<'a>(
             search_id: NEXT_SEARCH_ID.fetch_add(1, Ordering::Relaxed),
         });
 
+    let path_automaton = path_split
+        .and(path_query.as_deref())
+        .and_then(|p| PathAutomaton::new(p.as_bytes()));
+
     Some(QueryPlan {
+        path_automaton,
         substring_finder,
         kana_finder,
         kana_has_path_sep,

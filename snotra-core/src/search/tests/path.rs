@@ -1382,6 +1382,9 @@ const BOUNDARY_QUERIES: &[&str] = &[
     "a\\\u{e9}x",
     "a\\\u{e9}y",
     "\\zzz",
+    // ASCII の接頭辞で needle が尽き、直後に結合文字が続くキー（`C:\e` + U+0301）。合成で一致が消える。
+    "c:\\e",
+    "\\a\\e",
 ];
 
 /// 参照: キーを組み立て、合成（NFC）してから `find` する（近道を入れる前の経路）。
@@ -1686,4 +1689,212 @@ fn path_boundary_shortcut_matches_reference_over_real_index() {
             keys.len()
         );
     }
+}
+
+/// 照合オートマトンを全数で試す木（#1635）。根は 2 つで、ドライブ直下（キーが `\` で終わる）と、
+/// 前に空白を持つ根（`trim` が要る）。その下に、字母 `a` `B` の 1〜2 文字の段を 3 段まで張る。
+/// 各フォルダには、名前と拡張子に分かれる葉を置く。いくつかの親の名前には `/` を入れる
+/// （正規化キーでは `\` になる）。非 ASCII の親（出現の直後に結合文字が続く形）も混ぜる。
+fn automaton_fixture() -> crate::search::path_store::PathStore {
+    use crate::search::path_store::PathStore;
+
+    let words: Vec<String> = all_words(b"aB", 1, 2)
+        .into_iter()
+        .map(|w| String::from_utf8(w).unwrap())
+        .collect();
+    let mut paths: Vec<(String, bool)> = Vec::new();
+    for root in ["C:\\", " D:\\r"] {
+        paths.push((root.to_string(), true));
+        let join = |base: &str, seg: &str| {
+            if base.ends_with('\\') {
+                format!("{base}{seg}")
+            } else {
+                format!("{base}\\{seg}")
+            }
+        };
+        let mut layer = vec![root.to_string()];
+        for _ in 0..3 {
+            let mut next = Vec::new();
+            for base in &layer {
+                for w in &words {
+                    let dir = join(base, w);
+                    for leaf in ["a.a", "b.B", "ab.b"] {
+                        paths.push((join(&dir, leaf), false));
+                    }
+                    paths.push((dir.clone(), true));
+                    next.push(dir);
+                }
+            }
+            layer = next;
+        }
+    }
+    for (p, is_folder) in [
+        ("C:\\e\u{301}", true),
+        ("C:\\e\u{301}\\a", true),
+        ("C:\\e\u{301}\\a\\b.b", false),
+        ("C:\\a\\e\u{301}x", true),
+        ("C:\\a\\e\u{301}x\\a.a", false),
+    ] {
+        paths.push((p.to_string(), is_folder));
+    }
+    let refs: Vec<(&str, bool)> = paths.iter().map(|(p, f)| (p.as_str(), *f)).collect();
+    let entries = entries_from_paths(&refs);
+    let index_of = |p: &str| entries.iter().position(|e| e.target_path == p).unwrap();
+    let renamed = [
+        (index_of("C:\\a"), "a/"),
+        (index_of("C:\\B\\a"), "/b"),
+        (index_of(" D:\\r\\aB"), "a/B"),
+    ];
+    let mut store = PathStore::build(entries);
+    for (i, name) in renamed {
+        store = store.with_name_for_test(i, name);
+    }
+    store
+}
+
+/// **照合オートマトンで求めた近道の位置が、キーを組み立てて合成してから `find` する参照と、木の全件で
+/// 一致する**（#1635）。
+///
+/// needle は字母 `a` `b` `\` の 1〜4 文字で `\` を含むものの全部と、`h` が自己重複するもの
+/// （`a\a\b` 形。KMP の DFA の戻り先が誤ると外れる）。参照のキーは [`automaton_fixture`] の
+/// `PathStore::normalized_into` で組むので、オートマトンに流すバイトの直し方
+/// （`/` → `\`・小文字化・根の `trim`）が正規化キーの規則と一致することも、ここで確かめる。
+/// 1 本のカーソルで needle を替えながら、順と逆順に走査する。
+#[test]
+fn path_boundary_automaton_matches_reference_exhaustively() {
+    use crate::search::query_plan::prepare_query_plan;
+
+    let store = automaton_fixture();
+    let n = store.len();
+    let mut keys = vec![String::new(); n];
+    for (i, key) in keys.iter_mut().enumerate() {
+        store.normalized_into(key, i);
+    }
+    let mut needles: Vec<String> = all_words(b"ab\\", 1, 4)
+        .into_iter()
+        .filter(|w| w.contains(&b'\\'))
+        .map(|w| String::from_utf8(w).unwrap())
+        .collect();
+    needles.extend(
+        [
+            "a\\a\\b",
+            "a\\a\\a\\b",
+            "ab\\ab\\b",
+            "\\a\\a\\",
+            "c:\\a",
+            "c:\\e",
+            "d:\\r\\a",
+            "r\\ab\\",
+        ]
+        .map(String::from),
+    );
+
+    let mut cursor = crate::search::path_store::PathCursor::new();
+    let (mut used, mut matched, mut fell_back) = (0usize, 0usize, 0usize);
+    for (label, order) in [
+        ("順方向", (0..n).collect::<Vec<_>>()),
+        ("逆順", (0..n).rev().collect()),
+    ] {
+        for q in &needles {
+            let plan = prepare_query_plan(q, SearchMode::Substring, &SearchOptions::default())
+                .expect("非空クエリ");
+            let needle = plan.boundary_needle().expect("区切りを含む needle");
+            for &i in &order {
+                match cursor.boundary_match(&store, i, &needle) {
+                    Some(got) => {
+                        assert_eq!(
+                            got,
+                            reference_path_pos(&plan, &keys[i]),
+                            "{label}: q={q:?} の index {i}（{}）",
+                            keys[i]
+                        );
+                        used += 1;
+                        matched += usize::from(got.is_some());
+                    }
+                    None => fell_back += 1,
+                }
+            }
+        }
+    }
+    // 母集団が縮んで空振りしていないこと。
+    assert!(n > 2_000, "木が小さすぎる（{n} 件）");
+    assert!(
+        used > 100_000 && matched > 10_000 && fell_back > 0,
+        "近道の一致・不一致・戻りのどれかが少なすぎる（近道 {used} / 一致 {matched} / 戻り {fell_back}）"
+    );
+}
+
+/// **`buf` を遅れて書くカーソルが、近道と組み立てを任意の順で交互に呼んでも、正規化キーとバイト一致する**
+/// （#1635）。近道は親の段をチェーンへ積むだけで `buf` には書かない。そのあとの組み立てが、
+/// 書いていない段を書き足す。2 つの索引を乱順に行き来し、巻き戻し・根の作り直し・索引の差し替えを混ぜる。
+/// 非 ASCII の段を含む fixture を使う（非 ASCII の段は、小文字化でバイト長が変わりうる）。
+#[test]
+fn path_cursor_materializes_lazily_between_shortcut_and_normalized() {
+    use crate::search::path_store::{PathCursor, PathStore};
+    use crate::search::query_plan::prepare_query_plan;
+
+    let stores = [
+        PathStore::build(boundary_fixture()),
+        PathStore::build(cursor_fixture()),
+    ];
+    let plans: Vec<_> = ["\\b", "a\\", "c:\\a\\b"]
+        .iter()
+        .map(|q| prepare_query_plan(q, SearchMode::Substring, &SearchOptions::default()).unwrap())
+        .collect();
+    let mut cursor = PathCursor::new();
+    let mut want = String::new();
+    let (mut shortcuts, mut builds) = (0usize, 0usize);
+    let mut seed = 0xD1B5_4A32_D192_ED03u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut s = 0usize;
+    for _ in 0..20_000 {
+        let r = next();
+        if r % 10 == 0 {
+            s = 1 - s;
+        }
+        let store = &stores[s];
+        let i = (r >> 8) as usize % store.len();
+        if (r >> 4) % 3 == 0 {
+            store.normalized_into(&mut want, i);
+            assert_eq!(cursor.normalized(store, i), want, "索引 {s} の index {i}");
+            builds += 1;
+        } else {
+            let plan = &plans[(r >> 16) as usize % plans.len()];
+            cursor.boundary_match(store, i, &plan.boundary_needle().unwrap());
+            shortcuts += 1;
+        }
+    }
+    assert!(
+        shortcuts > 5_000 && builds > 5_000,
+        "近道 {shortcuts} / 組み立て {builds}"
+    );
+}
+
+/// **照合オートマトンを作れない長い needle では近道を使わず、キーを組み立てる経路で同じ結果を返す**
+/// （#1635）。上限は `PathAutomaton` の `MAX_NEEDLE_LEN`。それを 1 バイト超える needle で確かめる。
+#[test]
+fn path_boundary_falls_back_when_needle_is_too_long_for_automaton() {
+    use crate::search::path_store::PathAutomaton;
+    use crate::search::query_plan::prepare_query_plan;
+
+    let name = "b".repeat(PathAutomaton::MAX_NEEDLE_LEN);
+    let leaf = format!("C:\\a\\{name}.exe");
+    let entries = entries_from_paths(&[("C:\\a", true), (leaf.as_str(), false)]);
+    let query = format!("a\\{name}");
+    assert_eq!(query.len(), PathAutomaton::MAX_NEEDLE_LEN + 2);
+    let plan =
+        prepare_query_plan(&query, SearchMode::Substring, &SearchOptions::default()).unwrap();
+    assert!(
+        plan.boundary_needle().is_none(),
+        "上限を超える needle で近道を使おうとした"
+    );
+    let results =
+        SearchEngine::new(entries).search(&query, 8, &empty_history(), SearchMode::Substring);
+    let got: Vec<&str> = results.iter().map(|r| r.path.as_str()).collect();
+    assert_eq!(got, [leaf.as_str()], "キーを組み立てる経路で一致しなかった");
 }

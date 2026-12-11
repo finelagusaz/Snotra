@@ -201,6 +201,12 @@ thread_local! {
 /// `find(n)` と、境界の照合（needle の最後の区切りを、親と子の間の区切りに重ねること）だけで決まる。
 /// 論証の正本は `formal/Snotra/Search/PathBoundary.lean` の `child_find_eq`、実物の `find` との照合は
 /// `search/tests/path.rs` の `path_boundary_matches_find_exhaustively` である。
+///
+/// **製品はこの状態を [`parent_match_state`] からではなく、照合オートマトンの状態から縮めて得る**
+/// （`super::path_store::PathAutomaton`・#1635）。Lean が証明するのは [`parent_match_state`] の形であり、
+/// 製品の経路はそれを通らない。両者の間は、`search/tests/path.rs` の
+/// `path_boundary_automaton_matches_reference_exhaustively` が全数の照合でつなぐ（オートマトンは自前のコードで
+/// 検知器を置けるので、Lean の対象にしない・`formal/CLAUDE.md`「使う場所の基準」）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ParentMatch {
     /// 親のキー自身が needle を含む（値は最初の出現の位置）。子のどれでも同じ位置で一致する。
@@ -217,6 +223,9 @@ pub(super) enum ParentMatch {
 ///
 /// 境界の区切りの位置 `b` は、`key` が `\` で終わるなら `|key| - 1`、そうでなければ `|key|` である
 /// （ドライブ直下の `c:\` の子には区切りを足さない）。
+///
+/// テストの参照実装である（製品の経路は [`ParentMatch`] の doc）。
+#[cfg(test)]
 pub(super) fn parent_match_state(key: &[u8], found: Option<usize>, head: &[u8]) -> ParentMatch {
     if let Some(pos) = found {
         return ParentMatch::Found(pos);

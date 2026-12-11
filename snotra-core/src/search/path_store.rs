@@ -59,9 +59,8 @@ use crate::index_tree::{
     walk_to_root,
 };
 use crate::indexer::AppEntry;
-use memchr::memmem::Finder;
 
-use super::scoring::{ParentMatch, child_match, parent_match_state};
+use super::scoring::{ParentMatch, child_match};
 
 /// 索引 1 件ぶんの圧縮表現（12 B）。`AppEntry`（56 B）から `target_path` の `String` を
 /// 落として親の index と `table` の id に置き換え、表示名は [`PathStore::names`] のアリーナ
@@ -445,7 +444,7 @@ impl TreeNodes for PathStore {
     }
 }
 
-/// 直前に組み立てた祖先のチェーンを持ち回るカーソル。
+/// 直前に載せた祖先のチェーンを持ち回るカーソル。
 ///
 /// **寿命は走査ではなくスレッドである**（[`with_cursor`] がスレッドローカルに置く）。
 /// そのため、カーソルは索引の差し替えをまたいで残る。チェーンが有効なのは同じ索引の中だけ
@@ -453,25 +452,34 @@ impl TreeNodes for PathStore {
 ///
 /// **索引はソート順に並んでいるので、隣り合うエントリは祖先をほぼ共有する。** 毎回根まで
 /// 辿って全部書き直すと、共有している部分を何度も書き直すことになる。チェーンを持ち回れば、
-/// 大半のエントリは**バッファを巻き戻して 1 段だけ書き足す**だけで済む。
+/// 大半のエントリは**チェーンを巻き戻して 1 段だけ積む**だけで済む。
 ///
 /// 親がチェーンに載っているかの判定は `u32` の線形走査（高々 [`crate::index_tree::CHAIN_CAP`] 個・実測の深さは平均
 /// 6.05 段）であり、メモリを追いかけない。外れたときは、チェーンに載っている最も深い祖先から
-/// 書き足す（載っていなければ根から作り直す）。ソート順では `a\b c`・`a\b.txt` が `a\b` とその子の
+/// 積み足す（載っていなければ根から作り直す）。ソート順では `a\b c`・`a\b.txt` が `a\b` とその子の
 /// 間に挟まるので、子の番で親が外れていることは多い。**順序が乱れた入力でも、索引をまたいでも、
 /// 結果は変わらない**（速さだけが落ちる）。
 ///
-/// チェーンの各段は、パスクエリの**親の照合状態**（[`ParentMatch`]）も持つ（#1631・
-/// [`with_parent_match`]）。状態は needle ごとの値なので、求めた検索の通し番号を添え、番号が
+/// **チェーンに載せることと、正規化キーを `buf` に書くことは分けてある**（#1635）。パスクエリの近道
+/// （[`with_parent_match`]）は親をチェーンに載せるが、キーは要らない。`buf` に書くのは、キーを貸す
+/// [`Self::normalized`] が呼ばれたときだけで、まだ書いていない段（`written` より深い段）を書き足す。
+///
+/// チェーンの各段は、パスクエリの needle を照合オートマトンに流した状態（`SegMatch`）も持つ
+/// （[`with_parent_match`]）。状態は needle ごとの値なので、求めた検索の通し番号を添え、番号が
 /// 違えば求め直す。
 ///
 /// 効く根拠は構築側と同じ性質である——`PathStore::build` で親解決の照合表を「直前の親の
 /// 使い回し」に替えたとき 152 → 23 ms になった。
 pub(super) struct PathCursor {
+    /// チェーンの先頭 `written` 段の正規化キー。
     buf: String,
-    /// いま `buf` に載っているチェーン。先頭が根で、末尾が直前に組み立てたエントリ。
+    /// いまのチェーン。先頭が根で、末尾が直前に載せたエントリ。
     /// index はすべて、`generation` が示す索引に属する。
     stack: Vec<ChainSeg>,
+    /// `buf` に書いてある段の数。**`written > 0` なら `buf.len() == stack[written - 1].len` である**
+    /// ——巻き戻しは `len` を信じて `buf` を切り詰めるので、ずれるとキーが黙って壊れる
+    /// （`search/tests/path.rs` の `path_cursor_materializes_lazily_between_shortcut_and_normalized`）。
+    written: usize,
     /// `stack` を組み立てた索引の [`PathStore::generation`]。0 は、まだどの索引も見ていないことを表す。
     generation: u64,
 }
@@ -480,21 +488,150 @@ pub(super) struct PathCursor {
 #[derive(Clone, Copy)]
 struct ChainSeg {
     index: u32,
-    /// その段まで書いた時点の `buf` の長さ。
+    /// その段まで書いた時点の `buf` の長さ。**`written` より浅い段でだけ有効である。**
     len: u32,
     /// `state` を求めた検索の通し番号（`QueryPlan::path_split`）。0 はまだ求めていない。
     match_id: u64,
-    /// この段を親とする子の照合に使う、親の照合状態。`None` はキーが ASCII でない（近道を使わない）。
-    state: Option<ParentMatch>,
+    /// この段のキーに needle を流した状態。
+    state: SegMatch,
 }
 
 impl ChainSeg {
-    fn new(index: usize, len: usize) -> Self {
+    fn new(index: usize) -> Self {
         Self {
             index: index as u32,
-            len: len as u32,
+            len: 0,
             match_id: 0,
-            state: None,
+            state: SegMatch::Poison,
+        }
+    }
+}
+
+/// 段のキー `K` に、パスクエリの needle の照合オートマトン（[`PathAutomaton`]）を流した状態（#1635）。
+#[derive(Clone, Copy, Debug)]
+enum SegMatch {
+    /// `K` が ASCII でない。近道を使わない（キーを組み立て、合成〈NFC〉してから照合する経路へ戻す）。
+    Poison,
+    /// `K` が needle を含む（値は最初の出現の位置）。
+    Found(u32),
+    /// `K` は needle を含まない。`q` は `front(K)`（`K` が `\` で終わればそれを除いたもの）を流した状態、
+    /// `front_len` はその長さ。子のキーは `front(K)` の後に `\` と子の 1 段を継いだものになる
+    /// （[`crate::index_tree::push_separator`] の規則）。
+    Run { q: u32, front_len: u32 },
+}
+
+/// パスクエリの needle の照合オートマトン（KMP の DFA）。検索 1 回に 1 度だけ作る（`QueryPlan::path_automaton`）。
+///
+/// 親の照合状態をこの状態で持つと、子の段の状態は、親の状態に子の 1 段のバイトだけを流して求まる。
+/// 子を持つフォルダごとにキー全体を組み立てて `find` する仕事が、段の長さに比例する仕事に替わる。
+///
+/// 表は行 `m`（needle の長さ）・列 256 で、要素は次の状態である。`m` に届いたら（一致したら）先へは
+/// 流さないので、行 `m` は持たない。
+pub(super) struct PathAutomaton {
+    m: usize,
+    table: Vec<u16>,
+}
+
+impl PathAutomaton {
+    /// 作る needle の長さの上限。表は `m × 256 × 2` B なので、貼り付けた長いクエリで打鍵ごとに大きな
+    /// 表を作らない。超えた needle では近道を使わない（結果は変わらない・
+    /// `search/tests/path.rs` の `path_boundary_falls_back_when_needle_is_too_long_for_automaton`）。
+    pub(super) const MAX_NEEDLE_LEN: usize = 1024;
+
+    /// needle `n` のオートマトン。`n` が空か [`Self::MAX_NEEDLE_LEN`] を超えるなら `None`。
+    pub(super) fn new(n: &[u8]) -> Option<Self> {
+        let m = n.len();
+        if m == 0 || m > Self::MAX_NEEDLE_LEN {
+            return None;
+        }
+        let mut table = vec![0u16; m * 256];
+        table[usize::from(n[0])] = 1;
+        // `x` は、`n[1..j]` を流したときの状態（不一致のときに戻る先の行）。
+        let mut x = 0usize;
+        for j in 1..m {
+            let (row_x, row_j) = (x * 256, j * 256);
+            table.copy_within(row_x..row_x + 256, row_j);
+            table[row_j + usize::from(n[j])] = (j + 1) as u16;
+            x = usize::from(table[row_x + usize::from(n[j])]);
+        }
+        Some(Self { m, table })
+    }
+
+    #[inline]
+    fn next(&self, q: usize, b: u8) -> usize {
+        usize::from(self.table[q * 256 + usize::from(b)])
+    }
+
+    /// `st` の段に、子の 1 段 `parts`（名前と拡張子。根なら `lead_sep` を偽にして根の 1 段）を継いだ段の状態。
+    ///
+    /// 流すバイトは正規化キーに書くバイトと同じにする——`/` は `\`、ASCII は小文字（[`push_segment`] の
+    /// ASCII の規則の写しである。`buf` へ書かずに流すために写してある。一致は `search/tests/path.rs` の
+    /// `path_boundary_automaton_matches_reference_exhaustively` が、正規化キーと照らして守る）。
+    #[inline]
+    fn feed(&self, st: SegMatch, lead_sep: bool, parts: [&[u8]; 2]) -> SegMatch {
+        // **一致した後も、段が ASCII でなければ近道を使わない。** 合成は `\` をまたがないが、出現の直後に
+        // 結合文字が続けば、合成で一致そのものが消える（`c:\e` と `C:\e` + U+0301）。
+        let ascii = || parts[0].is_ascii() && parts[1].is_ascii();
+        let (mut q, front_len) = match st {
+            SegMatch::Poison => return st,
+            SegMatch::Found(_) => return if ascii() { st } else { SegMatch::Poison },
+            SegMatch::Run { q, front_len } => (q as usize, front_len as usize),
+        };
+        let mut off = front_len;
+        // 最後に流したバイトが `\` なら、`front` はその手前である（キーが `\` で終わる段）。
+        let mut before_last = q;
+        let mut last_is_sep = false;
+        let sep: &[u8] = if lead_sep { b"\\" } else { b"" };
+        for part in [sep, parts[0], parts[1]] {
+            for &b in part {
+                if !b.is_ascii() {
+                    return SegMatch::Poison;
+                }
+                let b = if b == b'/' {
+                    b'\\'
+                } else {
+                    b.to_ascii_lowercase()
+                };
+                before_last = q;
+                q = self.next(q, b);
+                off += 1;
+                if q == self.m {
+                    let found = SegMatch::Found((off - self.m) as u32);
+                    return if ascii() { found } else { SegMatch::Poison };
+                }
+                last_is_sep = b == b'\\';
+            }
+        }
+        let (q, front_len) = if last_is_sep {
+            (before_last, off - 1)
+        } else {
+            (q, off)
+        };
+        SegMatch::Run {
+            q: q as u32,
+            front_len: front_len as u32,
+        }
+    }
+
+    /// 段の状態を、子の照合に使う形（[`ParentMatch`]）へ縮める。`head_len` は needle の最後の `\` の位置。
+    /// `None` は近道を使わないことを表す。
+    ///
+    /// `Boundary` の条件は「`front(K)` が `h`（needle の最後の `\` より前）で終わる」である。KMP の DFA では、
+    /// `\` を流した次の状態は「`front(K)` の接尾辞である needle の接頭辞のうち、次が `\` のものの最長 + 1」
+    /// になる。needle の `\` はどれも `|h|` 以下にあり、最も後ろが `|h|` なので、次の状態が `|h| + 1` に
+    /// なるのは `h` が接尾辞のときだけである（`h` が自己重複しても成り立つ）。
+    #[inline]
+    fn parent_match(&self, st: SegMatch, head_len: usize) -> Option<ParentMatch> {
+        match st {
+            SegMatch::Poison => None,
+            SegMatch::Found(pos) => Some(ParentMatch::Found(pos as usize)),
+            SegMatch::Run { q, front_len } => {
+                Some(if self.next(q as usize, b'\\') == head_len + 1 {
+                    ParentMatch::Boundary(front_len as usize - head_len)
+                } else {
+                    ParentMatch::Miss
+                })
+            }
         }
     }
 }
@@ -503,8 +640,8 @@ impl ChainSeg {
 pub(super) struct BoundaryNeedle<'a> {
     /// 検索 1 回ごとの通し番号。
     pub(super) search_id: u64,
-    /// needle 全体の照合器（`QueryPlan::path_finder`）。
-    pub(super) finder: &'a Finder<'static>,
+    /// needle の照合オートマトン（`QueryPlan::path_automaton`）。
+    pub(super) automaton: &'a PathAutomaton,
     /// needle の最後の `\` より前。
     pub(super) head: &'a [u8],
     /// needle の最後の `\` より後。
@@ -516,6 +653,7 @@ impl PathCursor {
         Self {
             buf: String::new(),
             stack: Vec::new(),
+            written: 0,
             generation: 0,
         }
     }
@@ -528,20 +666,21 @@ impl PathCursor {
     /// での検証は `search/tests/path.rs` の `path_store_cursor_matches_full_rebuild`（順・逆順・
     /// 乱順）、実 `index.bin` の全件での照合は同ファイルの
     /// `path_store_cursor_matches_normalize_entry_key_over_real_index`（**実インデックスが無ければ
-    /// 自動スキップ**）。索引をまたぐ場合は `path_store_cursor_discards_chain_across_stores`。
+    /// 自動スキップ**）。索引をまたぐ場合は `path_store_cursor_discards_chain_across_stores`、近道と
+    /// 交互に呼ぶ場合は `path_cursor_materializes_lazily_between_shortcut_and_normalized`。
     pub(super) fn normalized(&mut self, store: &PathStore, i: usize) -> &str {
         self.load(store, i);
+        self.materialize(store);
         &self.buf
     }
 
-    /// `i` をチェーンの末尾に載せる（`buf` が `i` の正規化キーになる）。
+    /// `i` をチェーンの末尾に載せる（`buf` には書かない）。
     fn load(&mut self, store: &PathStore, i: usize) {
         // 索引が替わっていたらチェーンを捨てる。**根の分岐より前に置く**（根の分岐も世代を
         // 記録する必要がある・`path_store_cursor_discards_chain_across_stores` の系列 2）。
         // `with_cursor` ではなくここで見るのは、テストが `normalized` を直接呼ぶからである。
         if self.generation != store.generation {
-            self.buf.clear();
-            self.stack.clear();
+            self.clear();
             self.generation = store.generation;
         }
         // 自分がもう載っている（近道が載せた親のキーを、履歴照合のために求め直す形など）。
@@ -551,14 +690,14 @@ impl PathCursor {
         }
         let parent = store.entries[i].parent;
         if parent == NO_PARENT {
-            self.load_root(store, i);
+            self.load_root(i);
             return;
         }
         match self.position(parent as usize) {
-            // 当たり: 親の段まで巻き戻す。共有している接頭辞は書き直さない。
+            // 当たり: 親の段まで巻き戻す。共有している接頭辞は積み直さない。
             Some(pos) => self.truncate_to(pos),
-            // 外れ: 載っている最も深い祖先まで巻き戻し、そこから書き足す。`chain[0]` は `i`
-            // 自身なので下の `append` へ譲る。
+            // 外れ: 載っている最も深い祖先まで巻き戻し、そこから積み足す。`chain[0]` は `i`
+            // 自身なので下の `push` へ譲る。
             None => {
                 let (root, chain, depth) = walk_to_root(store, i);
                 let found = (1..depth).find_map(|d| Some((d, self.position(chain[d] as usize)?)));
@@ -568,29 +707,32 @@ impl PathCursor {
                         d
                     }
                     None => {
-                        self.load_root(store, root);
+                        self.load_root(root);
                         depth
                     }
                 };
                 for d in (1..from).rev() {
-                    self.append(store, chain[d] as usize);
+                    self.stack.push(ChainSeg::new(chain[d] as usize));
                 }
             }
         }
-        self.append(store, i);
+        self.stack.push(ChainSeg::new(i));
     }
 
     /// 根 `root` だけのチェーンにする。
-    fn load_root(&mut self, store: &PathStore, root: usize) {
+    fn load_root(&mut self, root: usize) {
         if self.stack.first().is_some_and(|s| s.index as usize == root) {
             self.truncate_to(0);
             return;
         }
+        self.clear();
+        self.stack.push(ChainSeg::new(root));
+    }
+
+    fn clear(&mut self) {
         self.buf.clear();
         self.stack.clear();
-        store.push_own_segment(&mut self.buf, root);
-        self.buf.make_ascii_lowercase();
-        self.stack.push(ChainSeg::new(root, self.buf.len()));
+        self.written = 0;
     }
 
     /// `i` がチェーンの何段目に載っているか。
@@ -599,25 +741,39 @@ impl PathCursor {
         self.stack.iter().rposition(|s| s.index as usize == i)
     }
 
-    /// `pos` 段目より深い段を捨てる。
+    /// `pos` 段目より深い段を捨てる。`buf` は、書いた段を捨てるときだけ巻き戻す。
     #[inline]
     fn truncate_to(&mut self, pos: usize) {
-        self.buf.truncate(self.stack[pos].len as usize);
         self.stack.truncate(pos + 1);
+        if self.written > pos + 1 {
+            self.written = pos + 1;
+            self.buf.truncate(self.stack[pos].len as usize);
+        }
     }
 
-    /// 1 段ぶんを書き足してチェーンへ積む。**小文字化は書き足した範囲だけに当てる**——
+    /// まだ `buf` に書いていない段を書き足す。**小文字化は書き足した範囲だけに当てる**——
     /// 全体へ当て直すと、巻き戻しで節約したぶんを取り戻してしまう。
-    #[inline]
-    fn append(&mut self, store: &PathStore, idx: usize) {
-        push_separator(&mut self.buf);
-        let start = self.buf.len();
-        // 根でないことは呼び出し側が知っている（根は `load_root` が別に書く）ので、
-        // `push_own_segment` の分岐を通さず直に書く（全件走査で 1 段ごとに走るホットループである）。
-        push_segment(&mut self.buf, store.names.get(idx));
-        push_segment(&mut self.buf, &store.table[store.entries[idx].aux as usize]);
-        self.buf[start..].make_ascii_lowercase();
-        self.stack.push(ChainSeg::new(idx, self.buf.len()));
+    fn materialize(&mut self, store: &PathStore) {
+        for k in self.written..self.stack.len() {
+            let idx = self.stack[k].index as usize;
+            let start = if k == 0 {
+                // チェーンの先頭は常に根である（根だけが `load_root` で先頭に積まれる）。
+                self.buf.clear();
+                store.push_own_segment(&mut self.buf, idx);
+                0
+            } else {
+                push_separator(&mut self.buf);
+                let start = self.buf.len();
+                // 根でないことは分かっているので、`push_own_segment` の分岐を通さず直に書く
+                // （全件走査で 1 段ごとに走るホットループである）。
+                push_segment(&mut self.buf, store.names.get(idx));
+                push_segment(&mut self.buf, &store.table[store.entries[idx].aux as usize]);
+                start
+            };
+            self.buf[start..].make_ascii_lowercase();
+            self.stack[k].len = self.buf.len() as u32;
+        }
+        self.written = self.stack.len();
     }
 
     /// [`with_parent_match`] の本体（テストがカーソルを直に持ち、走査順を変えて試せるように分けてある）。
@@ -641,7 +797,8 @@ impl PathCursor {
         Some(child_match(state, name, ext, needle.tail))
     }
 
-    /// `parent` をチェーンに載せ、その親の照合状態を返す（この検索で初めて問われたときだけ求める）。
+    /// `parent` をチェーンに載せ、その親の照合状態を返す。状態がこの検索のものでない段は、
+    /// この検索の状態を持つ最も深い段（無ければ根）から末尾まで、オートマトンに流して求め直す。
     fn parent_match(
         &mut self,
         store: &PathStore,
@@ -649,15 +806,42 @@ impl PathCursor {
         needle: &BoundaryNeedle<'_>,
     ) -> Option<ParentMatch> {
         self.load(store, parent);
-        let key = self.buf.as_bytes();
-        let seg = self.stack.last_mut().expect("load は段を 1 つ以上載せる");
-        if seg.match_id != needle.search_id {
-            seg.state = key
-                .is_ascii()
-                .then(|| parent_match_state(key, needle.finder.find(key), needle.head));
-            seg.match_id = needle.search_id;
+        let id = needle.search_id;
+        let automaton = needle.automaton;
+        let last = self.stack.len() - 1;
+        if self.stack[last].match_id != id {
+            let mut k = last;
+            while k > 0 && self.stack[k - 1].match_id != id {
+                k -= 1;
+            }
+            let (mut st, from) = if k == 0 {
+                let root = self.stack[0].index as usize;
+                // 根の 1 段は `push_own_segment` と同じく前後の空白を落とす。
+                let seg = store.table[store.entries[root].aux as usize]
+                    .trim()
+                    .as_bytes();
+                let st = automaton.feed(SegMatch::Run { q: 0, front_len: 0 }, false, [seg, b""]);
+                self.stack[0].state = st;
+                self.stack[0].match_id = id;
+                (st, 1)
+            } else {
+                (self.stack[k - 1].state, k)
+            };
+            for seg in &mut self.stack[from..=last] {
+                let idx = seg.index as usize;
+                st = automaton.feed(
+                    st,
+                    true,
+                    [
+                        store.names.get(idx).as_bytes(),
+                        store.table[store.entries[idx].aux as usize].as_bytes(),
+                    ],
+                );
+                seg.state = st;
+                seg.match_id = id;
+            }
         }
-        seg.state
+        automaton.parent_match(self.stack[last].state, needle.head.len())
     }
 }
 

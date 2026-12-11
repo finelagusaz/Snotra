@@ -54,7 +54,10 @@
     - 製品の経路と参照実装の一致は、新規の全数テストが守る
 - `snotra-core/src/search/tests/path.rs`
   - `BOUNDARY_QUERIES` に `c:\e`・`\a\e` を足す
-  - 新規テスト `path_boundary_automaton_matches_parent_match_state_exhaustively`
+  - 新規テスト `path_boundary_automaton_matches_reference_exhaustively`（実装時に名前と照合の相手を替えた。
+    `parent_match_state` と照らすには `PathCursor::parent_match` をテストのために公開する必要があり、
+    `.claude/rules/rust.md` の可視性の規則に反する。そこで、既に `pub(super)` の `boundary_match` を通して、
+    葉の位置をキーを組み立てて合成してから `find` する参照と照らす形にした。縮約の誤りは、葉の位置の誤りとして現れる）
     - 小さい字母（`a`・`b`・`B`・`/`、根には空白とドライブ直下の `c:\` 形）で、根と、名前・拡張子に分けた段（段数 1〜3）の木を張る
     - その木を `PathStore` に入れ、親ごとに次の 2 つを照らす
       - `PathCursor` がオートマトンで求めた縮約
@@ -142,17 +145,17 @@
 
 ### フェーズ 1: テスト（Red）
 
-- [ ] `BOUNDARY_QUERIES` に `c:\e`・`\a\e` を足す
-- [ ] `path_boundary_automaton_matches_parent_match_state_exhaustively` を書く
-- [ ] `path_cursor_materializes_lazily_between_shortcut_and_normalized` を書く
-- [ ] `path_boundary_falls_back_when_needle_is_too_long_for_automaton` を書く
+- [x] `BOUNDARY_QUERIES` に `c:\e`・`\a\e` を足す
+- [x] `path_boundary_automaton_matches_reference_exhaustively` を書く（Red: 長い needle のテストだけが現行の実装で落ちた。他の 2 本と回帰の 2 クエリは現行の実装が満たす性質で、効き目は変異注入で測る）
+- [x] `path_cursor_materializes_lazily_between_shortcut_and_normalized` を書く
+- [x] `path_boundary_falls_back_when_needle_is_too_long_for_automaton` を書く
 
 ### フェーズ 2: 実装（Green）
 
-- [ ] `PathAutomaton`・`SegMatch` を `path_store.rs` に入れる
-- [ ] `PathCursor` の `buf` とチェーンを分け、`materialize` を入れる
-- [ ] `PathCursor::parent_match` をオートマトンへ替え、`BoundaryNeedle` と `QueryPlan` を替える
-- [ ] `parent_match_state` を `#[cfg(test)]` にする
+- [x] `PathAutomaton`・`SegMatch` を `path_store.rs` に入れる
+- [x] `PathCursor` の `buf` とチェーンを分け、`materialize` を入れる
+- [x] `PathCursor::parent_match` をオートマトンへ替え、`BoundaryNeedle` と `QueryPlan` を替える
+- [x] `parent_match_state` を `#[cfg(test)]` にする
 - [ ] 検証チェックリストを通す
 
 ### フェーズ 3: 計測と文書

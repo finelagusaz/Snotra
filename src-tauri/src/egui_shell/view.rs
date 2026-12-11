@@ -357,8 +357,8 @@ pub(crate) struct SearchInputParams {
 /// `src-tauri/clippy.toml` の `disallowed-methods` が禁じる（#900）。
 ///
 /// **適用位置は、3 値の唯一の消費者（下の `TextEdit`）を描くこの関数の入口に固定する**（#949）
-/// ——`update()` の中に置くと規範だけで守られ、破っても検知されない（#751）。**検査が守るのは「この関数の中」だけである**——`update()` 側でこの関数の呼び出し
-/// より前に visuals を読むウィジェットを足す退行は、検査から**原理的に見えない**（受容する残余・
+/// ——`update()` の中に置くと規範だけで守られ、破っても検知されない（#751）。**検査が守るのは「この関数の中」だけである**——呼び出し側（[`search_bar_ui`] と
+/// `update()`）でこの関数を呼ぶより前に visuals を読むウィジェットを足す退行は、検査から**原理的に見えない**（受容する残余・
 /// #949）。
 ///
 /// **観測点は `hint` クロージャである**——実コードのクロージャが子 `Ui` を受け取るのを流用する。
@@ -520,10 +520,6 @@ pub(crate) struct SearchBarInputs {
 ///
 /// `hint` には、入力欄を描くのと同じ font を渡す。hint を測る font と描く font が食い違うと、
 /// フォルダ現在地の中間省略が egui の省略と二重になる（#870）。
-///
-/// **バーの下に積む行（[`bar_rows_ui`]）との間に、`update()` は `ui` へ領域を取らない。** テストは
-/// 2 つの関数を続けて呼んで並びを再現するので、間に領域を取るウィジェットを足すと、その退行は
-/// テストから見えない。
 pub(crate) fn search_bar_ui(
     ui: &mut egui::Ui,
     visual: &crate::egui_shell::visual::VisualSnapshot,
@@ -570,7 +566,8 @@ pub(crate) fn search_bar_ui(
 ///
 /// **`RuntimeFrame` にも `LauncherController` にも触らない**ので、テストから実コードのまま
 /// 駆動できる。status 行の文言と、トーストを出すかは呼び出し側が決める——どちらも controller の
-/// 遷移の後の状態と、1 フレーム 1 回だけ読む値から作るため（`update()` の該当箇所）。
+/// 遷移の後の状態と、1 フレーム 1 回だけ読む値から作るため。
+#[must_use = "押されたトーストの操作を失う（egui のクリックはこのフレームで消費済み）"]
 pub(crate) fn bar_rows_ui(
     ui: &mut egui::Ui,
     visual: &crate::egui_shell::visual::VisualSnapshot,
@@ -1329,14 +1326,10 @@ impl EguiView for SearchWindowView {
             .try_state::<crate::egui_shell::UpdaterUiState>()
             .and_then(|st| st.0.lock().unwrap().toast());
         let has_toast = toast_row.is_some();
-        // 2 つの行の描画は `bar_rows_ui`（#1649）。
-        let toast_action = bar_rows_ui(
-            ui,
-            &visual,
-            self.controller.lang(),
-            overlay_text.as_deref(),
-            toast_row.as_ref(),
-        );
+        // 2 つの行の描画は `bar_rows_ui`（#1649）。**`search_bar_ui` からここまで、`ui` へ領域を
+        // 取らない**——テストは 2 つの関数を続けて呼んで並びを再現するので、間に領域を取る
+        // ウィジェットを足すと、その退行はテストから見えない。
+        let toast_action = bar_rows_ui(ui, &visual, l, overlay_text.as_deref(), toast_row.as_ref());
         if let Some(action) = toast_action {
             self.controller.handle_toast_action(action, &ctx);
         }

@@ -42,7 +42,7 @@ egui ベースの設定・about バイナリ crate。本体（`src-tauri`）と�
 
 **条件付きの前置ウィジェットは、後続の auto-id ウィジェットの id をフレーム間で不安定にする**。egui は「同じ矩形位置のウィジェットがパス間で別 id を持つ」と debug 限定の警告 `warn_if_rect_changes_id`（赤の 2px 枠。色は `Color32::RED` のハードコード。🔥 テキストと 1px 枠[`error_fg_color`]を描く `check_for_id_clash`＝**ID 重複**とは別物。既定ではどちらも赤）を出す。
 
-- **発生例（#456）**: フッターの status ラベル（「未保存の変更があります」）が `has_changes()` の切り替わりで出現/消失すると、その後に置いた RTL（右寄せ・矩形固定）アクションボタン群の auto-id 種がずれ、矩形は同じなのに id が変わって発火した（破棄押下でボタン周辺に赤枠が1フレーム）。debug 限定（`cfg!(debug_assertions)`）で release 不可視。
+- 例えば、出現/消失する前置ウィジェットの後ろに RTL（右寄せ・矩形固定）のウィジェットを置いた構成で発火する（矩形は同じまま id だけが変わる）。debug 限定（`cfg!(debug_assertions)`）で release 不可視（#456）。
 - **id を安定させるときは `UiBuilder::new().scope_id(Id::unique(...))`（`IdSource::Explicit`。egui 0.36 までの名前は `.id(Id::new(...))`）でコンテナに明示 id を与える**——`push_id` / `id_salt` では直らない。`IdSource::Child` は `unique_id = stable_id.with(next_auto_id_salt)` と**親の auto カウンタを混ぜる**ため、前置ウィジェット数の変化が依然 id に流入する。明示 id はこのカウンタ混入を断ち、配下 auto-id が安定する。`with_layout(layout, f)` は `scope_builder(UiBuilder::new().layout(layout), f)` の薄いラッパなので、`.scope_id()` を足すだけでレイアウト・挙動は不変。
 - **この id 不安定性は egui_kittest で headless 再現し、回帰テストで固定する**: `.click()` は press+release を 1 step 内で処理し過渡フレームを潰すため、ポインタイベントを `_step` 単位で個別に送り、各フレームの `output().shapes` に `Color32::RED` の rect_stroke が出ないことを検証する（`kittest_discard_no_rect_id_instability_warning`）。**適用範囲**: この赤枠検出は `check_for_id_clash`（ID 重複）の回帰も同時に捕捉する。
 
@@ -68,7 +68,7 @@ egui の `Modifiers` は `ctrl` / `alt` / `shift` / `mac_cmd` / `command` のみ
 - **has_changes()**: `draft != saved` で判定。Save/Discard ボタンの有効化に使用
 - **Discard**: `draft = saved.clone()` で全タブの編集を一括破棄
 - **Reset to default**: `draft = Config::normalized_default()` で既定値に戻す（saved は変更しない → has_changes() が true になり Save が必要）。`normalized_default()` は `apply_migrations()` 適用済みの「正規化済み（Option フィールドが全 Some）」既定値を返すため、`saved` との `PartialEq` がタブ遷移順序（DragValue の `get_or_insert`）に依存しない
-- **タブ別ダーティ点（`•`）: Config に新セクションを追加したら `app.rs` の `SECTION_TABLE` も更新する**: ダーティ点は `SECTION_TABLE`（Config セクション → TabId 対応表、SSOT）から導出しており、更新は 1 箇所で足りる。**更新漏れを検出する機構は無い**——`section_table_covers_all_config_fields` の `..` なし destructure が強制するのは「新フィールドを一度は目にすること」だけで、`新フィールド: _,` の 1 行を足せばコンパイルは通り、`SECTION_TABLE` が古いまま 2 本とも緑になる（2026-08-09 実測・#1008）。適用範囲の正本は同テストと `SECTION_TABLE` の doc
+- **タブ別ダーティ点（`•`）: Config に新セクションを追加したら `app.rs` の `SECTION_TABLE` も更新する**: ダーティ点は `SECTION_TABLE`（Config セクション → TabId 対応表、SSOT）から導出しており、更新は 1 箇所で足りる。**更新漏れを検出する機構は無い**——`section_table_covers_all_config_fields` の `..` なし destructure が強制するのは「新フィールドを一度は目にすること」だけで、`新フィールド: _,` の 1 行を足せばコンパイルは通り、`SECTION_TABLE` が古いまま 2 本とも緑になる（#1008）。適用範囲の正本は同テストと `SECTION_TABLE` の doc
 
 ### 保存フロー
 
@@ -161,8 +161,8 @@ OpenerRule のターゲットは文字列プレフィックスで種別を表現
 
 `egui_kittest` は AccessKit ツリー（操作・状態）の検証に限る。**レイアウト・レンダリング欠陥**
 （#399 型のベースラインずれ・フォント混在・overflow 等）は**引き続き人手の視覚スモークが唯一の検知手段**。
-wgpu スナップショット比較は評価の結果**採用しない**（フォント/GPU/driver 依存で CI flaky、かつ環境差を
-吸収する threshold が #399 型欠陥そのものをマスクするため ROI が低い。#440 の判断）。CI に GPU 依存を
+wgpu スナップショット比較は**採用しない**（フォント/GPU/driver 依存で CI flaky、かつ環境差を
+吸収する threshold が #399 型欠陥そのものをマスクするため ROI が低い。#440）。CI に GPU 依存を
 持ち込まないため dev-dependency は `default-features = false`（wgpu/snapshot/x11 を引き込まない）。
 
 ## 本体との連携パターン

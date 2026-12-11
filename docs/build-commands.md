@@ -8,8 +8,8 @@
 
 - 素の `--` は、npm.ps1 の経路によっては PowerShell に取り除かれる。すると `-Opt` が npm に吸われ、スクリプトには値だけが届く。npm script の入口の `.ps1` は位置引数を拒むので、名前の付かない値は束縛エラーで止まる（#1366）。スイッチだけの引数（`-PostToPr` など）は値を残さないので、黙って消える
 - `'--'` はどのシェルでも同じに届く。`.ps1` の入口（`scripts/*.ps1` を呼ぶ npm script）の例は、この形で書く
-- 入口が node のスクリプト（`verify:tree`・`merge:pr`）でも同じである。素の `--` では、npm が `--sha` などを自分の設定として読み、スクリプトを起動せずに止まる（2026-11-14 実測・PowerShell 7.6 / npm 12.2）
-- カンマ区切りの値（`--categories A,C`）は、PowerShell では `'A,C'` と引用する。素のままだと配列になり、`A C` として届く（同日実測）
+- 入口が node のスクリプト（`verify:tree`・`merge:pr`）でも同じである。素の `--` では、npm が `--sha` などを自分の設定として読み、スクリプトを起動せずに止まる（実測・PowerShell 7.6 / npm 12.2）
+- カンマ区切りの値（`--categories A,C`）は、PowerShell では `'A,C'` と引用する。素のままだと配列になり、`A C` として届く（実測）
 - `-- --` と重ねない。`--` を残す経路では、余った `--` がスクリプトへ届く
 
 ## 変更後の検証チェックリスト（必須・スキップ不可）
@@ -20,7 +20,7 @@
 
 ### A. Rust ファイル（`*.rs`）を変更した場合
 
-**これらのコマンドが走る Rust の版は、`rust-toolchain.toml` が決める**（#1161）。ローカルでも CI でも rustup がこのファイルを読んで版を上書きするので、手元の緑は CI の緑と同じ判定器で得たものになる。版を固定していなかった頃は、ローカルの Rust が CI より古いと、手元に存在しない lint で CI だけが赤くなった（2026-08-21 実測）。版を上げる契機は `/deps-update` が持つ。
+**これらのコマンドが走る Rust の版は、`rust-toolchain.toml` が決める**（#1161）。ローカルでも CI でも rustup がこのファイルを読んで版を上書きするので、手元の緑は CI の緑と同じ判定器で得たものになる。版を上げる契機は `/deps-update` が持つ。
 
 ```bash
 cargo fmt --all -- --check                                                             # 必須: 整形（#858・修復は `cargo fmt --all`）
@@ -36,14 +36,13 @@ cargo doc --workspace --no-deps --document-private-items                        
 
 - **変更した crate のテストは、ローカルで必ず走らせる。** 変更していない crate のテストは、ローカルでは任意である。CI の rust-check が、`.md` 以外を変える PR ごとに、workspace の全 crate のテストを実行する（「CI/CD メモ」）
 - **エージェントが確認のために手で打つときは、`-q` を付けてよい**（`cargo test -p snotra -q` 等）
-  - 省かれるのは、cargo の進捗行と、成功したテストの逐一の報告だけである。失敗の証拠は一つも落ちない。panic メッセージ・`assert_eq!` の left/right・`failures:` の一覧・`test result: FAILED`・非ゼロの exit は、いずれも残る（2026-08-13 に使い捨ての crate で実測）
-  - 出力量は、`cargo test -p snotra` の 276 行 / 22,235 文字に対し、`-q` では 8 行 / 411 文字だった
+  - 省かれるのは、cargo の進捗行と、成功したテストの逐一の報告だけである。失敗の証拠は一つも落ちない。panic メッセージ・`assert_eq!` の left/right・`failures:` の一覧・`test result: FAILED`・非ゼロの exit は、いずれも残る
   - カテゴリ A のコードブロックの必須行へは `-q` を足さない。CI の実行形と同じ形に揃えておくためである
 - **fmt が赤いときは `cargo fmt --all` を打つ**（#858）
   - 検査（`cargo fmt --all -- --check`）と修復（`cargo fmt --all`）は別のコマンドで、`--check` は直さない
   - 差分を読んで手で直さない。機械が持つ判定を、人が写す作業になるからである
-  - 整形の様式は rustfmt の既定とし、`rustfmt.toml` を置かない。初期コミットの drift は 0 で、様式は最初から既定だった。行幅・ヒューリスティクス・style edition を変えた設定と既定の 7 通りを比べ、既定（460 ハンク）より有意に減るものは無かった（最小は `max_width = 110` の 459。style edition を 2015 / 2018 / 2021 に固定するとどれも 495 で、edition の移行は drift の原因ではない）（#861）
-- カテゴリ A のコマンドは、いずれも CI（`ci.yml` の rust-check）が PR で自動実行する（「CI/CD メモ」の対応表）。ローカルで自動実行する仕組みは無い（編集後フックは 2026-09-29 に撤去した）
+  - 整形の様式は rustfmt の既定とし、`rustfmt.toml` を置かない。行幅・ヒューリスティクス・style edition を変えた設定と既定の 7 通りを比べ、既定より整形差分（drift）が有意に減るものは無かった。edition の移行も drift の原因ではなかった（#861）
+- カテゴリ A のコマンドは、いずれも CI（`ci.yml` の rust-check）が PR で自動実行する（「CI/CD メモ」の対応表）。ローカルで自動実行する仕組みは無い
 - **`check` / `clippy` には `--workspace` を使う**（#500）
   - crate 名を `-p` で列挙すると、`Cargo.toml` の `members` の写しになる。5 つ目の crate を足したとき、CI と本ファイルが同じ誤りを共有し、気づかれないまま漏れる。`--workspace` なら、cargo に SSOT を読ませられる
   - 一方、`cargo test -p <crate>` は「編集した crate → そのテスト」の対応なので、`-p` のまま残す（`--workspace` にすると、編集していない crate のテストまで走る）
@@ -79,18 +78,18 @@ npm run smoke:egui          # 必須: egui show/hide スモーク（hotkey 注�
 ```
 
 - `test:powershell` は、Pester 6.0.1 を `target/pester/` へ固定の版で取得し、グローバル環境を変えない。統合テストが使う本体は `cargo metadata` の `target_directory` から導くので、`CARGO_TARGET_DIR` に追随する。未ビルドなら、先に `cargo build -p snotra` を実行する。別の本体を検査するときだけ、`npm run test:powershell '--' -ExePath <path>` と打つ
-- **実バイナリを起動する検査の前に、`cargo build -p snotra` を打つ。** `cargo test` がビルドするのはテストターゲットであって、`target/debug/snotra.exe` ではない。危ないのは「未ビルド」より「古いまま在る」ほうである。検査は成功したまま、変更前の挙動を測って赤や緑を出す（#835 では 2 時間前のバイナリを測り、直したはずの伸縮を FAIL として観測した）
+- **実バイナリを起動する検査の前に、`cargo build -p snotra` を打つ。** `cargo test` がビルドするのはテストターゲットであって、`target/debug/snotra.exe` ではない。危ないのは「未ビルド」より「古いまま在る」ほうである。検査は成功したまま、変更前の挙動を測って赤や緑を出す（#835）
 - E2E テストは無い。自動回帰の最低線は `smoke:egui` で、残りは手動の GUI smoke（カテゴリ D）が見る
 - **「通常の CI が緑」だけで、smoke 済みと読まない**
   - `npm test` は通常の PR CI（`ci.yml`）で自動実行されるが、`smoke:startup` / `smoke:egui` は通常の PR CI では走らない
-  - `src-tauri`・`snotra-egui-runtime`（描画ループを所有する・#701 で追加）・`snotra-egui-raster`（その CPU ラスタ）・依存の manifest / lockfile などを含む変更では、`Smoke` workflow（`smoke.yml`）が paths によって自動起動し、両 smoke を実行する。paths の外の変更で回したいときは、`workflow_dispatch`（手動実行）を使う
-  - **CI に検証を委ねるなら、その job が実際に何を実行したかを確かめる。** #671 のサイクルでは、`Smoke` が 5 run 続けて緑のまま、results の検証を skip していた。この事例は #686 が `-RequireResults` で機構にし、#804 が「results の検査を無条件に要求する」形へ格上げした（「スモーク運用メモ」節）。それでも、「緑」が「検査が走った」を意味しない形は、ほかにも作れる。委ねる前に、その job のステップと渡す引数を読む
+  - `src-tauri`・`snotra-egui-runtime`（描画ループを所有する・#701）・`snotra-egui-raster`（その CPU ラスタ）・依存の manifest / lockfile などを含む変更では、`Smoke` workflow（`smoke.yml`）が paths によって自動起動し、両 smoke を実行する。paths の外の変更で回したいときは、`workflow_dispatch`（手動実行）を使う
+  - **CI に検証を委ねるなら、その job が実際に何を実行したかを確かめる**（#671）。「緑」が「検査が走った」を意味しない形は作れる。委ねる前に、その job のステップと渡す引数を読む
 
 ### D. UI のスタイル・レイアウト・テキスト表示に影響する変更（A／B／C に追加）
 
 `cargo run -p snotra` で起動し、overflow・clipping・フォントのレンダリングを目視で確かめる。PR を作る前に必須である。
 
-**該当するかは、「表示に関わるコードを触ったか」ではなく、「変えたのが表示の見た目か」で決める**（判定を拡張子で決めない・#558 の裏返し）。該当の判定は広げる向きにも外れ、そちらは安全側ではない。エージェントは `smoke:manual` を実行できないので、該当と読めば、そのまま人間への申し送りになる。過大な申し送りは、本当に要る項目を埋もれさせる。#1106 は起動を止めるゲートを足しただけで、描画を 1 ピクセルも変えていない。それなのに「表示経路を触った」ことを理由に該当と誤認し、PR 本文とマージ後の commit message へ「未実施」と書き残した（この節の発火条件を読み直すまで気づかなかった）。
+**該当するかは、「表示に関わるコードを触ったか」ではなく、「変えたのが表示の見た目か」で決める**（判定を拡張子で決めない・#558 の裏返し）。該当の判定は広げる向きにも外れ、そちらは安全側ではない。エージェントは `smoke:manual` を実行できないので、該当と読めば、そのまま人間への申し送りになる。過大な申し送りは、本当に要る項目を埋もれさせる（#1106）。
 
 ```powershell
 npm run smoke:manual              # 項目の読み上げ・判定の記録・trace の並置（#749）
@@ -99,7 +98,7 @@ npm run smoke:manual '--' -PostToPr # 記録を PR コメントへ投稿する
 ```
 
 - **trace には性質の違う 2 つが載る。混ぜて読まない**（#757）
-  - presence（イベントが出たか）は診断であって、合否ではない（#671 PR A′ では、`egui_results:hide` が出たのにウィンドウは残り、presence を見る smoke は緑のまま通した）
+  - presence（イベントが出たか）は診断であって、合否ではない（#671）
   - H1 / H4 / H5 の不変条件は、「起きてはならないことが起きていないか」を見るので、合否の判定に使える。判定は `scripts/lib/SnotraTraceInvariants.psm1` が持つ（Pester で実測。`smoke:egui` の orphan 検出と同じ導出を共有する）
 - **項目の合否は、目視と trace の両方で決める。** trace が緑でも目視が赤なら赤であり、逆も同じである。記録は、両者の不一致を専用の節で名指しする
 - **SKIP を見たら合格と読まず、記録に併記された理由を確かめる。** SKIP は「判定できなかった」であって、合格ではない。「該当イベントが無い」「`rows` が読めない」「main の可視状態が未観測」「hide ウィンドウが閉じていない」「parse できなかった行がある」は、すべて SKIP として現れる
@@ -122,7 +121,7 @@ npm run check:colors '--' -Interactive    # 判定せず起動し、目視項目
 - **CI では走らない。** GUI を要するので、`ci.yml` にも `smoke.yml` にも入っておらず、明示的に起動したときだけ動く（エージェントも起動できる。画面がロックされているときを除く）。そのため、`[visual]` の色に効く変更は、CI が緑でも未検証である
 - **既定色での確認は、この検証にならない。** config の既定 `#282828` は `snotra-egui-runtime` の `CLEAR_COLOR` と一致するので、色が届いていなくても正常に見える（原理は `docs/development-principles.md`「config の値は、読まれなくても誰も気づかない」）
 - **自動判定するのは、各ウィンドウが「見せねばならない」と宣言した色である**（#953）。main は背景と入力欄の背景、results は背景を宣言する
-  - 判定は「ウィンドウ全体の最頻色が期待色か」ではない。その前提（背景はウィンドウで最も広い色）は、main ウィンドウでは偽である。入力欄の塗りが背景より広く（実測 37.6% > 33.3%）、旧来の判定では、main はどんな背景色を指定しても赤だった
+  - 判定は「ウィンドウ全体の最頻色が期待色か」ではない。その前提（背景はウィンドウで最も広い色）は、main ウィンドウでは偽である。入力欄の塗りが背景より広い
   - 下限の占有率は、宣言ごとに持つ（main 15% / results 50%・実測に対して 1.5〜2.5 倍の余裕）。「最頻である」は「下限以上」を含意するが、逆は成り立たない。一律の小さな下限にすると、results の検出力が落ちる
   - 合否に依らず、色ごとの実測の占有率を出す。そのため、レイアウトのドリフトは、失敗になる前に「余裕の縮小」として見える
   - 判定の述語は `scripts/lib/SnotraWindowColors.psm1` が持つ（Pester が、述語と配備される下限の両方を測る）。宣言を呼び出すのは `scripts/visual-check-colors.ps1` である（#953）
@@ -153,14 +152,14 @@ pwsh -File scripts/visual-input-metrics.ps1 -KeepShots        # 撮ったウィ�
 - **合否を出さない。ツールであって、検査ではない。** 出るのは「欄の内側 / キャレットの高さ / 上下余白 / Skew」の表で、読むのは人間である
   - 毎回の作業では走らせない。使う契機は、egui / epaint を上げたとき・入力欄の描画や行高やフォント登録に触ったとき・「見え方が変わった気がする」と報告を受けたときである
 - **判定を持たせない理由**: フォント依存の 1px の非対称が、構造的に残る（#1045）。閾値を置けば、「常に緑」か「常に赤」のどちらかになる。永久に赤いゲートは、ゲートが無いのと機能的に同じである（`check:colors` が #953 で旧述語を捨てたのと同じ形）
-- **Rust 側の検査では届かない領域を見る。** `view.rs` の `input_text_sits_vertically_centered_for_both_body_and_hint` は、egui の論理座標で galley を縛る。しかし、実機のフォント解決・softbuffer のラスタライズ・DPI は通らない。2026-08-11 の実測では、論理座標では 8 フォントすべてが対称だったのに、実機では 4 種が 1px ずれていた（Windows 既定の Yu Gothic UI と Segoe UI が、両方ともずれる側だった）
-- **変更の前後で撮り、突き合わせる。** egui 0.36.1 への更新では、8 フォントの値が 0.35.0 と寸分違わないことを、この形で確かめた
+- **Rust 側の検査では届かない領域を見る。** `view.rs` の `input_text_sits_vertically_centered_for_both_body_and_hint` は、egui の論理座標で galley を縛る。しかし、実機のフォント解決・softbuffer のラスタライズ・DPI は通らない
+- **変更の前後で撮り、突き合わせる。**
 - 判定ロジックは `scripts/lib/SnotraInputMetrics.psm1`（純関数・Pester が測る）が、起動とキャプチャは `scripts/visual-input-metrics.ps1` が持つ。値の意味と読み方は、モジュールの doc が正本である
 - `check:colors` と同じく、CI では走らない・ユーザーの実 config には触れない（`SNOTRA_CONFIG_DIR` で `target/visual-input-metrics/` を指す）・画面ロック中は実行できない
 
 #### エージェントが目視項目を自分で実施するとき
 
-`smoke:manual` を実行できないのは、合否の記録に `Read-Host` を使うからである。目視項目の実体（アプリを操作して表示を観測する）は、エージェントも実施できる（#836 で 11 項目・#870 で日英 2 本の実績）。実施するなら、以下に従う。
+`smoke:manual` を実行できないのは、合否の記録に `Read-Host` を使うからである。目視項目の実体（アプリを操作して表示を観測する）は、エージェントも実施できる（#836 / #870）。実施するなら、以下に従う。
 
 - **`scripts/lib/SnotraSmoke.psm1` の関数だけで組む。**
   - `New-SnotraVerificationProfile` / `Start-SnotraProcess` / `Wait-SnotraWindow` / `Set-SnotraForegroundWindow` / `Send-SnotraKey` / `Get-SnotraWindowCapture` で、使い捨てプロファイルの seed から、打鍵注入・ウィンドウ矩形のキャプチャまでが完結する
@@ -168,12 +167,12 @@ pwsh -File scripts/visual-input-metrics.ps1 -KeepShots        # 撮ったウィ�
 - **撮る前に、その入力が分岐へ入っているかを確かめる**（#872）。中間省略・overflow・clipping は、入力が短ければ起きず、正常に見える画像が撮れてしまう。分岐へ確実に入る fixture を用意して、初めて測ったことになる（`AGENTS.md`「検証の作法（全タスク共通）」の「観測形が対象を含むか」の視覚版）
 - **高さの判定に `GetWindowRect` を使わない。** 不可視のリサイズ枠を含むので、2 行のウィンドウが 1 行の 2 倍にならない（実測 118 / 64 に対し、`DwmGetWindowAttribute` の `EXTENDED_FRAME_BOUNDS` は 110 / 56）。位置の判定は `GetWindowRect` でよい（クランプが渡す物理 outer 座標系と同じ）。作業領域は、プロセスを PER_MONITOR_AWARE_V2 にしてから、`MonitorFromWindow` + `GetMonitorInfoW` の `rcWork` を読む
 - **人間の反応時間より短い時限を、手作業のシナリオに要求しない。**
-  - 単純反応時間は約 200ms である。それより短い時限（#745 の blur 猶予は 100ms）の内側に手作業を差し込むシナリオは、原理的に実行できない。#745 では、計画レビュー 5 体を通してなお 3 本がこの形で書かれ、実機で初めて不能と分かった
+  - 単純反応時間は約 200ms である。それより短い時限（#745 の blur 猶予は 100ms）の内側に手作業を差し込むシナリオは、原理的に実行できない
   - 注入での代替も当てにしない。`SetForegroundWindow` は、バックグラウンドからの呼び出しを OS が制限する。PowerShell からの呼び出し自体にも 165ms かかる（実測）
   - 時限より短いウィンドウが要るなら、その不変条件は純粋核のテストへ降ろす（実機は回帰確認だけを担う、と適用範囲を明記して分担する）
-- **ウィジェットの位置を知らないまま操作するなら、当たり判定は「副作用が起きたか」で行う。** Tab の回数を 1 つずつ増やして Space を打ち、観測できる副作用（レジストリ値・ファイル・trace）が変化した回数を当たりとする。外れたときは何も起きないので、誤検知が構造的に起きない（#1210 で設定アプリのチェックボックスへ到達した）。座標のクリックと違い、レイアウトが動いても壊れない
-- **「プロセスが動いている」は、起動経路の証拠にならない。** どの契機で立ち上がったかを主張するなら、その契機の時刻との差を測る（#1210 のサインイン起動は、対話ログオン `Win32_LogonSession` の `StartTime` と `Process.StartTime` の差 53.9 秒で裏づけた）。存在だけを見ると、別の経路で立ち上がった同名のプロセスと区別できない
-- **OS のモーダルループ中（`frame.drag_window()` のドラッグ等）の値を、単発の観測で判定しない。** 合成したマウス移動への追従が不安定で、同じ手順・同じバイナリでも、ウィンドウの top が 956 と 1050 の間で揺れた（最終位置は毎回安定していた）。差を示せるのは、実装の有無を切り替える対照実験だけである
+- **ウィジェットの位置を知らないまま操作するなら、当たり判定は「副作用が起きたか」で行う。** Tab の回数を 1 つずつ増やして Space を打ち、観測できる副作用（レジストリ値・ファイル・trace）が変化した回数を当たりとする。外れたときは何も起きないので、誤検知が構造的に起きない（#1210）。座標のクリックと違い、レイアウトが動いても壊れない
+- **「プロセスが動いている」は、起動経路の証拠にならない。** どの契機で立ち上がったかを主張するなら、その契機の時刻との差を測る（#1210 のサインイン起動は、対話ログオン `Win32_LogonSession` の `StartTime` と `Process.StartTime` の差で裏づけた）。存在だけを見ると、別の経路で立ち上がった同名のプロセスと区別できない
+- **OS のモーダルループ中（`frame.drag_window()` のドラッグ等）の値を、単発の観測で判定しない。** 合成したマウス移動への追従が不安定である（最終位置は安定していた）。差を示せるのは、実装の有無を切り替える対照実験だけである
 
 判定者は分ける。ピクセル値やウィンドウの可視性のように決定的なものは、exit code を返す検査へ寄せる。「読めるか」のような非決定的な判断は、調査のツールに留める。実行の前に、フォアグラウンドウィンドウへ入力を送ることと、キーボードから手を離してほしい時間を、人へ明示的に伝える。
 
@@ -229,7 +228,7 @@ npm run governance:check    # 必須: ガバナンス文書の決定的検査（
 
 - ローカルでこのコマンドを実行するか、PR CI の `governance-check` job（skip-ci の対象外・常時実行）に委ねる
 - 検査の実体は、`scripts/governance-check.mjs`（facade）と、`scripts/governance/checks/` 配下の各ファイルである
-  - **検査の一覧は、`checks/` ディレクトリの走査が SSOT である**（`scripts/governance/registry.mjs`）。ファイルを置けばそのまま検査になり、範囲を手で書く面が無い。旧来はファイル冒頭のコメント見出しへ範囲を手で書いていたので、黙って古くなった（「G-module-index〜G-config-reachability」と書いたまま、実際は G-check-skill-enumeration まで増えていた・#812。per-check への分割（#1088）が、範囲の手書きそのものを消した）
+  - **検査の一覧は、`checks/` ディレクトリの走査が SSOT である**（`scripts/governance/registry.mjs`）。ファイルを置けばそのまま検査になり、範囲を手で書く面が無い（#812・#1088）
   - 関連する判断の在りか: config フィールドの到達性は `docs/development-principles.md`「config の値は、読まれなくても誰も気づかない」
   - 意味の判断（責務の妥当性・CI 対応表のトリガーと網羅・メモリの整合）は、`/health-check` に残る
 
@@ -257,7 +256,7 @@ npm run plan:check               # /implement の入口と /start-issue の承�
 ```
 
 - **`race:boundaries` の `--base` は省略できない。** 分岐元が `main` なら、`git fetch` を済ませてから `origin/main` を渡す（起点の選び方は `AGENTS.md`「検証の作法（全タスク共通）」）。別の feature ブランチから切ったブランチでは、その分岐元を渡す。差分と未追跡のファイルがともに空なら、非ゼロで止まる。未コミット分が落ちる素の `git diff` を許さないためである（`..` / `...` の 2 点形が作業ツリーを見ない罠は、「検証の作法」の一般則と同根・#922）。出力の仕様（種別の定義・検出パターン・0 件の明示）は `scripts/race-boundaries.mjs` が SSOT で、候補の読み方と 0 件の意味は `/race-check` が持つ
-- **`prose:sweep` は、失敗を 0 件として印字しない**（`git grep` の失敗は exit 1、引数の誤りは exit 2）。出力の仕様（面の分類・語ごとの 0 件・★未掲載・☆行未掲載）は `scripts/prose-sweep.mjs` が SSOT で、★・☆ の裁き方は `/plan-review` が持つ。PowerShell から打つときは、「PowerShell で npm run へ引数を渡すとき」に従う（#1300 では `--plan` が npm に吸われて黙って消えた）。見出し行に `--plan なし` と出るので、落ちたことは出力で分かる
+- **`prose:sweep` は、失敗を 0 件として印字しない**（`git grep` の失敗は exit 1、引数の誤りは exit 2）。出力の仕様（面の分類・語ごとの 0 件・★未掲載・☆行未掲載）は `scripts/prose-sweep.mjs` が SSOT で、★・☆ の裁き方は `/plan-review` が持つ。PowerShell から打つときは、「PowerShell で npm run へ引数を渡すとき」に従う。従わないと `--plan` が npm に吸われて黙って消えうる（#1300）。見出し行に `--plan なし` と出るので、落ちたことは出力で分かる
 - **`merge:pr` は書き込み（マージと、exit 0 の後の、本体がマージしたブランチに居るときの `main` への切り替えとローカルブランチの削除、本体のローカル `main` の fast-forward）を伴う。** ただし `--dry-run` を付けたときは、マージ前の検査だけを行い、マージせずに止まる（#1318）。人が `/merge-pr` で起動するもので、終了コードの意味と次の一手は `/merge-pr` が、使い方と構造は `scripts/merge-pr.mjs` が持つ
 - **`plan:check` の不成立は exit 3 で、exit 1 ではない。** 0 と 3 以外はすべて「判定できない」と読む（node がロードの前に落ちると 1 になるので、1 を不成立に使うと区別できない）。判定の述語の正本は `scripts/plan-check.mjs` で、結果をどう読むかは `/implement`「1a」と `/start-issue`「5c. 承認」が持つ
 
@@ -295,11 +294,11 @@ npm run measure:memory:stages     # メモリ実測（起動→表示→検索�
 npm run tauri build              # リリースビルド（NSIS バンドル。`prepare:sidecar` で binaries/ を用意してから）
 ```
 
-`tests/memory_footprint.rs` の `--test-threads=1` は外せない。計数アロケータは `static AtomicUsize` のプロセス大域であり、並列に実行すると、2 つのテストが計数器を奪い合う。失敗にはならず、もっともらしい数値が出るので、内部矛盾（規模に対する単調性の破れ・`live 0.00 MiB`）に気づかなければ、そのまま結論に使ってしまう（2026-08-07 実測。詳細は PERFORMANCE.md の「索引の常駐の内訳」）。
+`tests/memory_footprint.rs` の `--test-threads=1` は外せない。計数アロケータは `static AtomicUsize` のプロセス大域であり、並列に実行すると、2 つのテストが計数器を奪い合う。失敗にはならず、もっともらしい数値が出るので、内部矛盾（規模に対する単調性の破れ・`live 0.00 MiB`）に気づかなければ、そのまま結論に使ってしまう（詳細は PERFORMANCE.md の「索引の常駐の内訳」）。
 
-`npm run bench:startup` は、release の本体を測る。先に `cargo build --release -p snotra` を打つこと。`cargo test` はテストターゲットしかビルドせず、古い本体が在ると、検査は成功したまま変更前の挙動を測る（#835 で 2 時間前のバイナリを測った）。出力は区間ごとの min / p50 / max で、最小値にまとめない。このハーネスが答える問いは、「起動が何 ms か」ではなく「分散がどの区間にあるか」だからである（詳細は PERFORMANCE.md）。
+`npm run bench:startup` は、release の本体を測る。先に `cargo build --release -p snotra` を打つこと。`cargo test` はテストターゲットしかビルドせず、古い本体が在ると、検査は成功したまま変更前の挙動を測る（#835）。出力は区間ごとの min / p50 / max で、最小値にまとめない。このハーネスが答える問いは、「起動が何 ms か」ではなく「分散がどの区間にあるか」だからである（詳細は PERFORMANCE.md）。
 
-`-ExePath` の既定を持つ起動ハーネスも、既定の本体を `test:powershell` と同じ形で導く（対象の正本は `scripts/lib/SnotraSmoke.Tests.ps1` の既定 ExePath の検査、debug か release かは各スクリプトの既定）。起点はスクリプトが置かれたリポジトリであって、cwd ではない。そのため、worktree から既定のまま回せば、worktree の本体を測る（#1179。以前は絶対パスが直書きされており、別の作業コピーを黙って測りながら緑を返していた）。測った本体の出し方は、`Resolve-SnotraCargoExecutable` の doc が正本である。別の本体を指すときだけ `-ExePath <path>` を渡す。明示した相対パスは、これらのハーネスでは（`test:powershell` と違い）cwd 相対のまま解釈される。
+`-ExePath` の既定を持つ起動ハーネスも、既定の本体を `test:powershell` と同じ形で導く（対象の正本は `scripts/lib/SnotraSmoke.Tests.ps1` の既定 ExePath の検査、debug か release かは各スクリプトの既定）。起点はスクリプトが置かれたリポジトリであって、cwd ではない。そのため、worktree から既定のまま回せば、worktree の本体を測る（#1179）。測った本体の出し方は、`Resolve-SnotraCargoExecutable` の doc が正本である。別の本体を指すときだけ `-ExePath <path>` を渡す。明示した相対パスは、これらのハーネスでは（`test:powershell` と違い）cwd 相対のまま解釈される。
 
 走査を伴う索引の構築（`/s`・走査対象の変更・初回構築・`index.bin` を読めなかった起動）ごとの所要は、製品が `scan-log.jsonl`（`SPEC.md` §13.4）へ残す。走査しない再構築（`include_path_env`・migemo の切り替え）は記録しない。テキストなので PowerShell で直接読む:
 
@@ -325,13 +324,13 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 - `scripts/lib/SnotraSmoke.psm1` は、各検証スクリプトに共通する部品を所有する。config seed の骨格・env の設定と復元・Cargo target からの本体の導出・既存プロセスの方針・起動・ウィンドウと trace の待機・キー注入・DWM/DPI に対応したキャプチャである。各 smoke の合否条件と固有の TOML 節は、呼び出し側に残す
 - `scripts/lib/SnotraSmoke.Tests.ps1` が検査するもの
   - 単体: env の正常時・例外時の復元、Cargo target からの導出、trace の parse、既存プロセスの方針
-  - 実バイナリでの統合: seed の parse・意図したプロファイルへの `index.bin` の生成・ウィンドウ矩形とキャプチャ寸法の一致。加えて、起動後の最初のフレームで、入力欄が打鍵を受け取れる状態になっていること（#872 で機序を再設計した。キャレットの断言は `src-tauri/src/egui_shell/view.rs` の kittest が実コードの並びごと縛るので、実機側は打鍵を注入しない）
+  - 実バイナリでの統合: seed の parse・意図したプロファイルへの `index.bin` の生成・ウィンドウ矩形とキャプチャ寸法の一致。加えて、起動後の最初のフレームで、入力欄が打鍵を受け取れる状態になっていること（#872。キャレットの断言は `src-tauri/src/egui_shell/view.rs` の kittest が実コードの並びごと縛るので、実機側は打鍵を注入しない）
 - `scripts/smoke-startup.ps1` は `SNOTRA_TRACE=1` で起動し、trace が 1 件以上出ることを要求する
   - **プロファイル**: 検証用プロファイル（`SNOTRA_CONFIG_DIR` で `target/smoke-startup/profile` を指す・#804）を、ループの前に 1 回だけ seed し、5 回の起動で共有する。実 config には触れない。毎回作り直さないのは、「first-run でない起動」を測る今の意味論を保つためである
   - **肯定的な検査**: seed が正常に読まれたこと、first-run を踏んでいないこと、env が効いたこと（プロファイルに `*.bin` が生成されたこと）を確かめる
   - **保証しないもの**: 汎用的な「起動エラーが無いこと」。trace の失敗名には統一した分類がなく、正常系でも起こりうる best-effort の失敗も含むためである（#845）
-  - **trace 0 件は失敗にする**（#690 follow-up）。起動経路を何も観測できていないからである。CI runner のコールドスタートで実際に trace 0 行を観測しており、旧 smoke はその状態でも緑を返していた
-  - **待ち方**: 最初の trace を待ってから、観測時間 `WaitMs` を始める（`-FirstTraceTimeoutMs`・既定 12s）。固定待機だけだと、遅い側に振れた起動が丸ごと無音になる（同じ runner・同じバイナリで、最初の trace までが 0.6s〜8s 超とばらつき、5 回中 3 回が無音だった）。固定待機を一律に伸ばさないのは、速い起動まで毎回待つことになるためである
+  - **trace 0 件は失敗にする**（#690 follow-up）。起動経路を何も観測できていないからである
+  - **待ち方**: 最初の trace を待ってから、観測時間 `WaitMs` を始める（`-FirstTraceTimeoutMs`・既定 12s）。固定待機だけだと、遅い側に振れた起動が丸ごと無音になる。固定待機を一律に伸ばさないのは、速い起動まで毎回待つことになるためである
   - **成功時にも出す値**: サマリ表の `event_count`（検査が実際に何かを見たことを示す肯定的な報告）と、`first_trace_ms`（予算に触れる前に悪化を読めるようにする。かつての秒単位の分散の正体は `PERFORMANCE.md`「runner の起動の外れ値は trace の書き込みで生じていた — smoke の全実行の集計（#1007・2026-12-08 集計・CI 実測）」にある。`n/a` は予算内に 1 行も出なかったことを表す）
 - `scripts/smoke-egui.ps1` は、egui 経路の自動回帰の最低線である
   - **流れ**: `SNOTRA_TRACE=1` で起動し、keybd_event などで注入して、trace のイベントを観測する。起動は 2 回（既定のプロファイルと toast あり）である。検査の一覧と順序の正本は、同スクリプトの `# --- … ---` の見出し行である（ここに写すと、検査を足すたびに古くなる）
@@ -339,30 +338,28 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
   - **プロファイル**: 検証用プロファイル（`SNOTRA_CONFIG_DIR` で `target/smoke-egui/profile` を指す・#804）へ、最小の有効な TOML を常に seed する。実ユーザーの `%APPDATA%\Snotra` は、読みも書きもしない。退避も復元も持たないことが、異常終了しても実 config が壊れない構造的な保証である。seed を置く理由は、`scripts/lib/SnotraSmoke.psm1` の `New-SnotraVerificationProfile` のコメントが正本である
   - **肯定的な検査**: seed が読めたこと・first-run を踏んでいないこと・env が効いたこと（プロファイルに `*.bin` が生成されたこと）を、3 つとも確かめる。「観測できなかった」を合格と読ませないためである
   - このリポジトリのビルド成果物から起動した snotra を停止する（普段使いの Snotra は原則落とさないが、管理者権限等で実行ファイルのパスを読めないプロセスは残留とみなして停止する・#1306・`scripts/lib/SnotraSmoke.psm1`）。網羅は担わず、視覚と操作列は手動の GUI smoke（カテゴリ D）が補う
-- `scripts/smoke-egui.ps1` は、results ウィンドウの表示も検査する（#671/#673 サイクル PR A）。`egui_show:done` の後に 1 文字のクエリを注入して `egui_results:show` を観測し、Escape 後の `egui_hide:done` に続けて `egui_results:hide` も観測する。#804 以降、skip は無い。検証用プロファイルを常に seed するので、既定のクエリ `"z"` は、seed した索引の 1 件に必ず一致する（`-ResultsQuery <letter>` は残るが、開発機の既存の索引に合わせる用途は無くなった。空文字を渡す用途は次の項）（CONTRIBUTING.md の「results ウィンドウ show/hide の trace 観測」と対応）
-- **results の検査は、無条件に要求される（#686 の `-RequireResults` を #804 が格上げした）**
-  - 旧 flag が opt-in だったのは、「ローカルでは索引を制御できないのが普通」という理由の緩和だった。検証用プロファイルを常に seed する以上、その前提は偽になったので、flag ごと撤去し、常に要求する形にした
-  - これは検出器の削除ではなく、格上げである。従来ローカルでは既定で skip（緩和）だったものが、ローカルでも赤になる
+- `scripts/smoke-egui.ps1` は、results ウィンドウの表示も検査する（#671/#673）。`egui_show:done` の後に 1 文字のクエリを注入して `egui_results:show` を観測し、Escape 後の `egui_hide:done` に続けて `egui_results:hide` も観測する。#804 以降、skip は無い。検証用プロファイルを常に seed するので、既定のクエリ `"z"` は、seed した索引の 1 件に必ず一致する（`-ResultsQuery <letter>` は残るが、開発機の既存の索引に合わせる用途は無くなった。空文字を渡す用途は次の項）（CONTRIBUTING.md の「results ウィンドウ show/hide の trace 観測」と対応）
+- **results の検査は、無条件に要求される（#686・#804）**
   - 判定はアプリの起動前に確定するので、このガードはプロセスを起こさずに落ちる。`pwsh -File scripts/smoke-egui.ps1 -ResultsQuery '' -ExePath <任意の既存ファイル>` でフォールトインジェクションでき、実機には触らない（空文字の明示が、その注入口である）
   - skip へ至る見逃しの経路は、構造的に無くなった。ほかの経路（実行ファイルの不在・`hotkey:registered` の未観測・`egui_show:done` の未観測・`egui_results:show` の未観測・クエリが A-Z の単字でない）は、いずれも exit≠0 で赤になる
-  - `smoke.yml` のステップの順序も自由になった。両 smoke が自分の検証用プロファイルを持つので、startup smoke の 5 回の起動が egui smoke の seed を壊すことはない（#803 で `SNOTRA_CONFIG_DIR` が入り、#804 が smoke 2 本を env 化した）
+  - `smoke.yml` のステップの順序も自由になった。両 smoke が自分の検証用プロファイルを持つので、startup smoke の 5 回の起動が egui smoke の seed を壊すことはない（#803・#804）
 - **索引の規模に依存する性能は、smoke では測れない**（#1004）
-  - `smoke-egui.ps1` は scan 対象を上書きする引数を持たず、seed する索引の規模は固定である（正本は同スクリプトの seed）。そのため、索引の件数をゲートに持つ検知器を置くと、CI でもローカルでも永久に SKIP になる。#930 が戒めた「発火しえない検出器」そのものである
+  - `smoke-egui.ps1` は scan 対象を上書きする引数を持たず、seed する索引の規模は固定である（正本は同スクリプトの seed）。そのため、索引の件数をゲートに持つ検知器を置くと、CI でもローカルでも永久に SKIP になる。#930 の言う「発火しえない検出器」になる
   - 規模に依存しない検知器なら置ける（`scripts/lib/SnotraTraceInvariants.psm1` の H7 は seq の大小しか見ない）
   - 索引の規模に依存するフレーム性能は、実運用点での手動計測が唯一の観測手段である。その読み方は `PERFORMANCE.md`「計測と受け入れ基準」が持つ
 - **smoke が赤いときは、`--- 失敗時の証拠 ---` ブロックを先に読む**（#690 follow-up）
   - プロセスの生死（既に終了 = 起動の途中で落ちた / 生存中 = 起動はしたが未到達・遅延）と、trace の行数が出る
   - `trace 行数: 0` は、それだけでは「起動していない」とも「イベントが出ていない」とも読める。必ず生死と併せて読む
-  - 失敗の経路は `throw`（前提の崩壊）と検査項目の不合格の 2 本あり、どちらも同じ証拠を出す。以前は後者にしか証拠が無く、`throw` は手掛かりを残さずに終了していた（`-StartupWaitMs 0 -ObserveTimeoutMs 1` でフォールトインジェクションできる）
-- **`hotkey:registered` だけは別の予算を持つ**（`-StartupObserveTimeoutMs`・既定 25s）。起動後の最初の観測だけが cold start を含むからである。以降（show / hide / results）は起動後なので、`ObserveTimeoutMs` のままにする（一律に広げると、本来速い検査の失敗検出まで鈍る）。CI のビルド直後の初回起動では、本体の `main()` から登録までが秒単位でかかり、ときに固定待機（`-StartupWaitMs`）を越える。観測値の外れ値はこの回である。遅れはハーネスではなく本体側にあった（測定と標本は `PERFORMANCE.md`「CI の初回起動で `hotkey:registered` が遅れる区間（#1621・2026-12-08 計測・GitHub Actions `windows-latest`）」）。なぜ伸びるかは測っていないので、この予算は裾を吸収する緩和であって、修正ではない。#693 の当時に 3 回実測した「起動から 12,000ms 経っても trace 0 行・プロセスは生存」は、その測定の 51 回では再現していない
-- **壁時計から起動レイテンシを推定してはならない**（実際に一度誤った）。seed の print から hotkey の観測までの壁時計には、起動より前の処理（既存プロセスの停止など）の時間が乗る。アプリの遅延を表すのは、起動を起点にした計測だけである。両者を混同すると、「境界に乗っていた」のような誤った結論に達する
+  - 失敗の経路は `throw`（前提の崩壊）と検査項目の不合格の 2 本あり、どちらも同じ証拠を出す（`-StartupWaitMs 0 -ObserveTimeoutMs 1` でフォールトインジェクションできる）
+- **`hotkey:registered` だけは別の予算を持つ**（`-StartupObserveTimeoutMs`・既定 25s）。起動後の最初の観測だけが cold start を含むからである。以降（show / hide / results）は起動後なので、`ObserveTimeoutMs` のままにする（一律に広げると、本来速い検査の失敗検出まで鈍る）。CI のビルド直後の初回起動では、本体の `main()` から登録までが秒単位でかかり、ときに固定待機（`-StartupWaitMs`）を越える。観測値の外れ値はこの回である。遅れはハーネスではなく本体側にあった（測定と標本は `PERFORMANCE.md`「CI の初回起動で `hotkey:registered` が遅れる区間（#1621・2026-12-08 計測・GitHub Actions `windows-latest`）」）。なぜ伸びるかは測っていないので、この予算は裾を吸収する緩和であって、修正ではない
+- **壁時計から起動レイテンシを推定してはならない**。seed の print から hotkey の観測までの壁時計には、起動より前の処理（既存プロセスの停止など）の時間が乗る。アプリの遅延を表すのは、起動を起点にした計測だけである。両者を混同すると、「境界に乗っていた」のような誤った結論に達する
 - **成功時にも観測レイテンシを出す。** 予算を広げただけでは、予算内に収まる限り緑のままで遅延に気づけない。毎回数字を出せば、退行を人が読める。値は「観測できたのが何 ms 後か」であってアプリの準備時間ではない（下限が `StartupWaitMs` で頭打ちになる）ため、固定待機を併記する
   - 次の行の「内訳」が遅れの所在を分ける（#1621）。固定待機が伸びているか、「入口の読み」が `見えていた: yes` なのに「待ち」が長ければハーネス側である
   - 「本体 hotkey:registered 起動から」が伸びていれば本体側である（本体が書くまで「待ち」も伸びる）。起点はプロセス作成より後の `Start-SnotraProcess` の戻り時点なので、`pre_main` + `post_main` より少し小さく出る（負にもなりうる）。本体側は `pre_main`（プロセス作成から `main()` まで）・`post_main`（`main()` から登録まで）・`区間`（`startup:ready` の区間別の値）で絞る
   - 「入口の読み」が `見えていた: no` のとき、本体がまだ書いていなかったのか、書いたが見えていなかったのかは、「本体 hotkey:registered 起動から」と「入口」を比べて分ける（前者が大きければ、まだ書いていなかった）
   - 「出てから観測まで」（観測時刻 − 本体の `ts_ms`）は、本体の書き込みとハーネスの読みの所要である。待ちのポーリング 1 周（`Wait-SnotraTraceEvent` の `PollMs`）程度なら、遅れはそれより前（本体側）にある
 - **0 行かつプロセスが生存しているときは、事後観測に入る**（`-PostMortemWaitMs`・既定 30s・失敗時のみ）。最初の 1 行が出れば「遅延（起動から約 N ms）」、出なければ「未到達」と報告する。観測時間を延ばす前に、この数字を取ること。遅延なら延長の根拠になり、未到達なら延ばしても解決しない。合否には影響しない（失敗は失敗のまま）
-- **ビルド済みのバイナリで手動 smoke をするときは、変更が含まれているかを確かめる。** `cargo` は `target/debug/deps/<crate>-<hash>.exe` を `target/debug/<crate>.exe` へ hardlink し直す。そのため、ソースを変えた後でも（fingerprint の上で「最新」と判断されて再リンクされず）、`<crate>.exe` のタイムスタンプが更新されないことがある。タイムスタンプを信用せず、変更に固有の文字列でバイナリを grep し、目的の変更が入っているかを確かめる（例: `[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)).Contains('<変更固有の文字列>')`）。#343 の balloon smoke で実際に踏んだ
+- **ビルド済みのバイナリで手動 smoke をするときは、変更が含まれているかを確かめる。** `cargo` は `target/debug/deps/<crate>-<hash>.exe` を `target/debug/<crate>.exe` へ hardlink し直す。そのため、ソースを変えた後でも（fingerprint の上で「最新」と判断されて再リンクされず）、`<crate>.exe` のタイムスタンプが更新されないことがある。タイムスタンプを信用せず、変更に固有の文字列でバイナリを grep し、目的の変更が入っているかを確かめる（例: `[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)).Contains('<変更固有の文字列>')`）（#343）
 - **debug ビルドのネイティブ GUI では、`Process.MainWindowHandle` を画面の証拠に使わない。** console subsystem の debug バイナリは、親の Windows Terminal の HWND を返すことがある。対象 PID のトップレベルウィンドウを列挙し、PID と期待するタイトルの両方でネイティブウィンドウを特定してから、可視性とスクリーンショットを検証する
 
 ## CI/CD メモ
@@ -415,7 +412,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
   - `paths` で絞らないのは、キャッシュキーが Cargo.lock だけでなく rustc のバージョンでも変わり、後者を paths で表せないからである（`rust-toolchain.toml` の `channel` がパッチ版を追う限り、toml を変えずに rustc が入れ替わりうる。絞ると、更新から次の対象変更まで、全 PR が完全なコールドへ戻る）
   - PUBLIC リポジトリなので、Actions の分数課金は無い
   - main の run だけ `cancel-in-progress` を外してあるのも、同じ目的による（キャンセルされると、キャッシュを保存する Post ステップに到達しない。理由と実測は `smoke.yml` のコメント）
-- 表のコマンドが、対応する workflow のどの `run:` にも現れないドリフトは、`npm run governance:check`（G-ci-table）が検出する（#587）。ただし、トリガー列は照合されない。記述が実際の `on:` / `paths` と食い違っても緑のままで、判定は `/health-check`「Check 10 — docs/build-commands.md ↔ .github/workflows/\*」の意味判断に残る。これは理屈の上だけの穴ではない。2026-08-16 まで、smoke の 2 行が main への push を「依存 manifest の変更時」と限定していたが、実際の `push:` は `paths` を持たない（全マージ）
+- 表のコマンドが、対応する workflow のどの `run:` にも現れないドリフトは、`npm run governance:check`（G-ci-table）が検出する（#587）。ただし、トリガー列は照合されない。記述が実際の `on:` / `paths` と食い違っても緑のままで、判定は `/health-check`「Check 10 — docs/build-commands.md ↔ .github/workflows/\*」の意味判断に残る
 
 ### その他
 

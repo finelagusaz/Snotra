@@ -5498,3 +5498,45 @@ needle の照合オートマトン（KMP の DFA・`search/path_store.rs` の `P
 - Prefix モード。近道はモードを問わない
 - 出現の直後に結合文字が続くキー（近道から退く形）が、実データにどれだけあるか。退いても結果は変わらない
 - 1 段が ASCII で区切りを含まないかの判定（葉ごとのバイト走査・#1635 の内訳で約 0.9 ms）。#1647 へ切り出した
+
+## 採用: パスクエリの近道で、1 段が ASCII で区切りを含まないかを構築時のビットで判定する（#1647・2026-12-12 計測・HAL9000）
+
+近道（`search/path_store.rs` の `PathCursor::boundary_match`）は、葉ごとに名前と拡張子のバイトを走査していた。`PathStore` が組むたびに
+全件ぶんのビット列（`plain_segments`）を求めて持ち、近道はそれを読む。あわせて、1 段のバイトを引くのを `ParentMatch::Boundary` のときだけに
+した（`Found`・`Miss` では `child_match` が 1 段を読まない）。2 つの効果は分けて測っていない。
+
+ビットはディスクに持たない。列ファイルに載せる案は、版を上げ、旧版を全走査にするか派生の列を導き直す経路（#1640）を作る必要がある。
+読み込み時に求める費用（下の「対価」）は、#1634 で受容した額と同じ大きさなので、こちらを採った。
+
+**測定条件**: 2026-12-12 / HAL9000 / release / 基準 `2cfeb25f`（`origin/main`）を別の worktree に置き、別の `target` で 2 度ビルドした（A・B）/
+変更後 `c66c1290`（N）/ 実 `%APPDATA%\Snotra` を直読（実 config は Substring・migemo 有効・`include_path_env = true`・`result_limit = 200`・
+履歴 global 21 件。計測コードが PATH マージの有無と Substring / Fuzzy の 4 構成を作る）/ ツリー 1,696,676 件（PATH マージで +262 件）/
+`tests/path_query_cost.rs` の `measure_path_query_frame_cost_at_operating_point`（ウォームアップ 2・100 標本）と
+`tests/memory_footprint.rs` の `measure_real_index_footprint` を、それぞれ A N B N B N A N の順で 8 本。実 `config.toml`・`index.bin`・
+`history.bin` の md5 は、前後で一致した。両方とも `cache_hit = true`。
+
+| クエリ | 基準（2 ビルド × 2 巡 × 4 構成） | 変更後（4 巡 × 4 構成） |
+|---|---:|---:|
+| `\zzz-no-such-path\`（0 件） | 6.29〜7.24 | 4.81〜5.34 |
+| `\bin\` | 6.20〜7.09 | 4.72〜5.51 |
+| `/bin/` | 7.28〜8.00 | 5.63〜6.57 |
+| `c:\users\` | 14.00〜16.04 | 13.12〜14.57 |
+| `c:\` | 16.00〜17.81 | 14.67〜16.73 |
+
+（p50・ms。範囲は 4 構成をまとめたもの）
+
+- **0 件のパスクエリは約 1.5〜1.9 ms 縮んだ。** 変更後の最大が基準の最小を下回った。issue の見込み（バイト走査の約 0.9 ms）より大きい。
+  見込みに入っていない、1 段のオフセットと拡張子の表を引く分も消えたからと読めるが、内訳は分けていない
+- `\bin\`・`/bin/` も同じ幅で縮んだ。`c:\` は幅が重なる（全件が近道で `Found` になる行で、変わるのは 1 段の判定だけである）
+
+### 対価: ロードが 1〜2 ms 伸び、常駐が 0.20 MiB 増える
+
+列ファイルから組むたびに（`PathStore::from_parts`）、全件の名前を 1 パス舐める（rayon で 64 件ずつ並列）。`measure_real_index_footprint` の
+ロードの壁時計は、基準 17・17・17・16 ms、変更後 17・18・18・19 ms だった（各 1 標本・ms 単位）。常駐は、ビット列の 0.20 MiB / 1 blocks が
+`PathStore: plain_segments（ビット列）` の行に帰属し、未帰属は両方とも +0.11 MiB / +168 blocks で変わらない。
+
+### 測っていないもの
+
+- 走査して建てる経路（cache-miss）の費用。`PathStore::adopt` でも求め、その索引は列ファイルの形へ組み直されるので（`SearchEngine::into_column_file_form`）、
+  名前を 2 度舐める。走査そのものに比べて小さいとみて、測っていない
+- Prefix モード。近道はモードを問わない

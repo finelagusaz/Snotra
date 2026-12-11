@@ -100,9 +100,9 @@
 
 ### Phase 3: 計測と記録
 
-- [ ] 基準 2 ビルドと変更後で、`measure_path_query_frame_cost_at_operating_point` と `measure_real_index_footprint` を交互に 8 本ずつ測る
-- [ ] `PERFORMANCE.md` に節を足す
-- [ ] 計測の足場（基準の worktree・`CARGO_TARGET_DIR`）を撤去する。worktree の場所は `git worktree list` で引き（計画の段で作った基準の worktree も
+- [x] 基準 2 ビルドと変更後で、`measure_path_query_frame_cost_at_operating_point` と `measure_real_index_footprint` を交互に 8 本ずつ測る
+- [x] `PERFORMANCE.md` に節を足す
+- [x] 計測の足場（基準の worktree・`CARGO_TARGET_DIR`）を撤去する。worktree の場所は `git worktree list` で引き（計画の段で作った基準の worktree も
   `origin/main` の detached として載っている）、`git worktree remove` で消す。その隣の `tA`・`tB`・`tN`（target）も消す。
   spike のローカルブランチ `spike/path-plain-bit-1647` を消す（`git branch -D`）
 

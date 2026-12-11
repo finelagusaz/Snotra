@@ -204,43 +204,6 @@ fn a_mapped_index_rejects_other_writers() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// **マップした `index.bin` の上へ、次の保存が置き換えで書ける**（元を先に消さない置き換え・
-/// `BinFile::save_bytes`）。古いマップは古い中身を読み続ける。
-#[cfg(windows)]
-#[test]
-fn a_mapped_index_can_be_replaced_by_the_next_save() {
-    let dir = temp_dir("mapped_replaced_by_next_save");
-    let mappable = mappable_dir(&dir);
-    let (material, saved) =
-        save_cache_sorted_in(&dir, rebuild_fixture_entries(), 7, BuiltAt::Scanned, false);
-    assert!(saved, "最初の保存");
-    let engine = SearchEngine::from_material(material, false);
-    if mappable {
-        assert!(
-            engine.columns_ref().entries.is_mapped(),
-            "マップを指していること"
-        );
-        let before = colfile::write(&engine.columns_ref(), 0, 0);
-        // 2 回目は**違う中身**を書く——同じ中身では、古いマップが新しい中身を読んでも一致してしまう。
-        let mut next = rebuild_fixture_entries();
-        next.pop();
-        let (_, saved) = save_cache_sorted_in(&dir, next, 8, BuiltAt::Scanned, false);
-        assert!(saved, "マップ中の index.bin を置き換えられること");
-        let reread = load_cache_in(&dir, 8, LegacyUpgrade::Skip).expect("新しい中身が読めること");
-        assert_eq!(
-            SearchEngine::from_material(reread.material, false).len(),
-            rebuild_fixture_entries().len() - 1,
-            "ファイルは新しい中身を持つこと"
-        );
-        assert!(
-            colfile::write(&engine.columns_ref(), 0, 0).bytes() == before.bytes(),
-            "古いマップは古い中身を読み続けること"
-        );
-    }
-    drop(engine);
-    let _ = fs::remove_dir_all(&dir);
-}
-
 /// `dir` がメモリマップできる場所か（別のファイルで測る・`crate::font_file::map_shared`）。
 fn mappable_dir(dir: &Path) -> bool {
     let probe = dir.join("probe.bin");

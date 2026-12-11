@@ -14,27 +14,27 @@ use crate::error::BinError;
 
 const HEADER_LEN: usize = 8;
 
-/// 読み取り専用の既存ファイルなら外す。外したときだけ `true`（読み取り専用でなければ、それが原因では
-/// ないので外してやり直す意味がない）。
+/// 既存ファイルの読み取り専用を `read_only` へ変える。**変えたときだけ** `true`——既にその状態なら
+/// `false`（外す側では、読み取り専用が原因ではないので外してやり直す意味がない）。
 #[cfg(windows)]
-fn clear_read_only(path: &Path) -> bool {
+fn set_read_only(path: &Path, read_only: bool) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
     };
     let mut perms = meta.permissions();
-    if !perms.readonly() {
+    if perms.readonly() == read_only {
         return false;
     }
-    // Windows では読み取り専用の属性を外すだけである（Unix の全員への書き込み許可とは違う）。
+    // Windows では読み取り専用の属性を変えるだけである（Unix の全員への書き込み許可とは違う）。
     #[allow(clippy::permissions_set_readonly_false)]
-    perms.set_readonly(false);
+    perms.set_readonly(read_only);
     fs::set_permissions(path, perms).is_ok()
 }
 
-/// Unix の置き換えは読み取り専用の既存ファイルも置き換えるので、外さない（外すと全員への書き込み
+/// Unix の置き換えは読み取り専用の既存ファイルも置き換えるので、変えない（外すと全員への書き込み
 /// 許可になりうる）。
 #[cfg(not(windows))]
-fn clear_read_only(_path: &Path) -> bool {
+fn set_read_only(_path: &Path, _read_only: bool) -> bool {
     false
 }
 
@@ -137,17 +137,27 @@ impl BinFile {
         }
         // **元を先に消さない。** `rename` は既存のファイルを置き換えるので、失敗しても元が残る
         // （先に消すと、置き換えの失敗で元が消えたままになる）。
-        match rename(&tmp, &self.path) {
+        let replaced = match rename(&tmp, &self.path) {
             Ok(()) => true,
-            // 読み取り専用の既存ファイルは置き換えを拒む（Windows）。外して 1 度だけやり直す。
+            // 読み取り専用の既存ファイルは置き換えを拒む（Windows）。外して 1 度だけやり直し、
+            // やり直しにも失敗したら戻す（保存が失敗したのに保護だけが外れて残らないように）。
             Err(e)
                 if e.kind() == std::io::ErrorKind::PermissionDenied
-                    && clear_read_only(&self.path) =>
+                    && set_read_only(&self.path, false) =>
             {
-                rename(&tmp, &self.path).is_ok()
+                let replaced = rename(&tmp, &self.path).is_ok();
+                if !replaced {
+                    let _ = set_read_only(&self.path, true);
+                }
+                replaced
             }
             Err(_) => false,
+        };
+        if !replaced {
+            // 置き換えなかった tmp は消す（`index.bin` なら数十 MiB を残す）。
+            let _ = fs::remove_file(&tmp);
         }
+        replaced
     }
 
     /// ヘッダーを検証し、**その直後の最初のフィールドだけ**を復号する。
@@ -555,6 +565,44 @@ mod tests {
         assert!(!replaced, "失敗を返すこと");
         let kept: Dummy = bf.load().expect("元のファイルが残っていること");
         assert_eq!(kept.value, 1);
+        assert!(
+            !dir.join("data.bin.tmp").exists(),
+            "tmp を残さないこと（index.bin なら数十 MiB）"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **やり直しにも失敗したら、外した読み取り専用を戻す。** 保存が失敗したのに、利用者が付けた
+    /// 保護だけが外れて残らないようにする。
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_retry_restores_the_read_only_flag() {
+        let dir = temp_dir("binfile_failed_retry");
+        let bf = BinFile::new_in(&dir, *b"TEST", 1, "data.bin");
+        assert!(bf.save(&Dummy { value: 1 }), "save");
+        let path = dir.join("data.bin");
+        let mut perms = std::fs::metadata(&path).expect("metadata").permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&path, perms).expect("set read-only");
+
+        let mut calls = 0;
+        let replaced = bf.save_bytes_with(&[9, 9, 9], |_, _| {
+            calls += 1;
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        });
+
+        assert!(!replaced, "失敗を返すこと");
+        assert_eq!(calls, 2, "読み取り専用を外して 1 度だけやり直すこと");
+        let meta = std::fs::metadata(&path).expect("元のファイルが残っていること");
+        assert!(
+            meta.permissions().readonly(),
+            "読み取り専用が戻っていること"
+        );
+        assert!(!dir.join("data.bin.tmp").exists(), "tmp を残さないこと");
+        let mut perms = meta.permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        let _ = std::fs::set_permissions(&path, perms);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

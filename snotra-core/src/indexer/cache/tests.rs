@@ -1340,6 +1340,10 @@ fn skip_reload_of_a_legacy_file_rederives_the_derived_columns() {
 /// 行の順序が食い違う。起動の経路と同じく migemo を渡して読む（kana の節を書く昇格も通す）。
 #[test]
 fn skip_reload_of_a_legacy_file_matches_the_write_upgrade() {
+    // `Write` は `INDEX_WRITE_LOCK` を取る（`test_support` のガードで直列化する契約）。
+    let _guard = INDEX_LOCK_TEST_GUARD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let entries = vec![
         AppEntry {
             name: "Firefox".into(),
@@ -1468,9 +1472,8 @@ fn index_built_at_reads_a_legacy_version_too() {
 }
 
 #[test]
-fn load_cache_v2_migrates_to_no_masks() {
-    // v2 フォーマット（マスクなし）のキャッシュを読み込んだとき
-    // cached_masks が None で返ることを確認する。
+fn index_cache_v2_struct_round_trips() {
+    // v2 フォーマット（マスクなし）の struct として読めることを確かめる。
     let entries = vec![AppEntry {
         name: "Firefox".to_string(),
         target_path: "C:\\apps\\firefox.lnk".to_string(),
@@ -1493,9 +1496,8 @@ fn load_cache_v2_migrates_to_no_masks() {
 }
 
 #[test]
-fn load_cache_v3_fallback_yields_masks_without_lower_names() {
-    // v3 フォーマット（ビットマスクあり、lower names なし）のキャッシュを読み込んだとき
-    // CachedMasks に char_masks が入り、lower_names が None で返ることを確認する。
+fn index_cache_v3_struct_round_trips() {
+    // v3 フォーマット（ビットマスクあり、lower names なし）の struct として読めることを確かめる。
     let entries = vec![AppEntry {
         name: "Firefox".to_string(),
         target_path: "C:\\apps\\firefox.lnk".to_string(),
@@ -1706,7 +1708,7 @@ fn load_cache_in_reports_the_version_it_actually_read() {
     assert_eq!(v2_result.version, 2);
     assert!(
         !v2_result.material.is_prepared(),
-        "v2 はツリーの形で返す（分岐を取り違えていないことの裏取り）"
+        "旧版の `Skip` はツリーの形で返す（どの版の分岐かは `version` が見分ける）"
     );
     let _ = fs::remove_dir_all(&dir);
 }

@@ -354,75 +354,87 @@ fn path_merge_lowers_the_sort_flag_only_when_it_actually_adds_entries() {
     // **`None` は「マージを 1 度も通さない」である。** `Some(vec![])` と同じにしてはならない
     // ——同じにするとケース 1 とケース 3 が 1 行も違わなくなり、「マージ前からフラグが偽」という退行と
     // 「空マージがフラグを下ろす」という退行を区別できなくなる（どちらでも 2 ケースが同時に落ちる）。
-    let build = |path_entries: Option<Vec<AppEntry>>| {
-        let mut material = crate::indexer::IndexMaterial::from_tree(IndexTree::build(base.clone()));
-        if let Some(entries) = path_entries {
-            material.extend_with_path_entries(entries);
-        }
-        material
-    };
-
-    // 1. **基準線**——マージを 1 度も通さない。整列済みの入力ゆえフラグは立つ（速い経路）。
-    assert!(
-        SearchEngine::from_material(build(None), false).sorted_by_path(),
-        "整列済みの入力でフラグが立っていない（`sort_entries_canonical` を通してある）"
-    );
-
-    let path_entry = || {
-        vec![AppEntry {
-            name: "Node".to_string(),
-            target_path: "C:\\tools\\node.exe".to_string(),
-            is_folder: false,
-        }]
-    };
-
-    // 2. 非空のマージ = 範囲を測り直さないので「全体が整列している」の主張だけが下りる。
     //
-    //    **この fixture はバイト順を崩していない**（`C:\tools\node.exe` は `C:\apps\...` より後ろ・
-    //    実測）。**それが要点である**——フラグが下りる理由は順序が崩れたことではなく、
-    //    **マージ後に測り直さないこと**である。崩れる fixture を使うと 2 つの理由が同居して、
-    //    どちらで下りたのか区別できなくなる（崩れる側は
-    //    `path_merge_keeps_the_sorted_prefix_even_though_the_whole_tree_is_no_longer_sorted` が持つ）。
-    assert!(
-        !SearchEngine::from_material(build(Some(path_entry())), false).sorted_by_path(),
-        "PATH エントリを足したのに全体の整列が主張されたまま（範囲を測り直す実装が入った？\
+    // 材料の形は 2 つある（ツリーと、列ファイルを解析した索引）。PATH を足す実装が別なので両方を見る。
+    for form in ["tree", "prepared"] {
+        let build = |path_entries: Option<Vec<AppEntry>>| {
+            let mut material = if form == "tree" {
+                crate::indexer::IndexMaterial::from_tree(IndexTree::build(base.clone()))
+            } else {
+                let (tree, masks) =
+                    crate::indexer::derive_columns(base.clone()).into_cached_masks();
+                crate::indexer::IndexMaterial::prepared(
+                    SearchEngine::new_with_cached_masks(tree, masks, false).into_column_file_form(),
+                )
+            };
+            if let Some(entries) = path_entries {
+                material.extend_with_path_entries(entries);
+            }
+            material
+        };
+
+        // 1. **基準線**——マージを 1 度も通さない。整列済みの入力ゆえフラグは立つ（速い経路）。
+        assert!(
+            SearchEngine::from_material(build(None), false).sorted_by_path(),
+            "整列済みの入力でフラグが立っていない（`sort_entries_canonical` を通してある）"
+        );
+
+        let path_entry = || {
+            vec![AppEntry {
+                name: "Node".to_string(),
+                target_path: "C:\\tools\\node.exe".to_string(),
+                is_folder: false,
+            }]
+        };
+
+        // 2. 非空のマージ = 範囲を測り直さないので「全体が整列している」の主張だけが下りる。
+        //
+        //    **この fixture はバイト順を崩していない**（`C:\tools\node.exe` は `C:\apps\...` より後ろ・
+        //    実測）。**それが要点である**——フラグが下りる理由は順序が崩れたことではなく、
+        //    **マージ後に測り直さないこと**である。崩れる fixture を使うと 2 つの理由が同居して、
+        //    どちらで下りたのか区別できなくなる（崩れる側は
+        //    `path_merge_keeps_the_sorted_prefix_even_though_the_whole_tree_is_no_longer_sorted` が持つ）。
+        assert!(
+            !SearchEngine::from_material(build(Some(path_entry())), false).sorted_by_path(),
+            "PATH エントリを足したのに全体の整列が主張されたまま（範囲を測り直す実装が入った？\
          入れるなら `extend_with_roots` の doc が却下の理由を持っている）"
-    );
+        );
 
-    // 3. **空のマージはフラグを下ろさない。** ここが代理指標との分かれ目である
-    //    ——ケース 1 と違い、`extend_with_path_entries` を**実際に通したうえで**フラグが残る。
-    assert!(
-        SearchEngine::from_material(build(Some(Vec::new())), false).sorted_by_path(),
-        "空の PATH マージがフラグを下ろした（`extend_with_roots` の早期 return が壊れている）"
-    );
+        // 3. **空のマージはフラグを下ろさない。** ここが代理指標との分かれ目である
+        //    ——ケース 1 と違い、`extend_with_path_entries` を**実際に通したうえで**フラグが残る。
+        assert!(
+            SearchEngine::from_material(build(Some(Vec::new())), false).sorted_by_path(),
+            "空の PATH マージがフラグを下ろした（`extend_with_roots` の早期 return が壊れている）"
+        );
 
-    // 4. **`Engine` 段の passthrough を両方向で通す。** 計測コードが読むのはこの段であり、ここが
-    //    壊れると出力の諸元が静かに嘘をつく——`cargo test` がこの 1 段を一度も評価しない
-    //    状態にしない。
-    //
-    //    **真の側だけでは足りない。** 恒真への退行（`true` リテラル・別の `bool` フィールドへの
-    //    誤配線）は真の側では検出されないが、**実運用点で正しい値は偽**なので、そのとき計測コードは
-    //    「PATH マージ あり（+100 件）/ sorted_by_path = true」と刷って**支配項の帰属を逆にする**
-    //    ——遅い経路（フルパス組み立て）を測ったのに速い経路を測ったと読める。危ないのは
-    //    通らない側であり、そちらを覆わない検知器は一番効く向きを見ていない（レビュー R2-1）。
-    let engine_sorted = crate::engine::Engine::from_material(
-        build(None),
-        crate::history::HistoryStore::empty(),
-        crate::config::Config::default(),
-    );
-    assert!(
-        engine_sorted.sorted_by_path(),
-        "`Engine` の passthrough が真を返せていない（`SearchEngine` 段とずれている）"
-    );
-    let engine_unsorted = crate::engine::Engine::from_material(
-        build(Some(path_entry())),
-        crate::history::HistoryStore::empty(),
-        crate::config::Config::default(),
-    );
-    assert!(
-        !engine_unsorted.sorted_by_path(),
-        "`Engine` の passthrough が恒真になっている（計測コードが遅い経路を速い経路として刷る）"
-    );
+        // 4. **`Engine` 段の passthrough を両方向で通す。** 計測コードが読むのはこの段であり、ここが
+        //    壊れると出力の諸元が静かに嘘をつく——`cargo test` がこの 1 段を一度も評価しない
+        //    状態にしない。
+        //
+        //    **真の側だけでは足りない。** 恒真への退行（`true` リテラル・別の `bool` フィールドへの
+        //    誤配線）は真の側では検出されないが、**実運用点で正しい値は偽**なので、そのとき計測コードは
+        //    「PATH マージ あり（+100 件）/ sorted_by_path = true」と刷って**支配項の帰属を逆にする**
+        //    ——遅い経路（フルパス組み立て）を測ったのに速い経路を測ったと読める。危ないのは
+        //    通らない側であり、そちらを覆わない検知器は一番効く向きを見ていない（レビュー R2-1）。
+        let engine_sorted = crate::engine::Engine::from_material(
+            build(None),
+            crate::history::HistoryStore::empty(),
+            crate::config::Config::default(),
+        );
+        assert!(
+            engine_sorted.sorted_by_path(),
+            "`Engine` の passthrough が真を返せていない（`SearchEngine` 段とずれている）"
+        );
+        let engine_unsorted = crate::engine::Engine::from_material(
+            build(Some(path_entry())),
+            crate::history::HistoryStore::empty(),
+            crate::config::Config::default(),
+        );
+        assert!(
+            !engine_unsorted.sorted_by_path(),
+            "`Engine` の passthrough が恒真になっている（計測コードが遅い経路を速い経路として刷る）"
+        );
+    }
 }
 
 /// **列ファイルを解析した索引へ PATH エントリをマージする経路**（`IndexMaterial::extend_with_path_entries` で

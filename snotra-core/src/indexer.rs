@@ -156,7 +156,7 @@ impl IndexMaterial {
         matches!(self.inner, Material::Prepared { .. })
     }
 
-    /// 索引を建てる側だけがほどく。**crate 外へ出さない**——ほどいた値を持ち回せるようになると、この型の存在理由が消える。
+    /// 索引を建てる側（`SearchEngine::from_material`）だけがほどく。**crate 外へ出さない**——形の分岐を建て方の 1 か所に閉じておくため。
     pub(crate) fn into_inner(self) -> Material {
         self.inner
     }

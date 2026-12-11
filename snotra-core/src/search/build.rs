@@ -2,9 +2,8 @@
 //!
 //! Wave 1（文字列正規化）→ Wave 2（文字ビットマスク）→ kana マスクの並列構築と、
 //! 導出済みの派生データ（`CachedMasks`）から組む経路（Wave 1 をスキップ）を担う。
-//! **版の番号を書かない**——版と経路の対応は [`DerivedStrings`] と `indexer` の読み込みが持ち、
-//! 番号を書くと版を上げるたびにこの散文だけが古くなる（[`crate::indexer::INDEX_CACHE_VERSION`] の
-//! doc が名指しで禁じている）。全コンストラクタは
+//! **版の番号を書かない**——番号を書くと版を上げるたびにこの散文だけが古くなる
+//! （[`crate::indexer::INDEX_CACHE_VERSION`] の doc が名指しで禁じている）。全コンストラクタは
 //! `assemble` に集約し、並列 Vec 長・kana 系 2 本の {0, entries.len()} 不変条件を一元検証する。
 //! 検索ホットパス（`search_with_options` 系）は親 `search.rs` に残す。
 //!
@@ -46,8 +45,7 @@ use super::{IncrementalCache, PathStore, SearchEngine, kana_char_mask};
 // 1 回の構築に 1 つしか作らない値ゆえ、variant の大きさの差は問題にならない。
 #[allow(clippy::large_enum_variant)]
 enum DerivedStrings {
-    /// Wave 1 の出力。全要素が実体を
-    /// 持つので `assemble` が測って潰す。
+    /// Wave 1 の出力。全要素が実体を持つので `assemble` が測って潰す。
     Measured {
         lower_names: Vec<Box<str>>,
         lower_file_names: Vec<Option<Box<str>>>,
@@ -136,8 +134,7 @@ fn compute_wave1(entries: &[AppEntry], migemo_enabled: bool) -> Wave1Strings {
                 // **ここは逐次のままでよい。** キャッシュヒット起動と、保存が派生データを返した
                 // cache-miss は `new_with_cached_masks` の `kana_for_cached` を通る——**あちらは並列を保つ**
                 // （そちらの doc が理由を持つ）。ここへ来るのは派生データを持たない材料だけである
-                // （どの分岐がそれを返すかの正本は `indexer::save_cache_sorted` の分岐と
-                // `SearchEngine::new_from_tree` の doc）。並列化の額と却下の理由は
+                // （作り手の正本は `IndexMaterial::from_tree` の呼び出し元）。並列化の額と却下の理由は
                 // `PERFORMANCE.md`「却下: `compute_wave1` の kana 分岐を並列にする（#1526）」。
                 //
                 // 合計バイト数は見込まない（`with_capacity` の第 2 引数が 0）——先に知るには
@@ -476,7 +473,7 @@ impl SearchEngine {
 
     /// 派生文字列を持たないツリーから構築する。**入口は [`Self::from_material`] であり、ここはその「派生データ無し」側の実装である。**
     ///
-    /// **「cache-miss はもうここを通らない」と無条件に書いてはならない**（かつてそう書いていた）。保存側が派生データを返さなかった cache-miss は今もここへ来る——条件の正本は `indexer::save_cache_sorted` の分岐である。
+    /// **「cache-miss はもうここを通らない」と無条件に書いてはならない**（かつてそう書いていた）。保存側が派生データを返さなかった cache-miss は今もここへ来る——ここへ来る材料の作り手の正本は `IndexMaterial::from_tree` の呼び出し元（`IndexMaterial` の doc）である。
     ///
     /// **Wave 1 の材料はフルパスを要求する**（`lower_file_name` は `target_path` を取る）ため、
     /// 導出のあいだだけ実体へ戻す。**ツリー専用の導出を書き起こさない**——規則が 2 つになると

@@ -14,8 +14,9 @@ use crate::error::BinError;
 
 const HEADER_LEN: usize = 8;
 
-/// 読み取り専用の既存ファイルなら外す。外したときだけ `true`（読み取り専用でなければ、やり直しても
-/// 同じ理由で失敗するので `false`）。
+/// 読み取り専用の既存ファイルなら外す。外したときだけ `true`（読み取り専用でなければ、それが原因では
+/// ないので外してやり直す意味がない）。
+#[cfg(windows)]
 fn clear_read_only(path: &Path) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
@@ -28,6 +29,13 @@ fn clear_read_only(path: &Path) -> bool {
     #[allow(clippy::permissions_set_readonly_false)]
     perms.set_readonly(false);
     fs::set_permissions(path, perms).is_ok()
+}
+
+/// Unix の置き換えは読み取り専用の既存ファイルも置き換えるので、外さない（外すと全員への書き込み
+/// 許可になりうる）。
+#[cfg(not(windows))]
+fn clear_read_only(_path: &Path) -> bool {
+    false
 }
 
 /// A typed handle for a versioned binary file with magic+version header.

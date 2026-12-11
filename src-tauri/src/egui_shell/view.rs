@@ -2957,12 +2957,30 @@ mod tests {
             let mut buttons = toast_buttons_below(&first.shapes, 43.0);
             buttons.sort_by(|a, b| b.rect.right().total_cmp(&a.rect.right()));
             let target = buttons[nth_from_right].rect.center();
+            // 文字は丸ごとボタンの中に収まり、ボタンの縦中央に来る。
+            let button = buttons[nth_from_right].rect;
             let shown: Vec<_> = texts(&first.shapes)
                 .into_iter()
-                .filter(|t| buttons[nth_from_right].rect.contains(t.pos))
-                .map(|t| t.galley.job.text.clone())
+                .filter(|t| button.intersects(egui::Rect::from_min_size(t.pos, t.galley.size())))
                 .collect();
-            assert_eq!(shown, vec![caption.to_owned()], "{label}: ボタンの文言");
+            assert_eq!(
+                shown
+                    .iter()
+                    .map(|t| t.galley.job.text.clone())
+                    .collect::<Vec<_>>(),
+                vec![caption.to_owned()],
+                "{label}: ボタンの文言"
+            );
+            let glyphs = egui::Rect::from_min_size(shown[0].pos, shown[0].galley.size());
+            assert!(
+                button.contains_rect(glyphs),
+                "{label}: ボタンの文字がボタンからはみ出す: {glyphs:?} / {button:?}"
+            );
+            assert_eq!(
+                glyphs.center().y,
+                button.center().y,
+                "{label}: ボタンの文字がボタンの縦中央に無い"
+            );
             let c = draw_column_with(&visual, "", true, None, Some(&row), click(target));
             let got: Vec<_> = c
                 .actions

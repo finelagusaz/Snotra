@@ -177,7 +177,7 @@ fn ends_without_newline(path: &Path) -> bool {
 ///
 /// **読めない行も 1 行として数える。** 書き直しは同じディレクトリの固定名の tmp へ書き、
 /// **`remove_file` を挟まずに** `rename` だけで置き換える——消した直後にプロセスが終わると
-/// 全行を失う（`binfmt.rs` の `BinFile` の保存手順を写さない理由）。失敗は握り潰す。
+/// 全行を失う。失敗は握り潰す。
 pub(crate) fn prune_in(dir: &Path) {
     let path = log_path_in(dir);
     let Ok(body) = std::fs::read(&path) else {

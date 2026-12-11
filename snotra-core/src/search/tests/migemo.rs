@@ -513,3 +513,19 @@ fn incremental_with_kana_disabled_build_no_panic() {
         "kana 空 + incremental は fresh と一致"
     );
 }
+
+/// 回帰テスト: 合成できない半角の濁点・半濁点を名前に持つエントリでも、migemo 有効の索引の構築が
+/// 戻る（#1637）。`to_kana` の回避を外すと、debug でパニックする。
+#[test]
+fn migemo_build_returns_on_halfwidth_marks_that_cannot_combine() {
+    let cases = [("ｱﾞ", "あﾞ"), ("ﾞ", "ﾞ"), ("aﾞ", "aﾞ"), ("ｶﾞﾞ", "がﾞ")];
+    let names: Vec<&str> = cases.iter().map(|(name, _)| *name).collect();
+    let engine = SearchEngine::new_with_migemo(make_entries(&names), true);
+    assert!(!engine.kana_lower_names.is_empty(), "テストの前提");
+    for (name, kana) in cases {
+        let i = (0..engine.entries.len())
+            .find(|&i| engine.entries.name_at(i) == name)
+            .unwrap_or_else(|| panic!("{name} が索引に無い"));
+        assert_eq!(engine.kana_lower_names.get(i), kana, "{name} の kana");
+    }
+}

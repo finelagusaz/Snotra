@@ -160,9 +160,9 @@
 
 ### フェーズ 3: 計測と文書
 
-- [ ] A3・A4 を測り、`PERFORMANCE.md` に記録する
-- [ ] doc・`docs/architecture.md`・`snotra-core/CLAUDE.md`・`docs/glossary.md`・Lean の doc を直す
-- [ ] 試作の足場を撤去する
+- [x] A3・A4 を測り、`PERFORMANCE.md` に記録する（`0975a15b` 対 `ab383cd6` の 2 ビルド・8 本。0 件 5.60〜5.78 対 6.21〜6.41 ms、`c:\` 14.07〜15.06 対 15.69〜16.47 ms。4 構成すべてで A3・A4 を満たした）
+- [x] doc・`docs/architecture.md`・`snotra-core/CLAUDE.md`・`docs/glossary.md`・Lean の doc を直す
+- [x] 試作の足場を撤去する（`proto1635` と、計測用の基準 `base1635` を `git worktree remove` で消した。`git worktree list` に残らない）
   - `git worktree remove` で、scratchpad の `proto1635` を消す
   - `git worktree list` に試作が残らないことを確かめる
   - 実装は試作を写さず、この計画から書く。試作の差分は参考として読むだけにする

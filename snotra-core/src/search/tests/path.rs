@@ -1284,6 +1284,9 @@ fn all_words(alpha: &[u8], min: usize, max: usize) -> Vec<Vec<u8>> {
 /// `parent_match_state` と `child_match` の位置が、`push_separator` の規則で継いだキー（1 段は
 /// 小文字化）での `Finder::find` と一致する。親のキーが `\` で終わる組（ドライブ直下の `c:\` の子）と、
 /// 大文字を含む 1 段を含む。
+///
+/// 照らすのは参照実装の `parent_match_state` である。製品は親の照合状態を照合オートマトンから得る
+/// （#1635）。製品の経路との一致は `path_boundary_automaton_matches_reference_exhaustively` が守る。
 #[test]
 fn path_boundary_matches_find_exhaustively() {
     use crate::index_tree::push_separator;

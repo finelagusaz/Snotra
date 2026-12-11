@@ -26,7 +26,8 @@
 //! - [`PathCursor::normalized`] — 小文字化 + `/` → `\`。履歴照合とパスマッチが使う（パスマッチは
 //!   照合の直前に合成〈NFC〉を当てる。ここの出力は識別用のキーのまま変えない）
 //!
-//! パスマッチの大半は、キーを組み立てずに [`with_parent_match`] が親の照合状態から決める。
+//! パスマッチの大半は、キーを組み立てずに [`with_parent_match`] が親の照合状態から決める（親の照合状態は、
+//! 照合オートマトン [`PathAutomaton`] に親の各段を流して求め、親のキーも組み立てない）。
 //! [`PathCursor::normalized`] を使うのは、そこで決まらない候補だけである。
 //!
 //! 正規化側は「組み立ててから正規化する」二段払いにせず、正規化バッファへ直接書き出す。
@@ -903,6 +904,10 @@ pub(super) fn key_tail(key: &str) -> &str {
 /// 符号化の分岐を通り、実測で 2.5-3 倍遅くなる（[`crate::indexer::normalize_entry_key_into`]
 /// が同じ理由で同じ形を取っている）。ASCII の小文字化は呼び出し側が最後に 1 回
 /// `make_ascii_lowercase` でまとめて当てる。
+///
+/// **ASCII の規則（`/` → `\` と小文字化）の写しが [`PathAutomaton::feed`] にある**——キーを書かずに
+/// バイトを流すためである。規則を変えたら両方を直す（一致は `search/tests/path.rs` の
+/// `path_boundary_automaton_matches_reference_exhaustively` が守る）。
 #[inline]
 fn push_segment(buf: &mut String, s: &str) {
     if s.is_ascii() {

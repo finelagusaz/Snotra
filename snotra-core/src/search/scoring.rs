@@ -202,8 +202,8 @@ thread_local! {
 /// 論証の正本は `formal/Snotra/Search/PathBoundary.lean` の `child_find_eq`、実物の `find` との照合は
 /// `search/tests/path.rs` の `path_boundary_matches_find_exhaustively` である。
 ///
-/// **製品はこの状態を [`parent_match_state`] からではなく、照合オートマトンの状態から縮めて得る**
-/// （`super::path_store::PathAutomaton`・#1635）。Lean が証明するのは [`parent_match_state`] の形であり、
+/// **製品はこの状態を `parent_match_state` からではなく、照合オートマトンの状態から縮めて得る**
+/// （`super::path_store::PathAutomaton`・#1635）。Lean が証明するのは `parent_match_state` の形であり、
 /// 製品の経路はそれを通らない。両者の間は、`search/tests/path.rs` の
 /// `path_boundary_automaton_matches_reference_exhaustively` が全数の照合でつなぐ（オートマトンは自前のコードで
 /// 検知器を置けるので、Lean の対象にしない・`formal/CLAUDE.md`「使う場所の基準」）。

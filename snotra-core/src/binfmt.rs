@@ -14,6 +14,30 @@ use crate::error::BinError;
 
 const HEADER_LEN: usize = 8;
 
+/// 既存ファイルの読み取り専用を `read_only` へ変える。**変えたときだけ** `true`——既にその状態なら
+/// `false`（外す側では、読み取り専用が原因ではないので外してやり直す意味がない）。
+#[cfg(windows)]
+fn set_read_only(path: &Path, read_only: bool) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    let mut perms = meta.permissions();
+    if perms.readonly() == read_only {
+        return false;
+    }
+    // Windows では読み取り専用の属性を変えるだけである（Unix の全員への書き込み許可とは違う）。
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(read_only);
+    fs::set_permissions(path, perms).is_ok()
+}
+
+/// Unix の置き換えは読み取り専用の既存ファイルも置き換えるので、変えない（外すと全員への書き込み
+/// 許可になりうる）。
+#[cfg(not(windows))]
+fn set_read_only(_path: &Path, _read_only: bool) -> bool {
+    false
+}
+
 /// A typed handle for a versioned binary file with magic+version header.
 ///
 /// Encapsulates the file path (derived from `Config::config_dir()`), magic bytes,
@@ -78,7 +102,7 @@ impl BinFile {
         None
     }
 
-    /// Atomically save data: write to `.tmp`, remove old file, rename `.tmp`.
+    /// Atomically save data: write to `.tmp`, then rename it over the old file.
     /// Returns `true` on success. `#[must_use]`: callers must check for failure and
     /// surface it (log/eprintln) rather than silently discard it (issue #428).
     #[must_use]
@@ -95,15 +119,52 @@ impl BinFile {
     /// the filesystem I/O after releasing it.
     #[must_use]
     pub(crate) fn save_bytes(&self, bytes: &[u8]) -> bool {
+        self.save_bytes_with(bytes, |from, to| fs::rename(from, to))
+    }
+
+    /// [`Self::save_bytes`] の本体。`rename` が置き換えを担う（テストが失敗を注入する）。
+    fn save_bytes_with(
+        &self,
+        bytes: &[u8],
+        mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+    ) -> bool {
         if let Some(dir) = self.path.parent() {
             let _ = fs::create_dir_all(dir);
         }
         let tmp = self.path.with_extension("bin.tmp");
-        if fs::write(&tmp, bytes).is_err() {
-            return false;
+        let replaced = fs::write(&tmp, bytes).is_ok() && self.replace_with(&tmp, &mut rename);
+        if !replaced {
+            // 置き換えなかった tmp は消す。書きかけ（ディスクが一杯のときなど）も同じで、
+            // `index.bin` なら数十 MiB を残す。
+            let _ = fs::remove_file(&tmp);
         }
-        let _ = fs::remove_file(&self.path);
-        fs::rename(&tmp, &self.path).is_ok()
+        replaced
+    }
+
+    /// 書き終えた `tmp` で `self.path` を置き換える。
+    fn replace_with(
+        &self,
+        tmp: &Path,
+        rename: &mut impl FnMut(&Path, &Path) -> std::io::Result<()>,
+    ) -> bool {
+        // **元を先に消さない。** `rename` は既存のファイルを置き換えるので、失敗しても元が残る
+        // （先に消すと、置き換えの失敗で元が消えたままになる）。
+        match rename(tmp, &self.path) {
+            Ok(()) => true,
+            // 読み取り専用の既存ファイルは置き換えを拒む（Windows）。外して 1 度だけやり直し、
+            // やり直しにも失敗したら戻す（保存が失敗したのに保護だけが外れて残らないように）。
+            Err(e)
+                if e.kind() == std::io::ErrorKind::PermissionDenied
+                    && set_read_only(&self.path, false) =>
+            {
+                let replaced = rename(tmp, &self.path).is_ok();
+                if !replaced {
+                    let _ = set_read_only(&self.path, true);
+                }
+                replaced
+            }
+            Err(_) => false,
+        }
     }
 
     /// ヘッダーを検証し、**その直後の最初のフィールドだけ**を復号する。
@@ -492,6 +553,113 @@ mod tests {
         // 版が一致しなくても先頭フィールドは読める（版に依らない口である）。
         assert_eq!(bf.peek_first_field::<u64>(16), Some(1_700_000_000));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **置き換えに失敗しても、元のファイルは残る。** 先に元を消してから置き換えると、置き換えの
+    /// 失敗（ウイルス対策ソフトが書いた直後の tmp を掴むなど）で元が消えたままになる——
+    /// `history.bin` なら学習データを失う。
+    #[test]
+    fn a_failed_replace_keeps_the_previous_file() {
+        let dir = temp_dir("binfile_failed_replace");
+        let bf = BinFile::new_in(&dir, *b"TEST", 1, "data.bin");
+        assert!(bf.save(&Dummy { value: 1 }), "save");
+
+        let replaced = bf.save_bytes_with(&[9, 9, 9], |_, _| {
+            Err(std::io::Error::other("置き換えの失敗を注入する"))
+        });
+
+        assert!(!replaced, "失敗を返すこと");
+        let kept: Dummy = bf.load().expect("元のファイルが残っていること");
+        assert_eq!(kept.value, 1);
+        assert!(
+            !dir.join("data.bin.tmp").exists(),
+            "tmp を残さないこと（index.bin なら数十 MiB）"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **tmp を書けなかったときも、tmp を残さない。** 書き込みの失敗は、tmp の位置に読み取り専用の
+    /// ファイルを置いて作る（書きかけの tmp はディスクを一杯にしないと作れない）。
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_write_leaves_no_tmp() {
+        let dir = temp_dir("binfile_failed_write");
+        let bf = BinFile::new_in(&dir, *b"TEST", 1, "data.bin");
+        assert!(bf.save(&Dummy { value: 1 }), "save");
+        let tmp = dir.join("data.bin.tmp");
+        std::fs::write(&tmp, b"stale").expect("write stale tmp");
+        let mut perms = std::fs::metadata(&tmp).expect("metadata").permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&tmp, perms).expect("set read-only");
+
+        let mut calls = 0;
+        let replaced = bf.save_bytes_with(&[9, 9, 9], |_, _| {
+            calls += 1;
+            Ok(())
+        });
+
+        assert!(!replaced, "失敗を返すこと");
+        assert_eq!(calls, 0, "書けなかった tmp で置き換えないこと");
+        assert!(!tmp.exists(), "tmp を残さないこと");
+        let kept: Dummy = bf.load().expect("元のファイルが残っていること");
+        assert_eq!(kept.value, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **やり直しにも失敗したら、外した読み取り専用を戻す。** 保存が失敗したのに、利用者が付けた
+    /// 保護だけが外れて残らないようにする。
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_retry_restores_the_read_only_flag() {
+        let dir = temp_dir("binfile_failed_retry");
+        let bf = BinFile::new_in(&dir, *b"TEST", 1, "data.bin");
+        assert!(bf.save(&Dummy { value: 1 }), "save");
+        let path = dir.join("data.bin");
+        let mut perms = std::fs::metadata(&path).expect("metadata").permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&path, perms).expect("set read-only");
+
+        let mut calls = 0;
+        let replaced = bf.save_bytes_with(&[9, 9, 9], |_, _| {
+            calls += 1;
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        });
+
+        assert!(!replaced, "失敗を返すこと");
+        assert_eq!(calls, 2, "読み取り専用を外して 1 度だけやり直すこと");
+        let meta = std::fs::metadata(&path).expect("元のファイルが残っていること");
+        assert!(
+            meta.permissions().readonly(),
+            "読み取り専用が戻っていること"
+        );
+        assert!(!dir.join("data.bin.tmp").exists(), "tmp を残さないこと");
+        let mut perms = meta.permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        let _ = std::fs::set_permissions(&path, perms);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **読み取り専用の既存ファイルも置き換えられる。** Windows の置き換えは読み取り専用の既存
+    /// ファイルを拒むので、外してやり直す（元を先に消していた頃は、削除が読み取り専用を無視して通っていた）。
+    #[cfg(windows)]
+    #[test]
+    fn a_read_only_previous_file_is_still_replaced() {
+        let dir = temp_dir("binfile_read_only_replace");
+        let bf = BinFile::new_in(&dir, *b"TEST", 1, "data.bin");
+        assert!(bf.save(&Dummy { value: 1 }), "save");
+        let path = dir.join("data.bin");
+        let mut perms = std::fs::metadata(&path).expect("metadata").permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&path, perms).expect("set read-only");
+
+        assert!(
+            bf.save(&Dummy { value: 2 }),
+            "読み取り専用でも置き換えられること"
+        );
+        let replaced: Dummy = bf.load().expect("load");
+        assert_eq!(replaced.value, 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -114,7 +114,8 @@ pub(crate) fn map_shared(path: &Path) -> Option<(memmap2::Mmap, File)> {
     // 生きている間、他のハンドルから書き込みのために開けない（OS が拒む）。書き込みのために開いている
     // 他のハンドルが既に在れば、`file` の open 自体が共有違反で失敗する。削除と名前の変更は許す。
     // どちらもディレクトリの項目を外すだけで、メモリマップが指す中身は閉じるまで残る（#1449 で実測。
-    // 自プロセスが `index.bin` を tmp → remove → rename で置き換える形も #1563 で実測）。
+    // 自プロセスが `index.bin` を tmp → rename で置き換える形は `index.bin` の列ファイルのテスト
+    // `saving_while_the_index_is_mapped_replaces_the_file` が守る）。
     // `file` は呼び出し側がメモリマップと同じ値に入れ、メモリマップより先に閉じない。ページの読み込みに
     // 失敗しうる場所（ネットワーク・クラウドのプレースホルダ）は `maps_on` が除く。
     let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;

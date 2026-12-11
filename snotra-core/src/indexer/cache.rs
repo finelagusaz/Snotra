@@ -250,9 +250,17 @@ struct IndexCacheV2 {
 fn compute_config_hash(scan: &[ScanPath], show_hidden_system: bool) -> u64 {
     let mut hasher = DefaultHasher::new();
     for sp in scan {
-        sp.path.hash(&mut hasher);
-        sp.extensions.hash(&mut hasher);
-        sp.include_folders.hash(&mut hasher);
+        // **分解して読む**——`ScanPath` へ欄を足したら、ここがコンパイルで止まる。走査を変える欄を
+        // 入れ忘れると、設定を変えても cache-hit のまま古い索引を使い続ける。入れる欄は、既定値の
+        // ときにハッシュを変えない形で足す（変えると全員の `index.bin` が一斉に無効になる）。
+        let ScanPath {
+            path,
+            extensions,
+            include_folders,
+        } = sp;
+        path.hash(&mut hasher);
+        extensions.hash(&mut hasher);
+        include_folders.hash(&mut hasher);
     }
     show_hidden_system.hash(&mut hasher);
     hasher.finish()

@@ -31,7 +31,7 @@ PR を squash マージする。
 
 `--dry-run` を足すと、マージ前の検査をすべて行う。通れば、マージする内容（PR・head の sha・閉じる issue・squash 本文の先頭）を出して exit 0 で止まる（`gh pr merge` を呼ばない）。止める理由があれば、本番と同じく exit 1 になる。閉じる issue と本文の先頭を事前に見たいときだけ足す（既定の手順にはしない・#1529）。`--dry-run` は `--` の後ろに置く。前に置くと、npm が自分の設定として受け取ってしまう（ツールは `npm_config_dry_run` を見て、その場合も dry-run として扱う）。
 
-PowerShell からは、`--` を引用して `npm run merge:pr '--' <PR> --closes ... --body-file ...` と打つ。素の `--` は npm.ps1 の経路で消え、`--closes` などが npm に取られる（#1296）。`'--'` は、文として打ってもパイプ入力で渡しても、`--dry-run` まで届く（2026-11-03 に実測）。
+PowerShell からは、`--` を引用して `npm run merge:pr '--' <PR> --closes ... --body-file ...` と打つ。素の `--` は npm.ps1 の経路で消え、`--closes` などが npm に取られる（#1296）。`'--'` は、文として打ってもパイプ入力で渡しても、`--dry-run` まで届く。
 
 ## 3. 終了コードで次の一手が決まる
 
@@ -50,7 +50,7 @@ PowerShell からは、`--` を引用して `npm run merge:pr '--' <PR> --closes
 
 - 宣言に無い issue を PR 本文が閉じる: 閉じたくないなら、PR 本文から closing keyword を外す（`gh pr edit <PR> --body-file <tmp>`）。認識されるのは `close` / `fix` / `resolve` 系の 9 形である。大文字小文字を問わず、表やチェックリストの中の行でも、1 行に並ぶ複数の参照でも効く。どの語が効いたかを推測しない。外したらツールを再実行し、一覧で確かめる
 - PR タイトルが issue を閉じる形: `fix: #985 …` のように、closing keyword である型名の直後へ番号を置くと閉じる（コロンを挟んでも効く）。番号は末尾へ回すか、括弧で包む。`chore:` / `refactor:` が安全なのは、型名が keyword でないからである。形が安全だからではない
-- このブランチを base にする open PR がある: リポジトリの設定により、マージ後に head が自動で消える。base を消された PR は `CLOSED` になり、reopen できない（#830 は #829 を作り直したもの）。下流を先にマージするか、retarget する
+- このブランチを base にする open PR がある: リポジトリの設定により、マージ後に head が自動で消える。base を消された PR は `CLOSED` になり、reopen できない（#829・#830）。下流を先にマージするか、retarget する
 - ツールの要約の照合に通らない: 出力の「復帰」の手順どおりに、PR の head で `verify:tree` を回し直す（PR を作ったあとに足したコミットや、Dependabot の PR もこの形で止まる）
 - CLEAN でない: 必須チェックの未通過・衝突・レビュー待ちを解消する。`--auto` は確認とマージの時点を引き離すので、使わない
 

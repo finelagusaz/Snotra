@@ -119,6 +119,14 @@
   実地の確かめ: 該当なし（コメント・fixture・記録だけ）。直したもの 1（`build` を通る根 `tool` を fixture に置く。委譲先がプローブで、変異 f が
   assert で赤になることを測った）
 
+- [x] ラウンド 3 — アンカー `8a369fd8` / verify:tree green（A・E・F、11 コマンドすべて exit 0、warnings なし） / 委譲レビュー: 0 件（Medium-1 は解消。
+  変異 f は assert で赤） / 実地の確かめ: 該当なし（fixture だけ）
+
+- [x] 軸の違うレビュー — 立った条件: (1)（ラウンド 1 の Low-2 を主の判断で退けた） / 対象 `perf/path-plain-bit`（`8a369fd8`）に `/code-review high` を 1 回 /
+  4 件（nit 4）、直したもの 0、残したもの 4（どれも挙動を変えない）: テストの読み口 `plain_segment_at` が可視性を広げる（`plain_segment_bits` を
+  直に試す形へ寄せる余地）・拡張子の区切りを見ない変異 o を捕まえる fixture が無い（製品の走査は作らず、`from_parts` へ壊れた `table` を渡す口が要る）・
+  `adopt` のコメントが呼び出しの経路を述べる・`child_match` の doc が呼び手を名指す
+
 ## 未確定（実装前に潰す）
 
 - [x] 0 件のパスクエリの p50 が縮むか — spike を基準 2 ビルドと交互に 8 本測った。基準 6,192〜7,576 µs → spike 4,713〜5,762 µs で、4 構成すべてで

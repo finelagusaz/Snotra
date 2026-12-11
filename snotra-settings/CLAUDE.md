@@ -161,8 +161,8 @@ OpenerRule のターゲットは文字列プレフィックスで種別を表現
 
 `egui_kittest` は AccessKit ツリー（操作・状態）の検証に限る。**レイアウト・レンダリング欠陥**
 （#399 型のベースラインずれ・フォント混在・overflow 等）は**引き続き人手の視覚スモークが唯一の検知手段**。
-wgpu スナップショット比較は評価の結果**採用しない**（フォント/GPU/driver 依存で CI flaky、かつ環境差を
-吸収する threshold が #399 型欠陥そのものをマスクするため ROI が低い。#440 の判断）。CI に GPU 依存を
+wgpu スナップショット比較は**採用しない**（フォント/GPU/driver 依存で CI flaky、かつ環境差を
+吸収する threshold が #399 型欠陥そのものをマスクするため ROI が低い。#440）。CI に GPU 依存を
 持ち込まないため dev-dependency は `default-features = false`（wgpu/snapshot/x11 を引き込まない）。
 
 ## 本体との連携パターン

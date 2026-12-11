@@ -42,7 +42,7 @@ egui ベースの設定・about バイナリ crate。本体（`src-tauri`）と�
 
 **条件付きの前置ウィジェットは、後続の auto-id ウィジェットの id をフレーム間で不安定にする**。egui は「同じ矩形位置のウィジェットがパス間で別 id を持つ」と debug 限定の警告 `warn_if_rect_changes_id`（赤の 2px 枠。色は `Color32::RED` のハードコード。🔥 テキストと 1px 枠[`error_fg_color`]を描く `check_for_id_clash`＝**ID 重複**とは別物。既定ではどちらも赤）を出す。
 
-- debug 限定（`cfg!(debug_assertions)`）で release 不可視（#456）。
+- 踏みやすいのは、出現/消失する前置ウィジェットの後ろに RTL（右寄せ・矩形固定）のウィジェットを置いた構成である（矩形は同じまま id だけが変わる）。debug 限定（`cfg!(debug_assertions)`）で release 不可視（#456）。
 - **id を安定させるときは `UiBuilder::new().scope_id(Id::unique(...))`（`IdSource::Explicit`。egui 0.36 までの名前は `.id(Id::new(...))`）でコンテナに明示 id を与える**——`push_id` / `id_salt` では直らない。`IdSource::Child` は `unique_id = stable_id.with(next_auto_id_salt)` と**親の auto カウンタを混ぜる**ため、前置ウィジェット数の変化が依然 id に流入する。明示 id はこのカウンタ混入を断ち、配下 auto-id が安定する。`with_layout(layout, f)` は `scope_builder(UiBuilder::new().layout(layout), f)` の薄いラッパなので、`.scope_id()` を足すだけでレイアウト・挙動は不変。
 - **この id 不安定性は egui_kittest で headless 再現し、回帰テストで固定する**: `.click()` は press+release を 1 step 内で処理し過渡フレームを潰すため、ポインタイベントを `_step` 単位で個別に送り、各フレームの `output().shapes` に `Color32::RED` の rect_stroke が出ないことを検証する（`kittest_discard_no_rect_id_instability_warning`）。**適用範囲**: この赤枠検出は `check_for_id_clash`（ID 重複）の回帰も同時に捕捉する。
 

@@ -345,9 +345,9 @@ fn ja(key: TrKey) -> &'static str {
         TrKey::DialogSelectFolder => "フォルダを選択",
         TrKey::HeadingExclusions => "除外",
         TrKey::ExclusionDescription => {
-            "当てはまるフォルダの中は索引に入りません（フォルダ自身は残ります）。登録したスキャン対象そのもの・その上のフォルダ・その内側に登録した別のスキャン対象には効きません。"
+            "当てはまるフォルダの中は、どのスキャン対象でもインデックスに入りません（フォルダ自身は残ります）。スキャン対象に登録したフォルダとその上のフォルダには効かないので、除外したフォルダの中に登録したスキャン対象はそのままスキャンされます。"
         }
-        TrKey::LabelNoExclusions => "除外はありません。",
+        TrKey::LabelNoExclusions => "除外が設定されていません。",
         TrKey::ExcludeKindName => "名前",
         TrKey::ExcludeKindPath => "パス",
         TrKey::ModalAddExclusion => "除外を追加",
@@ -355,7 +355,7 @@ fn ja(key: TrKey) -> &'static str {
         TrKey::LabelExcludeKind => "種類:",
         TrKey::LabelExcludeValue => "値:",
         TrKey::HintExcludeName => {
-            "フォルダ名。* と ? が使えます。大文字小文字は区別しません（例: node_modules、*cache）。"
+            "どの階層でも当たるフォルダ名。* と ? が使え、大文字小文字は区別しません（例: node_modules, *cache）。"
         }
         TrKey::HintExcludePath => "フォルダの絶対パス。%TEMP% などの環境変数が使えます。",
         TrKey::ErrExcludeUnknownKind => "種類が分かりません。",
@@ -363,14 +363,20 @@ fn ja(key: TrKey) -> &'static str {
         TrKey::ErrExcludeNameSeparator => {
             "名前に \\ や / は使えません。パスを除外するときは種類を「パス」にしてください。"
         }
-        TrKey::ErrExcludePathVerbatim => "\\\\?\\ で始まるパスは使えません。",
-        TrKey::ErrExcludePathDotSegment => ". や .. を含まないパスを入力してください。",
-        TrKey::ErrExcludeNameIsDot => ". と .. は名前に使えません。",
-        TrKey::ErrExcludePathNotAbsolute => "C:\\ や \\\\ で始まる絶対パスを入力してください。",
-        TrKey::ErrExcludeDuplicate => "同じ除外が既にあります。",
+        TrKey::ErrExcludePathVerbatim => {
+            "\\\\?\\ で始まるパスは使えません。\\\\?\\ を除いて入力してください。"
+        }
+        TrKey::ErrExcludePathDotSegment => "パスの途中に . や .. の階層は使えません。",
+        TrKey::ErrExcludeNameIsDot => {
+            "「.」と「..」は名前に使えません。フォルダ名を入力してください。"
+        }
+        TrKey::ErrExcludePathNotAbsolute => {
+            "絶対パスを入力してください（例: C:\\work、\\\\server\\share、%TEMP%）。フォルダ名で除外するときは、種類を「名前」にしてください。"
+        }
+        TrKey::ErrExcludeDuplicate => "同じ除外が既に登録されています。",
         TrKey::HeadingExcludePresets => "よく使う除外",
         TrKey::ExcludePresetDescription => {
-            "索引に要らないことが多いフォルダをワンクリックで除外できます。"
+            "通常はインデックスに要らないフォルダの除外を、ワンクリックで追加できます。"
         }
         TrKey::ExcludePresetVersionControl => "バージョン管理のフォルダ",
         TrKey::ExcludePresetNodeModules => "Node.js のパッケージ",
@@ -605,9 +611,9 @@ fn en(key: TrKey) -> &'static str {
         TrKey::DialogSelectFolder => "Select folder",
         TrKey::HeadingExclusions => "Exclusions",
         TrKey::ExclusionDescription => {
-            "The contents of matching folders are left out of the index (the folder itself stays). Exclusions do not apply to a registered scan target itself, to folders above it, or to another scan target registered inside it."
+            "The contents of matching folders are left out of the index for every scan target (the folder itself stays). Exclusions do not apply to a registered scan target or the folders above it, so a scan target registered inside an excluded folder is still scanned."
         }
-        TrKey::LabelNoExclusions => "No exclusions.",
+        TrKey::LabelNoExclusions => "No exclusions configured.",
         TrKey::ExcludeKindName => "Name",
         TrKey::ExcludeKindPath => "Path",
         TrKey::ModalAddExclusion => "Add exclusion",
@@ -615,7 +621,7 @@ fn en(key: TrKey) -> &'static str {
         TrKey::LabelExcludeKind => "Type:",
         TrKey::LabelExcludeValue => "Value:",
         TrKey::HintExcludeName => {
-            "Folder name. * and ? are allowed. Case-insensitive (e.g. node_modules, *cache)."
+            "Folder name, matched at any depth. * and ? are allowed; case-insensitive (e.g. node_modules, *cache)."
         }
         TrKey::HintExcludePath => {
             "Absolute folder path. Environment variables such as %TEMP% are allowed."
@@ -625,14 +631,18 @@ fn en(key: TrKey) -> &'static str {
         TrKey::ErrExcludeNameSeparator => {
             "A name cannot contain \\ or /. To exclude a path, set the type to Path."
         }
-        TrKey::ErrExcludePathVerbatim => "Paths starting with \\\\?\\ are not supported.",
-        TrKey::ErrExcludePathDotSegment => "Enter a path without . or .. components.",
-        TrKey::ErrExcludeNameIsDot => ". and .. cannot be used as a name.",
-        TrKey::ErrExcludePathNotAbsolute => "Enter an absolute path starting with C:\\ or \\\\.",
-        TrKey::ErrExcludeDuplicate => "The same exclusion already exists.",
+        TrKey::ErrExcludePathVerbatim => {
+            "Paths starting with \\\\?\\ are not supported. Enter the path without it."
+        }
+        TrKey::ErrExcludePathDotSegment => "A path cannot contain . or .. as a folder.",
+        TrKey::ErrExcludeNameIsDot => ". and .. cannot be used as a name. Enter a folder name.",
+        TrKey::ErrExcludePathNotAbsolute => {
+            "Enter an absolute path (e.g. C:\\work, \\\\server\\share, %TEMP%). To exclude by folder name, set the type to Name."
+        }
+        TrKey::ErrExcludeDuplicate => "This exclusion already exists.",
         TrKey::HeadingExcludePresets => "Common exclusions",
         TrKey::ExcludePresetDescription => {
-            "Exclude folders that are rarely useful in the index with one click."
+            "Add exclusions for folders usually not needed in the index with one click."
         }
         TrKey::ExcludePresetVersionControl => "Version control folders",
         TrKey::ExcludePresetNodeModules => "Node.js packages",

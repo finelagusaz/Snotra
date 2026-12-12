@@ -140,7 +140,7 @@ extensions = [".exe"]
     assert!(config.paths.exclude.is_empty());
 }
 
-/// 空の除外は書き出さず（既存の `config.toml` の形を変えない）、空でなければ往復する。
+/// 読めない要素だけを持つ除外も、保存で消さない。
 #[test]
 fn paths_exclude_with_only_unreadable_elements_survives_a_save() {
     // 読めた除外が空でも、キーごと落とさない（`skip_serializing_if` の配線を `Config` の書き出しで通す）。
@@ -151,6 +151,7 @@ fn paths_exclude_with_only_unreadable_elements_survives_a_save() {
     assert_eq!(back.paths.exclude.unreadable(), ["future:x"], "{s}");
 }
 
+/// 空の除外は書き出さず（既存の `config.toml` の形を変えない）、空でなければ往復する。
 #[test]
 fn paths_exclude_round_trips_and_is_omitted_when_empty() {
     let mut config = Config::default();

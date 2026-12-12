@@ -615,7 +615,7 @@ fn frozen_v12_is_read_with_its_kana_rebuilt() {
 }
 
 /// **全件 ASCII で migemo 有効の索引は、kana の節を持つと読まれる**（#1658）。kana の連結バイト列は
-/// 長さ 0 になるが、オフセットの列は件数ぶんあるので「持たない」とは読まれず、起動のたびに kana を
+/// 長さ 0 になるが、オフセットの列は長さ 0 でないので「持たない」とは読まれず、起動のたびに kana を
 /// 足して書き戻すことはない。
 #[test]
 fn all_ascii_index_with_kana_is_not_read_as_lacking_kana() {

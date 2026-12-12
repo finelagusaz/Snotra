@@ -191,3 +191,5 @@
 ## 検証ラウンド
 
 - ラウンド 1: sha 465c5196 / verify:tree green（A・E・F・G） / レビュー Critical 0・High 1⚠️・Medium 2・Low 5（⚠️4） / 変異 18・生存 3（M11 config_hash 照合 → テストを足して検知を確認、M4 kana_of の片側判定 → 壊れた入力でしか差が出ない、M1a 生の ASCII 判定 → 2 つ目の判定と等価） / 実地: frozen_v12_is_read_with_its_kana_rebuilt を一時ディレクトリで実行（実 %APPDATA% は無変更）。直した: M-1（v12 の hash 不一致テスト）・M-2（kana 系 2 本・kana マスクの記述）・L-3（Prefilter.lean のモデルの外に kana の前提）。残した（挙動を変えない）: H-1 用語「前段フィルタ」「kana の腕」、L-4「件数ぶん」の精度、L-5 将来の版上げで古くなる記述、L-6 frozen v12 の入力が全件 ASCII、L-7 build.rs の期待値の書き方、scoring.rs の latin_mask_passes の doc（指紋の対象）
+- ラウンド 2: sha 9528013d / verify:tree green（A・E・F・G） / 委譲レビュー 新しい差分の指摘 0・M-1/M-2/L-3 の解消を確認・R2-M11 検出。scoring.rs の doc を残した理由は「指紋の対象」ではなく「文言だけ」（`///` は指紋に入らない・委譲先の訂正）
+- 軸の違うレビュー: 条件 (1)（委譲の所見 H-1・L-4〜L-7 を主が退けた）で /code-review high fix/1658-ascii-names-no-kana を 1 回。件数 4（nit）・直した 3（INDEX_V11 の doc・latin_mask_passes の doc・オフセットの件数の記述。どれもこの変更で偽になった現在形の主張）・残した 1（L-7 build.rs の期待値の書き方。挙動を変えない）

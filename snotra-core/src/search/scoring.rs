@@ -402,7 +402,7 @@ fn skips_kana_match(plan: &QueryPlan, any_name_has_path_sep: bool) -> bool {
     plan.kana_has_path_sep && !any_name_has_path_sep
 }
 
-/// ビットマスクのプレフィルタのうち、name / file_name の照合の分。偽なら、どのモードの照合でも当たらない。
+/// ビットマスクのプレフィルタ（name / file_name の照合）。偽なら、どのモードの照合でも当たらない。
 ///
 /// **論証の正本は `formal/Snotra/Search/Prefilter.lean` の `prefilter_sound` である。** Fuzzy の needle からは
 /// クエリの文字が消えることがあるので、「クエリの文字がすべて名前にある」だけでは示せない。

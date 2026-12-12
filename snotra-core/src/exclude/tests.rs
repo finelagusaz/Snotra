@@ -47,6 +47,9 @@ fn parse_rejects_each_malformed_shape() {
     );
     assert_eq!(ExcludeRule::parse("path:C:"), Err(PathNotAbsolute));
     assert_eq!(ExcludeRule::parse("path:Temp"), Err(PathNotAbsolute));
+    assert_eq!(ExcludeRule::parse("name:.."), Err(NameIsDot));
+    assert_eq!(ExcludeRule::parse("name: . "), Err(NameIsDot));
+    assert!(ExcludeRule::parse("name:...").is_ok());
     assert_eq!(ExcludeRule::parse("path:C:\\a\\..\\b"), Err(PathDotSegment));
     assert_eq!(ExcludeRule::parse("path:%TEMP%/./x"), Err(PathDotSegment));
     assert!(ExcludeRule::parse("path:C:\\a..b\\.git").is_ok());

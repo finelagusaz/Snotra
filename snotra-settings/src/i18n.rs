@@ -124,6 +124,7 @@ pub(crate) enum TrKey {
     ErrExcludePathVerbatim,
     ErrExcludePathNotAbsolute,
     ErrExcludePathDotSegment,
+    ErrExcludeNameIsDot,
     ErrExcludeDuplicate,
     HeadingExcludePresets,
     ExcludePresetDescription,
@@ -364,6 +365,7 @@ fn ja(key: TrKey) -> &'static str {
         }
         TrKey::ErrExcludePathVerbatim => "\\\\?\\ で始まるパスは使えません。",
         TrKey::ErrExcludePathDotSegment => ". や .. を含まないパスを入力してください。",
+        TrKey::ErrExcludeNameIsDot => ". と .. は名前に使えません。",
         TrKey::ErrExcludePathNotAbsolute => "C:\\ や \\\\ で始まる絶対パスを入力してください。",
         TrKey::ErrExcludeDuplicate => "同じ除外が既にあります。",
         TrKey::HeadingExcludePresets => "よく使う除外",
@@ -625,6 +627,7 @@ fn en(key: TrKey) -> &'static str {
         }
         TrKey::ErrExcludePathVerbatim => "Paths starting with \\\\?\\ are not supported.",
         TrKey::ErrExcludePathDotSegment => "Enter a path without . or .. components.",
+        TrKey::ErrExcludeNameIsDot => ". and .. cannot be used as a name.",
         TrKey::ErrExcludePathNotAbsolute => "Enter an absolute path starting with C:\\ or \\\\.",
         TrKey::ErrExcludeDuplicate => "The same exclusion already exists.",
         TrKey::HeadingExcludePresets => "Common exclusions",

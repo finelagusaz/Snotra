@@ -49,6 +49,8 @@ pub enum ExcludeRuleError {
     Empty,
     /// `name:` の値が区切り（`\` か `/`）を含む。
     NameHasSeparator,
+    /// `name:` の値が `.` か `..`（走査はこの名前のフォルダに出会わないので、どこにも当たらない）。
+    NameIsDot,
     /// `path:` の値が `\\?\` で始まる（走査中のパスの綴りと一致しない）。
     PathVerbatim,
     /// `%` を含まない `path:` の値が絶対パス（`X:\` か `\\`）でない。
@@ -64,6 +66,7 @@ impl ExcludeRuleError {
             ExcludeRuleError::UnknownKind => "unknown_kind",
             ExcludeRuleError::Empty => "empty",
             ExcludeRuleError::NameHasSeparator => "name_has_separator",
+            ExcludeRuleError::NameIsDot => "name_is_dot",
             ExcludeRuleError::PathVerbatim => "path_verbatim",
             ExcludeRuleError::PathNotAbsolute => "path_not_absolute",
             ExcludeRuleError::PathDotSegment => "path_dot_segment",
@@ -90,6 +93,9 @@ impl ExcludeRule {
             ExcludeKind::Name => {
                 if value.contains(['\\', '/']) {
                     return Err(ExcludeRuleError::NameHasSeparator);
+                }
+                if value == "." || value == ".." {
+                    return Err(ExcludeRuleError::NameIsDot);
                 }
                 Ok(ExcludeRule::Name(value.to_string()))
             }

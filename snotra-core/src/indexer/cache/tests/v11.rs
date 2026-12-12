@@ -603,6 +603,15 @@ fn frozen_v12_is_read_with_its_kana_rebuilt() {
         assert_eq!(fs::read(dir.join("index.bin")).unwrap(), truncated);
         let _ = fs::remove_dir_all(&dir);
     }
+
+    // 走査対象（config_hash）が違う v12 は cache-miss で、今の hash を付けて書き戻さない。
+    for upgrade in [LegacyUpgrade::Write, LegacyUpgrade::Skip] {
+        let dir = temp_dir("frozen_v12_other_hash");
+        fs::write(dir.join("index.bin"), &v12).expect("write v12");
+        assert!(load_cache_in_with(&dir, 54321, upgrade, true).is_none());
+        assert_eq!(fs::read(dir.join("index.bin")).unwrap(), v12);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 /// **全件 ASCII で migemo 有効の索引は、kana の節を持つと読まれる**（#1658）。kana の連結バイト列は

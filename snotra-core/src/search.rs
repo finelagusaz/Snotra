@@ -16,7 +16,7 @@ use crate::index_tree::NameArena;
 use crate::str_arena::{LowerFileColumn, LowerNameColumn};
 use crate::ui_types::SearchResult;
 
-// 構築処理（Wave 1/2・kana マスク・IndexCache 復元・全コンストラクタ）は子モジュールへ分離（#598）。
+// 構築処理（Wave 1/2・kana・IndexCache 復元・全コンストラクタ）は子モジュールへ分離（#598）。
 mod build;
 // 常駐ヒープの内訳を数える計測専用の走査。**製品のレイアウトの隣に置く**——別クレートの
 // 統合テストからは private フィールドへ届かず、代用すると測る対象が製品からずれる。

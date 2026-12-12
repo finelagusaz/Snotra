@@ -12,6 +12,9 @@ T3: `snotra-core/src/search/scoring.rs` のビットマスクのプレフィル�
 
 モデルの外に置くもの:
 - `score_one_entry` がこの判定を `has_path_sep` でないときだけ使う形
+- kana で当たりうるエントリ（kana が空でないもの）の名前のマスクが全ビット立つこと。kana の照合もこの判定の後にあるので、
+  これが崩れると kana でだけ当たる候補を棄却する（`search/build.rs` の `entry_kana` の規則。検知器は
+  `search/tests/migemo.rs` の `entries_with_kana_have_all_bits_in_the_latin_mask`）
 - `query_mask` を `prepare_query_plan` が `char_bitmask(norm_query)` で作る形
 - 索引のマスクの列が、照合する文字列（`lower_name` / `lower_file_name`）から作られていることと、その文字列が
   `normalize_for_match` の出力であること

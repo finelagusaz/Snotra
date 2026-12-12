@@ -187,3 +187,7 @@
 - 未検証: `PERFORMANCE.md` の #1638 の節の本文（実装時に読み直す）。撤去の範囲の独立導出はやり直していない（機械的な母集団 `git grep` の全件から導いた）
 - check スキル: /persistence-check（v12 の kana 以外の列の保存と、壊れた v12 の cache-miss のテストを足した）
 - 散文の全件列挙: 語 4 / 総件数 76 行 / ★未掲載 12（計画へ足した 0。どれも変更で偽にならない: 規約の一般論・版を定数で読むスキップ文・kana 列の構築の性能の注記）/ ☆行未掲載 2（計画へ足した 2。`SPEC.md:120`・`SPEC.md:141`）
+
+## 検証ラウンド
+
+- ラウンド 1: sha 465c5196 / verify:tree green（A・E・F・G） / レビュー Critical 0・High 1⚠️・Medium 2・Low 5（⚠️4） / 変異 18・生存 3（M11 config_hash 照合 → テストを足して検知を確認、M4 kana_of の片側判定 → 壊れた入力でしか差が出ない、M1a 生の ASCII 判定 → 2 つ目の判定と等価） / 実地: frozen_v12_is_read_with_its_kana_rebuilt を一時ディレクトリで実行（実 %APPDATA% は無変更）。直した: M-1（v12 の hash 不一致テスト）・M-2（kana 系 2 本・kana マスクの記述）・L-3（Prefilter.lean のモデルの外に kana の前提）。残した（挙動を変えない）: H-1 用語「前段フィルタ」「kana の腕」、L-4「件数ぶん」の精度、L-5 将来の版上げで古くなる記述、L-6 frozen v12 の入力が全件 ASCII、L-7 build.rs の期待値の書き方、scoring.rs の latin_mask_passes の doc（指紋の対象）

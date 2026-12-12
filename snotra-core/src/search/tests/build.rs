@@ -126,7 +126,7 @@ fn assert_engines_agree(
             a.file_name_char_masks[i], b.file_name_char_masks[i],
             "{label}/migemo={migemo_enabled}: index {i} の file_name_char_mask がずれている"
         );
-        // **kana 系 2 本も突き合わせる。** ここも同じ導出の 2 実装である——A 側は
+        // **kana の列も突き合わせる。** ここも同じ導出の 2 実装である——A 側は
         // `compute_wave1` が実体化した `AppEntry.name` から、B 側は `kana_for_cached` が
         // `tree.names` から導く。**ただし両者のバイト列は同一である**（`materialize` の
         // `name` も `name_at` も `self.names.get(i)` を読む）ので、ここが守るのは
@@ -632,7 +632,7 @@ fn assemble_shrinks_parallel_vecs_to_fit() {
             lower_names: (0..n).map(|_| None).collect(),
             lower_file_names: (0..n).map(|_| LowerFileSlot::SameAsLowerName).collect(),
         },
-        true, // migemo 有効 = kana 系 2 本も構築される
+        true, // migemo 有効 = kana の列も構築される
     );
 
     // `Vec::shrink_to_fit` の契約は「len へできる限り近づける」であり厳密一致ではないが、
@@ -791,7 +791,7 @@ fn collapsed_cache_is_not_remeasured_and_absent_file_names_stay_absent() {
 /// ——**両方を置く**のは、片方だけだと「常に共有しない」実装も「常に共有する」実装も
 /// 通ってしまうためである。
 ///
-/// **migemo の両設定を通す。** kana 系 2 本は `assemble` の**外**で確定してから渡されるので
+/// **migemo の両設定を通す。** kana の列は `assemble` の**外**で確定してから渡されるので
 /// 潰す位置の不変条件は同じはずだが、実運用の config が片方に寄っている以上（計測環境は
 /// `migemo_enabled = false`）、通していない側は「壊れても気づかない側」である。
 #[test]

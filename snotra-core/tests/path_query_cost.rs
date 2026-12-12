@@ -130,23 +130,22 @@ fn load_real_index() -> Option<Vec<AppEntry>> {
         println!("実 config に scan パスが無いためスキップします。");
         return None;
     }
-    let reason =
-        match indexer::load_cached_entries(&config.paths.scan, config.search.show_hidden_system) {
-            Ok(entries) => return Some(entries),
-            Err(CachedEntriesMiss::NoConfigDir) => "config の置き場所が引けない".to_string(),
-            Err(CachedEntriesMiss::NoFile) => "実 index.bin が無い".to_string(),
-            Err(CachedEntriesMiss::Unrecognized) => "実 index.bin のヘッダーが読めない".to_string(),
-            Err(CachedEntriesMiss::Older { found }) => format!(
-                "実 index.bin は v{found}（現行 v{INDEX_CACHE_VERSION}）で読めない\
+    let reason = match indexer::load_cached_entries(indexer::ScanTarget::from_config(&config)) {
+        Ok(entries) => return Some(entries),
+        Err(CachedEntriesMiss::NoConfigDir) => "config の置き場所が引けない".to_string(),
+        Err(CachedEntriesMiss::NoFile) => "実 index.bin が無い".to_string(),
+        Err(CachedEntriesMiss::Unrecognized) => "実 index.bin のヘッダーが読めない".to_string(),
+        Err(CachedEntriesMiss::Older { found }) => format!(
+            "実 index.bin は v{found}（現行 v{INDEX_CACHE_VERSION}）で読めない\
                  （現行版を書く製品を起動して置き換えると走る）"
-            ),
-            Err(CachedEntriesMiss::Newer { found }) => {
-                format!("実 index.bin は v{found} でこのコード（v{INDEX_CACHE_VERSION}）より新しい")
-            }
-            Err(CachedEntriesMiss::Rejected) => {
-                "実 index.bin は現行版だが、設定と食い違うか壊れている".to_string()
-            }
-        };
+        ),
+        Err(CachedEntriesMiss::Newer { found }) => {
+            format!("実 index.bin は v{found} でこのコード（v{INDEX_CACHE_VERSION}）より新しい")
+        }
+        Err(CachedEntriesMiss::Rejected) => {
+            "実 index.bin は現行版だが、設定と食い違うか壊れている".to_string()
+        }
+    };
     println!("{reason}ためスキップします。");
     None
 }
@@ -182,8 +181,7 @@ fn measure_path_query_frame_cost() {
         return;
     }
     let result = indexer::load_or_scan_with_stats(
-        &config.paths.scan,
-        config.search.show_hidden_system,
+        indexer::ScanTarget::from_config(&config),
         config.search.migemo_enabled,
     );
     let n = result.material.len();
@@ -318,8 +316,7 @@ fn measure_path_query_frame_cost_at_operating_point() {
         // **材料は構成ごとに読み直す**——`extend_with_path_entries` は `IndexMaterial` を
         // 消費する形でツリーを伸ばすので、使い回すと 2 周目が汚れる。
         let result = indexer::load_or_scan_with_stats(
-            &config.paths.scan,
-            config.search.show_hidden_system,
+            indexer::ScanTarget::from_config(&config),
             config.search.migemo_enabled,
         );
         let mut material = result.material;
@@ -435,8 +432,7 @@ fn measure_path_query_cost_across_settings() {
     for merge_path_env in [true, false] {
         for migemo_enabled in [false, true] {
             let result = indexer::load_or_scan_with_stats(
-                &config.paths.scan,
-                config.search.show_hidden_system,
+                indexer::ScanTarget::from_config(&config),
                 config.search.migemo_enabled,
             );
             let mut material = result.material;
@@ -566,8 +562,7 @@ fn measure_recent_history_cost() {
         return;
     }
     let result = indexer::load_or_scan_with_stats(
-        &config.paths.scan,
-        config.search.show_hidden_system,
+        indexer::ScanTarget::from_config(&config),
         config.search.migemo_enabled,
     );
     let n = result.material.len();

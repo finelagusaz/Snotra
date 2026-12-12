@@ -363,18 +363,14 @@ fn real_config() -> Option<Config> {
 }
 
 fn config_hash_of(config: &Config) -> u64 {
-    compute_config_hash(&config.paths.scan, config.search.show_hidden_system)
+    compute_config_hash(ScanTarget::from_config(config))
 }
 
 #[test]
 #[ignore = "実 config で全走査し、一時ディレクトリへ書く。手元で明示的に走らせる"]
 fn prepare_real_column_files() {
     let Some(config) = real_config() else { return };
-    let scanned = scan_and_sort_timed(
-        &config.paths.scan,
-        config.search.show_hidden_system,
-        &AtomicUsize::new(0),
-    );
+    let scanned = scan_and_sort_timed(ScanTarget::from_config(&config), &AtomicUsize::new(0));
     let n = scanned.entries.len();
     let mut entries = Some(scanned.entries);
     for migemo in [false, true] {
@@ -468,11 +464,7 @@ fn measure_full_scan(migemo: bool) {
     let Some(config) = real_config() else { return };
     println!("\n=== F 全走査 / migemo {migemo} ===");
     let base = mark();
-    let scanned = scan_and_sort_timed(
-        &config.paths.scan,
-        config.search.show_hidden_system,
-        &AtomicUsize::new(0),
-    );
+    let scanned = scan_and_sort_timed(ScanTarget::from_config(&config), &AtomicUsize::new(0));
     let after_scan = mark();
     let n = scanned.entries.len();
     println!(

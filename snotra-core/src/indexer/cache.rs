@@ -32,7 +32,7 @@ use crate::index_tree::IndexTree;
 use crate::search::SearchEngine;
 use crate::str_arena::{LowerFileColumn, LowerNameColumn};
 
-use super::scan::scan_all;
+use super::scan::{ScanTarget, scan_all};
 use super::{AppEntry, IndexMaterial, colfile, derive_columns, sort_entries_canonical};
 
 // 計測専用: `index.bin` のオンディスク内訳（親の private なオンディスク構造体を直接読む）。
@@ -247,7 +247,16 @@ struct IndexCacheV2 {
 /// ユーザーが一度だけ全走査を払いうる。**症状は「その日の起動だけ構築中が続く」で、検索結果は
 /// 正しいまま**ゆえ挙動テストでは検出されない。安定を要求するなら std ではないハッシュへ
 /// 移すことになり、それ自体が同じ一斉無効化を 1 回払う。
-fn compute_config_hash(scan: &[ScanPath], show_hidden_system: bool) -> u64 {
+///
+/// **除外は書かれたままの文字列で足す。** `%TEMP%` の指す先や 8.3 短縮名の解決結果が変わっても値は
+/// 変わらず、次の走査まで反映されない（走査のたびに展開するので、走査すれば反映される）。
+fn compute_config_hash(target: ScanTarget<'_>) -> u64 {
+    // **分解して読む**——`ScanTarget` へ欄を足したら、ここがコンパイルで止まる。
+    let ScanTarget {
+        scan,
+        exclude,
+        show_hidden_system,
+    } = target;
     let mut hasher = DefaultHasher::new();
     for sp in scan {
         // **分解して読む**——`ScanPath` へ欄を足したら、ここがコンパイルで止まる。走査を変える欄を
@@ -263,22 +272,29 @@ fn compute_config_hash(scan: &[ScanPath], show_hidden_system: bool) -> u64 {
         include_folders.hash(&mut hasher);
     }
     show_hidden_system.hash(&mut hasher);
+    // **空なら何も足さない**——`Vec` をそのまま足すと長さが入り、除外を使わない全員の `index.bin` が
+    // 一斉に無効になる。
+    if !exclude.is_empty() {
+        for rule in exclude {
+            rule.to_string().hash(&mut hasher);
+        }
+    }
     hasher.finish()
 }
 
 /// `compute_config_hash`（private）を crate 外から呼ぶための薄い入口。**走査対象そのものの
-/// 同一性だけを表す**——入力は `scan` と `show_hidden_system` の 2 つだけで、
+/// 同一性だけを表す**——入力は [`ScanTarget`]（根の一覧・除外・`show_hidden_system`）だけで、
 /// `include_path_env` / `migemo_enabled` は含まない（それらは走査ではなく索引の**構築**を
 /// 左右する入力であり、`engine::IndexInputs` が別に持つ）。
 ///
 /// **消費者は `src-tauri` の `scan_log`（`scan-log.jsonl` の `scan_id`）である**——進捗表示の
 /// 分母を、いまと同じ走査対象で完走した記録の行に限るために照合する。`DefaultHasher::new()` は
 /// 固定キーなので、値はプロセスをまたいで安定する（`index.bin` の `config_hash` と同じ前提）。
-/// **`extensions` / `include_folders` を変えただけでも値は変わる**ので、分母は出なくなる
+/// **`extensions` / `include_folders` / 除外を変えただけでも値は変わる**ので、分母は出なくなる
 /// （表示がフォルダ数だけへ落ちるだけで、無害である）。
 /// **内部を丸ごと公開する代わりに、比較に要る計算だけをここへ閉じ込めてある。**
-pub fn scan_identity_hash(scan: &[ScanPath], show_hidden_system: bool) -> u64 {
-    compute_config_hash(scan, show_hidden_system)
+pub fn scan_identity_hash(target: ScanTarget<'_>) -> u64 {
+    compute_config_hash(target)
 }
 
 fn cache_bin_file_in(dir: &Path) -> BinFile {
@@ -323,12 +339,9 @@ pub fn index_built_at_in(dir: &Path) -> Option<u64> {
 /// スキップを報せる——区別しないと、緑が「実データで一致した」のか「何も走らなかった」のかが
 /// 出力から分からない（#1400）。
 #[doc(hidden)]
-pub fn load_cached_entries(
-    scan: &[ScanPath],
-    show_hidden_system: bool,
-) -> Result<Vec<AppEntry>, CachedEntriesMiss> {
+pub fn load_cached_entries(target: ScanTarget<'_>) -> Result<Vec<AppEntry>, CachedEntriesMiss> {
     let dir = Config::config_dir().ok_or(CachedEntriesMiss::NoConfigDir)?;
-    load_cached_entries_in(&dir, compute_config_hash(scan, show_hidden_system))
+    load_cached_entries_in(&dir, compute_config_hash(target))
 }
 
 /// [`load_cached_entries`] が `index.bin` からエントリを返せなかった理由。文言は持たない
@@ -422,9 +435,9 @@ struct Scanned {
 /// 「走査から保存までを 1 回のロック取得で覆う」ことに依存している（→
 /// [`upgrade_legacy_cache_in`] だけがその例外である理由は `LoadCacheResult::upgrade_save`
 /// の doc）。ゆえにロックの範囲は呼び出し側が決める。
-fn scan_and_sort_timed(scan: &[ScanPath], show_hidden_system: bool, dirs: &AtomicUsize) -> Scanned {
+fn scan_and_sort_timed(target: ScanTarget<'_>, dirs: &AtomicUsize) -> Scanned {
     let scan_started = Instant::now();
-    let mut entries = scan_all(scan, show_hidden_system, dirs);
+    let mut entries = scan_all(target, dirs);
     let scan_took = scan_started.elapsed();
 
     let sort_started = Instant::now();
@@ -433,8 +446,8 @@ fn scan_and_sort_timed(scan: &[ScanPath], show_hidden_system: bool, dirs: &Atomi
 
     Scanned {
         entries,
-        // **shorthand を使わない。** `scan` は同スコープの `scan: &[ScanPath]` 引数の名前で
-        // あり、フィールド名と衝突する（#1178）。
+        // **shorthand を使わない。** `scan` はフィールド名で、計測値の変数は `scan_took` である。
+        // 走査対象の引数の名前と衝突した事例がある（#1178）。
         scan: scan_took,
         sort: sort_took,
     }
@@ -449,8 +462,7 @@ fn scan_and_sort_timed(scan: &[ScanPath], show_hidden_system: bool, dirs: &Atomi
 /// **「`load_or_scan` と同じで、ただし〜」と書いてはならない**（かつてそう書いていた）。その関数は #984 で削除され、この doc だけが実在しない名前を基準に自分を説明する状態になっていた。
 fn load_or_scan_with_stats_in(
     dir: &Path,
-    scan: &[ScanPath],
-    show_hidden_system: bool,
+    target: ScanTarget<'_>,
     migemo_enabled: bool,
 ) -> LoadOrScanResult {
     let MissedLoad {
@@ -458,7 +470,7 @@ fn load_or_scan_with_stats_in(
         hash: hash_took,
         cache_load: cache_load_took,
         config_hash: current_hash,
-    } = match try_load_with_stats_in(dir, scan, show_hidden_system, migemo_enabled) {
+    } = match try_load_with_stats_in(dir, target, migemo_enabled) {
         Ok(hit) => return hit,
         Err(missed) => missed,
     };
@@ -471,7 +483,7 @@ fn load_or_scan_with_stats_in(
             entries,
             scan: scan_took,
             sort: sort_took,
-        } = scan_and_sort_timed(scan, show_hidden_system, &AtomicUsize::new(0));
+        } = scan_and_sort_timed(target, &AtomicUsize::new(0));
 
         let cache_save_started = Instant::now();
         // **保存が返す索引をそのまま使う**（書いた列ファイルをマップした索引・`save_columns_in`）。
@@ -519,14 +531,13 @@ struct MissedLoad {
 /// 旧版は `LegacyUpgrade::Write` で読み、その場で現行版へ書き戻す（当たった分岐でだけ起きる）。
 fn try_load_with_stats_in(
     dir: &Path,
-    scan: &[ScanPath],
-    show_hidden_system: bool,
+    target: ScanTarget<'_>,
     migemo_enabled: bool,
 ) -> Result<LoadOrScanResult, MissedLoad> {
     let total_started = Instant::now();
 
     let hash_started = Instant::now();
-    let current_hash = compute_config_hash(scan, show_hidden_system);
+    let current_hash = compute_config_hash(target);
     let hash_took = hash_started.elapsed();
 
     let cache_load_started = Instant::now();
@@ -570,13 +581,9 @@ fn try_load_with_stats_in(
 /// 外れたときの返り値は、`cache_hit` / `cache_changed` / `cache_in_sync` がどれも偽で、`stats` は
 /// 外れるまでに測った区間（`hash`・`cache_load`・`total`）だけを持つ。保存先が引けない環境でも
 /// 同じく空を返す。旧版は、これまでどおり当たった分岐で昇格する（[`try_load_with_stats_in`]）。
-pub fn load_cache_with_stats(
-    scan: &[ScanPath],
-    show_hidden_system: bool,
-    migemo_enabled: bool,
-) -> LoadOrScanResult {
+pub fn load_cache_with_stats(target: ScanTarget<'_>, migemo_enabled: bool) -> LoadOrScanResult {
     match Config::config_dir() {
-        Some(dir) => load_cache_with_stats_in(&dir, scan, show_hidden_system, migemo_enabled),
+        Some(dir) => load_cache_with_stats_in(&dir, target, migemo_enabled),
         None => missed_without_scan(Instant::now(), Duration::ZERO, Duration::ZERO),
     }
 }
@@ -584,11 +591,10 @@ pub fn load_cache_with_stats(
 /// [`load_cache_with_stats`] を `dir` 注入で行う（テスト用）。
 fn load_cache_with_stats_in(
     dir: &Path,
-    scan: &[ScanPath],
-    show_hidden_system: bool,
+    target: ScanTarget<'_>,
     migemo_enabled: bool,
 ) -> LoadOrScanResult {
-    match try_load_with_stats_in(dir, scan, show_hidden_system, migemo_enabled) {
+    match try_load_with_stats_in(dir, target, migemo_enabled) {
         Ok(hit) => hit,
         Err(missed) => missed_without_scan(missed.total_started, missed.hash, missed.cache_load),
     }
@@ -629,13 +635,9 @@ fn missed_without_scan(
 /// ——旧版のロードを測りたければ**先に退避すること**。2 回目以降は昇格後の姿しか測れず、
 /// しかも出力は成功時とまったく同じに見える。実データを**書き換えずに**読む口は
 /// [`load_cached_entries`]（`LegacyUpgrade::Skip`）で、既定のスイートはそちらを通る。
-pub fn load_or_scan_with_stats(
-    scan: &[ScanPath],
-    show_hidden_system: bool,
-    migemo_enabled: bool,
-) -> LoadOrScanResult {
+pub fn load_or_scan_with_stats(target: ScanTarget<'_>, migemo_enabled: bool) -> LoadOrScanResult {
     match Config::config_dir() {
-        Some(dir) => load_or_scan_with_stats_in(&dir, scan, show_hidden_system, migemo_enabled),
+        Some(dir) => load_or_scan_with_stats_in(&dir, target, migemo_enabled),
         None => {
             // **ここだけ `with_index_write_lock` を経由しない。** 保存先が無いので
             // `index.bin` を書かず、保護すべき共有資源（tmp→rename の書き込み対象）が
@@ -648,7 +650,7 @@ pub fn load_or_scan_with_stats(
                 entries,
                 scan: scan_took,
                 sort: sort_took,
-            } = scan_and_sort_timed(scan, show_hidden_system, &AtomicUsize::new(0));
+            } = scan_and_sort_timed(target, &AtomicUsize::new(0));
 
             LoadOrScanResult {
                 material: IndexMaterial::from_tree(IndexTree::build(entries)),
@@ -789,7 +791,7 @@ fn save_columns_in(
 
 /// `index.bin` に載っている索引の材料を、**走査も書き込みもせずに**読む（#1456）。
 ///
-/// 走査対象（`scan` と `show_hidden_system`）が同じでも、`include_path_env` と `migemo_enabled` を
+/// 走査対象（[`ScanTarget`]）が同じでも、`include_path_env` と `migemo_enabled` を
 /// 切り替えれば索引は建て直しになる。その 2 つは走査の結果を変えない（PATH エントリは保存の後に
 /// マージし、kana 列は `index.bin` が持っていれば使い、無ければ組み立て〈`SearchEngine::from_material`〉
 /// が足す・#1563）ので、読み直して建てれば全走査と同じ索引になる。
@@ -801,9 +803,9 @@ fn save_columns_in(
 /// **読んだものが engine の索引と同じ走査の結果かは、ここでは分からない。** 走査対象のハッシュが
 /// 合っても、前の走査で保存に失敗していれば、さらに前の走査の結果が残っている。それを見張るのは
 /// 呼び出し側（engine の ledger の `cache_in_sync`）である。
-pub fn load_cached_material(scan: &[ScanPath], show_hidden_system: bool) -> Option<IndexMaterial> {
+pub fn load_cached_material(target: ScanTarget<'_>) -> Option<IndexMaterial> {
     let dir = Config::config_dir()?;
-    load_cached_material_in(&dir, compute_config_hash(scan, show_hidden_system))
+    load_cached_material_in(&dir, compute_config_hash(target))
 }
 
 /// [`load_cached_material`] を `dir` 注入で行う（テスト用）。
@@ -824,8 +826,7 @@ fn load_cached_material_in(dir: &Path, config_hash: u64) -> Option<IndexMaterial
 /// `scan_and_sort_timed` を通る（区間の意味を経路ごとにずらさない）。`dirs` は走査が
 /// フォルダ数を足していくカウンタで、呼び出し側は走査中に別スレッドから読める（[`scan_all`]）。
 pub fn rebuild_and_save(
-    scan: &[ScanPath],
-    show_hidden_system: bool,
+    target: ScanTarget<'_>,
     dirs: &AtomicUsize,
     migemo_enabled: bool,
 ) -> (IndexMaterial, RebuildStats) {
@@ -837,9 +838,9 @@ pub fn rebuild_and_save(
             entries,
             scan: scan_took,
             sort: sort_took,
-        } = scan_and_sort_timed(scan, show_hidden_system, dirs);
+        } = scan_and_sort_timed(target, dirs);
         let scanned = entries.len();
-        let config_hash = compute_config_hash(scan, show_hidden_system);
+        let config_hash = compute_config_hash(target);
         let save_started = Instant::now();
         let (material, saved) = save_cache_sorted(entries, config_hash, migemo_enabled);
         let save_took = save_started.elapsed();

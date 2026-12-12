@@ -147,6 +147,26 @@ fn backup_invalid_missing_source_is_noop_no_panic() {
 // -- load_from_dir: load() 統合経路（config_dir 注入、issue #338） --
 
 #[test]
+fn load_from_dir_drops_only_unreadable_exclusions() {
+    let dir = temp_dir("load_unreadable_exclude");
+    let path = dir.join("config.toml");
+    let content = "[hotkey]\nmodifier = \"Ctrl\"\n[paths]\nexclude = [\"name:.git\", \"regex:.*\", \"name:a/b\"]\n";
+    fs::write(&path, content).unwrap();
+
+    let (config, outcome) = Config::load_from_dir_reporting(&dir, Config::default());
+
+    assert_eq!(outcome, LoadOutcome::Loaded);
+    assert_eq!(config.hotkey.modifier, "Ctrl"); // 他の節は生きている
+    assert_eq!(
+        config.paths.exclude,
+        vec![crate::exclude::ExcludeRule::Name(".git".to_string())]
+    );
+    assert!(!path.with_extension("toml.bak").exists());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn load_from_dir_parse_failure_backs_up_and_does_not_save() {
     let dir = temp_dir("load_parse_fail");
     let path = dir.join("config.toml");

@@ -122,6 +122,19 @@ pub(crate) fn compose_for_path_match<'a>(buf: &'a mut String, s: &'a str) -> &'a
     buf
 }
 
+/// 小文字化してから合成（NFC）する。互換分解（NFKC）はしない。小文字化を合成より先に置く——逆にすると、
+/// `J` + U+030C が `ǰ`（U+01F0）に揃わない（検知器は照合側が `opener.rs` の
+/// `find_matching_tools_lowercases_before_composing`、保存側が
+/// `normalize_opener_target_composes_path_condition_and_extensions`）。
+///
+/// **opener の照合キーと、走査の除外（`exclude.rs`）の照合キーが、この 1 つを通す。** 除外では、設定の
+/// 側と走査中に出会う名前の側が同じ規則で揃っていることが一致の根拠である。
+pub(crate) fn lower_composed(s: &str) -> String {
+    let lower = s.to_lowercase();
+    let mut buf = String::new();
+    compose_for_path_match(&mut buf, &lower).to_owned()
+}
+
 /// パス区切り文字（`\` `/` `¥`）を 1 つでも含むか。
 ///
 /// **クエリ側とエントリ側が同じ述語を通ることが、#1057 の最適化の根拠である。** パスクエリで

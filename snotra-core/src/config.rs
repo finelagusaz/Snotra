@@ -34,6 +34,7 @@ pub use crate::hotkey::HotkeyConfig;
 // opener マッチングエンジン・プリセット検出は `opener.rs` に分離済み（issue #435）。
 // `OpenerRule`/`OpenerTool` は `Config.openers` として config.toml に紐づく serde 型のため、
 // re-export で既存の呼び出し元（`snotra_core::config::...` パス、src-tauri/snotra-settings 含む）を壊さない。
+pub use crate::exclude::{ExcludeKind, ExcludeRule};
 pub use crate::opener::{
     OpenerPreset, OpenerRule, OpenerTool, detect_opener_presets, extract_ext_part,
     extract_path_condition, find_matching_tools, is_preset_already_added, normalize_openers,
@@ -41,7 +42,8 @@ pub use crate::opener::{
 };
 pub use io::LoadOutcome;
 pub use paths::{PathsConfig, ScanPath, dedup_scan_paths};
-// `pub(crate)`: opener ターゲットの正規化（`opener.rs::normalize_opener_target`）が共有する。
+// `pub(crate)`: opener ターゲットの正規化（`opener.rs::normalize_opener_target`）と、除外のパスの
+// 照合キー（`exclude.rs::path_key`）が共有する。
 pub(crate) use paths::{normalize_extensions, normalize_scan_path_key};
 pub use schema::{
     AppearanceConfig, AutoUpdateMode, CustomTheme, GeneralConfig, InstantAction, InstantCommand,

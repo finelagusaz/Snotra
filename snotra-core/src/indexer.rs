@@ -32,7 +32,7 @@ pub(crate) use keys::normalize_file_name_key_into;
 pub use keys::{normalize_entry_key, normalize_entry_key_into};
 pub(crate) use path_env::reject_path_candidates_over;
 pub use path_env::{PathCandidates, enumerate_path_env};
-pub use scan::scan_all;
+pub use scan::{ScanTarget, scan_all};
 pub(crate) use scan::{is_hidden_or_system, sort_entries_canonical};
 
 #[cfg(test)]

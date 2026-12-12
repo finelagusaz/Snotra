@@ -16,10 +16,10 @@
 //!
 //! **設定だけは外側の `Mutex` を経ずに読める**（#1032・[`Engine::config_handle`] の doc が正本）。検索は `&mut self` を要求するので外側の `Mutex` を長く握り（実運用点での保持時間も同 doc が持つ）、その間 UI が同じ `Mutex` 越しに設定を読んでいたのが #1032 の主因だった。
 
-use crate::config::{Config, ScanPath};
+use crate::config::{Config, ExcludeRule, ScanPath};
 use crate::folder;
 use crate::history::{HistoryStore, PreparedHistorySave};
-use crate::indexer::{AppEntry, IndexMaterial};
+use crate::indexer::{AppEntry, IndexMaterial, ScanTarget};
 use crate::search::{SearchEngine, SearchMode, SearchOptions};
 use crate::ui_types::SearchResult;
 use std::path::Path;
@@ -103,6 +103,8 @@ impl RetiredIndex {
 #[derive(Debug, Clone, PartialEq)]
 pub struct IndexInputs {
     pub scan: Vec<ScanPath>,
+    /// 走査の除外。変えたら走査し直す（`index.bin` の `config_hash` も変わるので、読み直しでは済まない）。
+    pub exclude: Vec<ExcludeRule>,
     pub show_hidden_system: bool,
     pub include_path_env: bool,
     pub migemo_enabled: bool,
@@ -112,9 +114,19 @@ impl IndexInputs {
     pub fn from_config(config: &Config) -> Self {
         Self {
             scan: config.paths.scan.clone(),
+            exclude: config.paths.exclude.clone(),
             show_hidden_system: config.search.show_hidden_system,
             include_path_env: config.search.include_path_env,
             migemo_enabled: config.search.migemo_enabled,
+        }
+    }
+
+    /// 走査対象（走査と `index.bin` の照合に渡す組）。
+    pub fn scan_target(&self) -> ScanTarget<'_> {
+        ScanTarget {
+            scan: &self.scan,
+            exclude: &self.exclude,
+            show_hidden_system: self.show_hidden_system,
         }
     }
 }
@@ -848,6 +860,12 @@ mod tests {
             include_folders: false,
         });
         assert_ne!(b, IndexInputs::from_config(&c), "scan");
+
+        let mut c = base.clone();
+        c.paths
+            .exclude
+            .push(crate::config::ExcludeRule::Name(".git".into()));
+        assert_ne!(b, IndexInputs::from_config(&c), "exclude");
     }
 
     #[test]

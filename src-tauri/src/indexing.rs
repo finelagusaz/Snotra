@@ -180,9 +180,9 @@ fn drain_index(app_handle: &AppHandle) {
         // **走査しない再構築**（#1456）。`include_path_env` と migemo の切り替えは走査の結果を
         // 変えないので、読み直して PATH のマージと構築をやり直せば全走査と同じ索引になる（kana 列は
         // `index.bin` が持たなければ構築が足す・#1563。ここでは `index.bin` を書かない）。
-        if let Some(material) = material_without_scan(&drain, |i| {
-            indexer::load_cached_material(&i.scan, i.show_hidden_system)
-        }) {
+        if let Some(material) =
+            material_without_scan(&drain, |i| indexer::load_cached_material(i.scan_target()))
+        {
             // アイコンキャッシュは捨てない——アイコンはパスで引き、読み直しは対象のファイルを変えない。
             let new_index = build_index_from_material(material, inputs);
             // 外した索引はロックを外してから捨てる（`RetiredIndex`）。ロックは文の終わりで外れる。
@@ -201,10 +201,7 @@ fn drain_index(app_handle: &AppHandle) {
         // 書かない）。
         let log = snotra_core::config::Config::config_dir().map(|dir| {
             let sid = scan_log::new_sid();
-            let scan_id = scan_log::scan_id(indexer::scan_identity_hash(
-                &inputs.scan,
-                inputs.show_hidden_system,
-            ));
+            let scan_id = scan_log::scan_id(indexer::scan_identity_hash(inputs.scan_target()));
             let expected = scan_log::begin_in(
                 &dir,
                 scan_log::now_ts_ms(),
@@ -230,8 +227,7 @@ fn drain_index(app_handle: &AppHandle) {
 
         // **保存が返した派生データをそのまま索引の表現に使う**。捨てて建て直していた頃の額は `PERFORMANCE.md`「採用: `PrebuiltIndex` を `CachedMasks` 込みで建てる」。
         let (material, stats) = indexer::rebuild_and_save(
-            &inputs.scan,
-            inputs.show_hidden_system,
+            inputs.scan_target(),
             state.scan_dirs_counter(),
             inputs.migemo_enabled,
         );

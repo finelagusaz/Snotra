@@ -1,4 +1,5 @@
 use snotra_core::config::find_matching_tools;
+use snotra_core::env_expand::expand_env;
 use snotra_core::instant::{expand_exec_args, split_args};
 use std::process::Stdio;
 
@@ -224,36 +225,6 @@ pub(crate) fn launch_item_core(path: &str) -> LaunchResult {
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-/// 環境変数 `%VAR%` を展開する（Win32 ExpandEnvironmentStringsW）。非 Windows は素通し。
-pub(crate) fn expand_env(input: &str) -> String {
-    #[cfg(windows)]
-    {
-        use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
-        use windows::core::HSTRING;
-        let src = HSTRING::from(input);
-        unsafe {
-            let needed = ExpandEnvironmentStringsW(&src, None);
-            if needed == 0 {
-                return input.to_string();
-            }
-            let mut buf = vec![0u16; needed as usize];
-            let written = ExpandEnvironmentStringsW(&src, Some(&mut buf));
-            if written == 0 {
-                return input.to_string();
-            }
-            // 末尾 NUL を除いて UTF-16 → String。**書込長はバッファ長で clamp してからスライスする**
-            // ——環境変数の値が 2 呼び出しの間に伸びると written > buf.len() になり、境界外 panic が
-            // release（`panic = "abort"`）ではプロセス abort になる（#394）。
-            let len = (written as usize).saturating_sub(1).min(buf.len());
-            String::from_utf16_lossy(&buf[..len])
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        input.to_string()
-    }
-}
 
 /// exec 種別の起動。COM 不要（CreateProcessW 直叩き）。コンソールウィンドウ抑止。
 pub(crate) fn launch_exec_core(

@@ -5,6 +5,24 @@ use crate::indexer::test_support::temp_dir;
 use std::fs;
 use std::sync::atomic::AtomicUsize;
 
+/// 除外なしで `dir` の下を歩く（`scan_directory` の入力を組む手間を 1 か所に寄せる）。
+fn scan_dir_plain(
+    dir: &Path,
+    extensions: &[String],
+    include_folders: bool,
+    show_hidden_system: bool,
+) -> Vec<AppEntry> {
+    let dirs = AtomicUsize::new(0);
+    let walk = Walk {
+        extensions,
+        include_folders,
+        show_hidden_system,
+        names: &[],
+        dirs: &dirs,
+    };
+    scan_directory(dir, None, &walk)
+}
+
 /// `.exe` だけを拾う最小の `ScanPath` を作る。[`root_roles`] の判定には、拡張子と `include_folders` は
 /// **関与しない**（設計書 §2.2 の過剰近似）。
 fn root(path: &str) -> ScanPath {
@@ -97,7 +115,10 @@ fn scan_all_dedups_when_roots_are_nested() {
             include_folders: false,
         },
     ];
-    let entries = scan_all(&scan, true, &AtomicUsize::new(0));
+    let entries = scan_all(
+        ScanTarget::without_exclusions(&scan, true),
+        &AtomicUsize::new(0),
+    );
 
     assert_eq!(
         entries.len(),
@@ -142,7 +163,7 @@ fn scan_all_counts_every_directory_it_reads_even_when_it_registers_nothing() {
         },
     ];
     let dirs = AtomicUsize::new(0);
-    let entries = scan_all(&scan, true, &dirs);
+    let entries = scan_all(ScanTarget::without_exclusions(&scan, true), &dirs);
 
     assert_eq!(entries.len(), 1, "登録は根 a の tool.exe の 1 件だけのはず");
     assert_eq!(
@@ -175,7 +196,10 @@ fn scan_all_dedups_when_the_child_root_comes_first() {
             include_folders: false,
         },
     ];
-    let entries = scan_all(&scan, true, &AtomicUsize::new(0));
+    let entries = scan_all(
+        ScanTarget::without_exclusions(&scan, true),
+        &AtomicUsize::new(0),
+    );
 
     assert_eq!(
         entries.len(),
@@ -194,7 +218,7 @@ fn scan_with_extensions_filters_by_ext() {
     fs::write(dir.join("readme.txt"), "").unwrap();
 
     let exts = build_extension_list(&["exe".to_string(), "bat".to_string()]);
-    let entries = scan_directory(&dir, &exts, false, true, &AtomicUsize::new(0));
+    let entries = scan_dir_plain(&dir, &exts, false, true);
 
     let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
     assert!(names.contains(&"app"));
@@ -212,7 +236,7 @@ fn scan_with_extensions_includes_folders() {
     fs::create_dir(dir.join("subdir")).unwrap();
 
     let exts = build_extension_list(&["exe".to_string()]);
-    let entries = scan_directory(&dir, &exts, true, true, &AtomicUsize::new(0));
+    let entries = scan_dir_plain(&dir, &exts, true, true);
 
     let folder_entries: Vec<&AppEntry> = entries.iter().filter(|e| e.is_folder).collect();
     assert_eq!(folder_entries.len(), 1);
@@ -233,7 +257,7 @@ fn scan_with_extensions_no_folders_when_disabled() {
     fs::create_dir(dir.join("subdir")).unwrap();
 
     let exts = build_extension_list(&["exe".to_string()]);
-    let entries = scan_directory(&dir, &exts, false, true, &AtomicUsize::new(0));
+    let entries = scan_dir_plain(&dir, &exts, false, true);
 
     assert!(entries.iter().all(|e| !e.is_folder));
     assert_eq!(entries.len(), 1);
@@ -254,8 +278,10 @@ fn scan_keeps_same_name_different_paths() {
     fs::write(sub2.join("tool.exe"), "").unwrap();
 
     let entries = scan_all(
-        &[root(&dir.to_string_lossy()), root(&sub1.to_string_lossy())],
-        true,
+        ScanTarget::without_exclusions(
+            &[root(&dir.to_string_lossy()), root(&sub1.to_string_lossy())],
+            true,
+        ),
         &AtomicUsize::new(0),
     );
 
@@ -267,10 +293,14 @@ fn scan_keeps_same_name_different_paths() {
 
 /// `scan_all_with_threads` が返す列の `target_path`（整列の前）。
 fn scanned_paths(scan: &[ScanPath], threads: usize) -> Vec<String> {
-    scan_all_with_threads(scan, true, &AtomicUsize::new(0), threads)
-        .into_iter()
-        .map(|e| e.target_path)
-        .collect()
+    scan_all_with_threads(
+        ScanTarget::without_exclusions(scan, true),
+        &AtomicUsize::new(0),
+        threads,
+    )
+    .into_iter()
+    .map(|e| e.target_path)
+    .collect()
 }
 
 /// テスト側の期待値: `dir` を 1 スレッドで歩き、フォルダと `.exe` のパスを前順（列挙順に並べ、
@@ -367,7 +397,7 @@ fn scan_extensions_case_insensitive() {
     fs::write(dir.join("app.EXE"), "").unwrap();
 
     let exts = build_extension_list(&["exe".to_string()]);
-    let entries = scan_directory(&dir, &exts, false, true, &AtomicUsize::new(0));
+    let entries = scan_dir_plain(&dir, &exts, false, true);
 
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].name, "app");
@@ -421,9 +451,255 @@ fn canonical_sort_orders_by_target_then_name_then_is_folder() {
 
 #[test]
 fn scan_all_empty_when_no_paths() {
-    let entries = scan_all(&[], false, &AtomicUsize::new(0));
+    let entries = scan_all(
+        ScanTarget::without_exclusions(&[], false),
+        &AtomicUsize::new(0),
+    );
     assert!(
         entries.is_empty(),
         "scan_all with no paths should return empty"
     );
+}
+
+// -- 除外（`paths.exclude`・SPEC.md「3.1 インデックス対象」） --
+
+fn name_rule(v: &str) -> ExcludeRule {
+    ExcludeRule::Name(v.to_string())
+}
+
+fn path_rule(p: &Path) -> ExcludeRule {
+    ExcludeRule::Path(p.to_string_lossy().into_owned())
+}
+
+/// 除外を当てて 1 本のスレッドで走査する。`include_folders` は真（除外したフォルダの項目が残るかを見るため）。
+fn scan_excluding(roots: &[&Path], exclude: &[ExcludeRule], dirs: &AtomicUsize) -> Vec<AppEntry> {
+    let scan: Vec<ScanPath> = roots
+        .iter()
+        .map(|r| ScanPath {
+            path: r.to_string_lossy().into_owned(),
+            extensions: vec![".exe".to_string()],
+            include_folders: true,
+        })
+        .collect();
+    let target = ScanTarget {
+        scan: &scan,
+        exclude,
+        show_hidden_system: true,
+    };
+    scan_all_with_threads(target, dirs, 1)
+}
+
+fn has_file(entries: &[AppEntry], dir: &Path) -> bool {
+    let key = normalize_entry_key(&dir.join("tool.exe").to_string_lossy());
+    entries
+        .iter()
+        .any(|e| !e.is_folder && normalize_entry_key(&e.target_path) == key)
+}
+
+fn has_folder(entries: &[AppEntry], dir: &Path) -> bool {
+    let key = normalize_entry_key(&dir.to_string_lossy());
+    entries
+        .iter()
+        .any(|e| e.is_folder && normalize_entry_key(&e.target_path) == key)
+}
+
+/// `dir` を作り、その中に `tool.exe` を置く。
+fn make_dir_with_tool(dir: &Path) {
+    fs::create_dir_all(dir).unwrap();
+    fs::write(dir.join("tool.exe"), "").unwrap();
+}
+
+#[test]
+fn name_exclusion_keeps_the_folder_but_does_not_descend() {
+    let dir = temp_dir("exclude_name_basic");
+    let git = dir.join(".git");
+    let deep = git.join("hooks");
+    make_dir_with_tool(&deep);
+    make_dir_with_tool(&dir.join("src"));
+
+    let dirs = AtomicUsize::new(0);
+    let entries = scan_excluding(&[&dir], &[name_rule(".git")], &dirs);
+
+    assert!(
+        has_folder(&entries, &git),
+        "除外したフォルダ自身の項目は残る"
+    );
+    assert!(!has_folder(&entries, &deep), "中には降りない");
+    assert!(!has_file(&entries, &deep));
+    assert!(has_file(&entries, &dir.join("src")));
+    // 根・src の 2 つだけを読む（除外したフォルダは `read_dir` しないので数えない）。
+    assert_eq!(dirs.load(Ordering::Relaxed), 2);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn name_exclusion_ignores_case_and_applies_at_any_depth_with_globs() {
+    let dir = temp_dir("exclude_name_glob");
+    let upper = dir.join("a").join("NODE_MODULES");
+    let cache = dir.join("b").join("GPUCache");
+    let near = dir.join("c").join("Cache2");
+    for d in [&upper, &cache, &near] {
+        make_dir_with_tool(&d.join("x"));
+    }
+
+    let entries = scan_excluding(
+        &[&dir],
+        &[name_rule("node_modules"), name_rule("*cache")],
+        &AtomicUsize::new(0),
+    );
+
+    assert!(!has_file(&entries, &upper.join("x")));
+    assert!(!has_file(&entries, &cache.join("x")));
+    assert!(
+        has_file(&entries, &near.join("x")),
+        "`*cache` は `Cache2` に当たらない"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// `path:` は区切りの境界で当てる: `Temp` は `Temp2` に当たらない。末尾の `\` と大文字小文字は揃える。
+#[test]
+fn path_exclusion_matches_on_component_boundaries() {
+    let dir = temp_dir("exclude_path_boundary");
+    let temp = dir.join("Temp");
+    let temp2 = dir.join("Temp2");
+    let nested = dir.join("x").join("y");
+    make_dir_with_tool(&temp);
+    make_dir_with_tool(&temp2);
+    make_dir_with_tool(&nested);
+
+    let upper_with_slash = format!("{}\\", nested.to_string_lossy().to_uppercase());
+    let entries = scan_excluding(
+        &[&dir],
+        &[path_rule(&temp), ExcludeRule::Path(upper_with_slash)],
+        &AtomicUsize::new(0),
+    );
+
+    assert!(has_folder(&entries, &temp));
+    assert!(!has_file(&entries, &temp));
+    assert!(has_file(&entries, &temp2));
+    assert!(has_folder(&entries, &nested));
+    assert!(!has_file(&entries, &nested));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 登録された根そのもの・根の祖先を指す `path:` は当てない。別の根の内側には及ばない。
+#[test]
+fn path_exclusion_does_not_apply_to_a_root_or_its_ancestors() {
+    let dir = temp_dir("exclude_path_roots");
+    let inner = dir.join("inner");
+    make_dir_with_tool(&inner.join("deep"));
+    make_dir_with_tool(&dir.join("other"));
+
+    // 根の祖先（temp の親）と根そのもの（dir）を除外しても、走査は変わらない。
+    let ancestor = dir.parent().unwrap().to_path_buf();
+    let entries = scan_excluding(
+        &[&dir],
+        &[path_rule(&ancestor), path_rule(&dir)],
+        &AtomicUsize::new(0),
+    );
+    assert!(has_file(&entries, &inner.join("deep")));
+    assert!(has_file(&entries, &dir.join("other")));
+
+    // `inner` は外側の根では除外されるが、`inner` を根として登録すればその中は走査される。
+    let entries = scan_excluding(&[&dir, &inner], &[path_rule(&inner)], &AtomicUsize::new(0));
+    assert!(
+        has_file(&entries, &inner.join("deep")),
+        "別の根の内側には及ばない"
+    );
+    let entries = scan_excluding(&[&dir], &[path_rule(&inner)], &AtomicUsize::new(0));
+    assert!(!has_file(&entries, &inner.join("deep")));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 名前の除外は根そのものには当てない（根の名前が `.git` でも走査する）。
+#[test]
+fn name_exclusion_does_not_apply_to_the_root_itself() {
+    let dir = temp_dir("exclude_name_root");
+    let root = dir.join(".git");
+    make_dir_with_tool(&root);
+
+    let entries = scan_excluding(&[&root], &[name_rule(".git")], &AtomicUsize::new(0));
+    assert!(has_file(&entries, &root));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 根の綴りが短縮名（8.3）でも、根より深い `path:` は捨てられない（根のキーも `long_path` を通す）。
+#[test]
+fn path_exclusion_survives_a_root_spelled_with_a_short_name() {
+    use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+    use windows::core::PCWSTR;
+
+    let dir = temp_dir("exclude_path_short_root_long_name");
+    let sub = dir.join("skipme");
+    make_dir_with_tool(&sub);
+
+    let wide: Vec<u16> = dir.to_string_lossy().encode_utf16().chain([0]).collect();
+    let mut buf = vec![0u16; 1024];
+    let n = unsafe { GetShortPathNameW(PCWSTR(wide.as_ptr()), Some(&mut buf)) } as usize;
+    let short = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
+    if n == 0 || !short.contains('~') {
+        // 短縮名を持たない機（8.3 名の生成が無効なボリューム）では測れない。
+        let _ = fs::remove_dir_all(&dir);
+        return;
+    }
+
+    let entries = scan_excluding(
+        &[Path::new(&short)],
+        &[path_rule(&sub)],
+        &AtomicUsize::new(0),
+    );
+    assert!(
+        !entries.iter().any(|e| e.target_path.ends_with("tool.exe")),
+        "短縮名の根でも除外が効くこと: {entries:?}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 未定義の環境変数を含む `path:` はどのフォルダにも当たらない（走査を止めない）。
+#[test]
+fn path_exclusion_with_an_undefined_variable_matches_nothing() {
+    let dir = temp_dir("exclude_path_undefined_var");
+    make_dir_with_tool(&dir.join("a"));
+
+    let entries = scan_excluding(
+        &[&dir],
+        &[ExcludeRule::Path(
+            "%SNOTRA_UNDEFINED_VAR_1632%\\a".to_string(),
+        )],
+        &AtomicUsize::new(0),
+    );
+    assert!(has_file(&entries, &dir.join("a")));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 除外は隠し/システム項目の表示とは独立に効く（`show_hidden_system` が真でも除外する）。
+#[test]
+fn exclusion_applies_to_hidden_folders_when_they_are_shown() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, SetFileAttributesW};
+    use windows::core::PCWSTR;
+
+    let dir = temp_dir("exclude_hidden");
+    let git = dir.join(".git");
+    make_dir_with_tool(&git);
+    let wide: Vec<u16> = git.as_os_str().encode_wide().chain([0]).collect();
+    unsafe { SetFileAttributesW(PCWSTR(wide.as_ptr()), FILE_ATTRIBUTE_HIDDEN) }.unwrap();
+
+    let shown = scan_excluding(&[&dir], &[], &AtomicUsize::new(0));
+    assert!(
+        has_file(&shown, &git),
+        "対照: 除外なしなら隠しフォルダの中も走査する"
+    );
+    let excluded = scan_excluding(&[&dir], &[name_rule(".git")], &AtomicUsize::new(0));
+    assert!(!has_file(&excluded, &git));
+
+    let _ = fs::remove_dir_all(&dir);
 }

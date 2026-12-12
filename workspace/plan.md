@@ -148,20 +148,20 @@
 
 ### フェーズ 1: 土台（挙動を変えない）
 
-- [ ] `lower_composed` を `query.rs` へ移し、`opener.rs` から使う
-- [ ] `env_expand.rs` を作り、`launch.rs` の `expand_env` を core のものへ置き換える
-- [ ] `ScanTarget` と `ScanTarget::from_config` を導入し、走査対象の組の受け渡しをすべて置き換える。呼び手は LSP とコンパイラで数える
+- [x] `lower_composed` を `query.rs` へ移し、`opener.rs` から使う
+- [x] `env_expand.rs` を作り、`launch.rs` の `expand_env` を core のものへ置き換える
+- [x] `ScanTarget` と `ScanTarget::from_config` を導入し、走査対象の組の受け渡しをすべて置き換える。呼び手は LSP とコンパイラで数える
 
 ### フェーズ 2: 型と設定
 
-- [ ] `exclude.rs`（`ExcludeRule`・parse・寛容な読み込み・glob・照合キー・候補）とテスト
-- [ ] `PathsConfig::exclude` と `config/io` のテスト
+- [x] `exclude.rs`（`ExcludeRule`・parse・寛容な読み込み・glob・照合キー・候補）とテスト
+- [x] `PathsConfig::exclude` と `config/io` のテスト
 
 ### フェーズ 3: 走査と再構築
 
-- [ ] `scan.rs` の `RootExclusions`・`ExcludeNode` と判定、テスト
-- [ ] `compute_config_hash`・`IndexInputs` に除外を足し、テストと doc（`compute_config_hash`・`scan_identity_hash`）
-- [ ] `indexing.rs` のソーステキスト検査が通ることを確かめる
+- [x] `scan.rs` の `RootExclusions`・`ExcludeNode` と判定、テスト
+- [x] `compute_config_hash`・`IndexInputs` に除外を足し、テストと doc（`compute_config_hash`・`scan_identity_hash`）
+- [x] `indexing.rs` のソーステキスト検査が通ることを確かめる
 
 ### フェーズ 4: 設定画面
 

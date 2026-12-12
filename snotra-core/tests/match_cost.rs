@@ -171,8 +171,7 @@ fn measure_match_cost_over_real_index() {
         // **材料は構成ごとに読み直す**——`extend_with_path_entries` は `IndexMaterial` を消費する
         // 形でツリーを伸ばすので、使い回すと 2 周目が汚れる。
         let loaded = indexer::load_or_scan_with_stats(
-            &config.paths.scan,
-            config.search.show_hidden_system,
+            indexer::ScanTarget::from_config(&config),
             config.search.migemo_enabled,
         );
         assert!(

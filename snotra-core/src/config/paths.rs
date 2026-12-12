@@ -35,12 +35,8 @@ pub struct PathsConfig {
     pub scan: Vec<ScanPath>,
     /// 走査で降りないフォルダ（`SPEC.md`「3.1 インデックス対象」）。消費者は走査（`indexer::ScanTarget`）。
     /// **空なら書き出さない**——既存の `config.toml` と、`index.bin` の `config_hash` を変えないため。
-    #[serde(
-        default,
-        deserialize_with = "crate::exclude::deserialize_exclude_rules",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    pub exclude: Vec<crate::exclude::ExcludeRule>,
+    #[serde(default, skip_serializing_if = "crate::exclude::ExcludeList::is_unset")]
+    pub exclude: crate::exclude::ExcludeList,
 }
 
 fn is_drive_root(path: &str) -> bool {

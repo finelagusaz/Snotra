@@ -946,7 +946,7 @@ mod tests {
         settle(&mut harness);
 
         let first = &snotra_core::exclude::exclude_presets()[0];
-        assert_eq!(harness.state().draft.paths.exclude, first.rules());
+        assert_eq!(*harness.state().draft.paths.exclude, first.rules());
         assert!(harness.state().has_changes());
         assert_eq!(
             harness.get_all_by_label(tr.t(TrKey::BtnAddPreset)).count(),
@@ -997,7 +997,7 @@ mod tests {
         settle(&mut harness);
 
         assert_eq!(
-            harness.state().draft.paths.exclude,
+            *harness.state().draft.paths.exclude,
             vec![snotra_core::config::ExcludeRule::Name("a".to_string())]
         );
         assert!(

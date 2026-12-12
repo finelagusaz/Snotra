@@ -47,6 +47,9 @@ fn parse_rejects_each_malformed_shape() {
     );
     assert_eq!(ExcludeRule::parse("path:C:"), Err(PathNotAbsolute));
     assert_eq!(ExcludeRule::parse("path:Temp"), Err(PathNotAbsolute));
+    assert_eq!(ExcludeRule::parse("path:C:\\a\\..\\b"), Err(PathDotSegment));
+    assert_eq!(ExcludeRule::parse("path:%TEMP%/./x"), Err(PathDotSegment));
+    assert!(ExcludeRule::parse("path:C:\\a..b\\.git").is_ok());
 }
 
 /// `%` を含む値は展開してからでないと絶対パスか決まらないので、読み込みでは弾かない。
@@ -175,15 +178,36 @@ fn missing_preset_rules_returns_only_the_unregistered() {
 
 #[derive(Deserialize)]
 struct Holder {
-    #[serde(default, deserialize_with = "deserialize_exclude_rules")]
-    exclude: Vec<ExcludeRule>,
+    #[serde(default)]
+    exclude: ExcludeList,
 }
 
 #[test]
-fn deserialize_drops_only_the_unreadable_elements() {
+fn deserialize_keeps_unreadable_elements_out_of_the_rules_and_writes_them_back() {
     let h: Holder =
         toml::from_str(r#"exclude = ["name:.git", "regex:.*", "name:", 'path:%TEMP%']"#).unwrap();
-    assert_eq!(h.exclude, vec![name(".git"), path("%TEMP%")]);
+    assert_eq!(*h.exclude, vec![name(".git"), path("%TEMP%")]);
+    assert_eq!(h.exclude.unreadable(), ["regex:.*", "name:"]);
+    // 読めない要素も書き戻す（読めた除外が先）。
+    #[derive(serde::Serialize)]
+    struct Out<'a> {
+        exclude: &'a ExcludeList,
+    }
+    let s = toml::to_string(&Out {
+        exclude: &h.exclude,
+    })
+    .unwrap();
+    let back: Holder = toml::from_str(&s).unwrap();
+    assert_eq!(back.exclude, h.exclude, "{s}");
+}
+
+/// 読めない要素だけを持つ一覧は、読めた除外が空でも書き出す（`is_unset` が偽）。
+#[test]
+fn a_list_of_only_unreadable_elements_is_still_written() {
+    assert!(ExcludeList::default().is_unset());
+    let h: Holder = toml::from_str(r#"exclude = ["regex:.*"]"#).unwrap();
+    assert!(h.exclude.is_empty());
+    assert!(!h.exclude.is_unset());
 }
 
 #[test]

@@ -7,8 +7,8 @@
 //! **照合キーは設定の側と走査の側が同じ [`lower_composed`] を通す**（小文字化してから NFC）。
 //! 一致の根拠はこの 1 本であり、`normalize_entry_key`（識別用のパスキー）とは規則が違うので混ぜない。
 //!
-//! **読み込みは寛容である**（[`deserialize_exclude_rules`]）。読めない要素はその要素だけを捨てる——
-//! 新しい種別を足した将来の版の設定を古い版が読んでも、設定全体が壊れた扱いにならないため。
+//! **読み込みは寛容である**（[`ExcludeList`]）。読めない要素はその要素だけを走査から外し、書き出すときは書き戻す——
+//! 新しい種別を足した将来の版の設定を古い版が読んでも、設定全体が壊れた扱いにならず、古い版が保存しても消えないため。
 //! [`ExcludeRuleError`] は文言を持たない（文言は設定アプリの `i18n.rs` が組み立てる）。
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -53,6 +53,8 @@ pub enum ExcludeRuleError {
     PathVerbatim,
     /// `%` を含まない `path:` の値が絶対パス（`X:\` か `\\`）でない。
     PathNotAbsolute,
+    /// `path:` の値が `.` か `..` の成分を含む（走査は成分をそのまま比べるので、どのフォルダにも当たらない）。
+    PathDotSegment,
 }
 
 impl ExcludeRuleError {
@@ -64,6 +66,7 @@ impl ExcludeRuleError {
             ExcludeRuleError::NameHasSeparator => "name_has_separator",
             ExcludeRuleError::PathVerbatim => "path_verbatim",
             ExcludeRuleError::PathNotAbsolute => "path_not_absolute",
+            ExcludeRuleError::PathDotSegment => "path_dot_segment",
         }
     }
 }
@@ -97,6 +100,9 @@ impl ExcludeRule {
                 // `%` を含む値は展開してからでないと決まらないので、走査の側で確かめる。
                 if !value.contains('%') && !is_absolute_path(value) {
                     return Err(ExcludeRuleError::PathNotAbsolute);
+                }
+                if value.split(['\\', '/']).any(|c| c == "." || c == "..") {
+                    return Err(ExcludeRuleError::PathDotSegment);
                 }
                 Ok(ExcludeRule::Path(value.to_string()))
             }
@@ -147,23 +153,86 @@ impl Serialize for ExcludeRule {
     }
 }
 
-/// `paths.exclude` を読む。**読めない要素はその要素だけを捨て、捨てた要素ごとに種別を stderr に出す**（`//!`）。
-/// 文字列でない要素は TOML の型の誤りとして読み込みの失敗になる（今までの不正な設定の扱い）。
-pub(crate) fn deserialize_exclude_rules<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Vec<ExcludeRule>, D::Error> {
-    let raw = Vec::<String>::deserialize(deserializer)?;
-    let mut rules = Vec::with_capacity(raw.len());
-    for s in &raw {
-        match ExcludeRule::parse(s) {
-            Ok(r) => rules.push(r),
-            Err(e) => eprintln!(
-                "[config] paths.exclude: dropped an unreadable element ({})",
-                e.tag()
-            ),
+/// `paths.exclude` の中身: 読めた除外と、読めなかった要素の書かれたままの文字列。
+///
+/// **読めない要素は走査に使わないが、書き出すときにそのまま書き戻す**（`//!`）。捨てたまま保存すると、
+/// 将来の版が書いた除外を古い版の設定画面が保存しただけで消してしまう。読めた除外へは
+/// `Vec<ExcludeRule>` として触る（`Deref`）。読めない要素は設定画面からは触れない。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExcludeList {
+    rules: Vec<ExcludeRule>,
+    unreadable: Vec<String>,
+}
+
+impl ExcludeList {
+    /// 書き出すものが何も無いか（読めない要素も無い）。`skip_serializing_if` に使う。
+    pub fn is_unset(&self) -> bool {
+        self.rules.is_empty() && self.unreadable.is_empty()
+    }
+
+    /// 読めなかった要素（書かれたまま）。
+    pub fn unreadable(&self) -> &[String] {
+        &self.unreadable
+    }
+}
+
+impl From<Vec<ExcludeRule>> for ExcludeList {
+    fn from(rules: Vec<ExcludeRule>) -> Self {
+        Self {
+            rules,
+            unreadable: Vec::new(),
         }
     }
-    Ok(rules)
+}
+
+impl std::ops::Deref for ExcludeList {
+    type Target = Vec<ExcludeRule>;
+    fn deref(&self) -> &Vec<ExcludeRule> {
+        &self.rules
+    }
+}
+
+impl std::ops::DerefMut for ExcludeList {
+    fn deref_mut(&mut self) -> &mut Vec<ExcludeRule> {
+        &mut self.rules
+    }
+}
+
+/// 読めた除外を先に、読めなかった要素を後に書く（順序は意味を持たない）。
+impl Serialize for ExcludeList {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(Some(self.rules.len() + self.unreadable.len()))?;
+        for rule in &self.rules {
+            seq.serialize_element(rule)?;
+        }
+        for raw in &self.unreadable {
+            seq.serialize_element(raw)?;
+        }
+        seq.end()
+    }
+}
+
+/// **読めない要素はその要素だけを走査から外し、要素ごとに種別を stderr に出す**（`//!`）。
+/// 文字列でない要素は TOML の型の誤りとして読み込みの失敗になる（今までの不正な設定の扱い）。
+impl<'de> Deserialize<'de> for ExcludeList {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = Vec::<String>::deserialize(deserializer)?;
+        let mut list = ExcludeList::default();
+        for s in raw {
+            match ExcludeRule::parse(&s) {
+                Ok(r) => list.rules.push(r),
+                Err(e) => {
+                    eprintln!(
+                        "[config] paths.exclude: kept an unreadable element out of the scan ({})",
+                        e.tag()
+                    );
+                    list.unreadable.push(s);
+                }
+            }
+        }
+        Ok(list)
+    }
 }
 
 /// パスの照合キー: 区切り・末尾の `\` を揃え（[`normalize_scan_path_key`]）、小文字化してから合成する。

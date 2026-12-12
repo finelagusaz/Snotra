@@ -114,7 +114,7 @@ impl IndexInputs {
     pub fn from_config(config: &Config) -> Self {
         Self {
             scan: config.paths.scan.clone(),
-            exclude: config.paths.exclude.clone(),
+            exclude: config.paths.exclude.to_vec(),
             show_hidden_system: config.search.show_hidden_system,
             include_path_env: config.search.include_path_env,
             migemo_enabled: config.search.migemo_enabled,
@@ -876,7 +876,8 @@ mod tests {
         c.paths.exclude = vec![
             crate::config::ExcludeRule::Name(".git".into()),
             crate::config::ExcludeRule::Path("%TEMP%".into()),
-        ];
+        ]
+        .into();
         c.search.show_hidden_system = !c.search.show_hidden_system;
 
         let inputs = IndexInputs::from_config(&c);

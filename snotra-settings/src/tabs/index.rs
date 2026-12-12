@@ -97,6 +97,7 @@ fn exclude_error_label(error: ExcludeRuleError) -> TrKey {
         ExcludeRuleError::NameHasSeparator => TrKey::ErrExcludeNameSeparator,
         ExcludeRuleError::PathVerbatim => TrKey::ErrExcludePathVerbatim,
         ExcludeRuleError::PathNotAbsolute => TrKey::ErrExcludePathNotAbsolute,
+        ExcludeRuleError::PathDotSegment => TrKey::ErrExcludePathDotSegment,
     }
 }
 

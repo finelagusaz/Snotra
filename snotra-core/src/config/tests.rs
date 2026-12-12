@@ -150,7 +150,8 @@ fn paths_exclude_round_trips_and_is_omitted_when_empty() {
     config.paths.exclude = vec![
         ExcludeRule::Name(".git".to_string()),
         ExcludeRule::Path("%TEMP%".to_string()),
-    ];
+    ]
+    .into();
     let s = toml::to_string(&config).unwrap();
     let back: Config = toml::from_str(&s).unwrap();
     assert_eq!(back.paths.exclude, config.paths.exclude, "{s}");

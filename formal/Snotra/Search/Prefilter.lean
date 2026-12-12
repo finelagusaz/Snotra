@@ -11,7 +11,7 @@ T3: `snotra-core/src/search/scoring.rs` のビットマスクのプレフィル�
 照合のモデル（`hits`）と照合器の仮定は `SkipName.lean` のものを使う。`norm` は `query::normalize_for_match`。
 
 モデルの外に置くもの:
-- `score_one_entry` がこの判定を `has_path_sep` でないときだけ使う形と、kana のマスクでも通す形
+- `score_one_entry` がこの判定を `has_path_sep` でないときだけ使う形
 - `query_mask` を `prepare_query_plan` が `char_bitmask(norm_query)` で作る形
 - 索引のマスクの列が、照合する文字列（`lower_name` / `lower_file_name`）から作られていることと、その文字列が
   `normalize_for_match` の出力であること

@@ -74,19 +74,15 @@ fn assert_engines_agree(
 ) {
     assert_eq!(a.entries.len(), n, "{label}: A の件数が想定と違う");
     assert_eq!(b.entries.len(), n, "{label}: B の件数が想定と違う");
-    // **kana 系 2 本は「両方空 or 両方 n」を、A と B の両方について見る。** 長さの一致だけでは
+    // **kana の列は「空 or n」を、A と B の両方について見る。** 長さの一致だけでは
     // 足りない——両方が `n-1` でも通ってしまい、`assemble` の `debug_assert` が守っている性質を
     // 検査済みだと読ませてしまう。下の per-entry が添字を引く前提でもある。
     for (side, engine) in [("A", a), ("B", b)] {
-        for (col, len) in [
-            ("kana_lower_names", engine.kana_lower_names.len()),
-            ("kana_char_masks", engine.kana_char_masks.len()),
-        ] {
-            assert!(
-                len == 0 || len == n,
-                "{label}/migemo={migemo_enabled}: {side} の {col} が 0 でも {n} でもない（{len}）"
-            );
-        }
+        let len = engine.kana_lower_names.len();
+        assert!(
+            len == 0 || len == n,
+            "{label}/migemo={migemo_enabled}: {side} の kana_lower_names が 0 でも {n} でもない（{len}）"
+        );
     }
     assert_eq!(
         a.kana_lower_names.len(),
@@ -145,10 +141,6 @@ fn assert_engines_agree(
                 a.kana_lower_names.get(i),
                 b.kana_lower_names.get(i),
                 "{label}/migemo={migemo_enabled}: index {i} の kana_lower_name がずれている"
-            );
-            assert_eq!(
-                a.kana_char_masks[i], b.kana_char_masks[i],
-                "{label}/migemo={migemo_enabled}: index {i} の kana_char_mask がずれている"
             );
         }
     }
@@ -653,7 +645,6 @@ fn assemble_shrinks_parallel_vecs_to_fit() {
             "file_name_char_masks",
             engine.file_name_char_masks.tail_capacity(),
         ),
-        ("kana_char_masks", engine.kana_char_masks.tail_capacity()),
     ];
     for (label, capacity) in actual {
         assert_eq!(capacity, n, "{label} に余剰容量が残っている（len = {n}）");

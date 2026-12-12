@@ -23,7 +23,7 @@ use crate::query::{
 };
 
 use super::path_store::{BoundaryNeedle, PathAutomaton};
-use super::{SearchMode, SearchOptions, kana_char_mask};
+use super::{SearchMode, SearchOptions};
 
 /// [`QueryPlan::path_split`] の通し番号の採番元。1 から振る（0 は、照合の状態をまだ求めていない段の印）。
 static NEXT_SEARCH_ID: AtomicU64 = AtomicU64::new(1);
@@ -63,8 +63,6 @@ pub(super) struct QueryPlan<'a> {
     pub(super) query_mask: u64,
     /// migemo 用ひらがな変換クエリ（ASCII 残留や条件未達のとき `None`）。
     pub(super) kana_query: Option<String>,
-    /// kana_query 用の損失あり文字存在マスク。kana_query がないときは `None`。
-    pub(super) kana_query_mask: Option<u64>,
     /// `norm_query` の UTF-32 事前計算（Fuzzy マッチで全スレッド共有）。
     pub(super) needle_u32: Utf32String,
     /// パスマッチ用クエリ（生クエリベース・アクセント/連続スペース保持・合成〈NFC〉済み）。
@@ -140,7 +138,6 @@ pub(super) fn prepare_query_plan<'a>(
     } else {
         None
     };
-    let kana_query_mask = kana_query.as_deref().map(kana_char_mask);
 
     // Pre-compute needle as UTF-32 once per search call and share it across threads.
     // Reusing the same Utf32String avoids repeated O(|query|) char conversion per entry.
@@ -195,7 +192,6 @@ pub(super) fn prepare_query_plan<'a>(
         needle_has_path_sep,
         query_mask,
         kana_query,
-        kana_query_mask,
         needle_u32,
         path_query,
         path_history_key,

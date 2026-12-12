@@ -8,7 +8,8 @@
 //! 再構築・`index.bin` を読めなかった起動・#1448）だけで、キャッシュヒットの起動は読むだけで
 //! 終わる（判断の記録は `docs/adr/ADR-rescan-explicit-only.md`）。**ただし「更新の契機」と「`index.bin` を書く契機」は
 //! 同じではない**——旧版を読んだ起動は中身を変えないまま現行版で書き直す。migemo が有効なのに kana の
-//! 節を持たない現行版を読んだ起動も、kana を足して書き直す（#1563）。
+//! 節を持たない現行版を読んだ起動も、kana を足して書き直す（#1563）。直前の版（v12）を読んだ起動は、
+//! kana だけを導き直して書き直す（#1658）。
 //!
 //! **現行版は列ファイルである**（[`super::colfile`]・v11 から）。読むときはメモリマップして全件を検証し、
 //! 索引の列はファイルを指す（ヒープへ写さない）。
@@ -51,9 +52,14 @@ pub(crate) const INDEX_MAGIC: [u8; 4] = *b"INDX";
 /// 文を出し続けた（現行が v5 なら v6 は存在しえない）。
 ///
 /// **列ファイルである**（`super::colfile`・v11 から・#1563）。v10 までは postcard で書いていた。
-/// v12 は派生の列の意味だけを変えた（#1593）。
+/// v12 は派生の列の意味だけを変えた（#1593）。v13 は、照合用に正規化した名前が ASCII のエントリに
+/// kana を持たせず、kana のマスクの列を廃止した（#1658）。
 #[doc(hidden)]
-pub const INDEX_CACHE_VERSION: u32 = 12;
+pub const INDEX_CACHE_VERSION: u32 = 13;
+
+/// 直前の版。kana の列だけが旧い規則（ASCII の名前にも kana を持つ）で書かれ、廃止した kana のマスクの
+/// 列も持つ。ほかの列は現行版と同じ意味なので、`load_cache_in_with` は kana だけを建て直して読む。
+pub(crate) const INDEX_V12: u32 = 12;
 
 /// 列ファイルで書かれた最初の版。線上表現は現行版と同じだが、派生の列はケースフォールディング
 /// （#1593）を通さずに書かれている。製品は読まない（`load_cache_in_with` の旧版の分岐のコメント）。内訳の計測コードは読む。
@@ -1007,7 +1013,8 @@ fn upgrade_legacy_cache_in(
 }
 
 /// 読んだ索引を列ファイルとして書き戻す（kana を持たない列ファイルへの
-/// kana の補完・#1563）。**`LegacyUpgrade::Write` の分岐からだけ呼ぶ。**
+/// kana の補完・#1563、v12 の kana を導き直した索引の書き戻し・#1658）。**`LegacyUpgrade::Write` の
+/// 分岐からだけ呼ぶ。**
 ///
 /// ロックの取り方・`built_at` の持ち越し・`upgrade_save` の意味は [`upgrade_legacy_cache_in`] と同じ。
 /// 読んだ列ファイルをマップしたまま置き換える（自プロセスの書き手は tmp → rename で置き換えるので、
@@ -1151,6 +1158,42 @@ fn load_cache_in_with(
             // **書き戻さない分岐では save は起きない。**
             upgrade_save: None,
             version: INDEX_CACHE_VERSION,
+        });
+    }
+
+    // **v12: kana だけを建て直して読む**（#1658）。v12 と現行版で意味が違う派生の列は kana だけである
+    // （v12 は ASCII の名前にも kana を持ち、廃止した kana のマスクの列も持つ）。ほかの列はそのまま使う。
+    // 旧い kana は捨ててから建てる——`set_kana` は kana が揃っていると何もしないので、捨てないと旧い
+    // 規則の kana が現行版として書き戻される。`any_name_has_path_sep` は旧い kana を測った値のまま残り
+    // うるが、真に残る向きは照合を飛ばさないだけで結果は変わらず、書き戻した現行版を次に読むときに
+    // 測り直される。`Write` なら migemo の有無と件数によらず書き戻す（版を上げるため。現行版の kana の
+    // 補完とは条件が違う）。
+    if backing.bytes().get(0..4) == Some(&INDEX_MAGIC[..])
+        && peek_version(backing.bytes()) == Some(INDEX_V12)
+    {
+        let parsed = colfile::parse_version(Arc::clone(&backing), INDEX_V12)?;
+        if parsed.config_hash != config_hash {
+            return None;
+        }
+        let built_at = parsed.built_at;
+        let mut engine = SearchEngine::from_columns(parsed.columns);
+        engine.set_kana(false);
+        engine.set_kana(migemo_enabled);
+        if upgrade == LegacyUpgrade::Write {
+            return Some(write_back_engine_in(
+                dir,
+                &engine,
+                config_hash,
+                read_took,
+                INDEX_V12,
+                built_at,
+            ));
+        }
+        return Some(LoadCacheResult {
+            material: IndexMaterial::prepared(engine),
+            read: read_took,
+            upgrade_save: None,
+            version: INDEX_V12,
         });
     }
     let bytes = backing.bytes();

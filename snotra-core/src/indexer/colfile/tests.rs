@@ -145,8 +145,7 @@ fn round_trip_keeps_every_element() {
         assert_eq!(a.char_masks[i], b.char_masks[i]);
         assert_eq!(a.file_name_char_masks[i], b.file_name_char_masks[i]);
         let (ka, kb) = (a.kana.unwrap(), b.kana.unwrap());
-        assert_eq!(ka.0.get(i), kb.0.get(i));
-        assert_eq!(ka.1[i], kb.1[i]);
+        assert_eq!(ka.get(i), kb.get(i));
     }
     assert_eq!(a.table, b.table);
     assert_eq!(a.sorted_prefix_len, b.sorted_prefix_len);
@@ -355,7 +354,6 @@ fn rejects_short_columns() {
         col::LF_SAME,
         col::MASKS,
         col::FN_MASKS,
-        col::KANA_MASKS,
         col::KANA_OFF,
     ] {
         let mut b = base_bytes();
@@ -363,6 +361,27 @@ fn rejects_short_columns() {
         set_toc(&mut b, c, off as u64, (len - 8) as u64);
         assert_rejected(&b, &format!("短い列 {c}"));
     }
+}
+
+/// 廃止した列の位置（`col::RETIRED_KANA_MASKS`）に中身がある現行版は、壊れたファイルとして落とす
+/// （#1658）。v12 では同じ位置が kana のマスクの列なので、長さ 8 × 件数を受け付ける。
+#[test]
+fn rejects_a_current_file_whose_retired_column_is_not_empty() {
+    let mut b = base_bytes();
+    let n = engine(true).len();
+    let (off, _) = toc(&b)[col::MASKS];
+    set_toc(&mut b, col::RETIRED_KANA_MASKS, off as u64, (8 * n) as u64);
+    assert_rejected(&b, "廃止した列に中身がある現行版");
+    b[4..8].copy_from_slice(&INDEX_V12.to_le_bytes());
+    assert!(
+        parse_version(Arc::new(Backing::owned_from(&b)), INDEX_V12).is_some(),
+        "v12 は同じ位置に 8 × 件数の列を持ってよい"
+    );
+    set_toc(&mut b, col::RETIRED_KANA_MASKS, off as u64, 8);
+    assert!(
+        parse_version(Arc::new(Backing::owned_from(&b)), INDEX_V12).is_none(),
+        "v12 の kana のマスクの列が件数と合わない"
+    );
 }
 
 #[test]

@@ -14,7 +14,11 @@
 //! **`built_at` をヘッダの直後に varint で置く**——`crate::indexer::index_built_at_in` は版を問わず
 //! そこを読み、設定画面はその値を最終構築日時に使う。
 //!
-//! kana の 3 列は省略できる（migemo を有効にして建てたときだけ持つ）。持たないときは 3 列とも長さ 0。
+//! kana の 2 列（連結バイト列・オフセット）は省略できる（migemo を有効にして建てたときだけ持つ）。
+//! 持たないときは 2 列とも長さ 0。
+//!
+//! **廃止した列の位置は目次に残し、長さ 0 で書く**（[`col::RETIRED_KANA_MASKS`]・v13 から）。目次の形を
+//! v12 と同じに保つので、v12 の解析は版の欄を除いて同じ道を通る（[`parse_version`]）。
 //!
 //! # 検証
 //!
@@ -32,7 +36,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{INDEX_CACHE_VERSION, INDEX_MAGIC};
+use super::{INDEX_CACHE_VERSION, INDEX_MAGIC, INDEX_V12};
 use crate::columns::{Backing, Col, ColStr, Pod, SegVec};
 use crate::index_tree::{NameArena, tree_shape_valid};
 use crate::search::CompactEntry;
@@ -54,7 +58,9 @@ mod col {
     pub(super) const FN_MASKS: usize = 11;
     pub(super) const KANA_BLOB: usize = 12;
     pub(super) const KANA_OFF: usize = 13;
-    pub(super) const KANA_MASKS: usize = 14;
+    /// v12 までの kana のマスクの列。v13 で廃止し（#1658）、位置だけ残して長さ 0 で書く。
+    /// v12 を読むときは長さだけ確かめ、中身は読まない。
+    pub(super) const RETIRED_KANA_MASKS: usize = 14;
     pub(super) const META: usize = 15;
     pub(super) const COUNT: usize = 16;
 }
@@ -80,8 +86,8 @@ pub(crate) struct EngineColumns {
     pub(crate) lower_file_names: LowerFileColumn,
     pub(crate) char_masks: SegVec<u64>,
     pub(crate) file_name_char_masks: SegVec<u64>,
-    /// kana の 2 列。ファイルが持たなければ `None`。
-    pub(crate) kana: Option<(NameArena, SegVec<u64>)>,
+    /// kana の列。ファイルが持たなければ `None`。
+    pub(crate) kana: Option<NameArena>,
     /// 検証のついでに測った値（ファイルには持たない）。
     pub(crate) any_name_has_path_sep: bool,
 }
@@ -96,8 +102,8 @@ pub(crate) struct ColumnsRef<'a> {
     pub(crate) lower_file_names: &'a LowerFileColumn,
     pub(crate) char_masks: &'a SegVec<u64>,
     pub(crate) file_name_char_masks: &'a SegVec<u64>,
-    /// kana を書くか（`None` なら kana の 3 列を長さ 0 で書く）。
-    pub(crate) kana: Option<(&'a NameArena, &'a SegVec<u64>)>,
+    /// kana を書くか（`None` なら kana の 2 列を長さ 0 で書く）。
+    pub(crate) kana: Option<&'a NameArena>,
 }
 
 /// [`parse`] の出力。
@@ -162,12 +168,12 @@ pub(crate) fn write(cols: &ColumnsRef<'_>, built_at: u64, config_hash: u64) -> B
     })
     .expect("メタの節は書ける");
     let none: Pieces<'_> = [&[], &[]];
-    let (kana_blob, kana_off, kana_masks) = match kana {
-        Some((arena, masks)) => {
+    let (kana_blob, kana_off) = match kana {
+        Some(arena) => {
             let (blob, off) = arena.raw_parts();
-            (str_pieces(blob), pieces(off), pieces(masks.parts()))
+            (str_pieces(blob), pieces(off))
         }
-        None => (none, none, none),
+        None => (none, none),
     };
 
     let columns: [Pieces<'_>; col::COUNT] = [
@@ -185,7 +191,8 @@ pub(crate) fn write(cols: &ColumnsRef<'_>, built_at: u64, config_hash: u64) -> B
         pieces(file_name_char_masks.parts()),
         kana_blob,
         kana_off,
-        kana_masks,
+        // 廃止した列（`col::RETIRED_KANA_MASKS`）。
+        none,
         [&meta, &[]],
     ];
 
@@ -248,7 +255,7 @@ const LABELS: [&str; col::COUNT] = [
     "file_name_char_masks",
     "kana_lower_names（連結バイト列）",
     "kana_lower_names（オフセット）",
-    "kana_char_masks",
+    "廃止した列（v12 までの kana_char_masks）",
     "メタ（config_hash・table・sorted_prefix_len）",
 ];
 
@@ -382,15 +389,33 @@ fn entries_valid(entries: &[CompactEntry], table_len: usize) -> bool {
         })
 }
 
-/// 列ファイルを解析し、全件を検証する。落ちたら `None`。
+/// 現行版の列ファイルを解析し、全件を検証する。落ちたら `None`。
 pub(crate) fn parse(backing: Arc<Backing>) -> Option<Parsed> {
+    parse_version(backing, INDEX_CACHE_VERSION)
+}
+
+/// 版 `version` の列ファイルを解析し、全件を検証する。落ちたら `None`（版の欄が `version` と違うときも）。
+///
+/// 受け付けるのは現行版と v12 だけである（v12 は目次の形が現行と同じ）。違いは廃止した列の扱いだけで、
+/// 現行版はその位置が長さ 0 でなければ壊れたファイルとし、v12 は長さ（0 か 8 × 件数）だけを確かめる。
+/// v12 の kana は旧い規則で書かれているので、呼び出し側が捨てて建て直す（`load_cache_in_with` の v12 の分岐）。
+pub(crate) fn parse_version(backing: Arc<Backing>, version: u32) -> Option<Parsed> {
     let bytes = backing.bytes();
     if bytes.get(0..4)? != INDEX_MAGIC
-        || u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?) != INDEX_CACHE_VERSION
+        || u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?) != version
     {
         return None;
     }
     let (toc, n) = header_layout(bytes)?;
+    let retired = toc[col::RETIRED_KANA_MASKS].1;
+    let retired_ok = match version {
+        INDEX_CACHE_VERSION => retired == 0,
+        INDEX_V12 => retired == 0 || Some(retired) == n.checked_mul(8),
+        _ => false,
+    };
+    if !retired_ok {
+        return None;
+    }
     let meta: Meta =
         postcard::from_bytes(bytes.get(toc[col::META].0..)?.get(..toc[col::META].1)?).ok()?;
     // **整列済みの範囲は、長さの上限だけを確かめ、中身（本当にパス順か）は検証しない。** 意図的な
@@ -456,7 +481,7 @@ pub(crate) fn parse(backing: Arc<Backing>) -> Option<Parsed> {
         [names_blob.as_str(), ""],
         &lower,
         &lf,
-        kana.as_ref().map_or(["", ""], |(arena, _)| arena.blobs()),
+        kana.as_ref().map_or(["", ""], NameArena::blobs),
     );
 
     let (built_at, _) = postcard::take_from_bytes::<u64>(bytes.get(8..)?).ok()?;
@@ -478,23 +503,14 @@ pub(crate) fn parse(backing: Arc<Backing>) -> Option<Parsed> {
     })
 }
 
-/// kana の 3 列。3 列とも長さ 0 なら「持たない」（`Some(None)`）、壊れていれば `None`。
-fn kana_of(
-    backing: &Arc<Backing>,
-    toc: &[(usize, usize)],
-    n: usize,
-) -> Option<Option<(NameArena, SegVec<u64>)>> {
-    let (b, o, m) = (
-        toc[col::KANA_BLOB],
-        toc[col::KANA_OFF],
-        toc[col::KANA_MASKS],
-    );
-    if b.1 == 0 && o.1 == 0 && m.1 == 0 {
+/// kana の 2 列。2 列とも長さ 0 なら「持たない」（`Some(None)`）、壊れていれば `None`。
+fn kana_of(backing: &Arc<Backing>, toc: &[(usize, usize)], n: usize) -> Option<Option<NameArena>> {
+    let (b, o) = (toc[col::KANA_BLOB], toc[col::KANA_OFF]);
+    if b.1 == 0 && o.1 == 0 {
         return Some(None);
     }
     let (blob, off) = arena_of(backing, b, o, n)?;
-    let masks = masks_of(backing, m, n)?;
-    Some(Some((NameArena::from_base(blob, off), masks)))
+    Some(Some(NameArena::from_base(blob, off)))
 }
 
 /// 疎なアリーナ。`[連結バイト列, オフセット, present ビット]` の列の番号を受け取る。

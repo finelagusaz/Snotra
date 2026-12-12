@@ -145,14 +145,12 @@ pub struct SearchEngine {
     char_masks: SegVec<u64>,
     /// Character-presence bitmask for lower_file_name (same layout as char_masks).
     file_name_char_masks: SegVec<u64>,
-    /// エントリ名をひらがな正規化したアリーナ（katakana→hiragana、ASCII はそのまま）。
+    /// エントリ名をひらがな正規化したアリーナ（katakana→hiragana）。照合用に正規化した名前が
+    /// ASCII のエントリは空である（ローマ字検索の対象外・#1658。規則は `build.rs` の `entry_kana`）。
     /// migemo 検索（ローマ字→かな変換マッチ）で使用。**`index.bin` の列ファイルは migemo が有効で
     /// 建てたときだけこの列を持つ**（#1563）。持たない列ファイルを読んだら、組み立てが表示名から建てる
     /// （`Self::set_kana`）。
     kana_lower_names: NameArena,
-    /// kana_lower_names 用の損失あり文字存在マスク。migemo 有効時のみ構築し、kana
-    /// pre-filter の false positive は許すが false negative は起こさない。
-    kana_char_masks: SegVec<u64>,
     /// 照合に使う文字列（`entry_view` が返す `lower_name` / `lower_file_name` と、kana の名前）のいずれかが
     /// パス区切り（`\` `/` `¥`）を含むか。**契約ではなく構築時に測った結果である**
     /// （`PathStore::sorted_by_path` と同じ形——`SearchEngine::new` は任意の `AppEntry` を
@@ -304,15 +302,6 @@ impl IncrementalCache {
         *prev_mode = Some(mode);
         *prev_kana_query = kana_query;
     }
-}
-
-/// kana の Unicode scalar value を 64 bit に写す損失あり存在マスク。
-/// 同じ文字は必ず同じ bit になるため、mask 不一致なら kana substring は不成立と分かる。
-/// 衝突は候補を余計に通すだけで、kana マッチを棄却しない。
-#[inline]
-fn kana_char_mask(kana: &str) -> u64 {
-    kana.chars()
-        .fold(0, |mask, ch| mask | (1u64 << ((ch as u32) & 63)))
 }
 
 impl SearchEngine {

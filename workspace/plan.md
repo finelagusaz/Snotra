@@ -111,29 +111,29 @@
 
 ### Phase 1: 照合の規則
 
-- [ ] migemo.rs に AC1・AC3・空の kana・PATH 追記のテストを足し、Red を確かめる
-- [ ] `entry_kana` を直し、Green にする。落ちた既存のテストを分類して記録する
-- [ ] AC7 のテストを足し、緑を確かめる
+- [x] migemo.rs に AC1・AC3・空の kana・PATH 追記のテストを足し、Red を確かめる
+- [x] `entry_kana` を直し、Green にする。落ちた既存のテストを分類して記録する
+- [x] AC7 のテストを足し、緑を確かめる
 
 ### Phase 2: kana のマスクの撤去
 
-- [ ] `kana_char_masks`・`kana_char_mask`・`kana_query_mask`・前段フィルタの kana の腕を撤去し、呼び出し元とテストを移す
-- [ ] `kana_match_skips_latin_bitmask_prefilter_in_every_mode` を消し、`kana_char_masks` を名指すテストを直す
+- [x] `kana_char_masks`・`kana_char_mask`・`kana_query_mask`・前段フィルタの kana の腕を撤去し、呼び出し元とテストを移す
+- [x] `kana_match_skips_latin_bitmask_prefilter_in_every_mode` を消し、`kana_char_masks` を名指すテストを直す
 
 ### Phase 3: 版上げと v12 の導き直し
 
-- [ ] v12 の読み込みテスト（i〜vi）と AC5 のテストを足し、Red を確かめる
-- [ ] `colfile.rs` の廃止した位置・`parse_version`・`kana_of`、`INDEX_V12`、`INDEX_CACHE_VERSION = 13`、v12 の分岐を実装し、Green にする
-- [ ] 壊れた入力のテスト（廃止した位置が長さ 0 でない v13）を足す
-- [ ] `GOLDEN_V13_KANA` を撮り、`v11_on_disk_format_is_stable` を直す
-- [ ] breakdown の v12・`load_cache_in_reports_the_version_it_actually_read` の v12 を足す
-- [ ] `git grep -n "v12\|v11\|INDEX_CACHE_VERSION\|INDEX_V11\|kana_char_mask\|kana 2 列\|kana の 3 列"` で、古くなる doc・コメントを数え直す。とくに `INDEX_CACHE_VERSION` / `INDEX_V11` の doc、`load_cache_in_with` の「v7〜v11 は読まない」コメント、`classify_cache_miss` / `CachedEntriesMiss::Older` の doc。歴史として真の記述は残す
+- [x] v12 の読み込みテスト（i〜vi）と AC5 のテストを足し、Red を確かめる
+- [x] `colfile.rs` の廃止した位置・`parse_version`・`kana_of`、`INDEX_V12`、`INDEX_CACHE_VERSION = 13`、v12 の分岐を実装し、Green にする
+- [x] 壊れた入力のテスト（廃止した位置が長さ 0 でない v13）を足す
+- [x] `GOLDEN_V13_KANA` を撮り、`v11_on_disk_format_is_stable` を直す
+- [x] breakdown の v12・`load_cache_in_reports_the_version_it_actually_read` の v12 を足す
+- [x] `git grep -n "v12\|v11\|INDEX_CACHE_VERSION\|INDEX_V11\|kana_char_mask\|kana 2 列\|kana の 3 列"` で、古くなる doc・コメントを数え直す。とくに `INDEX_CACHE_VERSION` / `INDEX_V11` の doc、`load_cache_in_with` の「v7〜v11 は読まない」コメント、`classify_cache_miss` / `CachedEntriesMiss::Older` の doc。歴史として真の記述は残す
 
 ### Phase 4: 文書と計測
 
-- [ ] SPEC.md を直す
-- [ ] `snotra-core/CLAUDE.md` と `Prefilter.lean` の doc を直す
-- [ ] AC6 を実 `index.bin` のコピーで測り、`PERFORMANCE.md` に記録する
+- [x] SPEC.md を直す
+- [x] `snotra-core/CLAUDE.md` と `Prefilter.lean` の doc を直す
+- [x] AC6 を実 `index.bin` のコピーで測り、`PERFORMANCE.md` に記録する
 - [ ] 変更後の検証チェックリストを実行する
 
 ## 未確定（実装前に潰す）

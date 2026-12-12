@@ -1,6 +1,6 @@
 //! 列ファイルから派生の列を導き直す費用を、全走査して建て直す費用と並べて測る計測（#1638）。
 //!
-//! 派生の列（照合用の名前 2 本とマスク 2 本、migemo 有効なら kana 2 列）は、照合の規則に依存する。
+//! 派生の列（照合用の名前 2 本とマスク 2 本、migemo 有効なら kana の列）は、照合の規則に依存する。
 //! 規則を直すたびに版を上げ、旧版を cache-miss（全走査）にしてきた。ここでは導き直しを 2 方式で測る。
 //!
 //! - **S（逐次組み直し）**: 1 件ずつ [`raw_path_into`] でフルパスを組み、一時の [`AppEntry`] を
@@ -201,27 +201,23 @@ fn mismatches(file: &ColumnsRef<'_>, got: &Rederived) -> Result<Vec<usize>, Stri
         .collect())
 }
 
-/// kana 2 列が食い違う添字。どちらかが kana を持たなければ `Err`。
+/// kana の列が食い違う添字。どちらかが kana を持たなければ `Err`。
 fn kana_mismatches(file: &ColumnsRef<'_>, got: &ColumnsRef<'_>) -> Result<Vec<usize>, String> {
-    let (Some((fk, fm)), Some((gk, gm))) = (file.kana, got.kana) else {
+    let (Some(fk), Some(gk)) = (file.kana, got.kana) else {
         return Err(format!(
             "kana が無い: ファイル {} / 導き直し {}",
             file.kana.is_some(),
             got.kana.is_some()
         ));
     };
-    if fk.len() != gk.len() || fm.len() != gm.len() {
+    if fk.len() != gk.len() {
         return Err(format!(
-            "kana の件数が違う: ファイル {}/{} / 導き直し {}/{}",
+            "kana の件数が違う: ファイル {} / 導き直し {}",
             fk.len(),
-            fm.len(),
-            gk.len(),
-            gm.len()
+            gk.len()
         ));
     }
-    Ok((0..fk.len())
-        .filter(|&i| fk.get(i) != gk.get(i) || fm[i] != gm[i])
-        .collect())
+    Ok((0..fk.len()).filter(|&i| fk.get(i) != gk.get(i)).collect())
 }
 
 /// 不一致を 1 行で出す（最初の数件の添字を添える）。

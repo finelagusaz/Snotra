@@ -278,9 +278,8 @@ fn mapped_index_with_path_tail_matches_an_owned_build() {
     }
 }
 
-/// v11 の golden bytes を作る（golden の fixture の原文から製品の導出で組む）。
-fn golden_v11_bytes(kana: bool) -> Vec<u8> {
-    let mut entries = golden_fixture();
+/// golden bytes を作る（golden の fixture の原文から製品の導出で組む）。
+fn golden_bytes(mut entries: Vec<AppEntry>, kana: bool) -> Vec<u8> {
     sort_entries_canonical(&mut entries);
     let (tree, masks) = derive_columns(entries).into_cached_masks();
     let engine = SearchEngine::new_with_cached_masks(tree, masks, kana);
@@ -289,37 +288,123 @@ fn golden_v11_bytes(kana: bool) -> Vec<u8> {
         .to_vec()
 }
 
+/// kana ありの golden の fixture。golden の fixture は全件 ASCII で、kana の連結バイト列が長さ 0 に
+/// なる（#1658）。空でない kana の符号化を凍結するために、カタカナの名前を 1 件足す。
+fn golden_kana_fixture() -> Vec<AppEntry> {
+    let mut entries = golden_fixture();
+    entries.push(AppEntry {
+        name: "メモ".to_string(),
+        target_path: "C:\\docs\\メモ.txt".to_string(),
+        is_folder: false,
+    });
+    entries
+}
+
 /// **列ファイルの線上表現の凍結**（`snotra-core/CLAUDE.md`「IndexCache バージョン変更チェックリスト」の golden bytes の項）。
 ///
-/// kana の節を持つ版と持たない版の 2 つを固定する——省略できる節の符号化（長さ 0 の 3 列）が動いても、
+/// kana の節を持つ版と持たない版の 2 つを固定する——省略できる節の符号化（長さ 0 の列）が動いても、
 /// 片方しか凍結していなければ気づかない。golden は新コードの出力であり、forward-stability しか示さない
-/// ので、旧形式の扱いは `frozen_v10_and_v11_are_cache_misses_and_are_not_rewritten` が別に持つ。
+/// ので、旧形式の扱いは `frozen_v10_and_v11_are_cache_misses_and_are_not_rewritten` と
+/// `frozen_v12_is_read_with_its_kana_rebuilt` が別に持つ。
 #[test]
 fn v11_on_disk_format_is_stable() {
-    // v12 は派生の列の意味だけを変えた版で（#1593）、fixture の名前にはケースフォールディングで
-    // 変わる字が無いので、凍結 v11 との差は版のバイトだけである。
+    // kana の節を持たない形は、v11 から線上表現が変わっていない（v12 は派生の列の意味だけを変えた・
+    // #1593。v13 で廃止した kana のマスクの列は、kana を持たない形ではもとから長さ 0）。凍結 v11 との
+    // 差は版のバイトだけである。
     assert_eq!(
-        golden_v11_bytes(false),
+        golden_bytes(golden_fixture(), false),
         with_version(GOLDEN_V11, INDEX_V11, INDEX_CACHE_VERSION),
         "列ファイルの線上表現が変わった。意図的なら INDEX_CACHE_VERSION を上げ、golden を更新すること"
     );
+    // kana の節を持つ形は v13 で変わった（ASCII の名前の kana が空になり、kana のマスクの列を廃止・#1658）。
     assert_eq!(
-        golden_v11_bytes(true),
-        with_version(GOLDEN_V11_KANA, INDEX_V11, INDEX_CACHE_VERSION),
+        golden_bytes(golden_kana_fixture(), true),
+        GOLDEN_V13_KANA,
         "列ファイル（kana あり）の線上表現が変わった"
     );
-    for (bytes, kana) in [(GOLDEN_V11, false), (GOLDEN_V11_KANA, true)] {
-        let parsed = colfile::parse(Arc::new(Backing::owned_from(&with_version(
-            bytes,
-            INDEX_V11,
-            INDEX_CACHE_VERSION,
-        ))))
-        .expect("凍結した列ファイルが読める");
+    for (bytes, kana) in [
+        (
+            with_version(GOLDEN_V11, INDEX_V11, INDEX_CACHE_VERSION),
+            false,
+        ),
+        (GOLDEN_V13_KANA.to_vec(), true),
+    ] {
+        let parsed = colfile::parse(Arc::new(Backing::owned_from(&bytes)))
+            .expect("凍結した列ファイルが読める");
         assert_eq!(parsed.columns.kana.is_some(), kana);
         assert_eq!(parsed.built_at, 1_700_000_000);
         assert_eq!(parsed.config_hash, 12345);
     }
+    // v12 の kana ありを版の欄だけ現行にしても読まない（廃止した列に中身がある）。
+    assert!(
+        colfile::parse(Arc::new(Backing::owned_from(&with_version(
+            GOLDEN_V11_KANA,
+            INDEX_V11,
+            INDEX_CACHE_VERSION,
+        ))))
+        .is_none(),
+        "廃止した列に中身がある現行版を読んではならない"
+    );
 }
+
+/// golden の撮り直し用（`--ignored --nocapture` で打ち、出力を `GOLDEN_V13_KANA` へ貼る）。
+#[test]
+#[ignore = "golden を撮り直すときだけ打つ"]
+fn print_golden_v13_kana() {
+    let bytes = golden_bytes(golden_kana_fixture(), true);
+    for line in bytes.chunks(16) {
+        let row: Vec<String> = line.iter().map(|b| format!("0x{b:02x},")).collect();
+        println!("    {}", row.join(" "));
+    }
+}
+
+/// v13 の golden（kana の節あり）。`golden_bytes(golden_kana_fixture(), true)` の出力を凍結した。
+const GOLDEN_V13_KANA: &[u8] = &[
+    0x49, 0x4e, 0x44, 0x58, 0x0d, 0x00, 0x00, 0x00, 0x80, 0xe2, 0xcf, 0xaa, 0x06, 0x00, 0x00, 0x00,
+    0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x20, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x40, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x58, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x98, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xa8, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xc0, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xc8, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xe8, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x08, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x10, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x38, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x60, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x68, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x80, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x80, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x37, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x50, 0x72, 0x6f, 0x6a, 0x65, 0x63, 0x74, 0x73, 0x61, 0x70, 0x70, 0x46, 0x69, 0x72, 0x65, 0x66,
+    0x6f, 0x78, 0x64, 0x6f, 0x63, 0x73, 0xe3, 0x83, 0xa1, 0xe3, 0x83, 0xa2, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x0b, 0x00, 0x00, 0x00, 0x12, 0x00, 0x00, 0x00,
+    0x16, 0x00, 0x00, 0x00, 0x1c, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x03, 0x00, 0x00, 0x00,
+    0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff,
+    0x05, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70, 0x72, 0x6f, 0x6a, 0x65, 0x63, 0x74, 0x73,
+    0x66, 0x69, 0x72, 0x65, 0x66, 0x6f, 0x78, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00,
+    0x08, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x00,
+    0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x61, 0x70, 0x70, 0x2e, 0x65, 0x78, 0x65, 0x66,
+    0x69, 0x72, 0x65, 0x66, 0x6f, 0x78, 0x2e, 0x6c, 0x6e, 0x6b, 0xe3, 0x83, 0xa1, 0xe3, 0x83, 0xa2,
+    0x2e, 0x74, 0x78, 0x74, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x07, 0x00, 0x00, 0x00, 0x12, 0x00, 0x00, 0x00, 0x12, 0x00, 0x00, 0x00, 0x1c, 0x00, 0x00, 0x00,
+    0x16, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x14, 0xc2, 0x0e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x30, 0x41, 0x82, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0c, 0x40, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x14, 0xc2, 0x0e, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x11, 0x80, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, 0x6d, 0x82, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x0c, 0x40, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xe3, 0x82, 0x81, 0xe3, 0x82, 0x82, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00,
+    0xb9, 0x60, 0x06, 0x00, 0x04, 0x2e, 0x65, 0x78, 0x65, 0x04, 0x2e, 0x74, 0x78, 0x74, 0x0b, 0x43,
+    0x3a, 0x5c, 0x50, 0x72, 0x6f, 0x6a, 0x65, 0x63, 0x74, 0x73, 0x13, 0x43, 0x3a, 0x5c, 0x61, 0x70,
+    0x70, 0x73, 0x5c, 0x66, 0x69, 0x72, 0x65, 0x66, 0x6f, 0x78, 0x2e, 0x6c, 0x6e, 0x6b, 0x07, 0x43,
+    0x3a, 0x5c, 0x64, 0x6f, 0x63, 0x73, 0x05,
+];
 
 /// **内訳の計測コードは、製品が読まなくなった v11 も読む**（版上げのチェックリストの「直前の版を受け取る側を数え直す」(a)）。
 #[test]
@@ -329,6 +414,219 @@ fn breakdown_still_reads_the_frozen_v11() {
     let b = cache_byte_breakdown_in(&dir).expect("計測コードは v11 を読めること");
     assert_eq!(b.version, INDEX_V11);
     assert_eq!(b.residual, 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// **内訳の計測コードは、直前の版 v12 も読む**（版上げのチェックリストの「直前の版を受け取る側を数え直す」(a)）。
+#[test]
+fn breakdown_reads_the_frozen_v12() {
+    let dir = temp_dir("breakdown_frozen_v12");
+    fs::write(dir.join("index.bin"), frozen_v12_kana()).expect("write v12");
+    let b = cache_byte_breakdown_in(&dir).expect("計測コードは v12 を読めること");
+    assert_eq!(b.version, INDEX_V12);
+    assert_eq!(b.residual, 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// 凍結した v12（kana あり）。v12 は線上表現が v11 と同じなので、凍結した v11 の版の欄を差し替える。
+/// kana は旧い規則（ASCII の名前にも kana を持つ）で書かれ、廃止した kana のマスクの列も持つ。
+fn frozen_v12_kana() -> Vec<u8> {
+    with_version(GOLDEN_V11_KANA, INDEX_V11, INDEX_V12)
+}
+
+/// 解析した 2 つの列ファイルの、kana 以外の列が全件一致することを確かめる。
+fn assert_same_columns_except_kana(a: &colfile::Parsed, b: &colfile::Parsed, what: &str) {
+    let (a, b) = (&a.columns, &b.columns);
+    let n = a.entries.len();
+    assert_eq!(b.entries.len(), n, "{what}: 件数");
+    assert_eq!(a.table, b.table, "{what}: 拡張子の表");
+    assert_eq!(
+        a.sorted_prefix_len, b.sorted_prefix_len,
+        "{what}: 整列済みの範囲"
+    );
+    for i in 0..n {
+        assert_eq!(a.names.get(i), b.names.get(i), "{what}: 表示名 {i}");
+        let (ea, eb) = (&a.entries[i], &b.entries[i]);
+        assert_eq!(
+            (ea.parent, ea.aux, ea.flags),
+            (eb.parent, eb.aux, eb.flags),
+            "{what}: ツリー {i}"
+        );
+        assert_eq!(
+            a.lower_names.get(i),
+            b.lower_names.get(i),
+            "{what}: 照合用の名前 {i}"
+        );
+        assert_eq!(
+            a.lower_file_names.get(i),
+            b.lower_file_names.get(i),
+            "{what}: 照合用のファイル名 {i}"
+        );
+        assert_eq!(a.char_masks[i], b.char_masks[i], "{what}: マスク {i}");
+        assert_eq!(
+            a.file_name_char_masks[i], b.file_name_char_masks[i],
+            "{what}: ファイル名のマスク {i}"
+        );
+    }
+}
+
+/// 列ファイルの目次を読み、列ごとのバイト列を返す（形の正本は `colfile` の `//!`）。
+fn column_slices(bytes: &[u8]) -> Vec<&[u8]> {
+    let (_, rest) = postcard::take_from_bytes::<u64>(&bytes[8..]).expect("built_at");
+    let toc_start = (bytes.len() - rest.len()).next_multiple_of(8) + 16;
+    let u64_at = |p: usize| u64::from_le_bytes(bytes[p..p + 8].try_into().unwrap()) as usize;
+    let count = u64_at(toc_start - 8);
+    (0..count)
+        .map(|c| {
+            let (pos, len) = (u64_at(toc_start + c * 16), u64_at(toc_start + c * 16 + 8));
+            &bytes[pos..pos + len]
+        })
+        .collect()
+}
+
+/// 2 つの列ファイルの、kana の列（連結バイト列・オフセット・廃止したマスクの位置）を除く列が、
+/// バイト列として一致することを確かめる。メタの節（config_hash など）も比べる。
+fn assert_same_column_bytes_except_kana(a: &[u8], b: &[u8], what: &str) {
+    let (ca, cb) = (column_slices(a), column_slices(b));
+    assert_eq!(ca.len(), cb.len(), "{what}: 列の数");
+    let kana = ca.len() - 4..ca.len() - 1;
+    for (c, (x, y)) in ca.iter().zip(&cb).enumerate() {
+        if !kana.contains(&c) {
+            assert_eq!(x, y, "{what}: 列 {c} のバイト列が変わった");
+        }
+    }
+    assert_eq!(cb[ca.len() - 2].len(), 0, "{what}: 廃止した列は長さ 0");
+}
+
+/// **v12 は全走査せずに読み、kana だけを新しい規則で建て直す**（#1658。版上げのチェックリストの (c)）。
+/// `Write` なら migemo の有無によらず現行版へ書き戻し、`Skip` なら書かない。書き戻した現行版の kana
+/// 以外の列は v12 と一致し、もう一度読んでも書き戻さない。
+#[test]
+fn frozen_v12_is_read_with_its_kana_rebuilt() {
+    let _guard = INDEX_LOCK_TEST_GUARD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let v12 = frozen_v12_kana();
+    let v12_parsed = colfile::parse_version(Arc::new(Backing::owned_from(&v12)), INDEX_V12)
+        .expect("凍結した v12 を v12 として解析できる");
+    let old_kana = v12_parsed
+        .columns
+        .kana
+        .as_ref()
+        .expect("前提: v12 は kana を持つ");
+    let firefox = (0..old_kana.len())
+        .find(|&i| v12_parsed.columns.names.get(i) == "Firefox")
+        .expect("前提: Firefox がある");
+    assert!(
+        !old_kana.get(firefox).is_empty(),
+        "前提: v12 は ASCII の名前にも kana を持つ"
+    );
+
+    // Skip: 書かずに、新しい規則の kana で組む。
+    let dir = temp_dir("frozen_v12_skip");
+    fs::write(dir.join("index.bin"), &v12).expect("write v12");
+    let skipped = load_cache_in_with(&dir, 12345, LegacyUpgrade::Skip, true).expect("v12 は読める");
+    assert_eq!(skipped.version, INDEX_V12);
+    assert!(skipped.upgrade_save.is_none(), "Skip は書かない");
+    assert_eq!(
+        fs::read(dir.join("index.bin")).unwrap(),
+        v12,
+        "Skip は書かない"
+    );
+    let engine = SearchEngine::from_material(skipped.material, true);
+    let cols = engine.columns_ref();
+    let kana = cols.kana.expect("migemo 有効なら kana を持つ");
+    assert_eq!(kana.len(), engine.len(), "kana は全件ぶん");
+    for i in 0..engine.len() {
+        assert!(
+            kana.get(i).is_empty(),
+            "{}: 旧い kana が残っている",
+            cols.names.get(i)
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+
+    for migemo in [true, false] {
+        let dir = temp_dir("frozen_v12_write");
+        fs::write(dir.join("index.bin"), &v12).expect("write v12");
+        let written =
+            load_cache_in_with(&dir, 12345, LegacyUpgrade::Write, migemo).expect("v12 は読める");
+        assert_eq!(
+            written.version, INDEX_V12,
+            "読めた版を報告する（migemo = {migemo}）"
+        );
+        assert!(
+            written.upgrade_save.is_some(),
+            "Write は書き戻す（migemo = {migemo}）"
+        );
+        let parsed = read_v11_in(&dir);
+        assert_eq!(
+            parsed.built_at, 1_700_000_000,
+            "書き戻しは built_at を持ち越す"
+        );
+        assert_eq!(parsed.config_hash, 12345);
+        assert_same_columns_except_kana(&v12_parsed, &parsed, &format!("migemo = {migemo}"));
+        assert_same_column_bytes_except_kana(
+            &v12,
+            &fs::read(dir.join("index.bin")).unwrap(),
+            &format!("migemo = {migemo}"),
+        );
+        match &parsed.columns.kana {
+            Some(kana) => {
+                assert!(migemo, "migemo 無効なら kana の節を書かない");
+                for i in 0..kana.len() {
+                    let name = parsed.columns.names.get(i);
+                    assert_eq!(
+                        kana.get(i).is_empty(),
+                        name.is_ascii(),
+                        "{name}: kana は ASCII の名前でだけ空"
+                    );
+                }
+            }
+            None => assert!(!migemo, "migemo 有効なら kana の節を書く"),
+        }
+        let again = load_cache_in_with(&dir, 12345, LegacyUpgrade::Write, migemo).expect("読める");
+        assert_eq!(again.version, INDEX_CACHE_VERSION);
+        assert!(
+            again.upgrade_save.is_none(),
+            "書き戻した後は、もう書かない（migemo = {migemo}）"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // 壊れた v12 は cache-miss で、ファイルを書き換えない。
+    let truncated = &v12[..v12.len() - 16];
+    for upgrade in [LegacyUpgrade::Write, LegacyUpgrade::Skip] {
+        let dir = temp_dir("frozen_v12_truncated");
+        fs::write(dir.join("index.bin"), truncated).expect("write v12");
+        assert!(load_cache_in_with(&dir, 12345, upgrade, true).is_none());
+        assert_eq!(fs::read(dir.join("index.bin")).unwrap(), truncated);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+/// **全件 ASCII で migemo 有効の索引は、kana の節を持つと読まれる**（#1658）。kana の連結バイト列は
+/// 長さ 0 になるが、オフセットの列は件数ぶんあるので「持たない」とは読まれず、起動のたびに kana を
+/// 足して書き戻すことはない。
+#[test]
+fn all_ascii_index_with_kana_is_not_read_as_lacking_kana() {
+    let _guard = INDEX_LOCK_TEST_GUARD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dir = temp_dir("all_ascii_kana");
+    write_v11_in(&dir, golden_fixture(), 7, 0, true);
+    let parsed = read_v11_in(&dir);
+    let kana = parsed
+        .columns
+        .kana
+        .as_ref()
+        .expect("kana の節を持つと読まれる");
+    assert!(
+        (0..kana.len()).all(|i| kana.get(i).is_empty()),
+        "前提: 全件 ASCII"
+    );
+    let loaded = load_cache_in_with(&dir, 7, LegacyUpgrade::Write, true).expect("読める");
+    assert!(loaded.upgrade_save.is_none(), "kana を足して書き戻さない");
     let _ = fs::remove_dir_all(&dir);
 }
 

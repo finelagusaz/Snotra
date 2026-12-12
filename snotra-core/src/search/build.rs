@@ -1,17 +1,16 @@
 //! `SearchEngine` の構築（インデックス構築時のみ実行される責務を search.rs から分離・#598）。
 //!
-//! Wave 1（文字列正規化）→ Wave 2（文字ビットマスク）→ kana マスクの並列構築と、
+//! Wave 1（文字列正規化）→ Wave 2（文字ビットマスク）→ kana の並列構築と、
 //! 導出済みの派生データ（`CachedMasks`）から組む経路（Wave 1 をスキップ）を担う。
 //! **版の番号を書かない**——番号を書くと版を上げるたびにこの散文だけが古くなる
 //! （[`crate::indexer::INDEX_CACHE_VERSION`] の doc が名指しで禁じている）。全コンストラクタは
-//! `assemble` に集約し、並列 Vec 長・kana 系 2 本の {0, entries.len()} 不変条件を一元検証する。
+//! `assemble` に集約し、並列 Vec 長・kana 列の {0, entries.len()} 不変条件を一元検証する。
 //! 検索ホットパス（`search_with_options` 系）は親 `search.rs` に残す。
 //!
-//! **kana 系 2 本（`kana_lower_names` / `kana_char_masks`）は `migemo_enabled` が true のときだけ
-//! 構築し、無効時は空である**（migemo 無効ユーザーの死蔵メモリと構築時間を削る・#337）。
-//! 2 本は必ず同時に空か同長（`assemble` の debug_assert が検証）。空のとき検索ループは
-//! `kana_available` の空ガードで `kana_lower_names.get(i)` を回避し、bitmask pre-filter は
-//! `kana_char_masks.is_empty()` で kana 経路を棄却する（構築時 OFF → 検索時 ON のウィンドウでの panic 防止）。
+//! **kana 列（`kana_lower_names`）は `migemo_enabled` が true のときだけ構築し、無効時は空である**
+//! （migemo 無効ユーザーの死蔵メモリと構築時間を削る・#337）。空か `entries` と同長である
+//! （`assemble` の debug_assert が検証）。空のとき検索ループは `kana_available` の空ガードで
+//! `kana_lower_names.get(i)` を回避する（構築時 OFF → 検索時 ON のウィンドウでの panic 防止）。
 
 use rayon::prelude::*;
 
@@ -27,7 +26,7 @@ use crate::query::{
 };
 use crate::str_arena::{LowerFileColumn, LowerFileSlot, LowerNameColumn};
 
-use super::{IncrementalCache, PathStore, SearchEngine, kana_char_mask};
+use super::{IncrementalCache, PathStore, SearchEngine};
 
 /// `assemble` へ渡す派生文字列。**測定が済んでいるかを型で区別する。**
 ///
@@ -193,8 +192,23 @@ pub(super) const KANA_CHUNK: usize = 4096;
 /// エントリ 1 件の kana（表示名を照合用に正規化してからひらがなへ）。**kana 列の 1 件の導出はここだけ**
 /// ——全件の並列構築・Wave 1・PATH の末尾が、どれもここを通る（規則がずれると、同じ名前が経路によって
 /// 別の kana を持ち、migemo の一致が経路で変わる）。
+///
+/// **照合用に正規化した名前が ASCII なら空を返す**（#1658・SPEC §4.1）。`to_kana` はローマ字も
+/// 変換するので、ASCII の名前からは意味の無いかなができ（`workspace` → 「をrksぱけ」）、無関係な
+/// クエリに当たっていた。生の名前が ASCII なら正規化しても ASCII なので、正規化を飛ばす。
+///
+/// 前段フィルタが kana のマスクを持たずに済むのは、この規則に拠る——kana が空でないエントリは
+/// 正規化した名前が非 ASCII なので、`name_char_mask` が全ビットを返し、ラテン文字のマスクで必ず通る
+/// （検知器は `entries_with_kana_have_all_bits_in_the_latin_mask`）。
 fn entry_kana(name: &str) -> String {
-    to_kana(&normalize_for_match(name))
+    if name.is_ascii() {
+        return String::new();
+    }
+    let normalized = normalize_for_match(name);
+    if normalized.is_ascii() {
+        return String::new();
+    }
+    to_kana(&normalized)
 }
 
 /// `n` 件の表示名から kana 列を、[`KANA_CHUNK`] の塊ごとに並列で組んで併合する。
@@ -220,13 +234,6 @@ fn kana_arena_par<'a>(n: usize, name_at: impl Fn(usize) -> &'a str + Sync) -> Na
     NameArena::from_chunks(chunks)
 }
 
-/// migemo 有効時の kana pre-filter 用マスクを構築する。kana 未構築時は空を保つ。
-fn compute_kana_char_masks(kana_lower_names: &NameArena) -> Vec<u64> {
-    (0..kana_lower_names.len())
-        .map(|i| kana_char_mask(kana_lower_names.get(i)))
-        .collect()
-}
-
 impl SearchEngine {
     /// 全並列 Vec の長さが entries と一致することを検証し、Self を組み立てる。
     ///
@@ -246,9 +253,8 @@ impl SearchEngine {
         derived: DerivedStrings,
         char_masks: Vec<u64>,
         file_name_char_masks: Vec<u64>,
-        kana: (NameArena, Vec<u64>),
+        kana_lower_names: NameArena,
     ) -> Self {
-        let (kana_lower_names, kana_char_masks) = kana;
         // **長さの検証は展開より前に行う。** 下の `debug_assert` は `PathStore` に対して測るので、
         // 派生文字列の長さはここで見ておかないと、ずれた入力が展開の添字 panic として先に出る。
         debug_assert!(
@@ -356,7 +362,6 @@ impl SearchEngine {
             char_masks: SegVec::from_vec(char_masks),
             file_name_char_masks: SegVec::from_vec(file_name_char_masks),
             kana_lower_names,
-            kana_char_masks: SegVec::from_vec(kana_char_masks),
             // **保守側で組んでから測る。** `true` は「飛ばさない」＝現行どおりの経路であり、
             // 測り損ねても結果は変わらず速さだけが落ちる（`SearchEngine::any_name_has_path_sep`
             // の doc）。`false` で初期化すると、測る前に読む経路が生まれたとき**結果が壊れる側**
@@ -377,7 +382,6 @@ impl SearchEngine {
             char_masks,
             file_name_char_masks,
             kana_lower_names,
-            kana_char_masks,
             // 下で測る `bool` で、確保も長さも持たない。
             any_name_has_path_sep: _,
             // `Default` の空で、検索ごとの一時状態である。
@@ -388,7 +392,6 @@ impl SearchEngine {
         char_masks.shrink_to_fit();
         file_name_char_masks.shrink_to_fit();
         kana_lower_names.shrink_to_fit();
-        kana_char_masks.shrink_to_fit();
         debug_assert!(
             lower_names.len() == entries.len()
                 && lower_file_names.len() == entries.len()
@@ -396,12 +399,10 @@ impl SearchEngine {
                 && file_name_char_masks.len() == entries.len(),
             "SearchEngine: all parallel Vecs must have the same length as entries"
         );
-        // kana 系の 2 列は {0, entries.len()} を許す（migemo 無効時は空、issue #337）。
+        // kana 列は {0, entries.len()} を許す（migemo 無効時は空、issue #337）。
         debug_assert!(
-            (kana_lower_names.is_empty() && kana_char_masks.is_empty())
-                || (kana_lower_names.len() == entries.len()
-                    && kana_char_masks.len() == entries.len()),
-            "SearchEngine: kana parallel Vecs must both be empty or match entries length"
+            kana_lower_names.is_empty() || kana_lower_names.len() == entries.len(),
+            "SearchEngine: kana column must be empty or match entries length"
         );
         // **連結バイト列を舐める。** `entry_view` で 1 件ずつ解決する形は、オフセット表と blob の
         // 2 読みが 31 万件ぶん走って**構築を数倍に伸ばす**。額の正本は
@@ -429,7 +430,6 @@ impl SearchEngine {
         let (lower_names, lower_file_names, kana_lower_names) =
             compute_wave1(&entries, migemo_enabled);
         let (char_masks, file_name_char_masks) = compute_wave2(&lower_names, &lower_file_names);
-        let kana_char_masks = compute_kana_char_masks(&kana_lower_names);
         Self::assemble(
             IndexTree::build(entries),
             DerivedStrings::Measured {
@@ -438,7 +438,7 @@ impl SearchEngine {
             },
             char_masks,
             file_name_char_masks,
-            (kana_lower_names, kana_char_masks),
+            kana_lower_names,
         )
         .into_column_file_form()
     }
@@ -483,7 +483,6 @@ impl SearchEngine {
         let (lower_names, lower_file_names, kana_lower_names) =
             wave1_from_tree(&tree, migemo_enabled);
         let (char_masks, file_name_char_masks) = compute_wave2(&lower_names, &lower_file_names);
-        let kana_char_masks = compute_kana_char_masks(&kana_lower_names);
         Self::assemble(
             tree,
             DerivedStrings::Measured {
@@ -492,7 +491,7 @@ impl SearchEngine {
             },
             char_masks,
             file_name_char_masks,
-            (kana_lower_names, kana_char_masks),
+            kana_lower_names,
         )
     }
 
@@ -561,13 +560,12 @@ impl SearchEngine {
         };
         let kana_lower_names = kana_for_cached(&tree);
 
-        let kana_char_masks = compute_kana_char_masks(&kana_lower_names);
         Self::assemble(
             tree,
             derived,
             char_masks,
             file_name_char_masks,
-            (kana_lower_names, kana_char_masks),
+            kana_lower_names,
         )
     }
 }
@@ -590,7 +588,6 @@ impl SearchEngine {
             char_masks,
             file_name_char_masks,
             kana_lower_names,
-            kana_char_masks,
             // ファイルに持たず、`colfile::parse` が検証のついでに測り直す。
             any_name_has_path_sep: _,
             // 検索ごとの一時状態で、索引の列ではない。
@@ -606,7 +603,7 @@ impl SearchEngine {
             lower_file_names,
             char_masks,
             file_name_char_masks,
-            kana: (!kana_lower_names.is_empty()).then_some((kana_lower_names, kana_char_masks)),
+            kana: (!kana_lower_names.is_empty()).then_some(kana_lower_names),
         }
     }
 
@@ -625,8 +622,7 @@ impl SearchEngine {
             kana,
             any_name_has_path_sep,
         } = cols;
-        let (kana_lower_names, kana_char_masks) =
-            kana.unwrap_or_else(|| (NameArena::new(), SegVec::new()));
+        let kana_lower_names = kana.unwrap_or_default();
         Self {
             entries: PathStore::from_parts(entries, names, table, sorted_prefix_len),
             lower_names,
@@ -634,7 +630,6 @@ impl SearchEngine {
             char_masks,
             file_name_char_masks,
             kana_lower_names,
-            kana_char_masks,
             any_name_has_path_sep,
             incremental_cache: IncrementalCache::default(),
         }
@@ -646,7 +641,6 @@ impl SearchEngine {
         let n = self.entries.len();
         if !migemo_enabled {
             self.kana_lower_names = NameArena::new();
-            self.kana_char_masks = SegVec::new();
             return;
         }
         if self.kana_lower_names.len() == n {
@@ -655,9 +649,7 @@ impl SearchEngine {
         let arena = kana_arena_par(n, |i| self.entries.name_at(i));
         // 足した列を測ってフラグへ OR する（下げない・測り方の正本は `names_have_path_sep` の doc）。
         self.any_name_has_path_sep |= arena.blobs().into_iter().any(contains_path_sep);
-        let masks = compute_kana_char_masks(&arena);
         self.kana_lower_names = arena;
-        self.kana_char_masks = SegVec::from_vec(masks);
     }
 
     /// PATH エントリを根として末尾へ足す（列ファイルを指す索引の上・#1563）。
@@ -678,7 +670,6 @@ impl SearchEngine {
             char_masks,
             file_name_char_masks,
             kana_lower_names,
-            kana_char_masks,
             any_name_has_path_sep,
             // 検索ごとの一時状態で、索引の列ではない。
             incremental_cache: _,
@@ -702,7 +693,6 @@ impl SearchEngine {
             if migemo_enabled {
                 let kana = entry_kana(&entry.name);
                 *any_name_has_path_sep |= contains_path_sep(&kana);
-                kana_char_masks.push(kana_char_mask(&kana));
                 kana_lower_names.push(&kana);
             }
         }
@@ -776,7 +766,7 @@ mod tests {
             },
             Vec::new(),
             Vec::new(),
-            (NameArena::new(), Vec::new()),
+            NameArena::new(),
         );
     }
 
@@ -799,7 +789,7 @@ mod tests {
             },
             Vec::new(),
             Vec::new(),
-            (NameArena::new(), Vec::new()),
+            NameArena::new(),
         );
     }
 }

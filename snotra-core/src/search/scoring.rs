@@ -275,7 +275,7 @@ pub(super) fn path_match_score(pos: usize) -> i64 {
 /// Lightweight view over per-entry fields for index `i` that are used in the scoring loop.
 /// Bundles 3 references (entry / lower_name / lower_file_name) without
 /// changing the underlying SoA layout, so all cache-locality properties are preserved.
-/// `char_masks` / `file_name_char_masks` / `kana_lower_names` / `kana_char_masks` are accessed
+/// `char_masks` / `file_name_char_masks` / `kana_lower_names` are accessed
 /// directly from SearchEngine in the scoring closure (same SoA pattern, intentionally excluded
 /// from EntryView).
 ///
@@ -599,22 +599,16 @@ impl SearchEngine {
     ) -> Option<ScoredEntry<'a>> {
         // Bitmask pre-filter: 照合で当たりえないエントリを棄却する（全モード）。
         // 当たる候補を棄却しない論証は [`latin_mask_passes`] の doc。
-        // name/file_name と kana のいずれのマッチ経路にも候補がない場合だけ棄却する。
-        // kana は専用の損失あり mask を使う。衝突で余分な候補を通すことはあっても、
-        // kana substring が成立する候補を棄却しない。
+        // **kana の一致もこのマスクだけで棄却しない。** kana を持つエントリは、照合用に正規化した
+        // 名前が非 ASCII なので、ラテン文字のマスクが全ビットで必ず通る（`build.rs` の `entry_kana`
+        // の doc・検知器は `entries_with_kana_have_all_bits_in_the_latin_mask`・#1658）。
         // has_path_sep 時は従来どおりスキップ: パスだけでマッチするエントリが
         // name/file_name mask で落ちる問題を回避する。
         // **必ず関数先頭**（entry_view / UTF-32 変換より前）。
-        if !plan.has_path_sep {
-            let latin_match =
-                latin_mask_passes(plan, self.char_masks[i], self.file_name_char_masks[i]);
-            let kana_match = plan.kana_query_mask.is_some_and(|kana_query_mask| {
-                !self.kana_char_masks.is_empty()
-                    && (kana_query_mask & self.kana_char_masks[i]) == kana_query_mask
-            });
-            if !latin_match && !kana_match {
-                return None;
-            }
+        if !plan.has_path_sep
+            && !latin_mask_passes(plan, self.char_masks[i], self.file_name_char_masks[i])
+        {
+            return None;
         }
 
         let norm_query_str: &str = plan.norm_query.as_ref();

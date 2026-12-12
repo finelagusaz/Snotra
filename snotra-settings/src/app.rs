@@ -909,6 +909,104 @@ mod tests {
         );
     }
 
+    /// モーダルの「保存」。フッターにも同じラベルのボタンがあり、モーダルは木の後ろに来る。
+    fn modal_save<'a>(harness: &'a Harness<'static, SettingsApp>) -> egui_kittest::Node<'a> {
+        harness
+            .get_all_by_label(Tr(Language::En).t(TrKey::BtnSave))
+            .last()
+            .unwrap()
+    }
+
+    fn index_harness() -> Harness<'static, SettingsApp> {
+        let mut harness = en_harness(en_config());
+        harness.state_mut().active_tab = TabId::Index;
+        settle(&mut harness);
+        harness
+    }
+
+    // 不変条件: よく使う除外の候補を押すと、その除外が draft に足され、押した候補は「追加済み」に
+    // なって 2 回目は押せない（同じ除外を重ねて足さない）。
+    #[test]
+    fn kittest_exclude_preset_adds_rules_once() {
+        use egui_kittest::kittest::NodeT;
+        let tr = Tr(Language::En);
+        let mut harness = index_harness();
+        let presets = snotra_core::exclude::exclude_presets().len();
+        assert!(harness.state().draft.paths.exclude.is_empty());
+        assert_eq!(
+            harness.get_all_by_label(tr.t(TrKey::BtnAddPreset)).count(),
+            presets
+        );
+
+        harness
+            .get_all_by_label(tr.t(TrKey::BtnAddPreset))
+            .next()
+            .unwrap()
+            .click();
+        settle(&mut harness);
+
+        let first = &snotra_core::exclude::exclude_presets()[0];
+        assert_eq!(harness.state().draft.paths.exclude, first.rules());
+        assert!(harness.state().has_changes());
+        assert_eq!(
+            harness.get_all_by_label(tr.t(TrKey::BtnAddPreset)).count(),
+            presets - 1
+        );
+        assert!(
+            harness
+                .get_by_label(tr.t(TrKey::LabelAlreadyAdded))
+                .accesskit_node()
+                .is_disabled(),
+            "追加済みの候補は押せない"
+        );
+    }
+
+    // 不変条件: 除外のモーダルは、読めない値では保存せず閉じない。直せば保存して閉じる。
+    #[test]
+    fn kittest_exclude_modal_rejects_an_invalid_value() {
+        let tr = Tr(Language::En);
+        let mut harness = index_harness();
+
+        // 「追加…」はスキャン対象と除外の 2 つある。除外の節は後ろに置いてある。
+        harness
+            .get_all_by_label(tr.t(TrKey::BtnAdd))
+            .last()
+            .unwrap()
+            .click();
+        settle(&mut harness);
+        harness.get_by_label(tr.t(TrKey::ModalAddExclusion));
+
+        let input = harness.get_by_role(egui::accesskit::Role::TextInput);
+        input.focus();
+        input.type_text("a/b");
+        settle(&mut harness);
+        modal_save(&harness).click();
+        settle(&mut harness);
+
+        assert!(harness.state().draft.paths.exclude.is_empty());
+        harness.get_by_label(tr.t(TrKey::ModalAddExclusion));
+        harness.get_by_label(tr.t(TrKey::ErrExcludeNameSeparator));
+
+        // 名前から区切りを消して保存し直す。
+        let input = harness.get_by_role(egui::accesskit::Role::TextInput);
+        input.focus();
+        harness.key_press(egui::Key::Backspace);
+        harness.key_press(egui::Key::Backspace);
+        settle(&mut harness);
+        modal_save(&harness).click();
+        settle(&mut harness);
+
+        assert_eq!(
+            harness.state().draft.paths.exclude,
+            vec![snotra_core::config::ExcludeRule::Name("a".to_string())]
+        );
+        assert!(
+            harness
+                .query_by_label(tr.t(TrKey::ModalAddExclusion))
+                .is_none()
+        );
+    }
+
     // 不変条件: 何も操作しなければ、再描画の要求が止まる（アイドルで描き続けない）。
     // CPU で描くので、止まらないとアイドルでも毎フレーム数 ms の CPU を使い続ける。毎フレーム
     // `send_viewport_cmd` を送ると（送るたびに再描画を要求する）、ここが赤になる。

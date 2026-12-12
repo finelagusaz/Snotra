@@ -165,13 +165,13 @@
 
 ### フェーズ 4: 設定画面
 
-- [ ] [インデックス] タブの「よく使う除外」と「除外」の節・モーダル・i18n
-- [ ] kittest 2 本
+- [x] [インデックス] タブの「よく使う除外」と「除外」の節・モーダル・i18n
+- [x] kittest 2 本
 
 ### フェーズ 5: 文書と検証
 
-- [ ] `SPEC.md` を更新する
-- [ ] `snotra-core/CLAUDE.md`・`snotra-settings/CLAUDE.md` を更新する
+- [x] `SPEC.md` を更新する
+- [x] `snotra-core/CLAUDE.md`・`snotra-settings/CLAUDE.md` を更新する
 - [ ] 検証チェックリストを実行する
 - [ ] 実機で 3 通りの再構築を測り、件数と所要を記録する
 

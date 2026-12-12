@@ -85,7 +85,7 @@ Save クリック → draft.clone() → normalize_scan_paths() → normalize_ope
 
 | タブ | ステート | 特記 |
 |------|---------|------|
-| index | `IndexTabState` | `common::PickerState`（フォルダ選択）+ `common::ModalState<ScanPathFields>` |
+| index | `IndexTabState` | `common::PickerState`（フォルダ選択）+ `common::ModalState<ScanPathFields>` + 除外の `common::ModalState<ExcludeFields>`（読めない値では閉じない） |
 | opener | `OpenerTabState` | `common::PickerState`（exe 選択）+ `common::ModalState<OpenerFields, (usize, usize)>`（ネストした rule/tool インデックス） |
 | instant | `InstantTabState` | `common::ModalState<InstantFields>` + exe 用 `common::PickerState` |
 

@@ -1,7 +1,7 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterAll, describe, it, expect, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync as mkdtempRaw, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -42,6 +42,18 @@ import { mainRoot, summaryPathFor } from "../../scripts/verify-tree.mjs";
 
 // CI は ubuntu と windows の両方でこのテストを走らせる（#509。job は `.github/workflows/ci.yml`）。どちらでも
 // 落ちないよう、OS 依存のリテラルパスを書かず path.join / tmpdir から組み立てる。
+
+// 作った一時ディレクトリは、最後にまとめて消す。消さないと 1 回の実行で数十個の git リポジトリが
+// %TEMP% に残り、開発機の索引（`index.bin`）の 3 割を占めていた。
+const TMP = [];
+const mkdtempSync = (prefix) => {
+  const dir = mkdtempRaw(prefix);
+  TMP.push(dir);
+  return dir;
+};
+afterAll(() => {
+  for (const dir of TMP) rmSync(dir, { recursive: true, force: true });
+});
 
 /** upstream 設定済み・未 push なし＝安全な状態 */
 const CLEAN = () => ({ ok: true, upstream: "origin/feat", unpushed: false });

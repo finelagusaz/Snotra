@@ -1,0 +1,199 @@
+adversarial 1632: research.md の反証結果
+対象 sha: git rev-parse HEAD の worktree（コード読み取りのみ。実設定は %APPDATA%\Snotra\config.toml を読み取り、パスは出力しない）
+
+========================================================================
+A. 測定環境（実設定）との一致
+========================================================================
+- paths.scan の根は 5 つ。show_hidden_system = true。paths の下のキーは scan だけ（exclude 無し）。
+- 根1・2・4・5 は AppData の外、根3 だけ AppData 内（Roaming 側の Start Menu。.lnk、include_folders=true）。
+  → 「スタートメニューが別の根として AppData の内側に登録されている」は一致。
+- 根5 はドライブ根（C:\）、最後の根、extensions=[]、include_folders=true（フォルダ項目だけを登録する根）。
+  根4 も extensions=[] / include_folders=true。根1〜4 はすべて根5 の内側（根5 は他の 4 根の祖先）。
+  %TEMP% は根5 の内側（LOCALAPPDATA\Temp）。%TEMP% は 8.3 短縮名ではなく長い形。
+- scan-log.jsonl の直近の end: scanned=1,202,986 / dirs=1,311,311 / roots=5。issue の 12:44 再構築と一致。
+- 含意: 除外が効くのは根5（C:\、重複排除では照合だけの根）の歩きである。Start Menu の根3 は %TEMP% を含まない。
+  path:AppData 全体を外す場合だけ「根3 を消さない」規則が働き、それも根5 が AppData へ降りないだけで根3 の項目は残る。
+- 「計測が測る分岐と変更が触る分岐の違い」: issue の件数は index.bin の項目数で、除外が触るのは scan_directory の降下である。
+  根5 は拡張子が空なので、項目の大半はフォルダ項目（include_folders）。
+  ゆえに「降りない」と「項目を残す」を両方入れると、%TEMP% 自身の 1 件は残り、下の 66 万件が消える（意図どおり）。
+  この環境では一致しており、反証できなかった。
+  ただし件数は show_hidden_system=true の機にだけ当てはまる（false なら AppData は hidden 属性で最初から外れる）。
+  research.md は show_hidden_system に触れていない（⚠️ ではなく注記）。
+
+========================================================================
+B. 争点ごとの判定
+========================================================================
+
+[争点1] 「read_dir_entries は索引に依らず read_dir する。除外したフォルダもフォルダ展開で見える（追加実装不要）」
+判定: 壊せなかった（一部の前提に条件を足す）。
+根拠: folder_nav.rs の spawn_folder_load は engine.capture_folder_list_context()（mode / show_hidden_system / max_results だけ）
+  → FolderListContext::read_dir_entries → folder::read_dir_entries（std::fs::read_dir）。索引を参照する分岐は無い。
+  finalize_folder_list_unlimited は history で並べ替えるだけ。
+条件（反証ではなく前提の補足）:
+  - 展開の入口は、そのフォルダが結果の行として見えていること（folder_nav.rs:184 付近の sel.is_folder）か、親の展開の中で見えていること。
+    include_folders=false の根（根2）では、除外の有無に関わらずフォルダ項目が無い。除外で新たに見えなくなるわけではない。
+  - 「項目は残す」と決めたので、include_folders=true の根では除外フォルダ自身の行が索引に残り、入口として使える。
+  - 展開の hidden/system 判定は同じ show_hidden_system を使う。.git（hidden）は show_hidden_system=false だと展開でも見えない。
+この所見を偽にする手順: src-tauri/src/egui_shell/launcher_controller/folder_nav.rs の spawn_folder_load から
+  engine.rs の capture_folder_list_context / FolderListContext::read_dir_entries を辿り、索引（search_engine / IndexMaterial）を
+  読む行が 1 つでもあれば偽。`git grep -n "search_engine" snotra-core/src/folder.rs snotra-core/src/engine.rs` の 29-60 行付近が正本。
+
+[争点2] 「scan_directory の Item::Dir は登録（folder）と降下（path）を分けて持つので、項目を残して降りない、が局所変更で書ける」
+判定: 壊せなかった（局所だが、局所でない点が 2 つある）。
+根拠:
+  - 列挙は 1 スレッドで items を作り、par_iter は子の scan_directory を呼ぶだけ。Item::Dir の path を par_iter に載せず
+    空 Vec を返す（または Item::Dir に降りる/降りないを足す）だけで済む。出力は items と同じ添字で zip するので順序は保たれる。
+  - dirs カウンタは read_dir に成功した scan_directory の冒頭で足す。降りなければ足されない。不変条件は無い（単調増加だけ）。
+  - 重複排除（root_roles / Dedup）は「根のキーの重なり」だけで役割を決め、各根の列に後段で当てる。降りないことで
+    壊れる前提は無い。ある根が減らした列は、後続の根が同じエントリを持っているときの照合を減らすだけ。
+    根 A が除外した部分木の中に根 B がある場合、B の列にそのエントリが出る。これは合意した骨格の意図（別の根の内側には及ばない）どおり。
+  - 並列の降下: 除外データは不変で Sync。Vec<String> でよい。
+「局所でない」点:
+  (a) scan_directory は引数 5 つの自由関数で、再帰の各段に除外（コンパイル済み）を渡す必要がある。
+      scan_directory を直接呼ぶテストが scan/tests.rs に 4 箇所（197, 215, 236, 370 行）ある。
+  (b) path: は降りる前の判定に「この根にとって」の有効な除外集合が要る（祖先・同一は根ごとに落とす）。
+      除外を根ごとに前処理する関数が要り、scan_all_with_threads のループ（根ごと）に置くことになる。局所ではなく根ごとの結線が要る。
+  (c) 性能（壊しではなく注意）: path: の判定を全ディレクトリ（実測 約 131 万）で行う。normalize_scan_path_key は String を確保し
+      Unicode の to_lowercase を呼ぶ。keys.rs の normalize_entry_key_into（ASCII 高速路・確保済みバッファ）を使う形にしないと、
+      scan.rs/keys.rs が守っている「確保を増やさない」の方針に反する。ただし normalize_entry_key は末尾 `\` を落とさない（根と非対称）。
+この所見を偽にする手順: scan_directory（scan.rs 約 215-290 行）の par_iter / zip を読み、Item::Dir を降りなくしたときに
+  out の長さや順序に依存する箇所が無いことを確かめる。依存があれば偽。重複排除の前提は root_roles の doc（scan.rs 約 55-95 行）。
+
+[争点3a] 「compute_config_hash に除外を『空のときはハッシュを変えない形』で足せば、既存ユーザーの index.bin は無効にならない」
+判定: 壊せなかった（条件つきで真）。
+根拠: compute_config_hash は scan の各要素を hash し、最後に show_hidden_system を hash する。
+  `if !exclude.is_empty() { exclude.hash(..) }` を末尾に足せば、空のときバイト列は変わらない。INDEX_CACHE_VERSION を上げない限り無効化は起きない。
+  scan_identity_hash も同じ関数を通る。
+条件: ScanPath の欄ではなく PathsConfig の欄（paths.exclude）に置くなら、compute_config_hash の引数を足す必要がある。
+  引数を足す形は、後述の争点4 の全呼び手を巻き込む。
+  ScanPath へ除外を足す案（根ごとの除外）なら、destructure（cache.rs の `let ScanPath { path, extensions, include_folders } = sp`）がコンパイルで止める。
+  「全体で 1 つの除外」は引数を足す形になり、止めてくれる機構は無い（引数が増えれば全呼び手が止まる、は引数を必須にした場合だけ）。
+
+[争点3b] 「IndexInputs に欄を足せば config_watcher の差分で再構築が走る」
+判定: 半分壊せた。IndexInputs の欄は『再構築の起動』だけを担い、『走査するか読み直すか』は担わない。
+根拠: config_watcher.rs:101-102 の index_changed = IndexInputs::from_config(old) != from_config(new)、172 行で start_index_build。
+  drain_index（indexing.rs 約 170-240 行）は must_scan を見る。must_scan = rescan_requested > rescan_done || !cache_in_sync。
+  設定の変更は rescan を要求しない。したがって設定の変更だけの drain は must_scan=false で、
+  material_without_scan が load_cached_material(&i.scan, i.show_hidden_system) を呼び、cache.rs の config_hash の一致で読み直す。
+  → 除外を IndexInputs に足しても、load_cached_material の引数と compute_config_hash に除外が入っていなければ、
+    ハッシュは一致し、古い index.bin（除外前の項目）が読み直されて黙って使われる。走査は走らない。
+  これを検知するテストは engine.rs の IndexInputs テスト（assert_ne! で各欄を見る）では捕まらない（読み直しの判定は別物）。
+  must_scan 自体は scan / show_hidden_system を名指していない（research の疑いの表現は半分外れ）。名指ししているのは
+  indexing.rs の load クロージャ（`load_cached_material(&i.scan, i.show_hidden_system)`）で、ここが見落としの経路である。
+  また scan_identity_hash の呼び（indexing.rs 約 204 行）も scan と show_hidden_system を名指す。
+  除外を入れないと、除外前の分母（1,782,574 dirs 相当）が除外後の走査の期待値に使われる（表示が合わなくなるだけで無害）。
+この所見を偽にする手順: indexing.rs の material_without_scan と load クロージャを読み、load_cached_material が
+  IndexInputs 全体（または除外）を受け取る形にしたとき、drain の読み直し経路がハッシュ不一致で None を返すことを、
+  除外だけを変えた設定で `cargo test` の新規テスト（IndexDrain の must_scan=false で load が None になる）で確かめる。
+
+[争点4] 「(scan, show_hidden_system) を受け渡す関数群は research.md に挙げた範囲で全部」
+判定: 壊せた（漏れがある）。
+research.md の挙げ方（cache.rs の関数群と scan.rs の 3 関数。呼び手は indexing.rs・main.rs・テスト）に対する漏れ:
+  1. cache.rs の `pub fn load_cached_entries(scan, show_hidden_system)`（#[doc(hidden)]・corpus テストの入口）が名前に出ていない。
+     呼び手: snotra-core/src/search/tests/common.rs:80、snotra-core/tests/path_query_cost.rs:134。
+  2. `pub fn scan_identity_hash(scan, show_hidden_system)`（cache.rs）と、その呼び手 src-tauri/src/indexing.rs の scan_log::scan_id 呼び。
+     research.md は本文では触れているが「受け渡す関数群」の列挙には入っていない。
+  3. src-tauri/src/icon.rs:837 の scan_all 直呼び（#[ignore] のコスト計測プローブ・Config::default_scan_paths を渡す）。
+     research.md は呼び手を indexing.rs・main.rs としており、icon.rs が無い。
+  4. snotra-core/tests/ の統合テスト: match_cost.rs（load_or_scan_with_stats 1）、memory_footprint.rs（同 1・scan_all 4）、
+     path_query_cost.rs（load_or_scan_with_stats 4・load_cached_entries 1）、search_allocations.rs（同 1）。
+     いずれも実 %APPDATA%\Snotra を読むか SNOTRA_CONFIG_DIR を使う。
+  5. snotra-core/src/indexer/cache/tests.rs の load_or_scan_with_stats_in（7）・load_cache_with_stats_in（4）・compute_config_hash（8）、
+     cache/tests/rederive_cost.rs の compute_config_hash（1）・scan_and_sort_timed（2）。search/tests/common.rs の scan_all（1）。
+     scan/tests.rs の scan_all（6）・scan_directory（4）。
+  6. benches: git ls-files に benches ディレクトリ・[[bench]] は無い（snotra-core/benches は存在しない）。この点は漏れではない。
+  7. IndexInputs（engine.rs）と config_watcher.rs の差分判定、main.rs の load_cache_with_stats 呼び。これらは research.md に出ている。
+     main.rs の起動経路は load_cache_with_stats（走査しない）で、drain_index 経由の load_cached_material とは別。両方が同じハッシュを使う必要がある。
+     main.rs は `config.paths.scan` と `config.search.show_hidden_system` を個別に渡している（262-263 行付近）。
+  8. 数え上げの正本: `git grep -n -w` で上記関数名を数えた（結果は本ファイル末尾の表）。
+     research.md の「`git grep -n "show_hidden_system: bool" snotra-core/src/indexer` が正本」は、
+     scan_path_env（indexer.rs）や path_env.rs の show_hidden_system: bool も拾い、除外と無関係なものを混ぜる。
+     逆に、(scan, show_hidden_system) を受ける関数のうち ScanPath を使うもの全部は、`git grep -n "scan: &\[ScanPath\]"` のほうが近い。
+⚠️ 確信が持てない点: 上の表は関数名の単語一致で数えた。型エイリアスやマクロ経由の呼びは見ていない。
+この所見を偽にする手順: `git grep -n -w load_cached_entries -- '*.rs'` が indexer.rs と 2 つのテスト以外を返さず、
+  かつそれらが scan_identity_hash と同様に除外を渡す必要が無いと示されれば（たとえば除外をハッシュの外へ置く設計）、
+  漏れは「影響しない」へ弱まる。
+
+⚠️ 実用上の帰結（争点4 の延長）: 実 index.bin を読む corpus テスト（load_cached_entries を使う search/tests/common.rs と
+  tests/path_query_cost.rs）は、利用者の実設定に除外が入ったあと、除外を渡さなければハッシュ不一致で『何も走らない』側へ倒れる
+  （corpus のスキップは理由つきで報せる設計・#1400 だが、緑が「実データで確かめた」ではなくなる）。
+
+[争点5] 「normalize_scan_path_key と is_ancestor_or_same を流用すれば path: の判定が書ける」「regex/glob は直接依存に無い」
+5a. 判定: 部分的に壊せた。
+ - is_ancestor_or_same(a, b) は scan.rs の private 関数。流用には pub(crate) 化が要る（局所）。境界は書いてある（ドライブ根の末尾 `\` 分岐）。
+ - 「根そのもの・祖先は当てない、子孫だけ当てる」の述語は is_ancestor_or_same(root, excl) の否定で書ける。実装は 1 行。
+   ドライブ根 `c:\` に対する `path:c:\users\x\temp` は is_ancestor_or_same("c:\\", ..) が真で子孫判定できる。
+   `path:C:`（バックスラッシュ無し）は正規化後 `c:`。is_ancestor_or_same("c:", "c:\\") は真になり『根の祖先』と扱われ、根 C:\ には当たらない。
+   これは意図に沿うが、ドライブ文字だけの除外が黙って無効になる（検証で弾かないなら）。
+ - 反例1（NFC）: normalize_scan_path_key は NFC を含まない。opener.rs の normalize_opener_target は
+   lower_composed（小文字化してから compose_for_path_match）を通し、SPEC.md の opener の節は『Unicode の正準等価を合成形に揃える』と書く。
+   ファイルシステム側の名前が NFD（Mac 由来の同期など）で、設定側が NFC だと、path: は一致せず黙って除外されない。
+   一方 keys.rs の normalize_entry_key 系は NFC を当てない契約（履歴キーが変わるため・query.rs の doc）。
+   ゆえに『走査の中の判定は entry_key 系、設定の除外は scan_path_key＋NFC』と 2 規則になり、NFC を揃える側（どちらの文字列に当てるか）を決める必要がある。
+   NFC を当てなければ、非 ASCII のフォルダ名を含む path: は NFD 名に対して外れる。
+ - 反例2（大文字小文字）: SPEC の注記（SPEC.md 753 行付近）に、Unicode の小文字化と NTFS の大文字化表は一致しない（ß など）とある。
+   path: の判定も同じ制約を負う。除外の漏れ（外すつもりが外れない）として現れ、偽陽性（外してはいけないものが外れる）にはなりにくい。
+ - 反例3（別名）: ジャンクション・シンボリックリンク・8.3 短縮名・`\\?\` 接頭辞は別のパスとして扱われる（SPEC 753 行付近の同じ記述）。
+   走査は entry.metadata() でリンクを辿らず is_dir が偽になるため、リンク先へは降りない。つまり除外の対象はリンクの内側ではない。
+   %TEMP% が短縮名で返る機では path:%TEMP% が外れない。実機（今回の設定）の %TEMP% は長い形で、この反例は成立しない。
+ - 反例4（根の綴り）: 根の文字列は `Path::new(&sp.path)` のまま歩くので、`/` 区切りや大文字小文字が混じった根でも
+   entry.path() の字面はその根の綴りで連なる。比較側は小文字化と `/`→`\` を両側へ当てれば揃う。揃えないと外れる。
+ - 反例5（環境変数）: 走査の根は %VAR% を展開しない（scan.rs で Path::new(&sp.path) のまま）。除外の path: だけが展開する設計は新しい挙動で、
+   core には ExpandEnvironmentStringsW を使う場所が path_env.rs の read_user_path の中（レジストリのバッファ専用）にしか無い。
+   launch.rs の expand_env は src-tauri で、scan_all（core）から呼べない。core に展開関数を新設（または read_user_path から切り出し）する必要がある。
+   research.md はこれを触れているが、「流用で書ける」の中には入っていない。
+5b. 「regex/glob は直接依存に無い」: 壊せなかった。
+ - 6 つの Cargo.toml（ルート・snotra-core・snotra-egui-raster・snotra-egui-runtime・snotra-settings・src-tauri）を `git grep -i regex|glob|wildcard` で見て、
+   依存行に regex / glob / globset は無い。Cargo.lock に glob 0.3.4・regex 1.13.2・regex-automata 0.4.19 が推移的に入っている。
+ - `*` と `?` だけの照合は、既存の同等品が見当たらない（git grep で wildcard / glob / fnmatch の実装は無い）。新設になる。
+この所見を偽にする手順: 5a は scan.rs の is_ancestor_or_same と opener.rs の normalize_opener_target を読み、除外の path: に
+  NFC を当てなくても NFD 名で一致するテスト（非 ASCII フォルダ名の NFD / NFC 両方）を書いて通れば偽。
+  5b は `git grep -n -i "regex\|glob" -- '*Cargo.toml'` に依存行が出れば偽。
+
+========================================================================
+C. research.md の主張ごとの宣言（母集団: research.md の全主張）
+========================================================================
+壊せなかった:
+ - 「Item::Dir は登録と降下を別に持つ」（コードで確認）
+ - 「read_dir_entries は索引に依らない」（呼び手の入口まで確認）
+ - 「DefaultHasher は固定キー・値はプロセスをまたいで安定」（scan_identity_hash の doc と DefaultHasher::new() の使用）
+ - 「空のときにハッシュを変えない足し方ができる」（末尾への条件つき追加で可能）
+ - 「regex / glob は直接の依存に無い」
+ - 「走査は rayon で子フォルダを並列に降りる。除外は共有の不変データを読むだけ」
+ - 「設定アプリと本体は config.toml だけでつながる・config_watcher が IndexInputs の差分で再構築を起動する」（起動の部分は真）
+ - 「PathsConfig { additional, scan }」「新しいキーは paths.exclude」（PathsConfig のリテラルは config.rs:83 の 1 箇所だけ。deny_unknown_fields は無い）
+ - 「スタートメニューが別の根として AppData の内側に登録されている」（実設定で確認）
+ - 「フォルダごとに索引する根がある」（5 根のうち 4 根が include_folders=true）
+壊せた:
+ - 「IndexInputs に欄を足せば再構築が走る」: 起動はするが、走査するか読み直すかは load_cached_material のハッシュが決める（争点3b）。
+   IndexInputs だけ足すと古い index.bin が読み直される。
+ - 「(scan, show_hidden_system) を受け渡す関数群は挙げた範囲で全部」: load_cached_entries・scan_identity_hash の呼び手・icon.rs の scan_all・
+   tests/ の統合テスト 4 本が漏れ（争点4）。
+ - 「normalize_scan_path_key と is_ancestor_or_same を流用すれば path: が書ける」: NFC・環境変数の展開（core に無い）・
+   is_ancestor_or_same が private である点で、流用だけでは足りない（争点5a）。
+ - 「呼び手は indexing.rs・main.rs・テスト」: src-tauri/src/icon.rs も呼ぶ（#[ignore] のプローブ）。
+ - 「数は git grep -n "show_hidden_system: bool" snotra-core/src/indexer が正本」: 無関係な path_env.rs / indexer.rs の
+   scan_path_env も拾い、逆に load_cached_entries など ScanPath を受ける関数全体の定義にはなっていない。
+未検証（⚠️）:
+ - SPEC.md §3.1・§7.2・§7.5・§13.1 の本文は、除外に関わる文言（§3.1 の対象の定義・§13.1 の不正設定の扱い）を精読していない。
+   grep では「除外」の語は走査と無関係な文脈にしか出なかった。
+ - settings 側（tabs/index.rs・opener.rs・app.rs）は、除外の UI の組み込み先としては読んでいない（今回の争点の外）。
+
+========================================================================
+D. 関数名ごとの呼び手の数（git grep -n -w。コメント行と定義行を除く。ファイル(件数)）
+========================================================================
+scan_and_sort_timed: cache.rs(3) rederive_cost.rs(2)
+try_load_with_stats_in: cache.rs(2)
+load_or_scan_with_stats_in: cache.rs(1) cache/tests.rs(7)
+load_cache_with_stats_in: cache.rs(1) cache/tests.rs(4)
+load_cache_with_stats: indexer.rs(1・再公開) main.rs(1)
+load_or_scan_with_stats: indexer.rs(1) tests/match_cost.rs(1) tests/memory_footprint.rs(1) tests/path_query_cost.rs(4) tests/search_allocations.rs(1)
+load_cached_material: indexer.rs(1) indexing.rs(2)
+rebuild_and_save: indexer.rs(1) indexing.rs(3・うち 2 は文字列テスト)
+load_cached_entries: indexer.rs(1) search/tests/common.rs(1) tests/path_query_cost.rs(1)
+compute_config_hash: cache.rs(5) cache/tests.rs(8) rederive_cost.rs(1)
+scan_identity_hash: indexer.rs(1) indexing.rs(1)
+scan_all: indexer.rs(1) cache.rs(2) scan/tests.rs(6) search/tests/common.rs(1) tests/memory_footprint.rs(4) src-tauri/src/icon.rs(1)
+scan_directory: scan.rs(2) scan/tests.rs(4)
+補足: indexing.rs の 437・488 行は `indexer::rebuild_and_save(` という綴りを文字列で数える検査（drain_index の本体に 1 回だけ現れること）。
+  呼びの綴りを変える（引数を改行で足すのは問題ないが、関数名や経路を変える）と、この検査に触れる。

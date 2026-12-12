@@ -1564,8 +1564,23 @@ fn load_cache_in_reports_the_version_it_actually_read() {
     );
     let _ = fs::remove_dir_all(&dir);
 
-    // v11・v10: 読まない（cache-miss・#1593）。v11 は線上表現が現行版と同じで、**実運用点が
-    // 今まさに置かれている版**である。版で落とさなければ、旧い意味の派生の列を使い続ける。
+    // v12: 読む（kana だけを建て直す・#1658）。**実運用点が今まさに置かれている版**である。
+    let dir = temp_dir("version_reported_v12");
+    fs::write(
+        dir.join("index.bin"),
+        with_version(v11::GOLDEN_V11, INDEX_V11, INDEX_V12),
+    )
+    .expect("write index.bin");
+    assert_eq!(
+        load_cache_in(&dir, 12345, LegacyUpgrade::Skip)
+            .expect("v12 が読めること")
+            .version,
+        INDEX_V12
+    );
+    let _ = fs::remove_dir_all(&dir);
+
+    // v11・v10: 読まない（cache-miss・#1593）。v11 は kana の節を持たない形なら線上表現が現行版と
+    // 同じである。版で落とさなければ、旧い意味の派生の列を使い続ける。
     for (what, bytes) in [("v11", v11::GOLDEN_V11.to_vec()), ("v10", v10_bytes())] {
         let dir = temp_dir("version_reported_v10_v11");
         fs::write(dir.join("index.bin"), bytes).expect("write index.bin");

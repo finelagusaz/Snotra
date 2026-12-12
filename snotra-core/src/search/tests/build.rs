@@ -74,19 +74,15 @@ fn assert_engines_agree(
 ) {
     assert_eq!(a.entries.len(), n, "{label}: A の件数が想定と違う");
     assert_eq!(b.entries.len(), n, "{label}: B の件数が想定と違う");
-    // **kana 系 2 本は「両方空 or 両方 n」を、A と B の両方について見る。** 長さの一致だけでは
+    // **kana の列は「空 or n」を、A と B の両方について見る。** 長さの一致だけでは
     // 足りない——両方が `n-1` でも通ってしまい、`assemble` の `debug_assert` が守っている性質を
     // 検査済みだと読ませてしまう。下の per-entry が添字を引く前提でもある。
     for (side, engine) in [("A", a), ("B", b)] {
-        for (col, len) in [
-            ("kana_lower_names", engine.kana_lower_names.len()),
-            ("kana_char_masks", engine.kana_char_masks.len()),
-        ] {
-            assert!(
-                len == 0 || len == n,
-                "{label}/migemo={migemo_enabled}: {side} の {col} が 0 でも {n} でもない（{len}）"
-            );
-        }
+        let len = engine.kana_lower_names.len();
+        assert!(
+            len == 0 || len == n,
+            "{label}/migemo={migemo_enabled}: {side} の kana_lower_names が 0 でも {n} でもない（{len}）"
+        );
     }
     assert_eq!(
         a.kana_lower_names.len(),
@@ -130,7 +126,7 @@ fn assert_engines_agree(
             a.file_name_char_masks[i], b.file_name_char_masks[i],
             "{label}/migemo={migemo_enabled}: index {i} の file_name_char_mask がずれている"
         );
-        // **kana 系 2 本も突き合わせる。** ここも同じ導出の 2 実装である——A 側は
+        // **kana の列も突き合わせる。** ここも同じ導出の 2 実装である——A 側は
         // `compute_wave1` が実体化した `AppEntry.name` から、B 側は `kana_for_cached` が
         // `tree.names` から導く。**ただし両者のバイト列は同一である**（`materialize` の
         // `name` も `name_at` も `self.names.get(i)` を読む）ので、ここが守るのは
@@ -145,10 +141,6 @@ fn assert_engines_agree(
                 a.kana_lower_names.get(i),
                 b.kana_lower_names.get(i),
                 "{label}/migemo={migemo_enabled}: index {i} の kana_lower_name がずれている"
-            );
-            assert_eq!(
-                a.kana_char_masks[i], b.kana_char_masks[i],
-                "{label}/migemo={migemo_enabled}: index {i} の kana_char_mask がずれている"
             );
         }
     }
@@ -640,7 +632,7 @@ fn assemble_shrinks_parallel_vecs_to_fit() {
             lower_names: (0..n).map(|_| None).collect(),
             lower_file_names: (0..n).map(|_| LowerFileSlot::SameAsLowerName).collect(),
         },
-        true, // migemo 有効 = kana 系 2 本も構築される
+        true, // migemo 有効 = kana の列も構築される
     );
 
     // `Vec::shrink_to_fit` の契約は「len へできる限り近づける」であり厳密一致ではないが、
@@ -653,7 +645,6 @@ fn assemble_shrinks_parallel_vecs_to_fit() {
             "file_name_char_masks",
             engine.file_name_char_masks.tail_capacity(),
         ),
-        ("kana_char_masks", engine.kana_char_masks.tail_capacity()),
     ];
     for (label, capacity) in actual {
         assert_eq!(capacity, n, "{label} に余剰容量が残っている（len = {n}）");
@@ -800,7 +791,7 @@ fn collapsed_cache_is_not_remeasured_and_absent_file_names_stay_absent() {
 /// ——**両方を置く**のは、片方だけだと「常に共有しない」実装も「常に共有する」実装も
 /// 通ってしまうためである。
 ///
-/// **migemo の両設定を通す。** kana 系 2 本は `assemble` の**外**で確定してから渡されるので
+/// **migemo の両設定を通す。** kana の列は `assemble` の**外**で確定してから渡されるので
 /// 潰す位置の不変条件は同じはずだが、実運用の config が片方に寄っている以上（計測環境は
 /// `migemo_enabled = false`）、通していない側は「壊れても気づかない側」である。
 #[test]

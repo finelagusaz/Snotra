@@ -389,7 +389,7 @@ fn measure_path_query_frame_cost_at_operating_point() {
 ///
 /// - **`include_path_env`** {on, off} — `sorted_by_path` を決める唯一の設定。索引の材料が
 ///   変わるので `Engine` を建て直す
-/// - **`migemo_enabled`** {on, off} — kana 2 列の有無で索引の構築が変わる（`IndexInputs`）。
+/// - **`migemo_enabled`** {on, off} — kana の列の有無で索引の構築が変わる（`IndexInputs`）。
 ///   下の 2 本のクエリでは `kana_query` が `None` になる——`to_kana` 後に ASCII 英字が残ると
 ///   `None` になり（`search/query_plan.rs` の `prepare_query_plan`）、`c:\` の `c` と
 ///   `\zzz-no-such-path\` の `zzz` はかなに写らない。ゆえにここで測るのは**常駐が増えたことの間接効果**だけ。

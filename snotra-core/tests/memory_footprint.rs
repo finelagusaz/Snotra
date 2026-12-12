@@ -635,7 +635,7 @@ fn measure_synthetic_scaling() {
         report("SearchEngine（migemo=off）", t2, t3, n);
         drop(engine_off);
 
-        // migemo 有効（kana_lower_names + kana_char_masks を追加構築）。
+        // migemo 有効（kana_lower_names を追加構築）。
         let cloned = entries.clone();
         reset_peak();
         let t4 = snap();

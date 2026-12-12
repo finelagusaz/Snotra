@@ -113,7 +113,6 @@ impl SearchEngine {
             char_masks,
             file_name_char_masks,
             kana_lower_names,
-            kana_char_masks,
             // ヒープ確保を持たない `bool` ゆえ行は出さない（この表が数えるのは確保である）。
             // **「パディングへ収まる」とは書かない**——`SearchEngine` の他メンバは全て align 8 で
             // 隙間が無く、実体は 8 B の純増である（導出。実測はしていない）。
@@ -200,8 +199,8 @@ impl SearchEngine {
         ));
 
         // migemo 無効でも行は残る（**消さない**——「測って 0 だった」と「測っていない」は
-        // 別物であり、消すと後者に見える）。**そのとき 0 になるのは連結バイト列と
-        // `kana_char_masks` の 2 本だけである**——空のアリーナは番兵 `vec![0]` を持つので、
+        // 別物であり、消すと後者に見える）。**そのとき 0 になるのは連結バイト列だけである**
+        // ——空のアリーナは番兵 `vec![0]` を持つので、
         // オフセット行は 4 B / 1 block を計上する（`Vec<Box<str>>` だった頃は 0 blocks
         // だった。実運用点 112 → 113 の出所であり、額は `PERFORMANCE.md`「採用: `kana_lower_names` も文字列アリーナで持つ」が正本）。
         //
@@ -218,10 +217,6 @@ impl SearchEngine {
             "kana_lower_names（アリーナのオフセット）",
             offsets,
             kana_lower_names.len() + 1,
-        ));
-        rows.push(vec_body::<u64>(
-            "kana_char_masks",
-            kana_char_masks.tail_capacity(),
         ));
 
         rows.push(incremental_cache.footprint_row());
@@ -244,7 +239,6 @@ impl SearchEngine {
             char_masks,
             file_name_char_masks,
             kana_lower_names,
-            kana_char_masks,
             // 列ファイルに持たない（本体を指さない）。
             any_name_has_path_sep: _,
             incremental_cache: _,
@@ -268,8 +262,7 @@ impl SearchEngine {
             + char_masks.base_bytes()
             + file_name_char_masks.base_bytes()
             + kb
-            + ko
-            + kana_char_masks.base_bytes();
+            + ko;
         (total, entries.is_mapped())
     }
 }

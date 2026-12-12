@@ -296,10 +296,6 @@ impl<T> SegVec<T> {
         self.base.len() + self.tail.len()
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
     pub(crate) fn push(&mut self, v: T) {
         self.tail.push(v);
     }

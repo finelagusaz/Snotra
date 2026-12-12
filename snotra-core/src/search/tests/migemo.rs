@@ -150,41 +150,6 @@ fn kana_search_matches_entry_with_fullwidth_space() {
 }
 
 #[test]
-fn kana_match_skips_latin_bitmask_prefilter_in_every_mode() {
-    // "chatto" と "tyatto" は kana に正規化するとどちらも「ちゃっと」になる。
-    // 直接のラテン文字集合は異なるため、bitmask pre-filter（全モードで通る・#1445）は
-    // kana_query がある経路を早期棄却してはならない（#523 の偽陰性と同じ形）。
-    for mode in [SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy] {
-        let mut engine = SearchEngine::new(make_entries(&["tyatto"]));
-        let plan = prepare_query_plan("chatto", mode, &migemo_config())
-            .expect("非空クエリは QueryPlan を生成する");
-        let kana_query_mask = plan
-            .kana_query_mask
-            .expect("完全に kana へ変換できるクエリは kana mask を持つ");
-
-        assert_ne!(
-            plan.query_mask & engine.char_masks[0],
-            plan.query_mask,
-            "{mode:?}: tyatto はラテン文字 mask では chatto を満たさない"
-        );
-        assert_eq!(
-            kana_query_mask & engine.kana_char_masks[0],
-            kana_query_mask,
-            "{mode:?}: kana mask は chatto と tyatto の共通 kana を通す"
-        );
-        let results =
-            engine.search_with_options("chatto", 8, &empty_history(), mode, migemo_config());
-
-        assert_eq!(
-            results.len(),
-            1,
-            "{mode:?}: kana 経由で tyatto がヒットするはず"
-        );
-        assert_eq!(results[0].name, "tyatto");
-    }
-}
-
-#[test]
 fn kana_search_no_false_positive_for_ascii_entry() {
     // "dokyu" で "Documents" はヒットしない
     let entries = make_entries(&["ドキュメント", "Documents"]);
@@ -428,7 +393,6 @@ fn migemo_disabled_build_leaves_kana_empty() {
     let entries = make_entries(&["ドキュメント", "Documents"]);
     let mut engine = SearchEngine::new_with_migemo(entries, false);
     assert!(engine.kana_lower_names.is_empty());
-    assert!(engine.kana_char_masks.is_empty());
     let results = engine.search_with_options(
         "dokyu",
         8,
@@ -449,7 +413,6 @@ fn migemo_enabled_build_matches_kana() {
     let entries = make_entries(&["ドキュメント", "Documents"]);
     let mut engine = SearchEngine::new_with_migemo(entries, true);
     assert_eq!(engine.kana_lower_names.len(), engine.entries.len());
-    assert_eq!(engine.kana_char_masks.len(), engine.entries.len());
     let results = engine.search_with_options(
         "dokyu",
         8,
@@ -511,6 +474,129 @@ fn incremental_with_kana_disabled_build_no_panic() {
     assert_eq!(
         inc_names, fresh_names,
         "kana 空 + incremental は fresh と一致"
+    );
+}
+
+/// **照合用に正規化した名前が ASCII のエントリは、kana で当たらない**（#1658・SPEC §4.1）。
+/// `to_kana` はローマ字も変換するので、かつては `workspace` が「をrksぱけ」を持ち、`pake` で当たった。
+#[test]
+fn ascii_named_entries_do_not_match_through_kana() {
+    let names = ["workspace", "Program Files", "ドキュメント"];
+    for mode in [SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy] {
+        let mut engine = SearchEngine::new_with_migemo(make_entries(&names), true);
+        for query in ["pake", "fuxi"] {
+            let results =
+                engine.search_with_options(query, 8, &empty_history(), mode, migemo_config());
+            assert!(
+                results.is_empty(),
+                "{mode:?}/{query}: ASCII の名前が kana で当たった: {:?}",
+                results.iter().map(|r| r.name.as_str()).collect::<Vec<_>>()
+            );
+        }
+        let hits = engine.search_with_options("dokyu", 8, &empty_history(), mode, migemo_config());
+        assert_eq!(
+            hits.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["ドキュメント"],
+            "{mode:?}: かなの名前への一致は変わらない"
+        );
+    }
+}
+
+/// kana を持たない規則は、生の名前ではなく照合用に正規化した名前で決まる（#1658）。`Café` は
+/// 正規化で `cafe` になるので、kana を持たない。区切りを含む ASCII の名前は、区切りを含むクエリ
+/// （前段フィルタを通らない経路）でも kana で当たらない。
+#[test]
+fn kana_is_empty_when_the_normalized_name_is_ascii() {
+    let names = [
+        "Café",
+        "ti/ke",
+        "workspace",
+        "ドキュメント",
+        "workspaceメモ",
+    ];
+    let mut engine = SearchEngine::new_with_migemo(make_entries(&names), true);
+    let kana_of = |engine: &SearchEngine, name: &str| {
+        let i = (0..engine.entries.len())
+            .find(|&i| engine.entries.name_at(i) == name)
+            .unwrap_or_else(|| panic!("{name} が索引に無い"));
+        engine.kana_lower_names.get(i).to_string()
+    };
+    for name in ["Café", "ti/ke", "workspace"] {
+        assert_eq!(kana_of(&engine, name), "", "{name} は kana を持たない");
+    }
+    assert_eq!(kana_of(&engine, "ドキュメント"), "どきゅめんと");
+    assert_ne!(
+        kana_of(&engine, "workspaceメモ"),
+        "",
+        "混在名は kana を持つ"
+    );
+
+    for (query, mode) in [
+        ("kafe", SearchMode::Substring),
+        ("chi/ke", SearchMode::Substring),
+        ("chi/ke", SearchMode::Fuzzy),
+    ] {
+        let results = engine.search_with_options(query, 8, &empty_history(), mode, migemo_config());
+        assert!(
+            results.is_empty(),
+            "{mode:?}/{query}: ASCII の名前が kana で当たった: {:?}",
+            results.iter().map(|r| r.name.as_str()).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// PATH の末尾に足すエントリも、同じ規則で kana を持つ（#1658）。
+#[test]
+fn path_entries_follow_the_ascii_kana_rule() {
+    let mut engine = SearchEngine::new_with_migemo(make_entries(&["ドキュメント"]), true);
+    engine.extend_with_path_entries(&make_entries(&["workspace", "メモ"]), true);
+    assert_eq!(engine.kana_lower_names.len(), engine.entries.len());
+    let kana_of = |name: &str| {
+        let i = (0..engine.entries.len())
+            .find(|&i| engine.entries.name_at(i) == name)
+            .unwrap_or_else(|| panic!("{name} が索引に無い"));
+        engine.kana_lower_names.get(i).to_string()
+    };
+    assert_eq!(kana_of("workspace"), "");
+    assert_eq!(kana_of("メモ"), "めも");
+}
+
+/// **kana が空でないエントリは、ラテン文字のマスクが全ビットである**（#1658）。前段フィルタが
+/// kana のマスクを持たずにラテン文字のマスクだけで棄却してよい根拠である——kana で当たりうる
+/// エントリは、ラテン文字のマスクで必ず通る。`entry_kana` と `name_char_mask` が、どちらも
+/// `normalize_for_match` の出力が ASCII かで分かれることに拠る。
+#[test]
+fn entries_with_kana_have_all_bits_in_the_latin_mask() {
+    let names = [
+        "workspace",
+        "Café",
+        "ti/ke",
+        "ドキュメント",
+        "ﾄﾞｷｭﾒﾝﾄ",
+        "ト\u{3099}キュメント",
+        "ドキュ\u{3000}メント",
+        "workspaceメモ",
+        "\\びん\\",
+        "aﾞ",
+        "漢字",
+    ];
+    let mut engine = SearchEngine::new_with_migemo(make_entries(&names), true);
+    engine.extend_with_path_entries(&make_entries(&["path", "パス"]), true);
+    let mut with_kana = 0;
+    for i in 0..engine.entries.len() {
+        if !engine.kana_lower_names.get(i).is_empty() {
+            with_kana += 1;
+            assert_eq!(
+                engine.char_masks[i],
+                u64::MAX,
+                "{}: kana を持つのにラテン文字のマスクが全ビットでない",
+                engine.entries.name_at(i)
+            );
+        }
+    }
+    assert!(
+        with_kana >= 8,
+        "テストの前提: kana を持つエントリが足りない"
     );
 }
 

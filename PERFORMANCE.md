@@ -5540,3 +5540,27 @@ needle の照合オートマトン（KMP の DFA・`search/path_store.rs` の `P
 - 走査して建てる経路（cache-miss）の費用。`PathStore::adopt` でも求め、その索引は列ファイルの形へ組み直されるので（`SearchEngine::into_column_file_form`）、
   名前を 2 度舐める。走査そのものに比べて小さいとみて、測っていない
 - Prefix モード。近道はモードを問わない
+
+## 採用: ASCII の名前に kana を持たせず、kana のマスクの列を廃止する（#1658）
+
+照合用に正規化した名前が ASCII だけのエントリは、kana を空にする（規則の正本は `search/build.rs` の
+`entry_kana`）。kana が空でないエントリはラテン文字のマスクが全ビット立つので、前段フィルタの kana の腕は
+棄却を一度も左右しなくなり、kana のマスクの列ごと撤去した。#1445 の記録が名指す検知器
+`kana_match_skips_latin_bitmask_prefilter_in_every_mode` は、守る腕が無くなったので消した。代わりの検知器は
+`search/tests/migemo.rs` の `entries_with_kana_have_all_bits_in_the_latin_mask` である。
+
+**測定条件**: 2026-12-12 / 機体 **HAL9000** / release / rustc 1.100.1 / 実 `index.bin`（v12・migemo 有効・
+1,696,676 件）を一時ディレクトリへ写し、`load_cache_in_with`（`LegacyUpgrade::Write`）で v13 へ書き戻して、
+前後を `cache_byte_breakdown_in` で比べた。標本 1 回。実 `%APPDATA%\Snotra` には書いていない。
+
+| 列 | v12（B） | v13（B） |
+|---|---:|---:|
+| kana_lower_names（連結バイト列） | 31,044,770 | 53,928 |
+| kana_lower_names（オフセット） | 6,786,708 | 6,786,708 |
+| 廃止した列（v12 までの kana_char_masks） | 13,573,408 | 0 |
+| ファイル全体 | 143,457,789 | 98,893,533 |
+
+- 差 44,564,256 B は、連結バイト列の差 30,990,842 B・マスクの列 13,573,408 B（8 B × 件数）・
+  8 バイト境界の詰め物の差 6 B の和に一致する。ほかの列の大きさは変わらない。内訳の残余は前後とも 0
+- kana のオフセットの列は残る（kana を持つ索引は件数 + 1 個のオフセットを持つ。全件 ASCII でも「kana の節を持つ」と読む根拠）
+- v12 を読んで kana を建て直し、書き戻すまでの所要は 153.8 ms（同じ 1 回の実行。書き戻しの I/O を含む）

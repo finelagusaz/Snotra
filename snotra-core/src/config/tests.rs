@@ -142,6 +142,16 @@ extensions = [".exe"]
 
 /// 空の除外は書き出さず（既存の `config.toml` の形を変えない）、空でなければ往復する。
 #[test]
+fn paths_exclude_with_only_unreadable_elements_survives_a_save() {
+    // 読めた除外が空でも、キーごと落とさない（`skip_serializing_if` の配線を `Config` の書き出しで通す）。
+    let config: Config = toml::from_str("[paths]\nexclude = [\"future:x\"]\n").unwrap();
+    assert!(config.paths.exclude.is_empty());
+    let s = toml::to_string(&config).unwrap();
+    let back: Config = toml::from_str(&s).unwrap();
+    assert_eq!(back.paths.exclude.unreadable(), ["future:x"], "{s}");
+}
+
+#[test]
 fn paths_exclude_round_trips_and_is_omitted_when_empty() {
     let mut config = Config::default();
     let empty = toml::to_string(&config).unwrap();

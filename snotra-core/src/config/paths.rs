@@ -34,7 +34,8 @@ pub struct PathsConfig {
     #[serde(default)]
     pub scan: Vec<ScanPath>,
     /// 走査で降りないフォルダ（`SPEC.md`「3.1 インデックス対象」）。消費者は走査（`indexer::ScanTarget`）。
-    /// **空なら書き出さない**——既存の `config.toml` と、`index.bin` の `config_hash` を変えないため。
+    /// **読めた除外も読めない要素も無ければ書き出さない**——既存の `config.toml` と、`index.bin` の
+    /// `config_hash` を変えないため。読めない要素だけでも書き出す（`ExcludeList::is_unset`）。
     #[serde(default, skip_serializing_if = "crate::exclude::ExcludeList::is_unset")]
     pub exclude: crate::exclude::ExcludeList,
 }

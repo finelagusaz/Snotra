@@ -34,37 +34,64 @@ pub fn expand_env(input: &str) -> String {
     }
 }
 
-/// 8.3 短縮名を含むパスを長い形へ直す（Win32 `GetLongPathNameW`）。パスが存在しない・読めないなど、
-/// 直せなければ入力をそのまま返す。
+/// 8.3 短縮名を含むパスを長い形へ直す（Win32 `GetLongPathNameW`）。読めないなど、直せなければ入力を
+/// そのまま返す。
+///
+/// **末尾の成分が存在しなくても、存在する先頭までは直す。** 除外の `path:` は、ディスク上と綴りの違う
+/// 成分（Unicode の合成・分解の違い）や、まだ無いフォルダを指しうる。丸ごと諦めると、短縮名の祖先が
+/// 長い形の根と食い違い、除外が黙って効かなくなる。
 ///
 /// **`~` を含まないパスでは呼ばない。** 到達できない UNC では呼び出しが止まりうるので、短縮名でありえない
-/// パスでは払わない。
+/// パスでは払わない。先頭へ遡るのも「見つからない」で失敗したときだけにする。
 pub fn long_path(input: &str) -> String {
     if !input.contains('~') {
         return input.to_string();
     }
     #[cfg(windows)]
     {
-        use windows::Win32::Storage::FileSystem::GetLongPathNameW;
-        use windows::core::HSTRING;
-        let src = HSTRING::from(input);
-        unsafe {
-            let needed = GetLongPathNameW(&src, None);
-            if needed == 0 {
-                return input.to_string();
+        use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
+        let mut head_end = input.len();
+        loop {
+            match get_long_path(&input[..head_end]) {
+                Ok(long) => return format!("{long}{}", &input[head_end..]),
+                Err(e) if e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND => {}
+                Err(_) => return input.to_string(),
             }
-            let mut buf = vec![0u16; needed as usize];
-            let written = GetLongPathNameW(&src, Some(&mut buf));
-            // 成功時の戻り値は NUL を含まない長さ。2 呼び出しの間に伸びたら（written >= buf.len()）諦める。
-            if written == 0 || written as usize >= buf.len() {
-                return input.to_string();
+            // 末尾の成分を 1 つ外す。外した残りに `~` が無ければ、直すものは無い。
+            match input[..head_end].rfind(['\\', '/']) {
+                Some(i) if input[..i].contains('~') => head_end = i,
+                _ => return input.to_string(),
             }
-            String::from_utf16_lossy(&buf[..written as usize])
         }
     }
     #[cfg(not(windows))]
     {
         input.to_string()
+    }
+}
+
+/// `GetLongPathNameW` の 1 回分。失敗したら `GetLastError` を返す。
+#[cfg(windows)]
+fn get_long_path(input: &str) -> Result<String, windows::Win32::Foundation::WIN32_ERROR> {
+    use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, GetLastError};
+    use windows::Win32::Storage::FileSystem::GetLongPathNameW;
+    use windows::core::HSTRING;
+    let src = HSTRING::from(input);
+    unsafe {
+        let needed = GetLongPathNameW(&src, None);
+        if needed == 0 {
+            return Err(GetLastError());
+        }
+        let mut buf = vec![0u16; needed as usize];
+        let written = GetLongPathNameW(&src, Some(&mut buf));
+        if written == 0 {
+            return Err(GetLastError());
+        }
+        // 成功時の戻り値は NUL を含まない長さ。2 呼び出しの間に伸びたら（written >= buf.len()）諦める。
+        if written as usize >= buf.len() {
+            return Err(ERROR_INSUFFICIENT_BUFFER);
+        }
+        Ok(String::from_utf16_lossy(&buf[..written as usize]))
     }
 }
 
@@ -118,9 +145,19 @@ mod tests {
         if !short.contains('~') {
             return; // このボリュームは 8.3 名を作らない
         }
+        // 期待値は `temp_dir()` から作らない（一時フォルダ自体が短縮名で返る機がある）。
+        let expected = std::fs::canonicalize(&long).unwrap();
+        let expected = expected.to_string_lossy();
+        let expected = expected
+            .strip_prefix(r"\\?\")
+            .unwrap_or(&expected)
+            .to_lowercase();
+        assert_eq!(long_path(&short).to_lowercase(), expected, "short={short}");
+
+        // 末尾の成分が無くても、在る先頭までは直し、無い成分はそのまま後ろに付ける。
         assert_eq!(
-            long_path(&short).to_lowercase(),
-            long_s.to_lowercase(),
+            long_path(&format!(r"{short}\missing\Cafe")).to_lowercase(),
+            format!(r"{expected}\missing\cafe"),
             "short={short}"
         );
     }

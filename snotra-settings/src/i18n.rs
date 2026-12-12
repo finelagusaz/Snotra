@@ -343,7 +343,7 @@ fn ja(key: TrKey) -> &'static str {
         TrKey::DialogSelectFolder => "フォルダを選択",
         TrKey::HeadingExclusions => "除外",
         TrKey::ExclusionDescription => {
-            "当てはまるフォルダには降りません（フォルダ自身は残ります）。登録したスキャン対象そのものと、その内側に登録した別のスキャン対象には効きません。"
+            "当てはまるフォルダの中は索引に入りません（フォルダ自身は残ります）。登録したスキャン対象そのもの・その上のフォルダ・その内側に登録した別のスキャン対象には効きません。"
         }
         TrKey::LabelNoExclusions => "除外はありません。",
         TrKey::ExcludeKindName => "名前",
@@ -601,7 +601,7 @@ fn en(key: TrKey) -> &'static str {
         TrKey::DialogSelectFolder => "Select folder",
         TrKey::HeadingExclusions => "Exclusions",
         TrKey::ExclusionDescription => {
-            "Matching folders are not descended into (the folder itself stays). Exclusions do not apply to a registered scan target itself or to another scan target registered inside it."
+            "The contents of matching folders are left out of the index (the folder itself stays). Exclusions do not apply to a registered scan target itself, to folders above it, or to another scan target registered inside it."
         }
         TrKey::LabelNoExclusions => "No exclusions.",
         TrKey::ExcludeKindName => "Name",

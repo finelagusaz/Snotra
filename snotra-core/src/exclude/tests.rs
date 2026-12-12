@@ -6,6 +6,11 @@ fn name(v: &str) -> ExcludeRule {
     ExcludeRule::Name(v.to_string())
 }
 
+/// フォルダの名前 `name` が、照合キー `pattern_key` の glob に当たるか。
+fn name_matches(pattern_key: &str, name: &str) -> bool {
+    PreparedName::new(name).matches(pattern_key)
+}
+
 fn path(v: &str) -> ExcludeRule {
     ExcludeRule::Path(v.to_string())
 }

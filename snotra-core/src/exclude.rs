@@ -147,7 +147,7 @@ impl Serialize for ExcludeRule {
     }
 }
 
-/// `paths.exclude` を読む。**読めない要素はその要素だけを捨て、件数を stderr に出す**（`//!`）。
+/// `paths.exclude` を読む。**読めない要素はその要素だけを捨て、捨てた要素ごとに種別を stderr に出す**（`//!`）。
 /// 文字列でない要素は TOML の型の誤りとして読み込みの失敗になる（今までの不正な設定の扱い）。
 pub(crate) fn deserialize_exclude_rules<'de, D: Deserializer<'de>>(
     deserializer: D,
@@ -172,29 +172,53 @@ pub(crate) fn path_key(path: &str) -> String {
     lower_composed(&normalize_scan_path_key(path))
 }
 
-/// フォルダの名前 `name`（書かれたまま）が、照合キー `pattern_key` の glob に当たるか。
-/// `*` は 0 文字以上、`?` は 1 文字（照合キーの `char` 1 つ）に当たる。
+/// 走査中のフォルダの名前を、規則に当てる形へ 1 回だけ用意したもの。
 ///
-/// **ASCII の名前は確保せずに比べる**（走査は全ディレクトリでこれを呼ぶ）。非 ASCII の名前だけ
-/// [`lower_composed`] を通す。
-pub(crate) fn name_matches(pattern_key: &str, name: &str) -> bool {
-    if name.is_ascii() {
-        // ASCII の名前の照合キーは ASCII の小文字化と同じ。非 ASCII のリテラルを含むパターンには当たらない
-        // （`?` と `*` は ASCII なので、照合はバイト単位で足りる）。
-        if !pattern_key.is_ascii() {
-            return false;
+/// **ASCII の名前は確保しない**（走査は全ディレクトリでこれを作る）。非 ASCII の名前だけ
+/// [`lower_composed`] を 1 回通し、規則の数だけ作り直さない。
+pub(crate) struct PreparedName<'a> {
+    raw: &'a str,
+    /// 非 ASCII の名前の照合キーを `char` に割ったもの。ASCII の名前では `None`。
+    composed: Option<Vec<char>>,
+}
+
+impl<'a> PreparedName<'a> {
+    pub(crate) fn new(name: &'a str) -> Self {
+        let composed = (!name.is_ascii()).then(|| lower_composed(name).chars().collect());
+        Self {
+            raw: name,
+            composed,
         }
-        glob(
-            pattern_key.as_bytes(),
-            name.as_bytes(),
-            (b'*', b'?'),
-            |p, n| p == n.to_ascii_lowercase(),
-        )
-    } else {
-        let key = lower_composed(name);
-        let p: Vec<char> = pattern_key.chars().collect();
-        let n: Vec<char> = key.chars().collect();
-        glob(&p, &n, ('*', '?'), |a, b| a == b)
+    }
+
+    /// 照合キー `pattern_key` の glob に当たるか。`*` は 0 文字以上、`?` は 1 文字（照合キーの
+    /// `char` 1 つ）に当たる。
+    pub(crate) fn matches(&self, pattern_key: &str) -> bool {
+        match &self.composed {
+            // ASCII の名前の照合キーは ASCII の小文字化と同じ。非 ASCII のリテラルを含むパターンには
+            // 当たらない（`?` と `*` は ASCII なので、照合はバイト単位で足りる）。
+            None => {
+                pattern_key.is_ascii()
+                    && glob(
+                        pattern_key.as_bytes(),
+                        self.raw.as_bytes(),
+                        (b'*', b'?'),
+                        |p, n| p == n.to_ascii_lowercase(),
+                    )
+            }
+            Some(n) => {
+                let p: Vec<char> = pattern_key.chars().collect();
+                glob(&p, n, ('*', '?'), |a, b| a == b)
+            }
+        }
+    }
+
+    /// 照合キー（`path:` の木の成分と比べる）。
+    pub(crate) fn key(&self) -> String {
+        match &self.composed {
+            None => self.raw.to_ascii_lowercase(),
+            Some(n) => n.iter().collect(),
+        }
     }
 }
 
@@ -223,11 +247,6 @@ fn glob<T: Copy + PartialEq>(
         }
     }
     p[pi..].iter().all(|&c| c == star)
-}
-
-/// 名前の照合キー（走査の木の成分の比較に使う）。
-pub(crate) fn name_key(name: &str) -> String {
-    lower_composed(name)
 }
 
 /// よく使う除外の候補の識別子。表示名は設定アプリの `i18n.rs` が引く。

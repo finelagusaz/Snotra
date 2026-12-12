@@ -868,6 +868,31 @@ mod tests {
         assert_ne!(b, IndexInputs::from_config(&c), "exclude");
     }
 
+    /// 走査と `index.bin` の照合へ渡す組が、設定の除外をそのまま運ぶ（渡し忘れると黙って除外の無い
+    /// 走査とハッシュになる）。設定から組む 2 つの入口を両方見る。
+    #[test]
+    fn scan_targets_built_from_config_carry_the_exclusions() {
+        let mut c = default_config();
+        c.paths.exclude = vec![
+            crate::config::ExcludeRule::Name(".git".into()),
+            crate::config::ExcludeRule::Path("%TEMP%".into()),
+        ];
+        c.search.show_hidden_system = !c.search.show_hidden_system;
+
+        let inputs = IndexInputs::from_config(&c);
+        for (what, target) in [
+            ("IndexInputs::scan_target", inputs.scan_target()),
+            ("ScanTarget::from_config", ScanTarget::from_config(&c)),
+        ] {
+            assert_eq!(target.exclude, c.paths.exclude.as_slice(), "{what}");
+            assert_eq!(target.scan, c.paths.scan.as_slice(), "{what}");
+            assert_eq!(
+                target.show_hidden_system, c.search.show_hidden_system,
+                "{what}"
+            );
+        }
+    }
+
     #[test]
     fn index_inputs_equal_when_unrelated_key_changes() {
         // index 入力でないキー（visible_rows）の変更は IndexInputs を変えない＝再構築不要。

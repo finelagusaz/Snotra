@@ -537,4 +537,43 @@ mod tests {
             tr.t(TrKey::LabelIndexNotBuilt)
         );
     }
+
+    fn fields(kind: ExcludeKind, value: &str) -> ExcludeFields {
+        ExcludeFields {
+            kind,
+            value: value.to_string(),
+            error: None,
+        }
+    }
+
+    /// モーダルからの追加も、照合キーが同じ除外は足さない。編集中の行そのものとは比べない
+    /// （値を変えずに保存し直せる）。
+    #[test]
+    fn exclude_modal_rejects_a_duplicate_but_not_the_edited_row() {
+        let current = vec![
+            ExcludeRule::Name(".git".to_string()),
+            ExcludeRule::Path("C:\\Temp".to_string()),
+        ];
+        assert_eq!(
+            exclude_from_fields(&current, None, &fields(ExcludeKind::Name, ".GIT")),
+            Err(TrKey::ErrExcludeDuplicate)
+        );
+        assert_eq!(
+            exclude_from_fields(&current, None, &fields(ExcludeKind::Path, "c:/temp/")),
+            Err(TrKey::ErrExcludeDuplicate)
+        );
+        assert_eq!(
+            exclude_from_fields(&current, Some(0), &fields(ExcludeKind::Name, ".Git")),
+            Ok(ExcludeRule::Name(".Git".to_string()))
+        );
+        // 別の行と同じ値へ編集するのは重複である。
+        assert_eq!(
+            exclude_from_fields(&current, Some(0), &fields(ExcludeKind::Path, "C:\\Temp")),
+            Err(TrKey::ErrExcludeDuplicate)
+        );
+        assert_eq!(
+            exclude_from_fields(&current, None, &fields(ExcludeKind::Name, "")),
+            Err(TrKey::ErrExcludeEmpty)
+        );
+    }
 }

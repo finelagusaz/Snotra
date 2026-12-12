@@ -16,7 +16,7 @@ use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_
 
 use crate::config::{Config, ScanPath};
 use crate::env_expand::{expand_env, long_path};
-use crate::exclude::{self, ExcludeRule};
+use crate::exclude::{self, ExcludeRule, PreparedName};
 
 use super::AppEntry;
 use super::keys::{normalize_entry_key, normalize_entry_key_into};
@@ -164,13 +164,13 @@ impl<'a> ScanTarget<'a> {
 
 /// 根 1 つに当てる除外（[`RootExclusions::for_root`] が根ごとに 1 回作る）。
 struct RootExclusions {
-    /// `name:` の照合キー（[`exclude::name_matches`] に渡す）。
+    /// `name:` の照合キー（[`PreparedName::matches`] に渡す）。
     names: Vec<String>,
     /// `path:` を根からの相対の成分に割って積んだ木。根より深い `path:` が無ければ `None`。
     tree: Option<ExcludeNode>,
 }
 
-/// `path:` の除外を根からの相対の成分で積んだ木の節。成分は名前の照合キー（[`exclude::name_key`]）。
+/// `path:` の除外を根からの相対の成分で積んだ木の節。成分は名前の照合キー（[`PreparedName::key`]）。
 #[derive(Default)]
 struct ExcludeNode {
     children: Vec<(String, ExcludeNode)>,
@@ -373,8 +373,16 @@ fn scan_directory(dir: &Path, node: Option<&ExcludeNode>, walk: &Walk<'_>) -> Ve
             } else {
                 None
             };
-            let by_name = !names.is_empty() && names.iter().any(|k| exclude::name_matches(k, name));
-            let child_node = node.and_then(|n| n.child(&exclude::name_key(name)));
+            // 除外が無い根では名前を用意しない（確保も照合も払わない）。
+            let (by_name, child_node) = if names.is_empty() && node.is_none() {
+                (false, None)
+            } else {
+                let prepared = PreparedName::new(name);
+                (
+                    names.iter().any(|k| prepared.matches(k)),
+                    node.and_then(|n| n.child(&prepared.key())),
+                )
+            };
             let excluded = by_name || child_node.is_some_and(|n| n.terminal);
             let descend = (!excluded).then_some((path, child_node));
             items.push(Item::Dir { folder, descend });

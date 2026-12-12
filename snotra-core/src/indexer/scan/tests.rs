@@ -616,6 +616,50 @@ fn path_exclusion_does_not_apply_to_a_root_or_its_ancestors() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// 根の名前を接頭辞に持つ兄弟（根 `a` と `ab`）の下を指す `path:` は、根の内側に当てない
+/// （文字列の接頭辞ではなく、区切りの境界で祖先かを決める）。根の綴りの大文字小文字も揃える。
+#[test]
+fn path_exclusion_under_a_sibling_sharing_the_root_prefix_does_not_apply() {
+    let dir = temp_dir("exclude_path_sibling_prefix");
+    let root = dir.join("a");
+    make_dir_with_tool(&root.join("b").join("x"));
+    make_dir_with_tool(&dir.join("ab").join("x"));
+
+    let entries = scan_excluding(
+        &[&root],
+        &[path_rule(&dir.join("ab").join("x"))],
+        &AtomicUsize::new(0),
+    );
+    assert!(has_file(&entries, &root.join("b").join("x")));
+
+    // 根を大文字で綴っても、根より深い除外は効く。
+    let upper_root = std::path::PathBuf::from(root.to_string_lossy().to_uppercase());
+    let entries = scan_excluding(
+        &[&upper_root],
+        &[path_rule(&root.join("b"))],
+        &AtomicUsize::new(0),
+    );
+    assert!(!entries.iter().any(|e| e.target_path.ends_with("tool.exe")));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// `path:` の成分も Unicode の合成・分解の違いを区別しない（NFC で書いた除外が、NFD の名前で
+/// 作られたフォルダに当たる。NTFS は名前を正規化せずに持つ）。
+#[test]
+fn path_exclusion_ignores_canonical_equivalence() {
+    let dir = temp_dir("exclude_path_nfd");
+    let nfd = dir.join("Cafe\u{0301}");
+    make_dir_with_tool(&nfd);
+
+    let nfc_rule = ExcludeRule::Path(dir.join("CAF\u{00c9}").to_string_lossy().into_owned());
+    let entries = scan_excluding(&[&dir], &[nfc_rule], &AtomicUsize::new(0));
+    assert!(has_folder(&entries, &nfd));
+    assert!(!has_file(&entries, &nfd));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// 名前の除外は根そのものには当てない（根の名前が `.git` でも走査する）。
 #[test]
 fn name_exclusion_does_not_apply_to_the_root_itself() {

@@ -90,10 +90,21 @@ fn exclude_kind_label(kind: ExcludeKind) -> TrKey {
     }
 }
 
-fn exclude_error_label(error: ExcludeRuleError) -> TrKey {
+fn exclude_value_label(kind: ExcludeKind) -> TrKey {
+    match kind {
+        ExcludeKind::Name => TrKey::LabelExcludeFolderName,
+        ExcludeKind::Path => TrKey::LabelExcludePath,
+    }
+}
+
+/// 空の値のエラーは、入力欄のラベル（`exclude_value_label`）と同じ語で言うので、種類で分ける。
+fn exclude_error_label(error: ExcludeRuleError, kind: ExcludeKind) -> TrKey {
     match error {
         ExcludeRuleError::UnknownKind => TrKey::ErrExcludeUnknownKind,
-        ExcludeRuleError::Empty => TrKey::ErrExcludeEmpty,
+        ExcludeRuleError::Empty => match kind {
+            ExcludeKind::Name => TrKey::ErrExcludeEmptyName,
+            ExcludeKind::Path => TrKey::ErrExcludeEmptyPath,
+        },
         ExcludeRuleError::NameHasSeparator => TrKey::ErrExcludeNameSeparator,
         ExcludeRuleError::PathVerbatim => TrKey::ErrExcludePathVerbatim,
         ExcludeRuleError::PathNotAbsolute => TrKey::ErrExcludePathNotAbsolute,
@@ -119,7 +130,8 @@ fn exclude_from_fields(
     editing: Option<usize>,
     fields: &ExcludeFields,
 ) -> Result<ExcludeRule, TrKey> {
-    let rule = ExcludeRule::new(fields.kind, &fields.value).map_err(exclude_error_label)?;
+    let rule = ExcludeRule::new(fields.kind, &fields.value)
+        .map_err(|error| exclude_error_label(error, fields.kind))?;
     let others: Vec<ExcludeRule> = current
         .iter()
         .enumerate()
@@ -363,7 +375,7 @@ fn show_exclude_modal(
         });
 
         ui.add_space(style::SPACE_HINT);
-        ui.label(tr.t(TrKey::LabelExcludeValue));
+        ui.label(tr.t(exclude_value_label(fields.kind)));
         if ui.text_edit_singleline(&mut fields.value).changed() {
             fields.error = None;
         }
@@ -575,7 +587,11 @@ mod tests {
         );
         assert_eq!(
             exclude_from_fields(&current, None, &fields(ExcludeKind::Name, "")),
-            Err(TrKey::ErrExcludeEmpty)
+            Err(TrKey::ErrExcludeEmptyName)
+        );
+        assert_eq!(
+            exclude_from_fields(&current, None, &fields(ExcludeKind::Path, "")),
+            Err(TrKey::ErrExcludeEmptyPath)
         );
     }
 }

@@ -115,11 +115,13 @@ pub(crate) enum TrKey {
     ModalAddExclusion,
     ModalEditExclusion,
     LabelExcludeKind,
-    LabelExcludeValue,
+    LabelExcludeFolderName,
+    LabelExcludePath,
     HintExcludeName,
     HintExcludePath,
     ErrExcludeUnknownKind,
-    ErrExcludeEmpty,
+    ErrExcludeEmptyName,
+    ErrExcludeEmptyPath,
     ErrExcludeNameSeparator,
     ErrExcludePathVerbatim,
     ErrExcludePathNotAbsolute,
@@ -353,13 +355,15 @@ fn ja(key: TrKey) -> &'static str {
         TrKey::ModalAddExclusion => "除外を追加",
         TrKey::ModalEditExclusion => "除外を編集",
         TrKey::LabelExcludeKind => "種類:",
-        TrKey::LabelExcludeValue => "値:",
+        TrKey::LabelExcludeFolderName => "フォルダ名:",
+        TrKey::LabelExcludePath => "パス:",
         TrKey::HintExcludeName => {
             "どの階層でも当たるフォルダ名。* と ? が使え、大文字小文字は区別しません（例: node_modules, *cache）。"
         }
         TrKey::HintExcludePath => "フォルダの絶対パス。%TEMP% などの環境変数が使えます。",
         TrKey::ErrExcludeUnknownKind => "種類が分かりません。",
-        TrKey::ErrExcludeEmpty => "値を入力してください。",
+        TrKey::ErrExcludeEmptyName => "フォルダ名を入力してください。",
+        TrKey::ErrExcludeEmptyPath => "パスを入力してください。",
         TrKey::ErrExcludeNameSeparator => {
             "名前に \\ や / は使えません。パスを除外するときは種類を「パス」にしてください。"
         }
@@ -619,7 +623,8 @@ fn en(key: TrKey) -> &'static str {
         TrKey::ModalAddExclusion => "Add exclusion",
         TrKey::ModalEditExclusion => "Edit exclusion",
         TrKey::LabelExcludeKind => "Type:",
-        TrKey::LabelExcludeValue => "Value:",
+        TrKey::LabelExcludeFolderName => "Folder name:",
+        TrKey::LabelExcludePath => "Path:",
         TrKey::HintExcludeName => {
             "Folder name, matched at any depth. * and ? are allowed; case-insensitive (e.g. node_modules, *cache)."
         }
@@ -627,7 +632,8 @@ fn en(key: TrKey) -> &'static str {
             "Absolute folder path. Environment variables such as %TEMP% are allowed."
         }
         TrKey::ErrExcludeUnknownKind => "Unknown type.",
-        TrKey::ErrExcludeEmpty => "Enter a value.",
+        TrKey::ErrExcludeEmptyName => "Enter a folder name.",
+        TrKey::ErrExcludeEmptyPath => "Enter a path.",
         TrKey::ErrExcludeNameSeparator => {
             "A name cannot contain \\ or /. To exclude a path, set the type to Path."
         }

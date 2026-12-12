@@ -77,25 +77,24 @@ pub(super) fn real_index_entries() -> Option<Vec<AppEntry>> {
         println!("実 config に scan パスが無いためスキップします。");
         return None;
     }
-    let reason = match crate::indexer::load_cached_entries(
-        &config.paths.scan,
-        config.search.show_hidden_system,
-    ) {
-        Ok(entries) => return Some(entries),
-        Err(CachedEntriesMiss::NoConfigDir) => "config の置き場所が引けない".to_string(),
-        Err(CachedEntriesMiss::NoFile) => "実 index.bin が無い".to_string(),
-        Err(CachedEntriesMiss::Unrecognized) => "実 index.bin のヘッダーが読めない".to_string(),
-        Err(CachedEntriesMiss::Older { found }) => format!(
-            "実 index.bin は v{found}（現行 v{INDEX_CACHE_VERSION}）で読めない\
+    let reason =
+        match crate::indexer::load_cached_entries(crate::indexer::ScanTarget::from_config(&config))
+        {
+            Ok(entries) => return Some(entries),
+            Err(CachedEntriesMiss::NoConfigDir) => "config の置き場所が引けない".to_string(),
+            Err(CachedEntriesMiss::NoFile) => "実 index.bin が無い".to_string(),
+            Err(CachedEntriesMiss::Unrecognized) => "実 index.bin のヘッダーが読めない".to_string(),
+            Err(CachedEntriesMiss::Older { found }) => format!(
+                "実 index.bin は v{found}（現行 v{INDEX_CACHE_VERSION}）で読めない\
              （現行版を書く製品を起動して置き換えると走る）"
-        ),
-        Err(CachedEntriesMiss::Newer { found }) => {
-            format!("実 index.bin は v{found} でこのコード（v{INDEX_CACHE_VERSION}）より新しい")
-        }
-        Err(CachedEntriesMiss::Rejected) => {
-            "実 index.bin は現行版だが、設定と食い違うか壊れている".to_string()
-        }
-    };
+            ),
+            Err(CachedEntriesMiss::Newer { found }) => {
+                format!("実 index.bin は v{found} でこのコード（v{INDEX_CACHE_VERSION}）より新しい")
+            }
+            Err(CachedEntriesMiss::Rejected) => {
+                "実 index.bin は現行版だが、設定と食い違うか壊れている".to_string()
+            }
+        };
     println!("{reason}ためスキップします。");
     None
 }
@@ -121,8 +120,7 @@ pub(super) fn real_scanned_entries() -> Option<Vec<AppEntry>> {
         return None;
     };
     let mut entries = crate::indexer::scan_all(
-        &config.paths.scan,
-        config.search.show_hidden_system,
+        crate::indexer::ScanTarget::from_config(&config),
         &std::sync::atomic::AtomicUsize::new(0),
     );
     assert!(!entries.is_empty(), "走査が 0 件では裏付けにならない");

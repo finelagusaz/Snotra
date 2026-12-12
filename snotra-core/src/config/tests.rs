@@ -124,6 +124,51 @@ additional = ['C:\Tools']
     assert!(config.paths.scan.is_empty());
 }
 
+/// `[paths]` を書いて `exclude` だけを省くと空になる。`scan` を sentinel に置く（#646 の形）。
+#[test]
+fn paths_exclude_defaults_to_empty_when_key_missing() {
+    let toml = r#"
+[hotkey]
+modifier = "alt"
+key = "q"
+[[paths.scan]]
+path = 'C:\Tools'
+extensions = [".exe"]
+"#;
+    let config: Config = toml::from_str(toml).expect("parse");
+    assert_eq!(config.paths.scan.len(), 1); // sentinel
+    assert!(config.paths.exclude.is_empty());
+}
+
+/// 読めない要素だけを持つ除外も、保存で消さない。
+#[test]
+fn paths_exclude_with_only_unreadable_elements_survives_a_save() {
+    // 読めた除外が空でも、キーごと落とさない（`skip_serializing_if` の配線を `Config` の書き出しで通す）。
+    let config: Config = toml::from_str("[paths]\nexclude = [\"future:x\"]\n").unwrap();
+    assert!(config.paths.exclude.is_empty());
+    let s = toml::to_string(&config).unwrap();
+    let back: Config = toml::from_str(&s).unwrap();
+    assert_eq!(back.paths.exclude.unreadable(), ["future:x"], "{s}");
+}
+
+/// 空の除外は書き出さず（既存の `config.toml` の形を変えない）、空でなければ往復する。
+#[test]
+fn paths_exclude_round_trips_and_is_omitted_when_empty() {
+    let mut config = Config::default();
+    let empty = toml::to_string(&config).unwrap();
+    assert!(!empty.contains("exclude"), "{empty}");
+
+    config.paths.exclude = vec![
+        ExcludeRule::Name(".git".to_string()),
+        ExcludeRule::Path("%TEMP%".to_string()),
+    ]
+    .into();
+    let s = toml::to_string(&config).unwrap();
+    let back: Config = toml::from_str(&s).unwrap();
+    assert_eq!(back.paths.exclude, config.paths.exclude, "{s}");
+    assert_eq!(back.paths.scan, config.paths.scan);
+}
+
 #[test]
 fn deserialize_full_config() {
     let toml_str = r#"

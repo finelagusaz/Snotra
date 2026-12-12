@@ -4,6 +4,7 @@
 use super::super::keys::normalize_entry_key;
 use super::*;
 use crate::binfmt::{try_deserialize_with_header, try_serialize_with_header};
+use crate::exclude::ExcludeRule;
 use crate::indexer::test_support::{INDEX_LOCK_TEST_GUARD, temp_dir};
 use crate::query::{file_char_mask, lower_file_name, name_char_mask, normalize_for_match};
 use crate::str_arena::LowerFileSlot;
@@ -477,7 +478,8 @@ fn a_cache_hit_startup_does_not_scan() {
     }];
 
     // 1 回目: cache-miss → 走査して保存する。
-    let first = load_or_scan_with_stats_in(&dir, &scan, false, false);
+    let first =
+        load_or_scan_with_stats_in(&dir, ScanTarget::without_exclusions(&scan, false), false);
     assert!(!first.stats.cache_hit, "1 回目は cache-miss であること");
     assert_eq!(first.material.len(), 1);
     assert!(
@@ -489,7 +491,8 @@ fn a_cache_hit_startup_does_not_scan() {
     std::fs::write(scan_root.join("second.txt"), b"y").expect("write");
 
     // 2 回目: cache-hit → 走査しないので、増えたファイルは見えない。
-    let second = load_or_scan_with_stats_in(&dir, &scan, false, false);
+    let second =
+        load_or_scan_with_stats_in(&dir, ScanTarget::without_exclusions(&scan, false), false);
     assert!(second.stats.cache_hit, "2 回目は cache-hit であること");
     assert_eq!(
         second.stats.scan,
@@ -526,7 +529,11 @@ fn load_cache_with_stats_in_does_not_scan_on_a_miss() {
     let scan_root = temp_dir("load_cache_with_stats_miss_root");
     fs::write(scan_root.join("first.txt"), b"x").expect("write");
 
-    let result = load_cache_with_stats_in(&dir, &one_txt_scan(&scan_root), false, false);
+    let result = load_cache_with_stats_in(
+        &dir,
+        ScanTarget::without_exclusions(&one_txt_scan(&scan_root), false),
+        false,
+    );
     assert!(!result.stats.cache_hit);
     assert_eq!(result.material.len(), 0, "走査せず、空の材料を返す");
     assert_eq!(
@@ -558,9 +565,10 @@ fn load_cache_with_stats_in_returns_the_cache_on_a_hit() {
     let scan_root = temp_dir("load_cache_with_stats_hit_root");
     fs::write(scan_root.join("first.txt"), b"x").expect("write");
     let scan = one_txt_scan(&scan_root);
-    let _ = load_or_scan_with_stats_in(&dir, &scan, false, false);
+    let _ = load_or_scan_with_stats_in(&dir, ScanTarget::without_exclusions(&scan, false), false);
 
-    let result = load_cache_with_stats_in(&dir, &scan, false, false);
+    let result =
+        load_cache_with_stats_in(&dir, ScanTarget::without_exclusions(&scan, false), false);
     assert!(result.stats.cache_hit);
     assert!(result.cache_in_sync);
     assert_eq!(result.material.len(), 1);
@@ -569,7 +577,8 @@ fn load_cache_with_stats_in_returns_the_cache_on_a_hit() {
         extensions: vec![".exe".into()],
         ..scan[0].clone()
     }];
-    let missed = load_cache_with_stats_in(&dir, &other, false, false);
+    let missed =
+        load_cache_with_stats_in(&dir, ScanTarget::without_exclusions(&other, false), false);
     assert!(!missed.stats.cache_hit, "走査対象が違えば外れる");
     assert_eq!(missed.material.len(), 0);
 
@@ -591,9 +600,14 @@ fn load_cache_with_stats_in_upgrades_a_legacy_format() {
         target_path: "C:\\a.txt".into(),
         is_folder: false,
     }];
-    write_v4_cache_in(&dir, &entries, compute_config_hash(&scan, false));
+    write_v4_cache_in(
+        &dir,
+        &entries,
+        compute_config_hash(ScanTarget::without_exclusions(&scan, false)),
+    );
 
-    let result = load_cache_with_stats_in(&dir, &scan, false, false);
+    let result =
+        load_cache_with_stats_in(&dir, ScanTarget::without_exclusions(&scan, false), false);
     assert!(result.stats.cache_hit, "旧版も読める");
     assert_eq!(result.material.len(), 1);
     let raw = cache_bin_file_in(&dir)
@@ -627,7 +641,11 @@ fn a_cache_miss_that_cannot_save_is_out_of_sync() {
         include_folders: false,
     }];
 
-    let result = load_or_scan_with_stats_in(&blocked, &scan, false, false);
+    let result = load_or_scan_with_stats_in(
+        &blocked,
+        ScanTarget::without_exclusions(&scan, false),
+        false,
+    );
     assert!(!result.stats.cache_hit);
     assert_eq!(result.material.len(), 1, "保存できなくても索引は建つ");
     assert!(!result.cache_in_sync, "保存できなかったので同期していない");
@@ -972,7 +990,7 @@ fn load_or_scan_with_stats_reports_upgrade_save_in_cache_save() {
         extensions: vec![".txt".into()],
         include_folders: false,
     }];
-    let config_hash = compute_config_hash(&scan, false);
+    let config_hash = compute_config_hash(ScanTarget::without_exclusions(&scan, false));
 
     // 旧版（v4）: cache-hit しつつ昇格が走るので cache_save が非 ZERO になること。
     //
@@ -1013,7 +1031,11 @@ fn load_or_scan_with_stats_reports_upgrade_save_in_cache_save() {
     .expect("serialize");
     assert!(cache_bin_file_in(&legacy_dir).save_bytes(&bytes), "save");
 
-    let result = load_or_scan_with_stats_in(&legacy_dir, &scan, false, false);
+    let result = load_or_scan_with_stats_in(
+        &legacy_dir,
+        ScanTarget::without_exclusions(&scan, false),
+        false,
+    );
     // **`cache_hit` を先に確かめる。** hash が合わず miss 分岐へ落ちた場合も
     // `cache_save > 0` にはなりうるが、それは cache-miss 分岐の独立フェーズとしての
     // save であって、昇格 save の配線を固定したことにはならない——この assert が
@@ -1032,7 +1054,11 @@ fn load_or_scan_with_stats_reports_upgrade_save_in_cache_save() {
     let current_dir = temp_dir("stats_upgrade_save_current");
     write_v11_in(&current_dir, entries, config_hash, 1_700_000_000, false);
 
-    let result = load_or_scan_with_stats_in(&current_dir, &scan, false, false);
+    let result = load_or_scan_with_stats_in(
+        &current_dir,
+        ScanTarget::without_exclusions(&scan, false),
+        false,
+    );
     assert!(result.stats.cache_hit, "現行版も cache-hit であること");
     assert_eq!(
         result.stats.cache_save,
@@ -1740,8 +1766,8 @@ fn config_hash_changes_with_different_paths() {
         extensions: vec![".lnk".to_string()],
         include_folders: false,
     }];
-    let hash1 = compute_config_hash(&scan1, false);
-    let hash2 = compute_config_hash(&scan2, false);
+    let hash1 = compute_config_hash(ScanTarget::without_exclusions(&scan1, false));
+    let hash2 = compute_config_hash(ScanTarget::without_exclusions(&scan2, false));
     assert_ne!(hash1, hash2);
 }
 
@@ -1757,8 +1783,8 @@ fn config_hash_changes_with_different_scan() {
         extensions: vec![".exe".to_string(), ".bat".to_string()],
         include_folders: false,
     }];
-    let hash1 = compute_config_hash(&scan1, false);
-    let hash2 = compute_config_hash(&scan2, false);
+    let hash1 = compute_config_hash(ScanTarget::without_exclusions(&scan1, false));
+    let hash2 = compute_config_hash(ScanTarget::without_exclusions(&scan2, false));
     assert_ne!(hash1, hash2);
 }
 
@@ -1774,9 +1800,97 @@ fn config_hash_changes_with_include_folders() {
         }]
     };
     assert_ne!(
-        compute_config_hash(&scan(false), false),
-        compute_config_hash(&scan(true), false)
+        compute_config_hash(ScanTarget::without_exclusions(&scan(false), false)),
+        compute_config_hash(ScanTarget::without_exclusions(&scan(true), false))
     );
+}
+
+/// 除外を足す前の `compute_config_hash` の式（写し）。**除外が空のときの値はこれと一致しなければ
+/// ならない**——ずれると、除外を使わない全員の `index.bin` が版を上げた日に一斉に無効になる。
+/// 値のリテラルではなく式と比べるのは、`DefaultHasher` の出力がツールチェインで変わりうるため。
+fn config_hash_before_exclusions(scan: &[ScanPath], show_hidden_system: bool) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for sp in scan {
+        sp.path.hash(&mut hasher);
+        sp.extensions.hash(&mut hasher);
+        sp.include_folders.hash(&mut hasher);
+    }
+    show_hidden_system.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn hash_fixture_scan() -> Vec<ScanPath> {
+    vec![
+        ScanPath {
+            path: "C:\\Tools".to_string(),
+            extensions: vec![".exe".to_string()],
+            include_folders: true,
+        },
+        ScanPath {
+            path: "D:\\Apps".to_string(),
+            extensions: vec![".lnk".to_string(), ".exe".to_string()],
+            include_folders: false,
+        },
+    ]
+}
+
+#[test]
+fn config_hash_with_empty_exclusions_matches_the_formula_before_exclusions() {
+    let scan = hash_fixture_scan();
+    for show in [false, true] {
+        assert_eq!(
+            compute_config_hash(ScanTarget::without_exclusions(&scan, show)),
+            config_hash_before_exclusions(&scan, show),
+            "show_hidden_system = {show}"
+        );
+    }
+}
+
+#[test]
+fn config_hash_changes_with_exclusions() {
+    let scan = hash_fixture_scan();
+    let git = [ExcludeRule::Name(".git".to_string())];
+    let svn = [ExcludeRule::Name(".svn".to_string())];
+    let target = |exclude| ScanTarget {
+        scan: &scan,
+        exclude,
+        show_hidden_system: false,
+    };
+    let none = compute_config_hash(target(&[]));
+    let with_git = compute_config_hash(target(&git));
+    assert_ne!(none, with_git);
+    assert_ne!(with_git, compute_config_hash(target(&svn)));
+    // 種別が違えば値も違う（`name:x` と `path:x` を取り違えない）。
+    let name_x = [ExcludeRule::Name("x".to_string())];
+    let path_x = [ExcludeRule::Path("x".to_string())];
+    assert_ne!(
+        compute_config_hash(target(&name_x)),
+        compute_config_hash(target(&path_x))
+    );
+}
+
+/// 除外だけが違う `index.bin` は、走査しない再構築では読まない（読めば除外の変更が反映されない）。
+#[test]
+fn load_cached_material_in_skips_an_index_built_with_other_exclusions() {
+    let dir = temp_dir("load_cached_material_other_exclusions");
+    let scan = hash_fixture_scan();
+    let old = compute_config_hash(ScanTarget::without_exclusions(&scan, false));
+    save_cache_sorted_in(
+        &dir,
+        rebuild_fixture_entries(),
+        old,
+        BuiltAt::Scanned,
+        false,
+    );
+    let git = [ExcludeRule::Name(".git".to_string())];
+    let new = compute_config_hash(ScanTarget {
+        scan: &scan,
+        exclude: &git,
+        show_hidden_system: false,
+    });
+    assert!(load_cached_material_in(&dir, new).is_none());
+    assert!(load_cached_material_in(&dir, old).is_some());
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

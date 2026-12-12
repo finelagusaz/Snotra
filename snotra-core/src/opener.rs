@@ -4,7 +4,7 @@
 //! 依存方向は `config.rs` → `opener.rs`（config が opener の型・関数を re-export で使う）。
 
 use crate::config::{normalize_extensions, normalize_scan_path_key};
-use crate::query::compose_for_path_match;
+use crate::query::lower_composed;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -141,16 +141,6 @@ pub fn find_matching_tools<'a>(
 /// 当てる。合成は条件を `target` から切り出した**後**に当てる（`extract_ext_part` はバイト長で位置を出す）。
 fn match_key(s: &str) -> String {
     lower_composed(&s.replace('/', "\\"))
-}
-
-/// 小文字化してから合成（NFC）する。互換分解（NFKC）はしない。小文字化を合成より先に置く——逆にすると、
-/// `J` + U+030C が `ǰ`（U+01F0）に揃わない（検知器は照合側が `find_matching_tools_lowercases_before_composing`、
-/// 保存側が `normalize_opener_target_composes_path_condition_and_extensions`）。
-fn lower_composed(s: &str) -> String {
-    let lower = s.to_lowercase();
-    // 呼ばれるのはルールと拡張子の数に比例し、小さい。確保を節約しない。
-    let mut buf = String::new();
-    compose_for_path_match(&mut buf, &lower).to_owned()
 }
 
 /// "ext:" プレフィックスの後の部分から拡張子リストとパス条件を分離する。

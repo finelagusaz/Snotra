@@ -135,7 +135,7 @@ impl LauncherController {
                                 snotra_core::instant::matching_results(
                                     &c.instant_commands,
                                     &filter_name,
-                                    crate::commands::launch::expand_env,
+                                    snotra_core::env_expand::expand_env,
                                 )
                             },
                             Vec::new,

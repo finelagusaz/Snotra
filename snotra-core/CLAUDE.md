@@ -9,6 +9,8 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 責務は各ファイルの `//!` が正本。ここはファイルの索引と、1 ファイルの `//!` に収まらない不変条件だけを置く。ユニットテストは対象モジュールの子（`tests.rs` / `tests/`、またはインラインの `mod tests`）に置き、親の private を直接読む（テストのために可視性を広げない）。
 
 - `lib.rs`（宣言のみ）・`engine.rs`・`error.rs`・`binfmt.rs`・`window_data.rs`・`instant.rs`・`ui_types.rs`・`folder.rs`・`history.rs`・`query.rs`・`str_arena.rs`・`index_tree.rs`・`win_registry.rs`
+- `env_expand.rs` — `%VAR%` の展開と 8.3 短縮名の解決。起動（`src-tauri`）と走査の除外が同じものを通す
+- `exclude.rs`（テスト `exclude/tests.rs`）— 除外の照合キーは、設定の側と走査（`indexer/scan.rs`）の側が同じ関数（`match_key` / `path_key` / `PreparedName`）を通す
 - `columns.rs`（テスト `columns/tests.rs`）
 - `font_file.rs`（テスト `font_file/tests.rs`）— フォントファイルを開いてバイト列にするときは、検索ウィンドウでも設定画面でもここを通す（下流でファイルを読んで写さない。設定画面の側には見張る検知器が無い）
 - `autostart.rs`（テスト `autostart/tests.rs` は純粋部のみ——OS I/O は開発機の実登録を書き換える）

@@ -835,8 +835,10 @@ mod tests {
                 .map(String::from)
                 .collect(),
             Err(_) => snotra_core::indexer::scan_all(
-                &snotra_core::config::Config::default_scan_paths(),
-                false,
+                snotra_core::indexer::ScanTarget::without_exclusions(
+                    &snotra_core::config::Config::default_scan_paths(),
+                    false,
+                ),
                 &std::sync::atomic::AtomicUsize::new(0),
             )
             .into_iter()

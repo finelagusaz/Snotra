@@ -506,8 +506,7 @@ fn measure_real_index() {
         return;
     }
     let loaded = indexer::load_or_scan_with_stats(
-        &config.paths.scan,
-        config.search.show_hidden_system,
+        indexer::ScanTarget::from_config(&config),
         config.search.migemo_enabled,
     );
     let n = loaded.material.len();

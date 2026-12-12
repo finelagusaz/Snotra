@@ -275,8 +275,7 @@ fn measure_real_index_footprint() {
     let t0 = snap();
     let load_start = std::time::Instant::now();
     let result = indexer::load_or_scan_with_stats(
-        scan,
-        config.search.show_hidden_system,
+        indexer::ScanTarget::from_config(&config),
         config.search.migemo_enabled,
     );
     let load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
@@ -503,8 +502,7 @@ fn report_scan_all_cost(config: &Config) {
     let t0 = snap();
     let start = std::time::Instant::now();
     let scanned = indexer::scan_all(
-        &config.paths.scan,
-        config.search.show_hidden_system,
+        indexer::ScanTarget::from_config(config),
         &AtomicUsize::new(0),
     );
     let ms = start.elapsed().as_secs_f64() * 1000.0;

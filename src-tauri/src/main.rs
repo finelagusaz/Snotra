@@ -259,8 +259,7 @@ fn main() {
         // **起動の中では走査しない**（#1448）。読めなければ空の索引で起動し、setup が背景の
         // 構築を起こす（`start_initial_build`）。
         let result = indexer::load_cache_with_stats(
-            &config.paths.scan,
-            config.search.show_hidden_system,
+            indexer::ScanTarget::from_config(&config),
             config.search.migemo_enabled,
         );
         #[cfg(debug_assertions)]

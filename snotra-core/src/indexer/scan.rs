@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM};
 
-use crate::config::ScanPath;
+use crate::config::{Config, ScanPath};
+use crate::env_expand::{expand_env, long_path};
+use crate::exclude::{self, ExcludeRule, PreparedName};
 
 use super::AppEntry;
 use super::keys::{normalize_entry_key, normalize_entry_key_into};
@@ -127,6 +129,111 @@ impl Dedup {
     }
 }
 
+/// 走査対象: 根の一覧・除外・隠し/システム項目の表示。走査（[`scan_all`]）と、`index.bin` の
+/// `config_hash`（`cache.rs` の `compute_config_hash`）が同じこの組を読む。
+///
+/// **設定から組むときは [`ScanTarget::from_config`] を通す。** 除外を渡し忘れると、走査の結果は
+/// 黙って除外の無いものになり、`config_hash` も合わない（実 `index.bin` を読むテストは理由つきで
+/// スキップされ、製品は毎回走査する）。
+#[derive(Debug, Clone, Copy)]
+pub struct ScanTarget<'a> {
+    pub scan: &'a [ScanPath],
+    pub exclude: &'a [ExcludeRule],
+    pub show_hidden_system: bool,
+}
+
+impl<'a> ScanTarget<'a> {
+    pub fn from_config(config: &'a Config) -> Self {
+        Self {
+            scan: &config.paths.scan,
+            exclude: &config.paths.exclude,
+            show_hidden_system: config.search.show_hidden_system,
+        }
+    }
+
+    /// 除外の無い走査対象（合成した根で走査するテストと計測用）。設定から組むなら
+    /// [`ScanTarget::from_config`] を使う。
+    pub fn without_exclusions(scan: &'a [ScanPath], show_hidden_system: bool) -> Self {
+        Self {
+            scan,
+            exclude: &[],
+            show_hidden_system,
+        }
+    }
+}
+
+/// 根 1 つに当てる除外（[`RootExclusions::for_root`] が根ごとに 1 回作る）。
+struct RootExclusions {
+    /// `name:` の照合キー（[`PreparedName::matches`] に渡す）。
+    names: Vec<String>,
+    /// `path:` を根からの相対の成分に割って積んだ木。根より深い `path:` が無ければ `None`。
+    tree: Option<ExcludeNode>,
+}
+
+/// `path:` の除外を根からの相対の成分で積んだ木の節。成分は名前の照合キー（[`PreparedName::key`]）。
+#[derive(Default)]
+struct ExcludeNode {
+    children: Vec<(String, ExcludeNode)>,
+    /// この節のフォルダそのものが除外に当たる。
+    terminal: bool,
+}
+
+impl ExcludeNode {
+    fn insert<'s>(&mut self, mut components: impl Iterator<Item = &'s str>) {
+        match components.next() {
+            None => self.terminal = true,
+            Some(c) => {
+                let i = match self.children.iter().position(|(k, _)| k == c) {
+                    Some(i) => i,
+                    None => {
+                        self.children.push((c.to_string(), ExcludeNode::default()));
+                        self.children.len() - 1
+                    }
+                };
+                self.children[i].1.insert(components);
+            }
+        }
+    }
+
+    fn child(&self, key: &str) -> Option<&ExcludeNode> {
+        self.children.iter().find(|(k, _)| k == key).map(|(_, n)| n)
+    }
+}
+
+impl RootExclusions {
+    /// `root` の走査に当てる除外を作る。
+    ///
+    /// **登録された根そのものと、根より上を指す `path:` は当てない**（別の根の内側には及ばない・
+    /// `SPEC.md`「3.1 インデックス対象」）。根のキーは `path:` と同じ関数列で作る——別の規則で作ると、
+    /// 綴りの違う根（短縮名・大文字小文字）で、根より深い除外が黙って捨てられる。
+    fn for_root(root: &str, exclude: &[ExcludeRule]) -> Self {
+        let mut names = Vec::new();
+        let mut tree: Option<ExcludeNode> = None;
+        let mut root_key: Option<String> = None;
+        for rule in exclude {
+            match rule {
+                ExcludeRule::Name(_) => names.push(rule.match_key()),
+                ExcludeRule::Path(v) => {
+                    let expanded = long_path(&expand_env(v));
+                    if !exclude::is_absolute_path(&expanded) {
+                        continue; // 未定義の変数・相対パス: どのフォルダにも当たらない
+                    }
+                    let key = exclude::path_key(&expanded);
+                    let root_key =
+                        root_key.get_or_insert_with(|| exclude::path_key(&long_path(root)));
+                    if key == *root_key || !is_ancestor_or_same(root_key, &key) {
+                        continue;
+                    }
+                    let rel = key[root_key.len()..].trim_start_matches('\\');
+                    tree.get_or_insert_with(ExcludeNode::default)
+                        .insert(rel.split('\\').filter(|c| !c.is_empty()));
+                }
+            }
+        }
+        Self { names, tree }
+    }
+}
+
 /// 走査の専用プールのスレッド数の上限。根拠は `PERFORMANCE.md`「採用: 索引の走査を専用プールで fork-join の並列にする（#1455）」。
 const SCAN_THREADS_MAX: usize = 8;
 
@@ -140,15 +247,11 @@ const SCAN_THREADS_MAX: usize = 8;
 ///
 /// **走査は専用のプールで並列に回す。** 返す列と重複排除の勝者が 1 スレッドで歩いたときと同じになる
 /// 理由と、グローバルなプールへ落ちる条件は、[`scan_all_with_threads`] の doc にある。
-pub fn scan_all(
-    scan_paths: &[ScanPath],
-    show_hidden_system: bool,
-    dirs: &AtomicUsize,
-) -> Vec<AppEntry> {
+pub fn scan_all(target: ScanTarget<'_>, dirs: &AtomicUsize) -> Vec<AppEntry> {
     let threads = std::thread::available_parallelism()
         .map_or(1, std::num::NonZeroUsize::get)
         .min(SCAN_THREADS_MAX);
-    scan_all_with_threads(scan_paths, show_hidden_system, dirs, threads)
+    scan_all_with_threads(target, dirs, threads)
 }
 
 /// [`scan_all`] の本体。スレッド数を外から決められるのは、テストが 1 本と複数本の結果を比べるためである。
@@ -159,11 +262,11 @@ pub fn scan_all(
 ///
 /// プールを建てられなければ、同じ走査をグローバルなプールで回す（結果は同じ）。
 fn scan_all_with_threads(
-    scan_paths: &[ScanPath],
-    show_hidden_system: bool,
+    target: ScanTarget<'_>,
     dirs: &AtomicUsize,
     threads: usize,
 ) -> Vec<AppEntry> {
+    let scan_paths = target.scan;
     let mut entries = Vec::new();
     let roles = root_roles(scan_paths);
     // **どの根も集合に触れないなら建てない**（根拠は [`root_roles`] の doc）。
@@ -185,18 +288,18 @@ fn scan_all_with_threads(
     for (sp, role) in scan_paths.iter().zip(&roles) {
         dedup.role = *role;
         let ext_set = build_extension_list(&sp.extensions);
-        let walk = || {
-            scan_directory(
-                Path::new(&sp.path),
-                &ext_set,
-                sp.include_folders,
-                show_hidden_system,
-                dirs,
-            )
+        let exclusions = RootExclusions::for_root(&sp.path, target.exclude);
+        let walk = Walk {
+            extensions: &ext_set,
+            include_folders: sp.include_folders,
+            show_hidden_system: target.show_hidden_system,
+            names: &exclusions.names,
+            dirs,
         };
+        let run = || scan_directory(Path::new(&sp.path), exclusions.tree.as_ref(), &walk);
         let found = match &pool {
-            Some(pool) => pool.install(walk),
-            None => walk(),
+            Some(pool) => pool.install(run),
+            None => run(),
         };
         entries.extend(found.into_iter().filter(|e| dedup.accept(&e.target_path)));
     }
@@ -204,14 +307,26 @@ fn scan_all_with_threads(
     entries
 }
 
+/// 根 1 つの走査の間、変わらない入力。
+struct Walk<'a> {
+    extensions: &'a [String],
+    include_folders: bool,
+    show_hidden_system: bool,
+    /// `name:` の照合キー。空なら名前の判定をしない。
+    names: &'a [String],
+    dirs: &'a AtomicUsize,
+}
+
 /// ディレクトリ 1 つの中で、列挙順に見たエントリ。
-enum Item {
+enum Item<'a> {
     /// 登録するファイル。
     Leaf(AppEntry),
-    /// 降りる子フォルダ。`folder` はそのフォルダ自身を登録するとき（`include_folders`）だけ持つ。
+    /// 子フォルダ。`folder` はそのフォルダ自身を登録するとき（`include_folders`）だけ持つ。
+    /// `descend` は降りるときだけ持つ（除外に当たったフォルダは `None`）。対の 2 つ目は、子で引き続き
+    /// 当てる `path:` の木の節。
     Dir {
         folder: Option<AppEntry>,
-        path: PathBuf,
+        descend: Option<(PathBuf, Option<&'a ExcludeNode>)>,
     },
 }
 
@@ -220,13 +335,17 @@ enum Item {
 ///
 /// **列挙は 1 スレッドで終え、子フォルダだけを並列に降りる**（fork-join）。子の結果は列挙順に
 /// 連結するので、返す列はスレッド数に依らない。重複排除はここでは当てない（[`scan_all_with_threads`]）。
-fn scan_directory(
-    dir: &Path,
-    extensions: &[String],
-    include_folders: bool,
-    show_hidden_system: bool,
-    dirs: &AtomicUsize,
-) -> Vec<AppEntry> {
+///
+/// **除外に当たった子フォルダには降りない**（項目は残す）。`node` は `dir` に対応する `path:` の木の
+/// 節で、`None` のディレクトリでは木の判定に確保も照合も払わない。
+fn scan_directory(dir: &Path, node: Option<&ExcludeNode>, walk: &Walk<'_>) -> Vec<AppEntry> {
+    let Walk {
+        extensions,
+        include_folders,
+        show_hidden_system,
+        names,
+        dirs,
+    } = *walk;
     let Ok(read_dir) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -254,7 +373,19 @@ fn scan_directory(
             } else {
                 None
             };
-            items.push(Item::Dir { folder, path });
+            // 除外が無い根では名前を用意しない（確保も照合も払わない）。
+            let (by_name, child_node) = if names.is_empty() && node.is_none() {
+                (false, None)
+            } else {
+                let prepared = PreparedName::new(name);
+                (
+                    names.iter().any(|k| prepared.matches(k)),
+                    node.and_then(|n| n.child(&prepared.key())),
+                )
+            };
+            let excluded = by_name || child_node.is_some_and(|n| n.terminal);
+            let descend = (!excluded).then_some((path, child_node));
+            items.push(Item::Dir { folder, descend });
         } else {
             let ext = path.extension().and_then(|e| e.to_str());
             if ext.is_some_and(|e| matches_extension(extensions, e)) {
@@ -275,10 +406,11 @@ fn scan_directory(
     let children: Vec<Vec<AppEntry>> = items
         .par_iter()
         .map(|item| match item {
-            Item::Dir { path, .. } => {
-                scan_directory(path, extensions, include_folders, show_hidden_system, dirs)
-            }
-            Item::Leaf(_) => Vec::new(),
+            Item::Dir {
+                descend: Some((path, child)),
+                ..
+            } => scan_directory(path, *child, walk),
+            Item::Dir { descend: None, .. } | Item::Leaf(_) => Vec::new(),
         })
         .collect();
 

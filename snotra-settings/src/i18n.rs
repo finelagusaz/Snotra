@@ -107,6 +107,37 @@ pub(crate) enum TrKey {
     BtnDelete,
     BtnCancel,
     DialogSelectFolder,
+    HeadingExclusions,
+    ExclusionDescription,
+    LabelNoExclusions,
+    ExcludeKindName,
+    ExcludeKindPath,
+    ExcludePresetCountName,
+    ExcludePresetCountPath,
+    ModalAddExclusion,
+    ModalEditExclusion,
+    LabelExcludeKind,
+    LabelExcludeFolderName,
+    LabelExcludePath,
+    HintExcludeName,
+    HintExcludePath,
+    ErrExcludeUnknownKind,
+    ErrExcludeEmptyName,
+    ErrExcludeEmptyPath,
+    ErrExcludeNameSeparator,
+    ErrExcludePathVerbatim,
+    ErrExcludePathNotAbsolute,
+    ErrExcludePathDotSegment,
+    ErrExcludeNameIsDot,
+    ErrExcludeDuplicate,
+    HeadingExcludePresets,
+    ExcludePresetDescription,
+    ExcludePresetVersionControl,
+    ExcludePresetNodeModules,
+    ExcludePresetPythonCache,
+    ExcludePresetChromiumCache,
+    ExcludePresetTemp,
+    ExcludePresetWindowsUpdateTemp,
     // Visual tab
     HeadingTheme,
     BtnSaveCustomTheme,
@@ -316,6 +347,51 @@ fn ja(key: TrKey) -> &'static str {
         TrKey::BtnDelete => "削除",
         TrKey::BtnCancel => "キャンセル",
         TrKey::DialogSelectFolder => "フォルダを選択",
+        TrKey::HeadingExclusions => "除外",
+        TrKey::ExclusionDescription => {
+            "インデックスに入れないフォルダを指定します。スキャン対象に登録したフォルダは、除外したフォルダの中にあってもスキャンされます。"
+        }
+        TrKey::LabelNoExclusions => "除外が設定されていません。",
+        TrKey::ExcludeKindName => "名前",
+        TrKey::ExcludeKindPath => "パス",
+        TrKey::ExcludePresetCountName => "フォルダ名 {n} 件",
+        TrKey::ExcludePresetCountPath => "パス {n} 件",
+        TrKey::ModalAddExclusion => "除外を追加",
+        TrKey::ModalEditExclusion => "除外を編集",
+        TrKey::LabelExcludeKind => "種類:",
+        TrKey::LabelExcludeFolderName => "フォルダ名:",
+        TrKey::LabelExcludePath => "パス:",
+        TrKey::HintExcludeName => {
+            "どの階層でも当たるフォルダ名。* と ? が使え、大文字小文字は区別しません（例: node_modules, *cache）。"
+        }
+        TrKey::HintExcludePath => "フォルダの絶対パス。%TEMP% などの環境変数が使えます。",
+        TrKey::ErrExcludeUnknownKind => "種類が分かりません。",
+        TrKey::ErrExcludeEmptyName => "フォルダ名を入力してください。",
+        TrKey::ErrExcludeEmptyPath => "パスを入力してください。",
+        TrKey::ErrExcludeNameSeparator => {
+            "名前に \\ や / は使えません。パスを除外するときは種類を「パス」にしてください。"
+        }
+        TrKey::ErrExcludePathVerbatim => {
+            "\\\\?\\ で始まるパスは使えません。\\\\?\\ を除いて入力してください。"
+        }
+        TrKey::ErrExcludePathDotSegment => "パスの途中に . や .. の階層は使えません。",
+        TrKey::ErrExcludeNameIsDot => {
+            "「.」と「..」は名前に使えません。フォルダ名を入力してください。"
+        }
+        TrKey::ErrExcludePathNotAbsolute => {
+            "絶対パスを入力してください（例: C:\\work、\\\\server\\share、%TEMP%）。フォルダ名で除外するときは、種類を「名前」にしてください。"
+        }
+        TrKey::ErrExcludeDuplicate => "同じ除外が既に登録されています。",
+        TrKey::HeadingExcludePresets => "よく使う除外",
+        TrKey::ExcludePresetDescription => {
+            "通常はインデックスに要らないフォルダの除外を、ワンクリックで追加できます。"
+        }
+        TrKey::ExcludePresetVersionControl => "バージョン管理のフォルダ",
+        TrKey::ExcludePresetNodeModules => "Node.js のパッケージ",
+        TrKey::ExcludePresetPythonCache => "Python のキャッシュ",
+        TrKey::ExcludePresetChromiumCache => "ブラウザ・Electron アプリのキャッシュ",
+        TrKey::ExcludePresetTemp => "一時フォルダ",
+        TrKey::ExcludePresetWindowsUpdateTemp => "Windows Update の一時フォルダ",
         // Visual tab
         TrKey::HeadingTheme => "テーマ",
         TrKey::BtnSaveCustomTheme => "カスタムテーマとして保存",
@@ -541,6 +617,51 @@ fn en(key: TrKey) -> &'static str {
         TrKey::BtnDelete => "Delete",
         TrKey::BtnCancel => "Cancel",
         TrKey::DialogSelectFolder => "Select folder",
+        TrKey::HeadingExclusions => "Exclusions",
+        TrKey::ExclusionDescription => {
+            "Folders to keep out of the index. A folder registered as a scan target is still scanned, even inside an excluded folder."
+        }
+        TrKey::LabelNoExclusions => "No exclusions configured.",
+        TrKey::ExcludeKindName => "Name",
+        TrKey::ExcludeKindPath => "Path",
+        TrKey::ExcludePresetCountName => "Folder names: {n}",
+        TrKey::ExcludePresetCountPath => "Paths: {n}",
+        TrKey::ModalAddExclusion => "Add exclusion",
+        TrKey::ModalEditExclusion => "Edit exclusion",
+        TrKey::LabelExcludeKind => "Type:",
+        TrKey::LabelExcludeFolderName => "Folder name:",
+        TrKey::LabelExcludePath => "Path:",
+        TrKey::HintExcludeName => {
+            "Folder name, matched at any depth. * and ? are allowed; case-insensitive (e.g. node_modules, *cache)."
+        }
+        TrKey::HintExcludePath => {
+            "Absolute folder path. Environment variables such as %TEMP% are allowed."
+        }
+        TrKey::ErrExcludeUnknownKind => "Unknown type.",
+        TrKey::ErrExcludeEmptyName => "Enter a folder name.",
+        TrKey::ErrExcludeEmptyPath => "Enter a path.",
+        TrKey::ErrExcludeNameSeparator => {
+            "A name cannot contain \\ or /. To exclude a path, set the type to Path."
+        }
+        TrKey::ErrExcludePathVerbatim => {
+            "Paths starting with \\\\?\\ are not supported. Enter the path without it."
+        }
+        TrKey::ErrExcludePathDotSegment => "A path cannot contain . or .. as a folder.",
+        TrKey::ErrExcludeNameIsDot => ". and .. cannot be used as a name. Enter a folder name.",
+        TrKey::ErrExcludePathNotAbsolute => {
+            "Enter an absolute path (e.g. C:\\work, \\\\server\\share, %TEMP%). To exclude by folder name, set the type to Name."
+        }
+        TrKey::ErrExcludeDuplicate => "This exclusion already exists.",
+        TrKey::HeadingExcludePresets => "Common exclusions",
+        TrKey::ExcludePresetDescription => {
+            "Add exclusions for folders usually not needed in the index with one click."
+        }
+        TrKey::ExcludePresetVersionControl => "Version control folders",
+        TrKey::ExcludePresetNodeModules => "Node.js packages",
+        TrKey::ExcludePresetPythonCache => "Python cache",
+        TrKey::ExcludePresetChromiumCache => "Browser and Electron app caches",
+        TrKey::ExcludePresetTemp => "Temporary folder",
+        TrKey::ExcludePresetWindowsUpdateTemp => "Windows Update temporary folder",
         // Visual tab
         TrKey::HeadingTheme => "Theme",
         TrKey::BtnSaveCustomTheme => "Save as custom theme",

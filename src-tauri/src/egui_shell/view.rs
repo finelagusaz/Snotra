@@ -152,6 +152,7 @@ impl SearchWindowView {
 }
 
 /// 右端から左へ詰める toast ボタン 1 個。クリックされたら true。disabled は淡色 + 無反応。
+/// 枠は `color`（[`toast_button_color`]）で描き、文字は `galley` を作った色（同じ値）で描かれる。
 ///
 /// id は `label` から導出する（`ui.next_auto_id()` は非 mutating getter のため、同一フレーム内で
 /// 中間の widget allocation を挟まず2回呼ぶと dismiss/install 両ボタンが同一 id になり
@@ -168,17 +169,12 @@ fn draw_toast_button(
     galley: std::sync::Arc<egui::Galley>,
     label: &str,
     enabled: bool,
-    theme: &RowTheme,
+    color: egui::Color32,
     corner_radius: f32,
 ) -> bool {
     let center_y = rect.center().y;
     let id = ui.scope_id().with(("toast_btn", label));
     let response = ui.interact(rect, id, egui::Sense::click());
-    let color = if enabled {
-        theme.name_color
-    } else {
-        theme.path_color
-    };
     ui.painter().rect_stroke(
         rect,
         corner_radius,
@@ -197,16 +193,30 @@ fn draw_toast_button(
 }
 
 /// トーストのボタンの文字の galley（幅を [`toast_layout`] へ渡すため、描く前に作る）。
+///
+/// 文字は `color` で描かれる。色は galley の `TextFormat` に入り、`Painter::galley` の第 3 引数
+/// （fallback）は `TextFormat` に色を持つ文字には効かないので、描く色はここで決まる（#1653）。
 fn toast_button_galley(
     ui: &egui::Ui,
     label: &str,
     theme: &RowTheme,
+    color: egui::Color32,
 ) -> std::sync::Arc<egui::Galley> {
     ui.painter().layout_no_wrap(
         label.to_string(),
         egui::FontId::proportional(theme.button_size),
-        theme.name_color,
+        color,
     )
+}
+
+/// トーストのボタンの枠と文字の色。押せるときは文字、押せないときは控えめな文字（対応表は
+/// `visual.rs` の `//!`）。
+fn toast_button_color(enabled: bool, theme: &RowTheme) -> egui::Color32 {
+    if enabled {
+        theme.name_color
+    } else {
+        theme.path_color
+    }
 }
 
 /// トースト行に置くボタンを、右から順に返す（#1582）。閉じるが右端で、更新できるときだけ
@@ -632,6 +642,7 @@ pub(crate) fn bar_rows_ui(
     // （ボタンは stroke だけで塗り潰さないため、下のテキストが透けて重なる）。
     // 寸法の導き方は `toast_layout` の doc（#1582）。
     let button_radius = toast_button_corner_radius(metrics.bar_inset);
+    let button_color = toast_button_color(row.buttons_enabled, theme);
     let buttons: Vec<_> = toast_buttons(row.show_install)
         .into_iter()
         .map(|action| {
@@ -639,7 +650,7 @@ pub(crate) fn bar_rows_ui(
                 ToastAction::Dismiss => crate::egui_shell::ui_strings::update_dismiss(l),
                 ToastAction::Install => crate::egui_shell::ui_strings::update_install_now(l),
             };
-            let galley = toast_button_galley(ui, label, theme);
+            let galley = toast_button_galley(ui, label, theme, button_color);
             let width = galley.size().x;
             ((action, label, galley), width)
         })
@@ -653,7 +664,7 @@ pub(crate) fn bar_rows_ui(
             galley,
             label,
             row.buttons_enabled,
-            theme,
+            button_color,
             button_radius,
         ) {
             toast_action = Some(action);
@@ -2793,6 +2804,27 @@ mod tests {
             .collect()
     }
 
+    /// 文字の shape が実際に描かれる色（section ごと）。epaint の tessellator と同じ順で決める——
+    /// `override_text_color` があればそれ、無ければ section の `TextFormat` の色で、それが
+    /// `Color32::PLACEHOLDER` のときだけ `fallback_color`。`TextFormat` の色だけを見ると、
+    /// override で描く実装を測り損ねる。galley の頂点色は読まない——`Painter` の不透明度や淡色化
+    /// （`multiply_opacity`・`fade_to_color`）が書き換えるのはそちらなので、それで淡くした文字は測れない。
+    fn effective_text_color(t: &egui::epaint::TextShape) -> Vec<egui::Color32> {
+        t.galley
+            .job
+            .sections
+            .iter()
+            .map(|s| {
+                t.override_text_color
+                    .unwrap_or(if s.format.color == egui::Color32::PLACEHOLDER {
+                        t.fallback_color
+                    } else {
+                        s.format.color
+                    })
+            })
+            .collect()
+    }
+
     /// トーストのボタン（塗りの無い矩形）のうち、上端が `top` 以下でないもの。
     fn toast_buttons_below(shapes: &[egui::Shape], top: f32) -> Vec<egui::epaint::RectShape> {
         rects(shapes)
@@ -2864,7 +2896,8 @@ mod tests {
 
     /// #1649: トースト行は、バー（と status 行）のすぐ下に置く。本文は文字の線（11）から行の縦中央に、
     /// 文字の色で描く。ボタン群の右端はウィンドウの右端から面の余白（7）、ボタンの上下は行から面の余白、
-    /// ボタンの角丸は入力欄と同じ値、枠の色は押せるとき文字の色・押せないとき控えめな色（`path_color`）。
+    /// ボタンの角丸は入力欄と同じ値、ボタンの枠と文字の色は押せるとき文字の色・押せないとき控えめな色
+    /// （`path_color`・#1653。文字の色は [`effective_text_color`] が見る範囲で測る）。
     /// ボタンが 1 つ・2 つのとき、status 行があるときも同じ。
     #[test]
     fn toast_row_sits_below_the_bar_on_the_spacing_grammar() {
@@ -2899,6 +2932,19 @@ mod tests {
                 assert_eq!(b.rect.bottom(), top + 43.0 - 7.0, "{label}: ボタンの下端");
                 assert_eq!(b.corner_radius, radius, "{label}: ボタンの角丸");
                 assert_eq!(b.stroke.color, stroke, "{label}: ボタンの枠の色");
+                let caption: Vec<_> = texts(&c.shapes)
+                    .into_iter()
+                    .filter(|t| {
+                        b.rect
+                            .intersects(egui::Rect::from_min_size(t.pos, t.galley.size()))
+                    })
+                    .collect();
+                assert_eq!(caption.len(), 1, "{label}: ボタンの文字の数");
+                assert_eq!(
+                    (effective_text_color(&caption[0]), caption[0].opacity_factor),
+                    (vec![stroke], 1.0),
+                    "{label}: ボタンの文字の色と不透明度"
+                );
             }
             let body: Vec<_> = texts(&c.shapes)
                 .into_iter()

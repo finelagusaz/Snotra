@@ -56,9 +56,9 @@ Windows 11 Settings インスパイア（WinUI / Fluent Design）。サイドバ
 - **水平 `separator`** は (1) モーダル境界（`modal_header` のヘッダ下、アクション行の上）と (2) 結果メッセージ領域の境界（backup のインライン message）にのみ使う。**セクション間の区切りには使わない**（見出し + 余白で区切る）。
 - **2カラム設定**（ラベル/値）は `style::settings_grid("id").show(ui, |ui| { ... ui.end_row(); })`。
 - **副次テキスト**（説明文・メタ・ヒント・空状態「該当なし」）は `style::hint(ui, text)`。
-- **リスト行**（編集可能な一覧）は `style::list_item(ui, body, actions)`: 本文を左 vertical、アクションを右寄せ、末尾に separator。
+- **リスト行**（編集可能な一覧）は `style::list_item(ui, body, actions)`: アクションを右寄せで先に置き、本文は残りの幅で折り返す。末尾に separator。
   - **並び替えボタン**は actions 内で `style::reorder_controls(ui, can_up, can_down)`（▲▼・通常サイズ・右クラスタ）。`right_to_left` 前提で ▼→▲ の add 順により視覚的に ▲▼ に揃う。
-  - **プリセット等の二次的な行**（separator 不要）は `list_item` を使わず素の `ui.horizontal` でよい。
+  - **プリセット等の二次的な行**は、本文が短く固定なら素の `ui.horizontal` でよい。本文が長くなりうる行（よく使う除外）は `list_item` を使う——素の `horizontal` は本文の後ろの残りへボタンを置くので、長い本文がボタンに重なる。
 - **モーダル**は `modal_header(ui, 題)` → フィールド → `ui.add_space(SPACE_GROUP); ui.separator();` → アクション行。アクション行は `[danger_button(削除)?] [modal_buttons(Cancel/Save)]`。削除と保存の Vec 変更ロジックは各タブに残す（共通化しない）。
 
 ## 共有ヘルパー（`src/style.rs`）
@@ -73,7 +73,7 @@ Windows 11 Settings インスパイア（WinUI / Fluent Design）。サイドバ
 | `settings_grid(id) -> Grid` | 2カラムのラベル/値グリッド |
 | `modal_header(ui, t)` | モーダル題 + separator + 余白 |
 | `danger_button(ui, t) -> Response` | 削除ボタン（`STATUS_ERROR`） |
-| `list_item(ui, body, actions) -> R` | リスト行スキャフォールド（本文左・アクション右・末尾 separator） |
+| `list_item(ui, body, actions) -> R` | リスト行スキャフォールド（アクション右・本文は残りの幅・末尾 separator） |
 | `reorder_controls(ui, can_up, can_down) -> Option<ReorderDir>` | 並び替え ▲▼ の正規形 |
 | `modal_buttons(ui, tr) -> ModalButtons` | Cancel/Save 対（`{ cancel, save }`） |
 

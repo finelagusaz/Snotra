@@ -1,0 +1,376 @@
+# #1658 変更点のコードからの独立導出
+
+前提: `workspace/` の計画書類（plan.md・research.md・adversarial-*.txt など）は読んでいないし、目にしてもいない。
+grep / Glob は指定されたディレクトリだけに当てた（snotra-core/src・snotra-core/tests・snotra-core/CLAUDE.md・src-tauri/src・SPEC.md・docs・PERFORMANCE.md）。
+行番号はこのブランチ（fix/1658-ascii-names-no-kana、HEAD 045d7ccc 相当）で読んだ時点のもの。
+
+要件（gh issue view 1658）:
+- (R1) 照合用に正規化した名前が ASCII のエントリは kana を空にする（`entry_kana` の 1 か所で決める）
+- (R2) index.bin を v13 へ。v12 の列ファイルは、kana 以外の列をそのまま使い、kana だけ捨てて導き直す。起動時（`LegacyUpgrade::Write`）は v13 として書き戻す
+- (R3) SPEC §4.1 の文言を直す
+- 受け入れ: migemo 有効で `pake` → `workspace` に当たらない／かな名の一致は不変／v12 を全走査せずに読める・Write で v13 へ／容量の減りは kana の連結バイト列の分だけ（kana のオフセットとマスクは全件分残る）
+
+======================================================================
+1. 変更が必要なファイルとシンボル
+======================================================================
+
+## 1.1 製品コード
+
+### snotra-core/src/search/build.rs
+- `entry_kana`（:196）【必須・R1】
+  - いま `to_kana(&normalize_for_match(name))`。`normalize_for_match(name)` の結果が `is_ascii()` なら空文字列を返す形に変える。
+  - 根拠: doc（:193-195）が「kana 列の 1 件の導出はここだけ」と宣言し、呼び手は 3 経路すべて。
+    - `compute_wave1`（:144）……派生データを持たない材料（ツリー経路）
+    - `kana_arena_par`（:214）……`set_kana`（:655）と `new_with_cached_masks` の `kana_for_cached`（:536-551）
+    - `extend_with_path_entries`（:703）……PATH の末尾
+  - 判定は「照合用に正規化した名前」で行う。生の名前ではない。理由は issue の文言のとおりで、さらに prefilter と述語が一致する（5 章 P4）。`normalize_for_match` の結果は `Cow` なので、判定を足しても確保は増えない。
+  - doc（:193-195）に、ASCII 名を空にする規則とその理由（#1658、SPEC §4.1 の対象範囲）を書き足す。
+- `set_kana`（:645-661）【変えない。ただし前提を読み手に残す】
+  - `if self.kana_lower_names.len() == n { return; }`（:652）は「持っている kana は今の規則で書かれている」を前提にしている。v12 の旧 kana を載せたまま呼ぶと導き直されない。→ 旧 kana は、`from_columns` より前の 1 か所で落とす（下の cache.rs / colfile.rs）。
+  - doc（:643-644）に「列ファイルの旧版の kana は読んだ側で捨ててある」という前提を一言足すかどうかは任意（5 章 P2）。
+- `compute_wave1` 内のコメント（:140-141）「合計バイト数は見込まない——全件を `to_kana` して数える…」は真のまま。変更不要。
+- `//!`（:9-14）は真のまま（空かどうかを kana 系の「列が空」で語っており、要素が空でも列は全件分ある）。
+
+### snotra-core/src/search.rs
+- `SearchEngine::kana_lower_names` のフィールド doc（:148）【必須・散文】
+  - 「katakana→hiragana、ASCII はそのまま」は今も偽（ローマ字もかなへ変換する）。変更後はさらに偽になる。
+  - 「照合用に正規化した名前が ASCII のエントリは空文字列」に直す。
+- `kana_char_mask`（:313）は変えない。空文字列のマスクは 0 になる。
+- `score_one_entry` の prefilter（scoring.rs:611-614）と kana の照合（:668-677）も変えない。
+  - 空の kana は `kana_query_mask`（非空クエリなら非 0）を満たさない。`Finder::find` も空の haystack に当たらない。
+  - `kana_query` が空にならないことは query_plan.rs:121（norm_query 非空）と :135（`k != norm_query`）から言える。
+
+### snotra-core/src/indexer/cache.rs
+- `INDEX_CACHE_VERSION`（:56）を 12 → 13【必須・R2】。doc（:53-54）に「v13 は kana の列の意味だけを変えた（#1658）」を足す。
+- 新定数 `INDEX_V12: u32 = 12`（`INDEX_V11`（:58-60）の隣）【必須】
+  - doc には次を書く。線上表現は現行版と同じ。kana 以外の列は現行の意味。kana の列だけ旧い意味（ASCII 名にもかながある）。製品は kana を捨てて読み、`Write` で現行版へ書き戻す。
+  - 呼び手は `load_cache_in_with` と `breakdown.rs`。
+- `load_cache_in_with`（:1113-1270）に v12 の分岐を足す【必須・R2】
+  - 置き場所は現行版の分岐（:1125-1155）の直後、postcard の旧版の手前（`bytes` を読む前）。
+  - 形の案:
+    1. magic が一致し、`peek_version == Some(INDEX_V12)` なら v12 として解析する（kana を読まない解析。colfile 側の項）。失敗したら `None`（cache-miss）。
+    2. `config_hash` が違えば `None`。
+    3. `columns.kana` は必ず `None` で `SearchEngine::from_columns` へ渡す。Write と Skip の両方に効くよう、分岐より前で落とす。
+    4. `Write` のとき: `engine.set_kana(migemo_enabled)` を呼んでから `write_back_engine_in(dir, &engine, config_hash, read_took, INDEX_V12, built_at)` を返す。
+       - 条件は無条件。現行版の分岐の `migemo_enabled && lacks_kana && engine.len() > 0`（:1137）を写さない。写すと、migemo 無効の v12 や 0 件の v12 が永久に昇格しない（5 章 P1）。
+    5. `Skip` のとき: `LoadCacheResult { material: IndexMaterial::prepared(engine), upgrade_save: None, version: INDEX_V12, .. }`。kana は組み立て（`from_material` → `set_kana`、build.rs:462）が今の規則で建てる。
+  - `version` は「読めた版」= 12 を入れる。根拠はチェックリスト 4、`upgrade_legacy_cache_in` の :1003-1005、`write_back_engine_in` の :1031。
+  - 書き戻しは `write_back_engine_in` を通す。`upgrade_legacy_cache_in`（全件の `Vec<AppEntry>` を要る）は通さない。根拠は CLAUDE.md「indexer.rs の索引更新の契機」の :108 と :110（列ファイルの旧版は `write_back_engine_in`。全件の実体化をしない）。
+- 旧版の分岐の冒頭コメント（:1158-1165）【散文】
+  - 「v7〜v11 は読まない」「v11 は上の現行版の分岐で版が合わずに落ち」は真のまま。
+  - v12 を読む分岐が別にあることと、v12 を読める理由（kana 以外の列の意味が現行と同じ）を書く。
+- `//!`（:9-11）【散文・要確認】「旧版を読んだ起動は中身を変えないまま現行版で書き直す」
+  - v12 → v13 は kana（派生の列）の中身を変える。エントリは変えない。「索引のエントリは変えない」などに精度を上げる（⚠️ 5 章 P7）。
+- `write_back_engine_in` の doc（:1009-1010）「kana を持たない列ファイルへの kana の補完」【散文】
+  - v12 の昇格でも呼ばれるようになるので、用途を足す。
+- `LegacyUpgrade` の doc（:928-929）と `INDEX_WRITE_LOCK` の doc（:1272-1285）
+  - 書き手の列挙が「旧版の分岐の昇格 / kana の書き戻し」なので、v12 の昇格は「旧版の分岐の昇格」に含まれて真のまま。
+  - ただし :1277-1278 は「`write_back_engine_in` か `upgrade_legacy_cache_in` を通る」と書いており、これも真のまま。変更は任意。
+- `load_cache_in_with` の doc（:1109-1112）「`migemo_enabled` が効くのは書き戻し（昇格と kana の補完）だけ」
+  - v12 の昇格でも kana の有無を migemo で決めるので真のまま。
+
+### snotra-core/src/indexer/colfile.rs
+- `parse`（:386-479）【必須・R2・チェックリスト 3】いまは版 == `INDEX_CACHE_VERSION` しか受けない（:389）。v12 を読む入口が要る。案は 2 つ。
+  - 案A: `parse` の中身を、受ける版と「kana を読むか」を引数に取る内部関数へ移す。`parse`（現行版・kana を読む）と `parse_v12`（v12・kana を読まない）の 2 つの薄い入口にする。
+  - 案B: `parse(backing, version)` に変え、呼び手を全部直す。
+    - 呼び手: cache.rs:775（save_columns_in）、:1129、build.rs `into_column_file_form`（:739〜）、テストの `read_v11_in`（cache/tests.rs:342）、`parse_bytes`（colfile/tests.rs:44）、v11.rs:312。
+  - どちらでも、v11 が通らないままであることをテストで確かめる。v11 は凍結 `GOLDEN_V11` / `GOLDEN_V11_KANA` で、既存の `frozen_v10_and_v11_are_cache_misses_and_are_not_rewritten` が持つ。
+  - v12 の kana 3 列の扱い（5 章 P3）。わたくしの判断は次のとおり。
+    - 中身（UTF-8・オフセット）は検証しない（捨てる値を検証して cache-miss にすると、全走査を招くだけで得るものが無い）。
+    - 目次の位置と長さが範囲内にあることは、`header_layout`（:314）が全列について既に確かめている。
+    - `any_name_has_path_sep` には旧 kana を含めない（:459 の kana 引数を `["", ""]` にする）。旧 kana を含めても偽陽性で遅くなるだけで、正しさは壊れない。新しい kana は `set_kana`（build.rs:657）が OR する。
+- `//!`（:1・:17・:22-25）
+  - :17「kana の 3 列は省略できる（migemo を有効にして建てたときだけ持つ）」は真のまま。
+  - 旧版（v12）は kana を読まずに解析する、と一言足す（:22-25 の「kana の列も測る」と食い違わないように）。
+- `col` の並び・`write`・`LABELS`・`byte_rows` は変えない（線上表現は不変）。
+
+### snotra-core/src/indexer/cache/breakdown.rs
+- `cache_byte_breakdown_in`（:144-146）のフィルタ `v == INDEX_CACHE_VERSION || v == INDEX_V11` に `INDEX_V12` を足す【必須・チェックリスト 7(a)】。
+  - :142-143 のコメントにも v12 を足す。use（:15-18）に `INDEX_V12`。
+  - 足さないと、v13 へ上げた瞬間に「全ユーザーの手元の版」= v12 でこの計測コードが黙る（:120-125 が禁じる形）。
+
+## 1.2 テスト（既存で赤くなる・直すもの）
+
+- `search/tests/migemo.rs` `kana_match_skips_latin_bitmask_prefilter_in_every_mode`（:153-185）【赤になる】
+  - ASCII 名 "tyatto" が kana「ちゃっと」で "chatto" に当たる前提。変更後は kana が空で当たらない。
+  - さらに、この検査の状況（ラテンの mask で落ち、kana の mask で通る候補）は、変更後には作れない。
+    - kana が非空 ⇔ 正規化名が非 ASCII ⇔ `name_char_mask` が `u64::MAX`（query.rs:176-180）。この場合 `latin_mask_passes` は常に真（scoring.rs:411-414）。
+    - 正規化名が ASCII ⇔ kana が空 ⇔ `kana_char_mask` = 0。この場合 prefilter の kana の腕は常に偽（scoring.rs:611-614）。
+    - 結論: prefilter の `kana_match` の腕は、棄却を一度も左右しなくなる（5 章 P5）。
+  - 扱いは 5 章 P5（わたくしは、このテストを 2 つに置き換える案を採る）。
+  - PERFORMANCE.md:3423 がこのテスト名を検知器として名指ししている。
+- `indexer/cache/tests/v11.rs` `v11_on_disk_format_is_stable`（:298-322）【赤になる】
+  - `golden_fixture`（cache/tests.rs:23-47）は全件 ASCII（Projects・app・Firefox・docs）。
+  - kana=true の側は `golden_v11_bytes(true)` の kana blob が空になり（オフセットは全部 0、マスクは全部 0）、`with_version(GOLDEN_V11_KANA, 11, 13)` と一致しない。
+  - kana=false の側は `with_version(GOLDEN_V11, 11, 13)` と一致するはず（kana の節が無く、他の列は不変）。
+  - 対処: v13 の kana あり golden を新たに凍結する（`GOLDEN_V13_KANA` など）。`GOLDEN_V11_KANA` は「旧い意味の kana を持つ凍結標本」として残し、`with_version(.., 11, 12)` で v12 の入力に使う（1.3）。
+  - 注意（⚠️）: fixture が全件 ASCII のままだと、新しい golden の kana blob は長さ 0 になる。kana の連結バイト列の非空の符号化を凍結しなくなる。
+    - 非 ASCII の名前を fixture に足すと、全 golden（v6 以前の凍結を含む）に波及しうる。`golden_fixture` は旧形式の凍結とは別の原文として使われているかを、着手時に確かめること。
+    - 波及するなら、kana あり golden 用に別の小さな fixture を持つ案がある。
+- v11.rs の `//!`（:1）と、:299-300 のコメント（「v12 は派生の列の意味だけを変えた版で…差は版のバイトだけ」）【散文】
+  - v13 では kana=true の差が版のバイトだけではなくなる。
+- 既存で、通る見込みのもの（確認のみ）:
+  - colfile/tests.rs `path_separator_in_the_kana_column_is_measured`（:198-212）
+    - fixture のうち「フォルダNNNNN」（i % 3 == 0）は非 ASCII なので、kana に数字が残る。`expect("fixture のかなは数字を含む")` は通る。
+  - colfile/tests.rs `rejects_invalid_utf8_in_each_arena`（:270-278）は KANA_BLOB の `len > 0` を前提にしている。フォルダ名の kana があるので通る。
+  - `rejects_short_columns`（:350-364）の KANA_MASKS / KANA_OFF は全件分残るので通る。
+  - search/tests/build.rs `kana_column_survives_chunked_parallel_merge`（:989-1034）
+    - 名前は全部カタカナなので通る。
+    - ただし期待値 `to_kana(&normalize_for_match(..))`（:1027）は旧規則の写しで、ASCII 名を混ぜたら偽になる。
+    - 空の要素が塊の境界を跨ぐ fixture（ASCII 名とカタカナ名を交互にする）にすれば、「空の要素を含む塊の底上げ」も通る（任意）。そのときは期待値を新規則で独立に書く。
+  - search/tests/migemo.rs `migemo_build_returns_on_halfwidth_marks_that_cannot_combine`（:520-531）
+    - "aﾞ" は非 ASCII（U+FF9E）なので kana "aﾞ" のまま。通る見込み。
+  - basic.rs:439-455（マイドキュメント）、engine.rs:585-615（ドキュメント）、incremental 系（かな名を主に検査）は通る見込み。
+  - `kana_search_no_false_positive_for_ascii_entry`（migemo.rs:188-201）
+    - 今も通る（"dokyu" → "どきゅ" は "Documents" の kana「どcうめんts」に含まれない）。変更後も通る。
+    - この検査は「ASCII 名に kana で当たらない」の弱い例でしかない（旧規則でも通る）。新規則を守る検知器にはならない。
+
+## 1.3 テスト（新設）→ 4 章
+
+## 1.4 規範文書・その他の文書
+
+- SPEC.md §4.1「検索方式」:119-120【必須・R3】
+  - 「（カタカナ名対応、漢字名は対象外）」に、ASCII の名前（照合用に正規化した名前が ASCII だけのもの）は対象外を足す。
+  - 例: 「ひらがな・カタカナを含む名前が対象。漢字は変換しない。照合用に正規化した名前が ASCII だけの名前（`workspace`・`Program Files`、アクセントを畳んで ASCII になる `Café` も）は対象外」。
+- SPEC.md §4.2「クエリ正規化」:139-143【推奨】「エントリのかな正規化名に中間部分一致する」
+  - ASCII 名にはかな正規化名が無い、の一句を足すか、§4.1 を指す（写しを増やさない）。
+- SPEC.md:82【⚠️ 要判断】「旧形式だったときは、ロード時にその場で現行形式へ書き戻す（索引の中身は変えない）」
+  - v12 → v13 は kana（派生の列）を変える。エントリは変えない。SPEC の語彙で「索引の中身」がエントリを指すなら真。kana も含むなら偽。5 章 P7。
+- SPEC.md:83 は真のまま（kana の列を持たない場合の書き戻し）。
+- SPEC.md:85 は真のまま（「索引の形式を上げた版への更新」は一般論。v12 → v13 では読めるが、全称にはなっていない）。
+- snotra-core/CLAUDE.md「IndexCache バージョン変更チェックリスト」の項 8（:86）【散文・推奨】
+  - 「線上表現を変えない版上げでは、直前の版の凍結バイト列の版の欄だけを差し替えて比べる」は、派生の列の値が fixture で変わる版上げ（今回の kana）を想定していない。
+  - 「fixture の値が変わるなら golden を凍結し直す」を足すか、v13 の kana golden の名前を書く。
+  - テスト名 `v11_on_disk_format_is_stable` を改名するなら、:86 の名指しも直す。
+- snotra-core/CLAUDE.md :34 と :109 は真のまま。項 3（:81）と項 4（:82）は今回の手順そのもの。
+- snotra-core/CLAUDE.md「indexer.rs の索引更新の契機」:108 は真のまま（列ファイルの旧版は `write_back_engine_in`）。
+- PERFORMANCE.md
+  - 容量の受け入れ条件（約 29 MiB 減・kana のオフセットとマスクは全件分残る）を実 index.bin で測る。新しい H2 として末尾に記録する（同文書「この文書へ記録するときの規約」の「新しい記録は…末尾へ独立した H2」「測った値がどこかから引用されうるなら…着地させる」）【推奨】。
+  - :2275-2277「ASCII 名でも `kana_lower_name != lower_name` になる」は、時系列の採否ログの中の記述。規約「既存の記述へ遡及して補完しない」「今も支えている値はコードの doc を正本にする」により書き換えない。歴史として真のまま（当時の規則の説明）。
+  - :3423（検知器の名指し）は、5 章 P5 でテストを消す・改名するなら名指しが存在しないものへ読者を送る。governance-docs「存在しなくなるものへ読者を送るか」に当たる。ログでも直すか、同名を残すかの判断が要る（⚠️）。
+- docs/architecture.md:285「kana スコア」の行は真のまま。docs/build-commands.md:281・:310 は真のまま（rederive_cost を撤去するなら :281 は消す・5 章 P6）。
+- src-tauri/src
+  - indexing.rs:181「kana 列は `index.bin` が持たなければ構築が足す」は真のまま。
+  - ime.rs:3 は無関係（IME の話）。
+  - 版の定数や v12 の写しは src-tauri には無い（grep で 0 件）。
+
+======================================================================
+2. 版上げのチェックリスト（snotra-core/CLAUDE.md:75-86）の各項目
+======================================================================
+
+1. colfile の列の並び・write・parse・LABELS へ足す
+   → 列は足さない。線上表現は不変なので、並び・write・LABELS は触らない。
+   → parse は、v12 を読む入口を足す（項 3 と同じ変更）。
+2. INDEX_CACHE_VERSION をバンプ → 12 → 13（cache.rs:56）。doc（:53-54）も。
+3. 直前の版を読む分岐を残す（列ファイルの版なら、その版の parse を残す）
+   → v12 用の解析の入口（kana を読まない）を colfile に置く。
+   → 現行版と線上表現が同じなので、実装は `parse` の中身を共有してよい。版の照合と kana の扱いだけを分ける。
+4. load_cache_in_with へ分岐を足し、`LoadCacheResult.version` に読めた版を入れる。直前の版は Write で現行版へ書き戻す（全件の Vec<AppEntry> を作り直さない）
+   → v12 の分岐を足す。version = 12。Write は `write_back_engine_in`（列から組んだ engine をそのまま書く）。
+   → kana は `set_kana` → `kana_arena_par` で 1 件ずつ導くので、全件の実体化は無い。
+5. 壊れた入力を与えるテスト（colfile/tests.rs）へ、足した列の壊れ方を 1 件ずつ
+   → 足した列は無いので、新しい壊れ方は無い。
+   → v12 の入口について、次を足すのが妥当。
+     - kana 以外の列の壊れは v12 でも拒む（既存の壊れ方の 1 つを v12 の入口に当てる）
+     - kana 列だけの壊れは v12 では拒まない（P3 の判断を固定する）
+6. 走査して建てる経路（new_with_cached_masks → save_columns_in）で足した列も伸ばす
+   → 列は足さない。kana の新規則は `kana_for_cached` → `kana_arena_par` → `entry_kana` で自動的に効く。
+   → `extend_with_path_entries` も `entry_kana` を通る。
+7. 直前の版を受け取る側を数え直す
+   (a) `cache_byte_breakdown_in` のチェーン → `INDEX_V12` を足す（breakdown.rs:144-146）。
+   (b) `load_cache_in_reports_the_version_it_actually_read`（cache/tests.rs:1534〜）
+       → v12 の分岐を足す（`with_version(GOLDEN_V11[_KANA], 11, 12)` を Skip で読み、version == 12）。
+       → 「現行版」の分岐（:1555-1564）は `INDEX_CACHE_VERSION` を見るので、そのまま 13 になる。
+   (c) 直前の版（v12）の凍結バイト列を load_cache_in 経由で読むテスト
+       → `with_version(GOLDEN_V11_KANA, INDEX_V11, INDEX_V12)` が v12 の凍結標本になる。
+       → v11.rs:299-300 が言うとおり、fixture に case folding で変わる字が無いので、v12 の実書き出しとバイト一致する。
+       → これを `load_cache_in_with`（Write / Skip × migemo）で読むテストを置く（4 章）。
+       → `try_deserialize_with_header` や `colfile::parse` の直呼びでは分岐選択を通らないので不可。
+8. golden bytes（`v11_on_disk_format_is_stable`。kana の節の有無の 2 つ）を更新
+   → kana なし: `with_version(GOLDEN_V11, 11, INDEX_CACHE_VERSION)` との比較がそのまま通る見込み。
+   → kana あり: 版の欄の差し替えでは足りない（fixture が全件 ASCII で、kana blob が空になる）。v13 の kana あり golden を凍結し直す。
+   → この項の散文（「線上表現を変えない版上げでは…版の欄だけを差し替えて比べる」）は今回の場合を覆わないので、追記を推奨（1.4）。
+
+項に無いが要るもの:
+- `CachedEntriesMiss` / `classify_cache_miss`（cache.rs:337-403）は、版の大小だけで分類する。v12 で config_hash が違えば `Older{found:12}`。変更不要（「分岐の一覧を写さない」形になっている）。
+- `tests/memory_footprint.rs`:305・:573 と `tests/path_query_cost.rs`:123-145 は定数を読むので変更不要。
+
+======================================================================
+3. 変更で偽になる散文
+======================================================================
+
+確実に偽になる、または既に偽で今回さらに離れるもの:
+- snotra-core/src/search.rs:148 `kana_lower_names` の doc「katakana→hiragana、ASCII はそのまま」（既に偽。今回さらに偽）
+- snotra-core/src/search/build.rs:193-195 `entry_kana` の doc（規則の記述が足りなくなる。「表示名を照合用に正規化してからひらがなへ」だけでは、ASCII の空が読めない）
+- snotra-core/src/indexer/cache.rs:53-54 `INDEX_CACHE_VERSION` の doc（v13 の理由が無い）
+- snotra-core/src/indexer/cache.rs:1158-1165 旧版の分岐のコメント（v12 を読む分岐の存在を書いていない。「v11 は導き直して書き戻せるが…分岐を置いていない」の隣に、v12 は置いた、が要る）
+- snotra-core/src/indexer/cache.rs:1009-1010 `write_back_engine_in` の doc（用途が「kana を持たない列ファイルへの kana の補完」だけ）
+- snotra-core/src/indexer/cache/breakdown.rs:142-143（v11 だけを旧版として挙げる）
+- snotra-core/src/indexer/cache/tests/v11.rs:299-300（「凍結 v11 との差は版のバイトだけ」。kana あり側で偽）、:1 の `//!`（v12 の読みを持つなら範囲が変わる）
+- snotra-core/src/indexer/colfile.rs `//!` :22-25（「kana の列も測る」。v12 の入口では測らない、を採るなら精度が要る）
+- SPEC.md §4.1 :119-120（ASCII 名を対象外と書いていない・R3）
+- snotra-core/CLAUDE.md:86 チェックリスト項 8（今回の場合を覆わない。テスト名を変えるなら名指しも）
+
+判断次第で偽になるもの（⚠️）:
+- snotra-core/src/indexer/cache.rs:9-11 `//!`「旧版を読んだ起動は中身を変えないまま現行版で書き直す」（kana を「中身」に含めるなら偽）
+- SPEC.md:82「（索引の中身は変えない）」（同上）
+- PERFORMANCE.md:3423（P5 でテストを消す・改名するなら、検知器の名指しが宙に浮く）
+- SPEC.md §4.2 :139-141（「エントリのかな正規化名」。ASCII 名に無いことを言わなくても字面は真。ただし読み手は全エントリにあると読む）
+
+真のまま（確認済み）:
+- snotra-core/CLAUDE.md :33・:34・:108・:109、`LegacyUpgrade` の doc（cache.rs:928-936）、`INDEX_WRITE_LOCK` の doc（cache.rs:1272-1288）、`load_cache_in_with` の doc（:1109-1112）、build.rs の `//!`（:9-14）、scoring.rs:346-347、query_plan.rs:128-129、docs/architecture.md:266・:284-287、src-tauri/src/indexing.rs:181、SPEC.md:83・:85
+- PERFORMANCE.md:2275-2277（時系列ログ。規約で遡及しない）
+
+======================================================================
+4. 必要なテスト（境界条件込み）
+======================================================================
+
+## 4.1 導出の規則（R1）
+- T1 entry_kana の規則（エンジンの kana 列で見る。`entry_kana` は private なので search/tests からは列で確かめる）
+  - ASCII 名 "workspace"・"Program Files"・"pipe" → kana は ""
+  - 生の名前は非 ASCII だが、正規化すると ASCII になる名前 → ""。述語が「正規化後」であることを固定する。生の名前で判定する変異を赤にする。
+    - "Café"（アクセントを畳む）
+    - "Program\u{00A0}Files"（NBSP を空白へ）
+    - 全角空白を含む ASCII 名
+  - かな・カタカナ名 "ドキュメント" → "どきゅめんと"（不変）
+  - 混在名 "workspaceメモ" → 非 ASCII なので従来どおり to_kana（"をrksぱけめも" 相当）。5 章 P4 の判断を固定する。期待値は `to_kana` で書く。
+  - 空の名前 "" → ""（従来も "" のはず）
+  - 3 経路で同じ結果になること:
+    - `new_with_migemo`（Wave 1／ツリー経路）
+    - `new_with_cached_masks`（`kana_for_cached` の塊並列）
+    - `extend_with_path_entries`（PATH の末尾）
+    - 既存の A/B（search/tests/build.rs の `assert_engines_agree`）の fixture に ASCII 名とかな名の両方があれば、A/B が新規則でも一致することを確かめる。
+- T2 受け入れの挙動（migemo 有効・3 モード）
+  - "pake" → "workspace" に当たらない。"fuxi" → "Program Files" に当たらない。issue の 2 例。
+    - 旧規則では当たることを、テスト内で前提として確かめる。例: `to_kana(normalize_for_match("workspace"))` が `to_kana("pake")` を含む。前提が崩れたら検査が空虚になる。
+  - "kafe" → "Café" に当たらない（正規化後の判定）。
+  - "dokyu" → "ドキュメント" に当たる（不変）。
+  - 名前の直接一致は不変（"work" → "workspace"）。
+- T3 列の形（容量の受け入れ条件の構造的な部分）
+  - 全件 ASCII の索引を migemo 有効で建てると、次のとおりになる。
+    - `kana_lower_names.len() == n`、`kana_char_masks.len() == n`（オフセットとマスクは全件分残る）
+    - kana の連結バイト列は長さ 0
+    - `columns_ref().kana` は `Some`（`is_empty()` は件数で判定する：index_tree.rs:181-183）
+  - 列ファイルに書いて `parse` すると `kana` が `Some` になる（kana_of の「3 列とも長さ 0」には当たらない。オフセット列は (n+1)*4 バイト）。
+  - 【重要な境界】全件 ASCII・migemo 有効の v13 を `Write` で 2 回読んでも、2 回目の `upgrade_save` が `None`（kana の書き戻しを毎起動繰り返さない）。
+  - 0 件の索引は、現行の `engine.len() > 0` ガード（cache.rs:1137）の範囲。v12 の分岐で 0 件を書き戻したあとに次の起動で再び書かないことも見る。
+
+## 4.2 v12 の読み（R2）
+入力は `with_version(GOLDEN_V11_KANA, INDEX_V11, INDEX_V12)`（旧い意味の kana を持つ v12）と `with_version(GOLDEN_V11, INDEX_V11, INDEX_V12)`（kana なし v12）。
+`load_cache_in_with` を通す（チェックリスト 7(c)）。
+
+- T4 v12・kana あり × migemo 有効 × Write
+  - `Some`（全走査しない＝cache-miss でない）
+  - `upgrade_save.is_some()`、`version == 12`
+  - ファイルが v13 になる（peek_version）
+  - built_at（1_700_000_000）と config_hash（12345）を持ち越す
+  - 書き戻したバイト列 == 新 golden（v13・kana あり）。kana 以外の列がバイト一致し、kana が新規則で導き直されたことを 1 回で見る。
+  - 返った material を `from_material(true)` で組むと、ASCII 名の kana は空。
+- T5 v12・kana あり × migemo 無効 × Write
+  - v13・kana なしで書き戻す。バイト列 == `with_version(GOLDEN_V11, 11, 13)`
+  - `upgrade_save.is_some()`（migemo 無効でも昇格する。P1）
+- T6 v12・kana なし × migemo 有効 × Write → v13・kana あり（新規則）で書き戻す
+- T7 v12・kana なし × migemo 無効 × Write → v13・kana なしで書き戻す。現行版の分岐の条件を写す変異（migemo 無効では書き戻さない）を赤にする。
+- T8 v12・kana あり × Skip
+  - 読める。`upgrade_save.is_none()`。ファイルのバイトは不変
+  - `from_material(material, true)` の kana が新規則（ASCII 名は空）。v12 の旧 kana を `from_columns` へ通してしまい、`set_kana` の `len()==n` で残る変異を赤にする（advisor 指摘・5 章 P2）。
+  - `load_cached_material_in`（走査しない再構築の入口）でも同じ。
+- T9 書き戻しの後の 2 回目の Write は `version == INDEX_CACHE_VERSION`・`upgrade_save.is_none()`（昇格が 1 回で終わる）
+- T10 v12 で config_hash が違う → `None`。ファイルは不変。
+- T11 壊れた v12
+  - 末尾を切り詰める、kana 以外の列を壊す → `None`。ファイルは不変（Write でも書き換えない）。
+  - kana の列だけを壊した v12 → P3 の判断どおり。わたくしの案では、読めて kana は導き直される。
+- T12 v11 は従来どおり cache-miss（既存 `frozen_v10_and_v11_are_cache_misses_and_are_not_rewritten` が持つ）。v12 の入口が v11 を受けないこと（版の照合を緩めすぎる変異）を同じテストで見る。
+- T13 `load_cache_in_reports_the_version_it_actually_read` に v12 → 12 を足す（7(b)）
+- T14 `cache_byte_breakdown_in` が v12 を読み、`version == 12`・`residual == 0`（7(a)。既存 `breakdown_still_reads_the_frozen_v11` と同形）
+- T15 golden（項 8）
+  - `golden_v13_bytes(false) == with_version(GOLDEN_V11, 11, 13)`
+  - `golden_v13_bytes(true) == GOLDEN_V13_KANA`（新しい凍結）
+- T16 PATH の末尾 × v12（任意）
+  - `mapped_index_with_path_tail_matches_an_owned_build`（v11.rs:253-279）と同形で、v12 を Skip で読んで PATH を足した索引が、所有で建てた索引と同じ結果を返す（kana の節の有無 × migemo）。
+  - 旧 kana の混入と PATH の末尾の kana の規則のずれを、まとめて見る。
+
+## 4.3 置き換えが要る既存テスト
+- `kana_match_skips_latin_bitmask_prefilter_in_every_mode` → 5 章 P5。
+- `v11_on_disk_format_is_stable` → T15。
+
+======================================================================
+5. 判断が分かれうる点
+======================================================================
+
+P1 v12 の Write を無条件に書き戻すか
+- 判断: 無条件に書き戻す（migemo の有無・件数を問わない）。
+- 根拠:
+  - 補足の決定に「起動時に v13 として書き戻す」とある。
+  - 現行版の分岐の条件（cache.rs:1137：migemo && kana なし && 件数 > 0）は「kana の補完」の条件で、「版の昇格」の条件ではない。
+  - 写すと、migemo 無効・0 件の v12 が永久に v12 のまま残り、毎起動 v12 の分岐を通る。
+- migemo 無効で kana 付きの v12 を読んだときは、kana を書かない（v13・kana なし）。ファイルの kana は migemo を有効にして建てたときだけ持つ（colfile.rs:17、search.rs:149-151）。
+
+P2 旧 kana をどこで落とすか
+- 判断: v12 の解析の出口（colfile 側で kana を読まない）で落とし、`from_columns` へは常に `kana: None` で渡す。Write/Skip の分岐より前。
+- 根拠: `set_kana` は `kana_lower_names.len() == n` で早期 return する（build.rs:652）。旧 kana が `from_columns` を通ると、Skip（`load_cached_material`、昇格の保存に失敗した後の読み直し）で旧い意味の kana が検索に使われる。
+- 形は `LegacyRead` の doc（cache.rs:1036-1043）の「旧版の派生の列は運ばない。運ばない形にしてあるので、旧い意味の列を索引へ入れる経路は書けない」と同じ。
+
+P3 v12 の kana 3 列を検証するか、`any_name_has_path_sep` に含めるか
+- 判断: 中身は検証しない。フラグにも含めない。目次の範囲検査（`header_layout`）は全列に効くので残る。
+- 根拠: 捨てる値を検証して cache-miss にすると、全走査を招くだけで得るものが無い。旧 kana をフラグに含めても、偽陽性で照合を飛ばせなくなるだけ（正しさは壊れない）。
+- ⚠️ 反対の立場: 「ファイルのどこかが壊れていれば全体を信じない」という保守的な方針もありうる。現行の `parse` の思想（全件を検証してから使う）は「使う値」についての規約なので、捨てる列には及ばないと読んだ。
+
+P4 判定の述語（どの名前が「ASCII」か）
+- 判断: `normalize_for_match(name).is_ascii()`。issue の文言どおり。
+- 根拠:
+  - 1) issue が「照合用に正規化した名前」と明記している。
+  - 2) ラテンの prefilter の `name_char_mask` が同じ文字列の `is_ascii()` で `u64::MAX` かどうかを分ける（query.rs:176、lower_names は compute_wave1:120 で `normalize_for_match(&e.name)`）。述語を揃えると P5 の性質がきれいに成り立つ。
+- 帰結:
+  - "Café" は kana を持たない。
+  - 混在名（"workspaceメモ"・"README.txt のコピー"）は従来どおり全体を to_kana するので、ASCII 部分のローマ字由来のかなが残る（例: "workspaceメモ" は "pake" に当たる）。
+  - issue の受け入れ条件は ASCII 名に限っているので範囲外と判断した。ただし誤一致の型は同じなので、所見として報告する（⚠️ 後続 issue の候補。ASCII の連なりだけを to_kana から外す案は、kana の位置がずれて score の byte_pos も変わるので、別に設計が要る）。
+
+P5 `kana_match_skips_latin_bitmask_prefilter_in_every_mode` の扱いと、prefilter の kana の腕
+- 事実:
+  - 変更後、prefilter の `kana_match` の腕（scoring.rs:611-614）は棄却を左右しなくなる。kana が非空のエントリは必ず latin を通る。kana が空のエントリは kana の腕が偽。
+  - `kana_char_masks` は検索の結果に影響しない列になる（候補を通す方向にしか働かず、通す候補は latin が既に通している）。
+- 判断:
+  - 列と腕の撤去は、受け入れ条件（「kana のオフセットとマスクの列は全件分残る」）と線上表現の不変に反するので、この issue ではしない。所見として報告し、後続 issue の候補とする（⚠️）。
+  - テストは、この状況が作れなくなったので、元の意図（kana で当たる候補を prefilter が棄却しない）を次の 2 本に置き換える案を採る。
+    - (a) かな名で、ラテンの mask を満たさないクエリでも kana で当たる（3 モード）。例: "ちゃっと" に "chatto" と "tyatto" の両方が当たる。
+      - 名前は非 ASCII なので latin を通るが、腕を消す変異では落ちない。変異で赤になる形ではなくなる、と doc に書く。
+    - (b) ASCII 名に kana が無いこと（T2）。
+  - 同名で残すと名前が嘘になるので、改名する。その場合は PERFORMANCE.md:3423 の名指しを直すか（ログでも「存在しなくなるものへ読者を送る」）、注記を足す（⚠️ 要合意。PERFORMANCE.md の「遡及しない」規約と governance-docs の「存在しなくなるものへ読者を送らない」がぶつかる）。
+
+P6 rederive_cost.rs の撤去条件に当たるか
+- rederive_cost.rs の `//!`「撤去条件」は「派生の列の導き直しを製品に入れる PR…で消す」と書いている。
+- 判断: 当たらないと読む（⚠️）。
+- 根拠:
+  - この PR が製品に入れるのは kana の導き直しだけで、照合用の名前 2 本・マスク 2 本の導き直し（#1640 の本体）は入らない。
+  - #1640（OPEN）の「やること 3」が撤去を持っている。
+  - issue #1658 自身が「#1640 の経路のうち、kana の分」と書いている。
+- 当たると読む場合の撤去対象: そのファイル・`tests.rs` の `mod rederive_cost;`・Cargo.toml の dev-dependencies の `windows`・CLAUDE.md のモジュール構成の記載（:21）・docs/build-commands.md:281。
+
+P7 「索引の中身は変えない」（SPEC.md:82・cache.rs:10）を直すか
+- 判断: 直す（「エントリは変えない」へ精度を上げる）。
+- 根拠: v12 → v13 は kana（索引が持つ派生の列）を変える。読み手が「書き戻しは検索結果を変えない」と読むと偽になる（ASCII 名の kana 一致が消える）。
+- ⚠️ SPEC の語彙で「索引の中身」がエントリだけを指すなら直さなくてよい。SPEC.md の他の用例は、範囲の都合で数え切っていない。
+
+P8 golden の作り方
+- 判断: kana あり golden（v13）を新しく凍結する。`GOLDEN_V11_KANA` は v12 の入力標本として残す。
+- ⚠️ fixture が全件 ASCII のままだと、凍結した kana blob が長さ 0 になる。kana の非空の符号化が golden で守られなくなる。
+  - kana あり golden 用に非 ASCII 名を 1 件含む別の fixture を持つほうが、項 8 の目的（符号化の凍結）に適う。
+  - その場合、v12 の入力標本（`GOLDEN_V11_KANA` の版替え）とは fixture が別になる。T4 の「書き戻したバイト列 == 新 golden」は使えなくなり、列ごとの比較に替わる。どちらを採るかは実装者の判断。
+
+P9 容量の受け入れ条件の測り方
+- 「約 29 MiB」は実 index.bin でしか測れない（CI 不可）。
+- `cache_byte_breakdown_in` の行「kana_lower_names（連結バイト列）」を v12 と v13 で比べ、他の行（オフセット・マスクを含む）が不変であることを示す。
+- 結果を PERFORMANCE.md の末尾へ H2 として記録する。
+- 「容量の減り方は kana の連結バイト列の分だけ」は、T3（構造：オフセットとマスクは全件分）で CI 上は構造的に守り、額は手元計測で示す。
+
+======================================================================
+6. 確かめられなかった範囲（⚠️）
+======================================================================
+- `formal/` の `-- 対応:` が kana の関数（`entry_kana`・`skips_kana_match`・prefilter の kana の腕）を名指ししているか。grep の範囲制限で見ていない。
+  - scoring.rs:385 は `formal/Snotra/Search/SkipName.lean` の `skip_kana_sound` を、:407 は `Prefilter.lean` の `prefilter_sound` を指している。
+  - `entry_kana` を変えても `skips_kana_match` / `latin_mask_passes` の本体は変えないので、指紋は動かない見込み。
+- snotra-settings の migemo の説明文（「ローマ字検索」の UI 文言・i18n）が「ASCII 名にも当たる」と読める書き方をしているか。範囲外のため見ていない。
+- docs/glossary.md に kana / ローマ字検索の語があるか。docs の grep では kana / ローマ字 / migemo の出現は architecture.md・build-commands.md・design/ だけだった。
+- 実 index.bin での容量（P9）と、v12 → v13 の昇格にかかる起動時間。
+  - set_kana（`kana_arena_par`）の全件ぶん＋書き出し。#1638 の計測が kana 2 列込みで「全走査の 1/19〜1/40」と記録していると #1640 本文にある。PERFORMANCE.md の該当節そのものは読んでいない。

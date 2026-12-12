@@ -349,7 +349,7 @@ fn ja(key: TrKey) -> &'static str {
         TrKey::DialogSelectFolder => "フォルダを選択",
         TrKey::HeadingExclusions => "除外",
         TrKey::ExclusionDescription => {
-            "当てはまるフォルダの中は、どのスキャン対象でもインデックスに入りません（フォルダ自身は残ります）。スキャン対象に登録したフォルダとその上のフォルダには効かないので、除外したフォルダの中に登録したスキャン対象はそのままスキャンされます。"
+            "インデックスに入れないフォルダを指定します。スキャン対象に登録したフォルダは、除外したフォルダの中にあってもスキャンされます。"
         }
         TrKey::LabelNoExclusions => "除外が設定されていません。",
         TrKey::ExcludeKindName => "名前",
@@ -619,7 +619,7 @@ fn en(key: TrKey) -> &'static str {
         TrKey::DialogSelectFolder => "Select folder",
         TrKey::HeadingExclusions => "Exclusions",
         TrKey::ExclusionDescription => {
-            "The contents of matching folders are left out of the index for every scan target (the folder itself stays). Exclusions do not apply to a registered scan target or the folders above it, so a scan target registered inside an excluded folder is still scanned."
+            "Folders to keep out of the index. A folder registered as a scan target is still scanned, even inside an excluded folder."
         }
         TrKey::LabelNoExclusions => "No exclusions configured.",
         TrKey::ExcludeKindName => "Name",

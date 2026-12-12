@@ -961,6 +961,29 @@ mod tests {
         );
     }
 
+    // 不変条件: 一覧の行の本文は、長くても右側のボタンに重ならない（`style::list_item`）。
+    // 行の高さだけは見ていない——本文が何行に折り返されるかは確かめない。
+    #[test]
+    fn kittest_long_list_item_does_not_overlap_its_button() {
+        use snotra_core::exclude::{ExcludeKind, ExcludeRule};
+        let tr = Tr(Language::En);
+        let long = format!("C:\\{}", ["averyverylongfoldername"; 30].join("\\"));
+        let mut config = en_config();
+        config.paths.exclude = vec![ExcludeRule::new(ExcludeKind::Path, &long).unwrap()].into();
+        let mut harness = en_harness(config);
+        harness.state_mut().active_tab = TabId::Index;
+        settle(&mut harness);
+
+        let body = harness.get_by_label(&long).rect();
+        for button in harness.get_all_by_label(tr.t(TrKey::BtnEdit)) {
+            assert!(
+                !body.intersects(button.rect()),
+                "本文 {body:?} がボタン {:?} に重なる",
+                button.rect()
+            );
+        }
+    }
+
     // 不変条件: 除外のモーダルは、読めない値では保存せず閉じない。直せば保存して閉じる。
     #[test]
     fn kittest_exclude_modal_rejects_an_invalid_value() {

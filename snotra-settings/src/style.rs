@@ -128,8 +128,8 @@ pub fn section_gap(ui: &mut egui::Ui) {
 }
 
 /// 副次テキスト行（Caption + [`TEXT_SECONDARY`]）。説明文・メタ・ヒントの規範。
-pub fn hint(ui: &mut egui::Ui, text: &str) {
-    ui.label(egui::RichText::new(text).small().color(TEXT_SECONDARY));
+pub fn hint(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.label(egui::RichText::new(text).small().color(TEXT_SECONDARY))
 }
 
 /// 2 カラムのラベル/値グリッド（`num_columns(2).spacing([8,4])`）。
@@ -153,18 +153,26 @@ pub fn danger_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
 
 /// リスト行の規範スキャフォールド: 本文を左、アクションを右寄せ、末尾に区切り線。
 ///
-/// 中身は `body` / `actions` クロージャに委ね、構造（horizontal + 左 vertical +
-/// 右 `right_to_left` + 末尾 separator）だけを統一する。`actions` の戻り値を返す。
+/// 中身は `body` / `actions` クロージャに委ね、構造（右 `right_to_left` のアクション +
+/// 残りの幅の本文 + 末尾 separator）だけを統一する。`actions` の戻り値を返す。
+///
+/// アクションを先に置き、本文には残りの幅だけを渡す。本文を先に置くと、長い本文の後ろに
+/// 残った幅へアクションが押し込まれ、重なる。本文は残りの幅で折り返す。
 pub fn list_item<R>(
     ui: &mut egui::Ui,
     body: impl FnOnce(&mut egui::Ui),
     actions: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
+    // `horizontal` は行の高さを 1 行分に絞る。縦の親で直に `right_to_left` を開くと、
+    // 残りの高さ全体が行になり、アクションがその中央へ落ちる。
     let result = ui
         .horizontal(|ui| {
-            ui.vertical(body);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions)
-                .inner
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let result = actions(ui);
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), body);
+                result
+            })
+            .inner
         })
         .inner;
     ui.separator();

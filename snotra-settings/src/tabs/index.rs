@@ -2,7 +2,8 @@
 
 use snotra_core::config::{Config, ExcludeKind, ExcludeRule, ScanPath};
 use snotra_core::exclude::{
-    ExcludePresetId, ExcludeRuleError, contains_rule, exclude_presets, missing_preset_rules,
+    ExcludePreset, ExcludePresetId, ExcludeRuleError, contains_rule, exclude_presets,
+    missing_preset_rules,
 };
 
 use crate::i18n::{Tr, TrKey};
@@ -316,6 +317,22 @@ fn exclusions_section(ui: &mut egui::Ui, config: &Config, state: &mut IndexTabSt
     }
 }
 
+/// 候補が足す除外の件数を、種類ごとに言う（例「フォルダ名 3 件」）。中身はツールチップで見せる。
+fn exclude_preset_summary(preset: &ExcludePreset, tr: &Tr) -> String {
+    let rules = preset.rules();
+    [
+        (ExcludeKind::Name, TrKey::ExcludePresetCountName),
+        (ExcludeKind::Path, TrKey::ExcludePresetCountPath),
+    ]
+    .into_iter()
+    .filter_map(|(kind, key)| {
+        let n = rules.iter().filter(|rule| rule.kind() == kind).count();
+        (n > 0).then(|| tr.t_params(key, &[("n", &n.to_string())]))
+    })
+    .collect::<Vec<_>>()
+    .join("  ")
+}
+
 /// よく使う除外の候補。押すと未登録の分だけを足す。全部が登録済みなら押せない。
 fn exclude_presets_section(ui: &mut egui::Ui, config: &mut Config, tr: &Tr) {
     style::section_heading(ui, tr.t(TrKey::HeadingExcludePresets));
@@ -326,19 +343,21 @@ fn exclude_presets_section(ui: &mut egui::Ui, config: &mut Config, tr: &Tr) {
     for preset in exclude_presets() {
         let missing = missing_preset_rules(preset, &config.paths.exclude);
         ui.push_id(("exclude_preset", preset.id as u8), |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
+            style::list_item(
+                ui,
+                |ui| {
                     ui.label(tr.t(exclude_preset_label(preset.id)));
-                    style::hint(ui, &preset.rules.join("  "));
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    style::hint(ui, &exclude_preset_summary(preset, tr))
+                        .on_hover_text(preset.rules.join("\n"));
+                },
+                |ui| {
                     if missing.is_empty() {
                         ui.add_enabled(false, egui::Button::new(tr.t(TrKey::LabelAlreadyAdded)));
                     } else if ui.button(tr.t(TrKey::BtnAddPreset)).clicked() {
                         to_add = missing;
                     }
-                });
-            });
+                },
+            );
         });
     }
     config.paths.exclude.extend(to_add);
@@ -511,6 +530,18 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
     use snotra_core::config::Language;
+
+    // 不変条件: 候補の要約は、種類ごとの件数を言い、件数の無い種類は言わない。
+    #[test]
+    fn exclude_preset_summary_counts_rules_by_kind() {
+        let tr = Tr(Language::En);
+        let summary = |id| {
+            let preset = exclude_presets().iter().find(|p| p.id == id).unwrap();
+            exclude_preset_summary(preset, &tr)
+        };
+        assert_eq!(summary(ExcludePresetId::VersionControl), "Folder names: 3");
+        assert_eq!(summary(ExcludePresetId::Temp), "Paths: 1");
+    }
 
     #[test]
     fn built_at_is_rendered_as_a_local_datetime() {

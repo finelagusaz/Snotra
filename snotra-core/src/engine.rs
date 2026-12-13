@@ -265,7 +265,7 @@ impl Engine {
     }
 
     /// 起動を記録し、履歴のビット列（#1664）を合わせる。新しい末尾セグメントが増えたときだけ
-    /// 全件の走査が乗る（ウィンドウは起動の後で隠れている。増えなければ集合の引きだけで戻る）。
+    /// 全件の走査が乗る（打鍵の後の検索ではなく、起動の記録の時点で払う。増えなければ集合の引きだけで戻る）。
     pub fn record_launch(&mut self, path: &str, query: &str) {
         self.history.record_launch(path, query);
         self.search_engine.sync_history_bits(&self.history);

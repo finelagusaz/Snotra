@@ -484,17 +484,6 @@ impl SearchEngine {
         results
     }
 
-    /// 「最近起動した」候補。**呼び出し元はいずれも明示の操作である**——`/r` スラッシュコマンド（`src-tauri` の `launcher_controller`）とトレイの履歴メニュー。
-    ///
-    /// **ウィンドウを開くたび・クエリを消すたびには走らない。** [`Self::search_with_options`] は
-    /// 空クエリに対して `Vec::new()` を返すだけで、ここを呼ばない。
-    /// この一行が「全件走査が毎回のウィンドウ表示に乗る」という誤読を 2 度招いたので、頻度を
-    /// 推測させない形にしてある——**頻度を書くなら呼び出し元を名指しする。**
-    ///
-    /// **照合表は探す側（履歴・高々 `max_results` 件）で組む。** 探される側（全エントリ）で
-    /// 組むと索引の規模に比例した確保が毎回走り、312,377 エントリで 65.4 ms を実測した
-    /// （`recent_launches` が返すのは既定 8 件である）。走査は 1 パスで、キーは
-    /// [`scoring::with_normalized_key`] が導出する。
     /// 履歴のビット列を `history` に合わせる（[`Self::sync_history_tails`]）。
     ///
     /// 検索の入口が毎回同期するので、呼ばなくても結果は変わらない。**呼ぶのは、全件の走査を
@@ -548,6 +537,17 @@ impl SearchEngine {
         self.history_bits.bits[i / 64] >> (i % 64) & 1 == 1
     }
 
+    /// 「最近起動した」候補。**呼び出し元はいずれも明示の操作である**——`/r` スラッシュコマンド（`src-tauri` の `launcher_controller`）とトレイの履歴メニュー。
+    ///
+    /// **ウィンドウを開くたび・クエリを消すたびには走らない。** [`Self::search_with_options`] は
+    /// 空クエリに対して `Vec::new()` を返すだけで、ここを呼ばない。
+    /// この一行が「全件走査が毎回のウィンドウ表示に乗る」という誤読を 2 度招いたので、頻度を
+    /// 推測させない形にしてある——**頻度を書くなら呼び出し元を名指しする。**
+    ///
+    /// **照合表は探す側（履歴・高々 `max_results` 件）で組む。** 探される側（全エントリ）で
+    /// 組むと索引の規模に比例した確保が毎回走り、312,377 エントリで 65.4 ms を実測した
+    /// （`recent_launches` が返すのは既定 8 件である）。走査は 1 パスで、キーは
+    /// [`scoring::with_normalized_key`] が導出する。
     pub fn recent_history(&self, history: &HistoryStore, max_results: usize) -> Vec<SearchResult> {
         // recent_launches() は正規化済みキーを返すため、照合側も同じ正規化を通した値で引く。
         let recent = history.recent_launches(max_results);

@@ -69,7 +69,7 @@
 
 ### Phase 3: 計測と記録
 
-- [ ] GPD で基準と交互に `match_cost`・`path_query_cost`（6 本ずつ）・`bench:startup`（基準と交互）を測る（受け入れ条件 1〜3）
+- [x] GPD で基準と交互に `match_cost`・`path_query_cost`（6 本ずつ）・`bench:startup`（基準と交互）を測る（受け入れ条件 1〜3）
 - [ ] HAL9000 で同じ 2 本を基準と交互に測る（受け入れ条件 4）
 - [ ] `PERFORMANCE.md` に末尾の H2 として記録する（出所: 日付・機体・規模・版・標本数）
 
@@ -126,3 +126,8 @@
 - 未検証: HAL9000 での同期の額とロック保持（受け入れ条件 4 で測る）
 - check スキル: なし（永続形式を変えない・UI モードを変えない。新しい関数の重複は `/implement` の `/dry-check` で、同期の競合は `/race-check` で見る）
 - 散文の全件列挙: 該当なし（`prose:sweep` は Step 2b で走る。Step 2 を使った）
+
+## 実装の記録
+
+- 3a check: `/race-check` — `npm run race:boundaries -- --base origin/main` は ①〜⑧ すべて 0 件。`sync_history_tails` の rayon 走査は語ごとに別の `&mut u64` へ書くだけで、スレッドをまたぐ状態は `&mut SearchEngine`（製品では engine lock の中）に閉じる。[非該当]。`/dry-check` — 末尾の照合は `scoring::tail_in` 1 本を `may_hit_slow` と同期が共有する。ビットの読み（`bits[i / 64] >> (i % 64) & 1`）は製品の `may_hit` とテスト用の `history_bit` の 2 か所で、後者は `#[cfg(test)]`。重複の指摘なし
+- ラウンド 1（fa0b44b・GPD）: verify:tree red（`cargo test -p snotra-core` の 1 件 `history_bits_cover_entries_added_by_path_merge`。足す前の検索と同じクエリで incremental の候補が使い回され、足した件が候補に入らない。テストの欠陥で、製品は PATH の件を最初の検索より前にしか足さない。`extend_with_path_entries` が incremental の状態を捨てないのは main からの形で、この PR では触らない）。委譲レビュー Critical 0・High 0・Medium 2（上のテスト／`sync_history_bits` が `recent_history` の doc と本体の間に挟まった）・Low 2（`PERFORMANCE.md` の記録がまだ無い／`record_launch` の doc の「ウィンドウは隠れている」が未検証）。すべて直した（テストは足す前を同期にする・doc を移す・記録を足す・文言を弱める）。主の変異 4 件はすべて赤（(c) は直したテストで赤を確認）。委譲先の変異 10 件のうち生き残り 5 件: PartialEq の key 連言・extend のリセットだけの削除は設計どおりの冗長、`from_material`・`record_launch` の同期の削除は性能だけの退行（`bench:startup` の `engine_build` で見える）、`covered.extend` の削除は性能だけの退行で、T3 に「覆った末尾を覚えている」の assert を足して捕まえる形にした

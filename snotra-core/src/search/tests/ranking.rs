@@ -686,6 +686,14 @@ fn history_bits_match_slow_answer_after_sync() {
         0 < hits && hits < n,
         "前提: 立つ件と立たない件の両方がある（{hits}/{n}）"
     );
+    // 覆った末尾を覚えている（覚えないと、次の同期が毎回全件を走査し直す。結果は変わらないので、
+    // 挙動のテストでは捕まらない）。
+    for t in lookup.tails() {
+        assert!(
+            engine.history_bits.covered.contains(*t),
+            "覆った末尾を忘れた: {t}"
+        );
+    }
 }
 
 /// 同期の後に履歴へ新しい末尾が載ると、次の検索がその件に履歴の加点を与える（起動・フォルダの展開）。
@@ -755,7 +763,7 @@ fn history_bits_left_set_after_prune_do_not_change_results() {
     assert_eq!(got[1].1, "C:\\b\\beta.exe", "消えた加点が残った: {got:?}");
 }
 
-/// PATH エントリを足した後の検索で、足した件が履歴の加点を受ける。末尾は足す前の検索で
+/// PATH エントリを足した後の検索で、足した件が履歴の加点を受ける。末尾は足す前の同期で
 /// 覆わせておく（覆った末尾を新しい件へ当て直さないと、加点が外れる）。
 #[test]
 fn history_bits_cover_entries_added_by_path_merge() {
@@ -765,7 +773,10 @@ fn history_bits_cover_entries_added_by_path_merge() {
     ]);
     let mut history = crate::history::HistoryStore::empty();
     history.record_launch("C:\\p\\tool.exe", "");
-    let _ = ranked(&mut engine, "tool", &history);
+    // 末尾を覆わせるのは検索ではなく同期で行う。同じクエリを検索すると、PATH の件を足した後の
+    // 検索が前回の候補を使い回し、足した件がそもそも候補に入らない（製品では PATH の件を足すのは
+    // 最初の検索より前に限る・`SearchEngine::from_material`）。
+    engine.sync_history_bits(&history);
 
     engine.extend_with_path_entries(&[hist_entry("tool", "C:\\p\\tool.exe", false)], false);
     let got = ranked(&mut engine, "tool", &history);

@@ -235,6 +235,117 @@ fn path_query_results_are_identical_to_a_fresh_engine() {
     );
 }
 
+/// パスクエリで前回の候補を使い回す（#1669）試験の索引。区切りの種類・NFC と NFD・連続スペース・
+/// 大文字の Σ・`¥` が読む `\` を混ぜ、rayon の分割（`MIN_PAR_CANDIDATES`）と収集の上限
+/// （`IncrementalCache::candidate_cap`）を跨ぐ件数にする。
+fn path_reuse_entries() -> Vec<AppEntry> {
+    let dirs = [
+        "C:\\Users\\fine\\Docs",
+        "C:\\Users\\fine\\Desktop",
+        "C:\\Program Files\\App",
+        "C:\\My  Tools",
+        "D:\\caf\u{e9}\\x",
+        "D:\\cafe\u{301}\\y",
+        "C:\\\u{3a3}\u{391}\u{3a3}\\s",
+        "C:/Users/fine/slash",
+        "E:\\\u{600}\\z",
+    ];
+    let names = [
+        "chrome",
+        "code",
+        "users",
+        "Docs",
+        "caf\u{e9}",
+        "tool",
+        "\u{600}x",
+    ];
+    (0..3 * MIN_PAR_CANDIDATES)
+        .map(|i| {
+            let dir = dirs[i % dirs.len()];
+            let name = names[(i / dirs.len()) % names.len()];
+            AppEntry {
+                name: format!("{name} {i}"),
+                target_path: format!("{dir}\\f{}\\{name}{i}.lnk", i % 5),
+                is_folder: i % 7 == 0,
+            }
+        })
+        .collect()
+}
+
+/// パスクエリを 1 文字ずつ伸ばし・縮め・モードを替える列で、どの打鍵の結果も前回の状態を
+/// 持たない engine と順序込みで一致する（#1669・`SPEC.md`「4.2.1」）。
+///
+/// 再利用が 1 度も起きなければ空虚に緑になるので、パスクエリで `can_reuse` が真だった打鍵を
+/// 数えて 0 でないことを固定する。
+#[test]
+fn path_query_reuse_matches_a_fresh_engine_on_every_keystroke() {
+    use crate::search::query_plan::prepare_query_plan;
+    let targets = [
+        "c:\\users\\fine\\docs\\f1",
+        "C:/Users/fine/",
+        "c:\u{a5}users\u{a5}fine",
+        "d:\\cafe\u{301}\\y",
+        "d:\\caf\u{e9}\\x\\f2",
+        "c:\\my  tools\\f3",
+        "c:\\my tools",
+        "\\program files\\app\\",
+        "c:\\users\\fine\\ docs",
+        "c:\\\u{3c3}\u{3b1}\u{3c3}\\s",
+        "\u{600}\\z",
+        "chrome\\",
+        "users\\fine/slash\\",
+        "c:\\users\\fine\\docs\\f1.lnk",
+    ];
+    let h = empty_history();
+    let mut reused = 0usize;
+    let pool = pool_of(4);
+    for migemo in [false, true] {
+        let options = SearchOptions {
+            migemo_enabled: migemo,
+            migemo_min_chars: 2,
+            ..SearchOptions::default()
+        };
+        let mut engine = SearchEngine::new_with_migemo(path_reuse_entries(), migemo);
+        let mut fresh = SearchEngine::new_with_migemo(path_reuse_entries(), migemo);
+        for mode in [SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy] {
+            for target in targets {
+                let chars: Vec<char> = target.chars().collect();
+                // 伸ばして、半分まで縮めて、また伸ばす。
+                let lens = (1..=chars.len())
+                    .chain((chars.len() / 2..chars.len()).rev())
+                    .chain(chars.len() / 2 + 1..=chars.len());
+                for len in lens {
+                    let query: String = chars[..len].iter().collect();
+                    if let Some(plan) = prepare_query_plan(&query, mode, &options)
+                        && plan.path_query.is_some()
+                        && engine.incremental_cache.can_reuse(&plan, mode)
+                    {
+                        reused += 1;
+                    }
+                    let got =
+                        pool.install(|| engine.search_with_options(&query, 20, &h, mode, options));
+                    fresh.incremental_cache = Default::default();
+                    let want = fresh.search_with_options(&query, 20, &h, mode, options);
+                    let pairs = |rs: &[SearchResult]| -> Vec<(String, String)> {
+                        rs.iter()
+                            .map(|r| (r.name.clone(), r.path.clone()))
+                            .collect()
+                    };
+                    assert_eq!(
+                        pairs(&got),
+                        pairs(&want),
+                        "{mode:?} migemo={migemo} {query:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        reused > 0,
+        "パスクエリで前回の候補を 1 度も使い回さなかった"
+    );
+}
+
 #[test]
 fn incremental_search_empty_prev_candidates_falls_back() {
     let mut engine = SearchEngine::new(make_entries(&["Firefox", "Chrome"]));

@@ -370,6 +370,7 @@ impl SearchEngine {
             // incremental cache は Default（空 query / 空候補 / mode 未設定）で初期化し、
             // 構築直後の初回検索は必ず full scan になる（#601）。
             incremental_cache: IncrementalCache::default(),
+            name_rank: std::sync::OnceLock::new(),
         };
         // **`..` を書かない。** 列を足すと、ここで `shrink_to_fit` と長さの検証に入れるまで
         // コンパイルが通らない——この網羅パターンが余剰容量と長さずれのガードである。
@@ -386,6 +387,7 @@ impl SearchEngine {
             any_name_has_path_sep: _,
             // `Default` の空で、検索ごとの一時状態である。
             incremental_cache: _,
+            name_rank: _,
         } = &mut engine;
         lower_names.shrink_to_fit();
         lower_file_names.shrink_to_fit();
@@ -592,6 +594,7 @@ impl SearchEngine {
             any_name_has_path_sep: _,
             // 検索ごとの一時状態で、索引の列ではない。
             incremental_cache: _,
+            name_rank: _,
         } = self;
         let (entries, names, table, sorted_prefix_len) = paths.columns();
         ColumnsRef {
@@ -632,6 +635,7 @@ impl SearchEngine {
             kana_lower_names,
             any_name_has_path_sep,
             incremental_cache: IncrementalCache::default(),
+            name_rank: std::sync::OnceLock::new(),
         }
     }
 
@@ -673,9 +677,12 @@ impl SearchEngine {
             any_name_has_path_sep,
             // 検索ごとの一時状態で、索引の列ではない。
             incremental_cache: _,
+            name_rank,
         } = self;
         let start = paths.len();
         paths.extend_with_roots(entries);
+        // SPIKE: 件数が変わるので順位を捨てる（次の検索で組み直す）。
+        *name_rank = std::sync::OnceLock::new();
         for (k, entry) in entries.iter().enumerate() {
             let (char_mask, file_mask, lower, file) = derive_entry_collapsed(entry);
             char_masks.push(char_mask);

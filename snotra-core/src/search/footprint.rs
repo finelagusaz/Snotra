@@ -118,6 +118,8 @@ impl SearchEngine {
             // 隙間が無く、実体は 8 B の純増である（導出。実測はしていない）。
             any_name_has_path_sep: _,
             incremental_cache,
+            // SPIKE: 行を出さない（4 B × 件数。最初の検索の後だけ在る）。
+            name_rank: _,
         } = self;
 
         let mut rows = Vec::new();
@@ -242,6 +244,7 @@ impl SearchEngine {
             // 列ファイルに持たない（本体を指さない）。
             any_name_has_path_sep: _,
             incremental_cache: _,
+            name_rank: _,
         } = self;
         let (entries, names, _, _) = paths.columns();
         let (nb, no) = names.base_bytes();

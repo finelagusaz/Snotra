@@ -262,24 +262,32 @@ impl ResultsView {
     /// 複製する間だけで、decode と `load_texture` はロックの外で行う（`load_icon_pngs` の 3 段ロック
     /// 規律と同じ趣旨）。キャッシュが未ロード（`None`）なら引かない——ロードは worker の仕事のまま。
     ///
-    /// **`icon_attempts` と `icon_pending` には触らない。** in-flight のキーは候補から外れるので、
-    /// worker の結果と二重にならない。
+    /// **`icon_attempts` と `icon_pending` には触らない。** in-flight のキーも引く（理由は
+    /// `cached_icon_candidates` の doc）。worker の結果が後から届けば、テクスチャを差し替えるだけである。
+    ///
+    /// `generation_changed` のフレームでは、前フレームのスクロール位置を使わない——前の世代の位置で
+    /// あり、新しい世代は選択行へ飛ぶので、その位置の行は描かれない。
     fn draw_cached_icons(
         &mut self,
         rows: &[SearchResult],
         selected: usize,
         row_height: f32,
+        generation_changed: bool,
         ui: &egui::Ui,
     ) {
         // 描画より前の、このウィンドウの中身の高さ。results ウィンドウは行の領域そのものなので、
         // `ScrollArea` の表示高と同じになる。
         let viewport_h = ui.available_height();
-        let prefetch = crate::egui_shell::layout::icon_prefetch_range(
-            self.last_list_offset_y,
-            viewport_h,
-            row_height,
-            rows.len(),
-        );
+        let prefetch = if generation_changed {
+            0..0
+        } else {
+            crate::egui_shell::layout::icon_prefetch_range(
+                self.last_list_offset_y,
+                viewport_h,
+                row_height,
+                rows.len(),
+            )
+        };
         let rows_in_view = if row_height > 0.0 && viewport_h.is_finite() {
             (viewport_h.max(0.0) / row_height).ceil() as usize + 1
         } else {
@@ -291,7 +299,7 @@ impl ResultsView {
             rows,
             &ranges,
             &self.icon_textures,
-            &self.icon_pending,
+            &self.icon_attempts,
             &self.icon_cache_probed,
         );
         if keys.is_empty() {
@@ -853,7 +861,13 @@ impl snotra_egui_runtime::EguiView for ResultsView {
         // （`snapshot.input_idle`）の外である——ゲートが控えるのは worker の抽出（シェルへの問い合わせ）
         // であって、icons.bin からの decode ではない。
         if show_icons {
-            self.draw_cached_icons(&snapshot.rows, snapshot.selected, row_height, ui);
+            self.draw_cached_icons(
+                &snapshot.rows,
+                snapshot.selected,
+                row_height,
+                generation_changed,
+                ui,
+            );
         }
         let list_out = results_list_ui(
             ui,

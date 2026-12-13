@@ -126,16 +126,22 @@ pub(crate) fn cached_icon_rows(
 
 /// [`cached_icon_rows`] の範囲の行のうち、描く前に icons.bin から引くべきキー（重複排除済み）。
 ///
-/// 除くのは、テクスチャを持つキー・worker が抽出中（in-flight）のキー・この世代で引き済みの
-/// キーである。**in-flight を引かないのは、worker の結果と二重にしないため**であり、引き済みを
-/// 引かないのは、icons.bin に無いキーを毎フレーム引き直さないためである（引き済みの集合は
-/// 世代交代で空にする・`results_view.rs` の `icon_cache_probed`）。
+/// 除くのは、テクスチャを持つキー・この世代で引き済みのキー・worker が抽出を諦めたキー
+/// （`attempts` が [`ICON_MAX_ATTEMPTS`] に達した）である。引き済みを引かないのは、icons.bin に無い
+/// キーを毎フレーム引き直さないためである（引き済みの集合は世代交代で空にする・`results_view.rs` の
+/// `icon_cache_probed`）。諦めたキーを引かないのは、icons.bin のバイト列が decode できないキーを
+/// 世代ごとに decode し直さないためである。
+///
+/// **worker が抽出中（in-flight）のキーは除かない。** worker は 1 回の要求の全件がそろってから
+/// 送るので、icons.bin にあるキーでも、同じ要求の中の遅い抽出を待って in-flight のまま残る。除くと、
+/// その間に来た新しい世代でそのキーが描かれない。worker の結果が後から届いても、テクスチャを
+/// 差し替えるだけで害は無い。
 /// キーの導出は [`wanted_icon_keys`] と同じく `SearchResult::icon_key` ただ 1 つである。
 pub(crate) fn cached_icon_candidates<V>(
     rows: &[SearchResult],
     ranges: &[std::ops::Range<usize>],
     have: &HashMap<String, V>,
-    pending: &HashSet<String>,
+    attempts: &HashMap<String, u8>,
     probed: &HashSet<String>,
 ) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -146,7 +152,7 @@ pub(crate) fn cached_icon_candidates<V>(
         for r in slice {
             let Some(key) = r.icon_key() else { continue };
             if !have.contains_key(key)
-                && !pending.contains(key)
+                && attempts.get(key).copied().unwrap_or(0) < ICON_MAX_ATTEMPTS
                 && !probed.contains(key)
                 && !out.iter().any(|k| k == key)
             {
@@ -283,11 +289,11 @@ mod tests {
     }
 
     #[test]
-    fn cached_icon_candidates_skips_held_in_flight_probed_and_keyless_rows() {
+    fn cached_icon_candidates_skips_held_given_up_probed_and_keyless_rows() {
         use snotra_core::ui_types::IconSource;
         let rows = vec![
             row(r"C:\held.exe", IconSource::FromPath),
-            row(r"C:\pending.exe", IconSource::FromPath),
+            row(r"C:\given_up.exe", IconSource::FromPath),
             row(r"C:\probed.exe", IconSource::FromPath),
             row("https://example.com", IconSource::Skip),
             row(r"C:\new.exe", IconSource::FromPath),
@@ -295,10 +301,12 @@ mod tests {
         ];
         let mut have: HashMap<String, u32> = HashMap::new();
         have.insert(r"C:\held.exe".into(), 1);
-        let pending: HashSet<String> = [r"C:\pending.exe".to_string()].into();
+        let mut attempts: HashMap<String, u8> = HashMap::new();
+        attempts.insert(r"C:\given_up.exe".into(), ICON_MAX_ATTEMPTS);
+        attempts.insert(r"C:\new.exe".into(), 1); // 1 度失敗しただけでは諦めていない
         let probed: HashSet<String> = [r"C:\probed.exe".to_string()].into();
         // 2 つの範囲が重なっても 1 回だけ。範囲外（far）は載らない。
-        let got = super::cached_icon_candidates(&rows, &[0..5, 3..5], &have, &pending, &probed);
+        let got = super::cached_icon_candidates(&rows, &[0..5, 3..5], &have, &attempts, &probed);
         assert_eq!(got, vec![r"C:\new.exe".to_string()]);
         // 範囲が行数を超えていたら、その範囲は飛ばす（パニックしない）。
         let beyond = 4..99;
@@ -306,7 +314,7 @@ mod tests {
             &rows,
             std::slice::from_ref(&beyond),
             &have,
-            &pending,
+            &attempts,
             &probed,
         );
         assert!(got.is_empty());

@@ -41,7 +41,7 @@
 ## 不変条件と異常系
 
 - `IconCache::get` は read-only のまま（アクセス順を変えない）。UI スレッドは `IconCacheState` を `try_lock` でしか取らない。
-- `icon_attempts` と `icon_pending` は描く前に引く経路では触らない。in-flight のキーは引かない（worker の結果と二重にしない）。
+- `icon_attempts` と `icon_pending` は描く前に引く経路では触らない。in-flight のキーも引く（worker は全件がそろってから送るので、除くと遅い抽出の間に来た新しい世代で描かれない。後から届いた結果はテクスチャを差し替えるだけ）。worker が諦めたキー（`ICON_MAX_ATTEMPTS`）は引かない。
 - `icon_cache_probed` は世代交代でクリアする（クリアしないと、新しい世代で同じキーを引かない）。世代内のスクロールでは増えるだけで、上限は `snapshot.rows` の件数。
 - 引けなかったキー（キャッシュに無い・decode に失敗）は `icon_cache_probed` に入るだけで、worker 経路（ゲートの後）がこれまでどおり抽出する。`try_lock` が取れなかったフレームは `icon_cache_probed` に入れない（次のフレームで引き直す。来なければ worker 経路が拾う）。
 - 迂回は世代ごとに最大 1 回。フラグは spawn のときに UI スレッドで取り出し、worker のクロージャへ値で渡す（共有の旗にしない。古い世代の worker が新しい世代の分を消費しない）。
@@ -89,6 +89,8 @@
 - ラウンド 1（GPD・アンカー b19fc1c）: verify:tree A,C = red（clippy `single_range_in_vec_init` 1 件・テストの `&[4..99]`。fmt / check / 各 test / doc / C の build・npm test・test:powershell・smoke:startup・smoke:egui / F は緑）。テストの範囲を `std::slice::from_ref` で渡す形に直した。委譲レビューはこのラウンドでは起動せず、直した HEAD で起動する
 - ラウンド 2（GPD・アンカー c3c86ee）: verify:tree A,C = green（warnings なし）。委譲レビュー 1 体: Critical 0 / High 0 / Medium 2 / Low 9（⚠️ 5）。変異: 純粋関数 M1〜M7 は 7/7 killed（assert で赤）、results_view.rs / wndproc.rs の 3 件は単体テストが無く survived（X1 世代交代の `icon_cache_probed.clear()` を消す・X2 `mem::take` をやめて毎回迂回・X3 WM_ENDSESSION の wParam 条件を落とす。X3 は無害、X1/X2 は検知器の無い所として残す）。実地: tao-0.38.0 の event_loop.rs で WM_ENDSESSION → exit(0)・WM_QUERYENDSESSION 未処理を確認。直したもの: R1（SPEC §3.4 に、icons.bin が未ロードの間は描く前に引けない前提を書き添え）、R2（`try_state` のコメントが偽だった。常に Some であることと、それでも `state()` にしない理由（wndproc での panic）に直した）、R3（wndproc の WM_CONTEXTMENU のコメントを自分の分岐の上へ戻した）、R9（WM_ENDSESSION の保険が効くとは限らないことを doc に足した）。残したもの: R4〜R8・R10・R11（言い回し・精度だけで、挙動を変えない）
 - ラウンド 3（GPD・アンカー cbc1d52）: verify:tree A,C = green（warnings なし）。修正は文書・コメントだけ（R1・R2・R3・R9）で、委譲レビューは繰り返さない
+
+- /code-review high（claude/project-thread-bkhh78・e99a200）: 5 件（important 1・nit 4）。直したもの 4 件: (1) in-flight のキーを描く前に引く候補から外していたため、同じ要求の遅い抽出を待つ間に来た新しい世代で、icons.bin にあるアイコンが描かれなかった → in-flight も引く (2) decode できないバイト列を世代ごとに decode し直していた → worker が諦めたキーは引かない (4) 世代交代のフレームで前の世代のスクロール位置の行まで decode していた → そのフレームは選択行の近傍だけ (5) `wake_results_bypassing_gate` の doc の呼び手の数え上げ → 正本を指す形に。残したもの 1 件: (3) 毒された mutex での `unwrap` が wndproc で panic しうる——release は `panic = "abort"` で、毒されるのは先に panic したときだけなので、その時点でプロセスは既に落ちている
 
 ## 未確定（実装前に潰す）
 

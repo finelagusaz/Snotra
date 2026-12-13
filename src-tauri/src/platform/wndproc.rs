@@ -33,7 +33,8 @@ pub(super) fn set_shutdown_app(app: tauri::AppHandle) {
 /// から `WM_ENDSESSION` を送るので、ここで返答の前に保存し終えれば、tao の `exit(0)` より先に終わる。
 /// 終了が後で取り消されても、早めに保存しただけで害は無い。`WM_ENDSESSION`（終了する側）でも
 /// もう一度呼ぶ——問い合わせを経ずに終わる経路のための保険で、アイコンは `save_if_dirty` ゆえ
-/// 2 回目は書かない。
+/// 2 回目は書かない。**この保険は効くとは限らない**——同じ `WM_ENDSESSION` で tao のスレッドが
+/// `exit(0)` するので、保存の途中で終わりうる（保存は一時ファイルからの置き換えなので、本体は壊れない）。
 fn flush_on_session_end() {
     SHUTDOWN_APP.with(|a| {
         if let Some(app) = a.borrow().as_ref() {
@@ -58,11 +59,6 @@ pub(super) unsafe extern "system" fn platform_default_wnd_proc(
             let _ = PostThreadMessageW(GetCurrentThreadId(), WM_TRAY_ICON, wparam, lparam);
             return LRESULT(0);
         }
-        // Keyboard-triggered context menu (Shift+F10 / Application key on tray icon focus)
-        // is delivered as direct WM_CONTEXTMENU to this window proc, NOT through uCallbackMessage.
-        // Re-post as WM_TRAY_ICON with NOTIFYICON_VERSION_4 lParam format so the message loop
-        // can route it through handle_tray_message.
-        // lParam format: LOWORD = event (WM_CONTEXTMENU), HIWORD = icon ID (1)
         if msg == WM_QUERYENDSESSION {
             flush_on_session_end();
             // 終了を妨げない（真を返す）。
@@ -72,6 +68,11 @@ pub(super) unsafe extern "system" fn platform_default_wnd_proc(
             flush_on_session_end();
             return LRESULT(0);
         }
+        // Keyboard-triggered context menu (Shift+F10 / Application key on tray icon focus)
+        // is delivered as direct WM_CONTEXTMENU to this window proc, NOT through uCallbackMessage.
+        // Re-post as WM_TRAY_ICON with NOTIFYICON_VERSION_4 lParam format so the message loop
+        // can route it through handle_tray_message.
+        // lParam format: LOWORD = event (WM_CONTEXTMENU), HIWORD = icon ID (1)
         if msg == WM_CONTEXTMENU {
             let synthesized = LPARAM(((1_isize) << 16) | (WM_CONTEXTMENU as isize));
             let _ = PostThreadMessageW(GetCurrentThreadId(), WM_TRAY_ICON, wparam, synthesized);

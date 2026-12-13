@@ -713,8 +713,10 @@ fn setup_open_settings_listener(app_handle: &AppHandle) {
 pub(crate) fn flush_persistent_state(app_handle: &AppHandle) {
     // Capture a consistent final snapshot under the Engine lock, then flush
     // it without holding the lock through filesystem I/O.
-    // **`try_state` で引く**——OS の終了の知らせは、起動の途中（managed state を入れる前）にも
-    // 届きうる（#1666）。入っていないものは保存しない。
+    // **`try_state` で引く**（#1666）。いまは両方とも `Builder::manage` で setup より前に入り、
+    // 終了の知らせを受ける platform スレッドは setup の中で起動するので、常に `Some` である。
+    // それでも `state()` にしないのは、呼び手の 1 つが wndproc（`extern "system"`）で、そこでの
+    // panic は保存の前にプロセスを落とすからである。入っていなければ、その分は保存しない。
     let history_save = app_handle
         .try_state::<AppState>()
         .and_then(|app_state| app_state.engine.lock().unwrap().prepare_history_flush());

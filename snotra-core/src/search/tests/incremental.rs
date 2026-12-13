@@ -263,8 +263,8 @@ fn path_reuse_entries() -> Vec<AppEntry> {
     ];
     (0..3 * MIN_PAR_CANDIDATES)
         .map(|i| {
-            let dir = dirs[i % dirs.len()];
-            let name = names[(i / dirs.len()) % names.len()];
+            let dir = dirs[i * dirs.len() / (3 * MIN_PAR_CANDIDATES)];
+            let name = names[i % names.len()];
             AppEntry {
                 name: format!("{name} {i}"),
                 target_path: format!("{dir}\\f{}\\{name}{i}.lnk", i % 5),

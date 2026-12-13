@@ -79,8 +79,8 @@
 ### フェーズ 4: 文書と計測
 
 - [x] `SPEC.md` §3.4 / §13.2、`docs/architecture.md`
-- [ ] GPD で検証（カテゴリ A・C）、A/B、`WM_QUERYENDSESSION` の確認
-- [ ] `PERFORMANCE.md` の節
+- [x] GPD で検証（カテゴリ A・C）、A/B、`WM_QUERYENDSESSION` の確認
+- [x] `PERFORMANCE.md` の節
 
 ### 実行記録
 

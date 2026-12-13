@@ -539,7 +539,7 @@ fn measure_path_query_keystrokes() {
         let mut digests = vec![0u64; prefixes.len()];
         // 本当の一致件数（top-k の頭打ちの無い件数）を、計時の外で 1 巡だけ数える。
         let mut all = config.clone();
-        all.search.result_limit = Some(usize::MAX / 2);
+        all.search.result_limit = Some(n);
         engine.update_config(all);
         let _ = engine.search("qqqq-reset");
         let matches: Vec<usize> = prefixes.iter().map(|q| engine.search(q).len()).collect();

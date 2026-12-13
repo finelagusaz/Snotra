@@ -70,7 +70,7 @@ Tauri v2 バイナリ crate（パッケージ名 `snotra`）。検索 UI（`egui
 
 ### snotra-egui-runtime（egui/softbuffer 接着層）
 
-Tauri wry plugin で Tao イベントを受け、egui 入力・Win32 IME composition・repaint（`RequestRedraw` 配送の下限間隔＝フレーム上限。モニターのリフレッシュレート・取得失敗時 60Hz・#737。検索の完了と snapshot の発行の wake は下限間隔を迂回する・#1612）・softbuffer Surface の描画失敗リトライ（指数バックオフ・上限 5 回）を Window 単位で管理する接着層。`src-tauri` が唯一の消費者で、製品バイナリ `snotra.exe` に組み込まれて配布される。
+Tauri wry plugin で Tao イベントを受け、egui 入力・Win32 IME composition・repaint（`RequestRedraw` 配送の下限間隔＝フレーム上限。モニターのリフレッシュレート・取得失敗時 60Hz・#737。迂回してよい wake の条件は `snotra-egui-runtime/CLAUDE.md`「配送の規律（フレームスケジューリング契約）」、呼び出し元は `src-tauri/src/egui_shell/window_coordinator.rs` の `wake_*_bypassing_gate` の doc にある・#1612）・softbuffer Surface の描画失敗リトライ（指数バックオフ・上限 5 回）を Window 単位で管理する接着層。`src-tauri` が唯一の消費者で、製品バイナリ `snotra.exe` に組み込まれて配布される。
 
 → モジュール構成と制約は `snotra-egui-runtime/CLAUDE.md`
 
@@ -119,7 +119,7 @@ egui の 1 フレームの出力（テクスチャの更新と三角形）を CP
 ### アイコンパイプライン
 
 - `SHGetFileInfoW` → HICON → BGRA → PNG で抽出し、件数上限で頭打ちするキャッシュとして `icons.bin` へ遅延ロードする（退避方式は `src-tauri/src/icon.rs` が正本）
-- egui へは `commands::load_icon_pngs`（worker スレッド）→ ColorImage decode → `load_texture`（`egui_shell/icon_textures.rs`・#532 SU4）
+- egui へは `commands::load_icon_pngs`（worker スレッド）→ ColorImage decode → `load_texture`（`egui_shell/icon_textures.rs`・#532 SU4）。`icons.bin` にあるものは、その前に results の UI スレッドが描く前に引く（`ResultsView::draw_cached_icons`・#1666）
 - 行ごとのアイコンキー（既定は `path`・規則は `SPEC.md` §3.4）で stale 無害・in-flight 重複 spawn 防止・clear-on-hide でメモリ境界
 
 ### 多言語対応（3層）

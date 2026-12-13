@@ -34,7 +34,7 @@ pub(crate) struct RowsSnapshot {
     /// 偶然 0 のまま」を検出できないため、この世代番号で ResultsView の scroll gate を
     /// 独立にリセットする。Default=0（PartialEq 比較にも自然に入る）。
     pub generation: u64,
-    /// main の `search_debounce` が**armed でない**かどうか（最後の打鍵から armed の窓が過ぎたか、`cancel` されたか。[`crate::egui_shell::layout::Debouncer::is_armed`] の**否定**）。連打中は icon worker を積まない perf 最適化のゲートで、`ResultsView` は `search_debounce` を持てないため、main が代わりに live 値を snapshot に載せて運ぶ（#532・#646）。Default=false（PartialEq 比較にも自然に入る。armed → 非 armed の遷移だけで snapshot 差分が生まれ wake が 1 回走るのは「打鍵停止後にアイコン要求を起こす」という意図どおりの信号）。
+    /// main の `search_debounce` が**armed でない**かどうか（最後の打鍵から armed の窓が過ぎたか、`cancel` されたか。[`crate::egui_shell::layout::Debouncer::is_armed`] の**否定**）。連打中は icon worker を積まない perf 最適化のゲートで（**控えるのは worker の抽出だけである**。icons.bin にあるアイコンは、ゲートによらず描く前に引く・`ResultsView::draw_cached_icons`・#1666）、`ResultsView` は `search_debounce` を持てないため、main が代わりに live 値を snapshot に載せて運ぶ（#532・#646）。Default=false（PartialEq 比較にも自然に入る。armed → 非 armed の遷移だけで snapshot 差分が生まれ wake が 1 回走るのは「打鍵停止後にアイコン要求を起こす」という意図どおりの信号）。
     ///
     /// **「打鍵が止まった」より広い**（#1074）——`armed` は [`crate::egui_shell::layout::Debouncer::cancel`] でも下りるため、Enter の flush 経路を通った直後もここは真になる。名前が言うのは**debounce が armed でないこと**であって、ユーザーが打鍵を止めたことではない。
     ///
@@ -180,6 +180,21 @@ pub(crate) struct ResultsView {
     icon_pending: HashSet<String>,
     icon_tx: Sender<IconMsg>,
     icon_rx: Receiver<IconMsg>,
+    /// この世代で、描く前に icons.bin から引き済みのキー（#1666）。**世代交代で空にする**——
+    /// 空にしないと、新しい世代で同じキーを引かず、worker の経路（ゲートの後）まで待つ。
+    /// 引けなかったキー（icons.bin に無い・decode に失敗）も入る（毎フレーム引き直さないため）。
+    /// 世代内のスクロールでは増えるだけで、上限は `snapshot.rows` の件数である。
+    icon_cache_probed: HashSet<String>,
+    /// 前フレームで描いた `ScrollArea` のスクロール位置（`clamped_offset().y`）。描く前に引く
+    /// 範囲（`cached_icon_rows`）の材料で、描画より前にはこのフレームの値が無いため前の値を使う。
+    last_list_offset_y: f32,
+    /// 世代が変わってから、まだ worker へ 1 度も積んでいないか（#1666）。真の間に積んだ最初の
+    /// 要求だけが、抽出完了の wake を配送の下限間隔の外へ出す。**世代ごとに 1 回に絞るのは、
+    /// 迂回が許されるのは入力の洪水に比例しない要求だけだからである**。回数は世代の変わり目
+    /// （打鍵・モードの出入り・索引の再構築後の再検索・表示し直し）の数で抑えられる（`snotra-egui-runtime/CLAUDE.md`
+    /// 「配送の規律（フレームスケジューリング契約）」）——スクロールで積まれる 2 回目以降の要求まで
+    /// 迂回させると、ホイールの洪水に比例する。
+    icon_wake_bypass_pending: bool,
 }
 
 impl ResultsView {
@@ -195,6 +210,9 @@ impl ResultsView {
             icon_pending: HashSet::new(),
             icon_tx,
             icon_rx,
+            icon_cache_probed: HashSet::new(),
+            last_list_offset_y: 0.0,
+            icon_wake_bypass_pending: false,
         }
     }
 
@@ -227,14 +245,106 @@ impl ResultsView {
         for p in &wanted {
             self.icon_pending.insert(p.clone());
         }
-        self.spawn_icon_load(wanted, ctx.clone());
+        // 世代ごとに最初の 1 回だけ迂回する（`icon_wake_bypass_pending` の doc）。旗は UI スレッドで
+        // 取り出して worker のクロージャへ**値で**渡す——共有の旗にすると、古い世代の worker が
+        // 新しい世代の分を消費する。**`wanted` が空の早期 return より後で取り出す**——描く前に
+        // すべて引けて空だった世代でも、後でスクロールやリサイズで積む最初の分は迂回させる。それでも
+        // 迂回は世代の変わり目の数で抑えられる（条件は `icon_wake_bypass_pending` の doc）。
+        let bypass_gate = std::mem::take(&mut self.icon_wake_bypass_pending);
+        self.spawn_icon_load(wanted, ctx.clone(), bypass_gate);
+    }
+
+    /// icons.bin にあるアイコンを、描く前に UI スレッドで decode してテクスチャにする（#1666）。
+    /// 引く行は [`crate::egui_shell::cached_icon_rows`]、引くキーは
+    /// [`crate::egui_shell::cached_icon_candidates`] が決める。icons.bin に無いものは、
+    /// worker の経路（`request_icons_for_results`・ゲートの後）がこれまでどおり抽出する。
+    ///
+    /// **`IconCacheState` のロックを待たない**——worker の `ensure_icon_cache_loaded_if_enabled` は
+    /// icons.bin のロードをロックの中で行う。取れなければこのフレームは引かず、引き済みにも入れない
+    /// （次のフレームで引き直す。来なければ worker の経路が拾う）。ロックを持つのは PNG のバイト列を
+    /// 複製する間だけで、decode と `load_texture` はロックの外で行う（`load_icon_pngs` の 3 段ロック
+    /// 規律と同じ趣旨）。キャッシュが未ロード（`None`）なら引かない——ロードは worker の仕事のまま。
+    ///
+    /// **`icon_attempts` と `icon_pending` には触らない。** in-flight のキーも引く（理由は
+    /// `cached_icon_candidates` の doc）。worker の結果が後から届けば、テクスチャを差し替えるだけである。
+    ///
+    /// `generation_changed` のフレームでは、前フレームのスクロール位置を使わない——前の世代の位置で
+    /// あり、新しい世代は選択行へ飛ぶので、その位置の行は描かれない。
+    fn draw_cached_icons(
+        &mut self,
+        rows: &[SearchResult],
+        selected: usize,
+        row_height: f32,
+        generation_changed: bool,
+        ui: &egui::Ui,
+    ) {
+        // 描画より前の、このウィンドウの中身の高さ。results ウィンドウは行の領域そのものなので、
+        // `ScrollArea` の表示高と同じになる。
+        let viewport_h = ui.available_height();
+        let prefetch = if generation_changed {
+            0..0
+        } else {
+            crate::egui_shell::layout::icon_prefetch_range(
+                self.last_list_offset_y,
+                viewport_h,
+                row_height,
+                rows.len(),
+            )
+        };
+        let rows_in_view = if row_height > 0.0 && viewport_h.is_finite() {
+            (viewport_h.max(0.0) / row_height).ceil() as usize + 1
+        } else {
+            0
+        };
+        let ranges =
+            crate::egui_shell::cached_icon_rows(prefetch, selected, rows_in_view, rows.len());
+        let keys = crate::egui_shell::cached_icon_candidates(
+            rows,
+            &ranges,
+            &self.icon_textures,
+            &self.icon_attempts,
+            &self.icon_cache_probed,
+        );
+        if keys.is_empty() {
+            return;
+        }
+        let Some(icons) = self.app_handle.try_state::<crate::icon::IconCacheState>() else {
+            return;
+        };
+        let pngs: Vec<(String, Option<Vec<u8>>)> = {
+            let Ok(guard) = icons.try_lock() else {
+                return;
+            };
+            let Some(cache) = guard.as_ref() else {
+                return;
+            };
+            keys.into_iter()
+                .map(|k| {
+                    let png = cache.get(&k).map(<[u8]>::to_vec);
+                    (k, png)
+                })
+                .collect()
+        };
+        for (key, png) in pngs {
+            if let Some(img) = png
+                .as_deref()
+                .and_then(crate::egui_shell::png_to_color_image)
+            {
+                let handle = ui
+                    .ctx()
+                    .load_texture(&key, img, egui::TextureOptions::LINEAR);
+                self.icon_textures.insert(key.clone(), handle);
+            }
+            self.icon_cache_probed.insert(key);
+        }
     }
 
     /// 現結果集合の未取得アイコンを別スレッドで抽出し IconMsg を channel へ送る（#532）。folder の
     /// per-nav thread パターン踏襲。token は載せない（staleness はアイコンキーで無害）。
-    /// show_icons=false 時は呼ばない（呼び出し側でガード）。worker の wake は clone した results の
-    /// ctx の `request_repaint()` である（#646）。
-    fn spawn_icon_load(&self, paths: Vec<String>, egui_ctx: egui::Context) {
+    /// show_icons=false 時は呼ばない（呼び出し側でガード）。worker の wake は、`bypass_gate` が偽なら
+    /// clone した results の ctx の `request_repaint()`（#646）、真なら下限間隔を迂回する wake である。
+    /// 真にしてよい条件は `icon_wake_bypass_pending` の doc にある（#1666）。
+    fn spawn_icon_load(&self, paths: Vec<String>, egui_ctx: egui::Context, bypass_gate: bool) {
         if paths.is_empty() {
             return;
         }
@@ -272,7 +382,13 @@ impl ResultsView {
                 };
                 let _ = tx.send(msg);
             }
-            egui_ctx.request_repaint(); // イベント駆動 runtime を起こす（folder/main と同理由）
+            // イベント駆動 runtime を起こす（folder/main と同理由）。下限間隔を待つと、抽出が 1 ms で
+            // 終わっても取り込みまで 14 ms かかっていた（120 Hz・#1666 の計測）。
+            if bypass_gate {
+                crate::egui_shell::wake_results_bypassing_gate(&app);
+            } else {
+                egui_ctx.request_repaint();
+            }
         });
     }
 }
@@ -729,6 +845,11 @@ impl snotra_egui_runtime::EguiView for ResultsView {
         if generation_changed {
             self.last_scrolled_selected = None;
             self.last_generation = snapshot.generation;
+            // 描く前に引いた集合と、抽出完了の wake の迂回は世代ごとに 1 からやり直す（#1666）。
+            // **`draw_cached_icons` より前に置く**——後ろへ動かすと、世代交代のフレームで前の世代の
+            // 引き済みの集合のまま引き、新しい世代の行を引かない。
+            self.icon_cache_probed.clear();
+            self.icon_wake_bypass_pending = true;
         }
         // 選択変化時のみ scroll_to_me(#632 のゲートを view 内フィールドで維持)。
         // 世代交代フレームはアニメーションなし（#714・指示の導出は scroll_directive）。
@@ -736,6 +857,18 @@ impl snotra_egui_runtime::EguiView for ResultsView {
         // 行の描画は `results_list_ui`（`AppHandle` 非依存の自由関数）へ出してある——
         // 行ピッチとウィンドウ高の対を kittest が実コードのまま測れるようにするため（同関数の doc）。
         let row_height = metrics.row_height as f32;
+        // icons.bin にあるアイコンは、描く前に引いてこのフレームで一緒に描く（#1666）。抽出ゲート
+        // （`snapshot.input_idle`）の外である——ゲートが控えるのは worker の抽出（シェルへの問い合わせ）
+        // であって、icons.bin からの decode ではない。
+        if show_icons {
+            self.draw_cached_icons(
+                &snapshot.rows,
+                snapshot.selected,
+                row_height,
+                generation_changed,
+                ui,
+            );
+        }
         let list_out = results_list_ui(
             ui,
             &snapshot.rows,
@@ -750,6 +883,7 @@ impl snotra_egui_runtime::EguiView for ResultsView {
             metrics.bar_inset,
         );
         let clicked = list_out.inner;
+        self.last_list_offset_y = list_out.state.clamped_offset().y;
         if do_scroll {
             self.last_scrolled_selected = Some(snapshot.selected);
         }

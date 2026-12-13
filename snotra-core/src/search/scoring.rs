@@ -159,6 +159,8 @@ pub(super) fn with_normalized_key<R>(paths: &PathStore, i: usize, f: impl FnOnce
 pub(super) struct HistoryLookup<'h> {
     store: &'h HistoryStore,
     tails: FxHashSet<&'h str>,
+    /// SPIKE: 索引の各件が `may_hit_slow` で真になるかのビット列（履歴の末尾の集合が同じ間は使い回す）。
+    bits: Option<&'h [u64]>,
 }
 
 impl<'h> HistoryLookup<'h> {
@@ -166,11 +168,53 @@ impl<'h> HistoryLookup<'h> {
         Self {
             store,
             tails: store.path_keys().map(key_tail).collect(),
+            bits: None,
         }
+    }
+
+    /// SPIKE: 末尾の集合の指紋（並べてから畳む）。ビット列を使い回してよいかの判定に使う。
+    pub(super) fn signature(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut v: Vec<&str> = self.tails.iter().copied().collect();
+        v.sort_unstable();
+        let mut h = rustc_hash::FxHasher::default();
+        v.hash(&mut h);
+        h.finish()
+    }
+
+    /// SPIKE: 全件の `may_hit_slow` をビット列へ畳む（rayon で 64 件ずつ）。
+    pub(super) fn build_bits(&self, paths: &PathStore) -> Vec<u64> {
+        use rayon::prelude::*;
+        let n = paths.len();
+        (0..n.div_ceil(64))
+            .into_par_iter()
+            .map(|w| {
+                let mut word = 0u64;
+                for b in 0..64 {
+                    let i = w * 64 + b;
+                    if i < n && self.may_hit_slow(paths, i) {
+                        word |= 1 << b;
+                    }
+                }
+                word
+            })
+            .collect()
+    }
+
+    pub(super) fn with_bits(mut self, bits: &'h [u64]) -> Self {
+        self.bits = Some(bits);
+        self
     }
 
     /// `i` の正規化キーが履歴の表にありうるか。偽なら確実に無い（真は「ありうる」だけを言う）。
     fn may_hit(&self, paths: &PathStore, i: usize) -> bool {
+        match self.bits {
+            Some(bits) => bits[i / 64] >> (i % 64) & 1 == 1,
+            None => self.may_hit_slow(paths, i),
+        }
+    }
+
+    fn may_hit_slow(&self, paths: &PathStore, i: usize) -> bool {
         if self.tails.is_empty() {
             return false;
         }
@@ -295,7 +339,9 @@ pub(super) struct EntryView<'a> {
 pub(super) struct ScoredEntry<'a> {
     pub(super) score: i64,
     pub(super) last_launched: u64,
-    pub(super) lower_name: &'a str, // tie-breaking key (alphabetical) = &self.lower_names[index]
+    /// SPIKE N3: `lower_name` の先頭 8 バイトの鍵（第 3 キーの前段）。
+    pub(super) key: u64,
+    pub(super) lower_name: &'a str,
     /// tie-break の最終キー（`index` のフルパス）を組み立てるための参照。
     ///
     /// **フルパスの `&str` は借用できない**——索引はフルパスを連続したバイト列として
@@ -312,8 +358,8 @@ impl PartialEq for ScoredEntry<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.score == other.score
             && self.last_launched == other.last_launched
+            && self.key == other.key
             && self.lower_name == other.lower_name
-            // `cmp` と同じ経路で判定する（フルパスは組み立てないと比べられない）。
             && self.paths.cmp_paths(self.index, other.index) == Ordering::Equal
     }
 }
@@ -332,8 +378,8 @@ impl Ord for ScoredEntry<'_> {
             .score
             .cmp(&self.score)
             .then_with(|| other.last_launched.cmp(&self.last_launched))
+            .then_with(|| self.key.cmp(&other.key))
             .then_with(|| self.lower_name.cmp(other.lower_name))
-            // フルパスの**原文のバイト列**で比べる。組み立てはここまで落ちたときだけ走る。
             .then_with(|| self.paths.cmp_paths(self.index, other.index))
     }
 }
@@ -705,6 +751,8 @@ impl SearchEngine {
                 score: base_score
                     + adjusted_history_boost(mode, base_score, raw_history_boost, options),
                 last_launched,
+                // SPIKE N4: 列に持たず、その場で作る。
+                key: super::name_prefix_key(v.lower_name),
                 lower_name: v.lower_name,
                 paths: &self.entries,
                 index: i,

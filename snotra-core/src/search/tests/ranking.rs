@@ -56,6 +56,7 @@ fn rank_cmp_breaks_full_tie_with_target_path() {
     let ra = ScoredEntry {
         score: 100,
         last_launched: 200,
+        key: crate::search::name_prefix_key("tool"),
         lower_name: "tool",
         paths: &paths,
         index: 0,
@@ -63,6 +64,7 @@ fn rank_cmp_breaks_full_tie_with_target_path() {
     let rb = ScoredEntry {
         score: 100,
         last_launched: 200,
+        key: crate::search::name_prefix_key("tool"),
         lower_name: "tool",
         paths: &paths,
         index: 1,
@@ -292,6 +294,7 @@ fn se(score: i64, index: usize, paths: &PathStore) -> ScoredEntry<'_> {
     ScoredEntry {
         score,
         last_launched: 0,
+        key: crate::search::name_prefix_key(paths.name_at(index)),
         lower_name: paths.name_at(index),
         paths,
         index,

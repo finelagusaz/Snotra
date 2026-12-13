@@ -839,6 +839,8 @@ impl snotra_egui_runtime::EguiView for ResultsView {
         }
         // 選択変化時のみ scroll_to_me(#632 のゲートを view 内フィールドで維持)。
         // 世代交代フレームはアニメーションなし（#714・指示の導出は scroll_directive）。
+        // **`draw_cached_icons` より前に置く**（#1666）——後ろへ動かすと、世代交代のフレームで前の世代の
+        // 引き済みの集合のまま引き、新しい世代の行を引かない。
         if generation_changed {
             self.icon_cache_probed.clear();
             self.icon_wake_bypass_pending = true;

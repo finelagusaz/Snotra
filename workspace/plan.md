@@ -82,6 +82,10 @@
 - [ ] GPD で検証（カテゴリ A・C）、A/B、`WM_QUERYENDSESSION` の確認
 - [ ] `PERFORMANCE.md` の節
 
+### 実行記録
+
+- /race-check（基準 origin/main・71b59fd）: 境界 3 つ、すべて [安全]。(1) `draw_cached_icons` の `IconCacheState` の読み: 失効は worker と同じくキーで無害、`try_lock` が取れないフレームは引き済みにしないので次のフレーム（worker の完了の wake）で引き直す、テクスチャは同じフレームで描くので wake は要らない。順序（世代交代のクリア → 描く前に引く → 描画）にコメントを足した。(2) platform スレッドの flush: platform スレッドは engine のロックを文の中でしか持たず（`tray.rs`）、`ShellExecuteW` の間も持たない（`launch_item_with_state`）ので、送信メッセージの配送で自分を待たない。tray の終了の flush とは engine・`HISTORY_WRITE_STATE`・`IconCacheState` の mutex で直列になる。(3) 世代ごとの迂回: 旗は spawn のときに値で渡すので、古い世代の worker が新しい世代の分を消費しない。hide をまたいでも、hidden の results への wake は無害（`wake_results` の doc）
+
 ## 未確定（実装前に潰す）
 
 - [x] （裁定）どの組み合わせを製品化するか — 決定カード「アイコン高速化で、どの組み合わせを製品化しますか」に Fine が「SYNC+BYPASS+終了時保存」と回答（2026-12-13）。NOGATE は入れない。

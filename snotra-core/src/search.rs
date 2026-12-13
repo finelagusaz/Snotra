@@ -172,8 +172,6 @@ pub struct SearchEngine {
     /// SPIKE: 名前順の順位（`(lower_name, フルパス)` の順で 0..n）。同点の第 3・第 4 キーを整数 1 回の比較にする。
     /// 最初の検索で組み、索引を伸ばしたら捨てる。
     name_rank: std::sync::OnceLock<Vec<u32>>,
-    /// SPIKE: 履歴の末尾の集合の指紋と、その集合での `may_hit` のビット列。索引を伸ばしたら捨てる。
-    history_bits: Option<(u64, Vec<u64>)>,
 }
 
 // **`SearchEngine` はスレッドをまたいで渡り（`PrebuiltIndex`）、rayon の並列走査が共有して読む。**
@@ -400,19 +398,6 @@ impl SearchEngine {
         let kana_available = !self.kana_lower_names.is_empty();
         // 履歴に当たりえない候補でキーの組み立てを省く（#1450）。検索 1 回に 1 度だけ作る。
         let history = HistoryLookup::new(history);
-        // SPIKE: 履歴の末尾の集合が変わったときだけビット列を組み直す。
-        let sig = history.signature();
-        if self.history_bits.as_ref().is_none_or(|(s, _)| *s != sig) {
-            let t = std::time::Instant::now();
-            let bits = history.build_bits(&self.entries);
-            eprintln!(
-                "[spike] history_bits built: n={} {:.1} ms",
-                self.entries.len(),
-                t.elapsed().as_secs_f64() * 1e3
-            );
-            self.history_bits = Some((sig, bits));
-        }
-        let history = history.with_bits(&self.history_bits.as_ref().expect("直前に組んだ").1);
         // SPIKE: 名前順の順位（最初の検索で組む）。
         let rank = self.name_rank();
 

@@ -120,7 +120,6 @@ impl SearchEngine {
             incremental_cache,
             // SPIKE: 行を出さない（4 B × 件数。最初の検索の後だけ在る）。
             name_rank: _,
-            history_bits: _,
         } = self;
 
         let mut rows = Vec::new();
@@ -246,7 +245,6 @@ impl SearchEngine {
             any_name_has_path_sep: _,
             incremental_cache: _,
             name_rank: _,
-            history_bits: _,
         } = self;
         let (entries, names, _, _) = paths.columns();
         let (nb, no) = names.base_bytes();

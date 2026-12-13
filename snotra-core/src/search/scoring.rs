@@ -159,8 +159,6 @@ pub(super) fn with_normalized_key<R>(paths: &PathStore, i: usize, f: impl FnOnce
 pub(super) struct HistoryLookup<'h> {
     store: &'h HistoryStore,
     tails: FxHashSet<&'h str>,
-    /// SPIKE: 索引の各件が `may_hit_slow` で真になるかのビット列（履歴の末尾の集合が同じ間は使い回す）。
-    bits: Option<&'h [u64]>,
 }
 
 impl<'h> HistoryLookup<'h> {
@@ -168,53 +166,11 @@ impl<'h> HistoryLookup<'h> {
         Self {
             store,
             tails: store.path_keys().map(key_tail).collect(),
-            bits: None,
         }
-    }
-
-    /// SPIKE: 末尾の集合の指紋（並べてから畳む）。ビット列を使い回してよいかの判定に使う。
-    pub(super) fn signature(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut v: Vec<&str> = self.tails.iter().copied().collect();
-        v.sort_unstable();
-        let mut h = rustc_hash::FxHasher::default();
-        v.hash(&mut h);
-        h.finish()
-    }
-
-    /// SPIKE: 全件の `may_hit_slow` をビット列へ畳む（rayon で 64 件ずつ）。
-    pub(super) fn build_bits(&self, paths: &PathStore) -> Vec<u64> {
-        use rayon::prelude::*;
-        let n = paths.len();
-        (0..n.div_ceil(64))
-            .into_par_iter()
-            .map(|w| {
-                let mut word = 0u64;
-                for b in 0..64 {
-                    let i = w * 64 + b;
-                    if i < n && self.may_hit_slow(paths, i) {
-                        word |= 1 << b;
-                    }
-                }
-                word
-            })
-            .collect()
-    }
-
-    pub(super) fn with_bits(mut self, bits: &'h [u64]) -> Self {
-        self.bits = Some(bits);
-        self
     }
 
     /// `i` の正規化キーが履歴の表にありうるか。偽なら確実に無い（真は「ありうる」だけを言う）。
     fn may_hit(&self, paths: &PathStore, i: usize) -> bool {
-        match self.bits {
-            Some(bits) => bits[i / 64] >> (i % 64) & 1 == 1,
-            None => self.may_hit_slow(paths, i),
-        }
-    }
-
-    fn may_hit_slow(&self, paths: &PathStore, i: usize) -> bool {
         if self.tails.is_empty() {
             return false;
         }

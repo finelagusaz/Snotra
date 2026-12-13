@@ -46,10 +46,7 @@ pub(crate) fn load_icon_pngs(
     icons: &State<IconCacheState>,
     paths: Vec<String>,
 ) -> Vec<(String, IconOutcome)> {
-    let t0 = crate::icon::probe_now_us();
-    let n_paths = paths.len();
     ensure_icon_cache_loaded_if_enabled(state, icons);
-    let t_ensure = crate::icon::probe_now_us();
     // Step 1: miss 収集（1 ロック）
     let mut misses: Vec<String> = Vec::new();
     {
@@ -72,36 +69,10 @@ pub(crate) fn load_icon_pngs(
     }
     // Step 2: ロック外抽出（rayon）。**失敗した path と理由も保持する**——落とすと
     // Step 3 で「キャッシュに無い」としか分からず、恒久/一過性の区別が消える（#692）。
-    let t_step1 = crate::icon::probe_now_us();
-    let n_misses = misses.len();
-    let extract_one = |p: String| {
-        let com = crate::icon::probe_maybe_com_init();
-        let s = crate::icon::probe_now_us();
-        let outcome = extract_png(&p);
-        let e = crate::icon::probe_now_us();
-        crate::trace::trace(
-            "icon_probe:extract",
-            serde_json::json!({
-                "path": p,
-                "start_us": s,
-                "us": e - s,
-                "ok": outcome.is_ok(),
-                "com": com,
-                "thread": format!("{:?}", std::thread::current().id()),
-            }),
-        );
-        (p, outcome)
-    };
-    let extracted_raw: Vec<(String, Result<Vec<u8>, IconFailure>)> =
-        if crate::trace::env_flag_cached_probe_serial() {
-            misses.into_iter().map(extract_one).collect()
-        } else {
-            misses.into_par_iter().map(extract_one).collect()
-        };
-    let t_step2 = crate::icon::probe_now_us();
-    let extracted: Vec<(String, Result<Vec<u8>, IconFailure>)> = extracted_raw
-        .into_iter()
-        .map(|(p, outcome)| {
+    let extracted: Vec<(String, Result<Vec<u8>, IconFailure>)> = misses
+        .into_par_iter()
+        .map(|p| {
+            let outcome = extract_png(&p);
             if let Err(reason) = &outcome {
                 // #692: 失敗を握りつぶさず理由を残す。呼び出し側は「アイコンが無い」と
                 // 「一時的に取れなかった」を区別できないため、ここが唯一の観測点である。
@@ -137,7 +108,7 @@ pub(crate) fn load_icon_pngs(
             }
         }
     }
-    let out: Vec<(String, IconOutcome)> = paths
+    paths
         .into_iter()
         .map(|p| {
             // キャッシュにあれば PNG。無ければ、この呼び出しで失敗した理由を返す。
@@ -152,20 +123,5 @@ pub(crate) fn load_icon_pngs(
             };
             (p, outcome)
         })
-        .collect();
-    let t_end = crate::icon::probe_now_us();
-    crate::trace::trace(
-        "icon_probe:load",
-        serde_json::json!({
-            "n": n_paths,
-            "misses": n_misses,
-            "start_us": t0,
-            "ensure_us": t_ensure - t0,
-            "step1_us": t_step1 - t_ensure,
-            "step2_us": t_step2 - t_step1,
-            "step3_us": t_end - t_step2,
-            "serial": crate::trace::env_flag_cached_probe_serial(),
-        }),
-    );
-    out
+        .collect()
 }

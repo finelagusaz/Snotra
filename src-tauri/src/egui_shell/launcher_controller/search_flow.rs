@@ -216,7 +216,6 @@ impl LauncherController {
                     "index_entries": index_entries,
                     "since_key_us": settled.since_key.as_micros() as u64,
                     "since_dispatch_us": settled.since_dispatch.as_micros() as u64,
-                    "now_us": crate::icon::probe_now_us(),
                 }),
             );
         }

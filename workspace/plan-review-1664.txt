@@ -1,0 +1,79 @@
+# 計画の独立レビュー #1664（コードは未変更。読みと grep のみ。Linux では型検査も走らせていない）
+観点: (1) 履歴のビット列が「今の履歴について当たりうる」の上位集合であり続けるか / (2) ScoredEntry の Ord・PartialEq に key を挟んで並びが変わらないか
+
+## 母集団（grep の結果）
+
+履歴を変える経路（HistoryStore の &mut を取る口。書くのは data の 3 表だけ）:
+- `grep -n "pub fn\|pub(crate) fn" snotra-core/src/history.rs` → 書く口は record_launch(:143)・record_folder_expansion(:314)・prune(:358・private。prepare_save_if_dirty(:181)/prepare_save_if_dirty_in/prepare_flush_in(:210,:227) からだけ)・from_loaded(構築時の migrate)
+- `grep -rn "record_launch\|record_folder_expansion" --include=*.rs` の製品側の呼び出し: engine.rs:261/265（Engine の薄い包み）、src-tauri/src/commands/launch.rs:57（engine lock 内）、egui_shell/launcher_controller/folder_nav.rs:88（別スレッド・engine lock 内）。ほかは tests / folder.rs の単体テスト（HistoryStore 単体）
+- `Engine.history` は private で、代入は Engine::new(:190)/from_material(:208) のみ。差し替えの口は無い
+- 検索へ履歴を渡す口: `grep -rn "search_with_options\|\.search("` → engine.rs:233（self.history）、SearchEngine::search（search.rs:319・任意の &HistoryStore。formal/experiment/lean_premises.rs:92 と tests が使う）。`HistoryLookup::new` の呼び出しは search.rs:370 と tests/basic.rs:356（score_at）の 2 つだけ。`may_hit` の読み手は scoring.rs:714 の 1 か所だけ
+
+索引を差し替える／伸ばす経路:
+- `self.search_engine =` / `mem::replace(&mut self.search_engine, ..)`: engine.rs:323（replace_entries・cfg(test)）、:330（apply_prebuilt_index・cfg(test)）、:390（complete_index_drain・製品。呼び出しは src-tauri/src/indexing.rs:189 と :240 の 2 点）
+- `extend_with_path_entries`（SearchEngine 側）の呼び出し: 製品は search/build.rs:463（SearchEngine::from_material の Prepared 分岐）だけ。ほかは indexer/colfile/tests.rs:67（テスト）。src-tauri/src/indexing.rs:136・main.rs:312 の同名は IndexMaterial 側で別物
+- `set_kana`: 件数を変えない（build.rs:640）。PathStore の &mut（extend_with_roots・mark_file_name_is_lower_name・shrink_to_fit）は、既存の添字の「末尾セグメント」を変えない（追加のみ）
+
+Engine / SearchEngine を作る経路:
+- 製品: src-tauri/src/main.rs:339 `Engine::from_material`（履歴は main.rs:329 の HistoryStore::load()）、src-tauri/src/state.rs:197 と commands/system.rs:41 の `Engine::new(Vec::new(), ..)`（これは cfg(test) 内。state.rs:190 の `use` が mod tests 内）、indexing.rs:502（テスト内）。`pub fn Engine::new`（engine.rs:190）は cfg(test) ではなく公開である
+- SearchEngine の struct リテラル: build.rs:358（assemble）と from_columns。構造体の網羅パターン（`let Self {`）: build.rs:377・:584（extend）・footprint.rs:109/235/274・search.rs:252/294 → 列を足すと、これらがコンパイルで止まる
+
+## 結論の要約
+並びの同値（観点 2）は、論証・既存テストの構造とも壊れない。ビット列（観点 1）は、検索の入口の安全網が「履歴側の新しい末尾」を必ず拾うので、履歴を変える経路はすべて覆われる。穴は「索引側の長さ」と「失敗の向き」にある（要対処 A・B）。
+
+## 要対処
+
+[要対処-A] 再構築の条件が「covered が空」になっている。索引側が変わったとき（件数が変わる・差し替え）の条件を「ビット列の長さ != 件数」にする
+- plan の同期の記述: 「covered が空でビット列も空なら、同じ走査で全件を組む」「extend はビット列を捨てる。次の同期で全件を組み直す」。`covered`（履歴側の集合）を捨てずにビット列だけ捨てると、次の sync は「新しい末尾が無い」と判断して何もせず、ビット列は空のまま残る（`extend_with_path_entries` を呼ぶテスト T6 はこれを踏む）
+- 直し方: sync の第 1 分岐を `bits.len() != paths.len()` に置く（このとき covered も作り直す）。extend が捨てるのは両方（bits と covered）と書く。件数が同じで中身が違う索引は、ビット列ごと差し替わる（complete_index_drain は SearchEngine ごと入れ替え）ので条件に要らない
+- 件数 n が 0 のとき bits.len()==0==n で成立する（空の索引で毎回走査しない）
+
+[要対処-B] `may_hit` が長さ 0 のビット列を引くと panic する。失敗の向きを「当たりうる」側（fail-open）にする
+- plan: 「may_hit が長さ 0 のビット列を引かない（同期は検索の入口で必ず走る）」。入口の安全網があるのは search_with_options 経由だけで、`score_one_entry` を直接呼ぶ tests/basic.rs:356 `score_at` は、同期しない engine（空のビット列）と空の履歴で `HistoryLookup::new(&history)` を作り、`score_one_entry` を呼ぶ。計画のとおりに `bits[i]` を引くと範囲外 panic（rayon の worker の中なら検索全体の panic）
+- 直し方（どちらか、または両方）: (a) `may_hit` を `bits.get(i).map_or(true, ..)` にする（ビットが無い＝未知＝「当たりうる」。真は「ありうる」しか言わないので結果は変わらず、遅くなるだけ）。(b) `HistoryLookup` に「履歴が空か」の bool を持たせ、空なら今と同じく即 false を返す（下の軽微 3 の理由）。(a) は safety-nets の観点でも「壊れたとき緑のまま推移する」ではなく panic か遅さとして出るほうに倒れる
+- ⚠️ T3 の「bits[i] == may_hit_slow(i)」は、立ちすぎ側（prune 後）では等号にならない。plan の不変条件の節の「同期の後は等号で一致」は、prune も同じ検索エンジンに対する前の履歴も無い場合に限る、と書き足すべき（T3 の fixture は fresh な履歴・fresh なエンジンで組むこと）
+
+[要対処-C] `record_folder_expansion` の中の全件走査が、フォルダの初回展開のたびに engine lock を伸ばし、ディレクトリの読み込みの前に乗る
+- 根拠: folder_nav.rs:82-95 は、スレッド内で engine lock を取り record_folder_expansion → prepare_history_save_if_dirty → capture_folder_list_context を済ませてから `ctx.read_dir_entries` を呼ぶ。plan の同期をここへ置くと、新しい末尾（＝初めて展開するフォルダ。索引に無いディレクトリでも新しい末尾になる）のたびに、全件走査（GPD 395k 件で 2〜8 ms・受け入れ条件 3 が測る額）が lock の中で走り、フォルダ一覧の表示がその分遅れる。HAL9000（約 170 万件）では件数比例で数十 ms（⚠️ 外挿・未測定。plan の受け入れ条件 4 は検索の p50 と起動を測るが、record_* の lock 保持は測らない）
+- 同じ lock を待つ: search_worker.rs:58-61・activation.rs:609-611 の検索（engine.search は lock を握る）。フォルダ移動中に通常検索が並走するのは稀なので害は小さいが、フォルダの「表示が出るまで」には直列で乗る
+- 選択肢: (i) record_folder_expansion では同期せず、安全網（次の通常の検索の入口）に任せる。コストは次の通常検索へ移る（利用者の裁定は「ビット列をいつ組むか」を plan が決めた項目で、争点にしない指示なので、ここは「計測が要る」とだけ指摘する）。(ii) plan のまま行うなら、受け入れ条件に「record_launch・record_folder_expansion の lock 保持の実測（GPD・HAL9000）」を足す。record_launch（launch.rs:52-59）は起動の直後でウィンドウは隠れるので害は小さい
+- 同様に complete_index_drain（indexing.rs:189/:240）は差し替えの lock 内で、履歴の全末尾に対する全件走査を 1 回行う。`RetiredIndex` の drop をロック外へ出した設計（engine.rs の doc）の逆向きなので、額を PERFORMANCE.md に記録するだけでなく、代案を 1 行書く: PrebuiltIndex を建てるとき（ロック外）に、その時点の履歴の末尾の写しでビット列を組み、差し替えの lock 内では「その後に増えた末尾」だけを同期する（通常 0 件で µs）。この代案はビット列を SearchEngine に持たせる plan の形を変えず、`build_index_from_material`（indexing.rs:133）へ履歴の末尾の写しを渡す口が増えるだけ。plan が選ぶなら、受け入れ条件へ「drain の lock 保持の実測」を足す
+
+## 軽微
+
+1. 並び（観点 2）の T2 以外の守り: `ScoredEntry` のリテラルが tests/ranking.rs:56・:63・:292 にある。`key` を必須のフィールドにすると、`lower_name` と食い違う key を持つ値がテストで組める（食い違えば Ord が全順序でなくなる）。`ScoredEntry::new(score, last_launched, lower_name, paths, index)`（key を中で導く）を 1 つ置き、finish とテスト 3 か所がそれを通る形にする。構築の入口が 1 つになるので plan の「作るのは finish だけ」が製品とテストで揃う
+2. PartialEq の key の連言は、lower_name の等しさから導かれるので冗長（key は lower_name の関数）。入れて害は無いが、`cmp == Equal ⟺ eq` を保つだけなら、入れる理由は「Ord の第 3 キーと並べて読める」だけ。省いても同値。plan の「同じ連言にする」は、意図があるなら doc に一言
+3. 履歴が空のとき（match_cost の合成・初回起動の利用者）は、今は `tails.is_empty()` で候補ごとに分岐 1 つだけで済む（scoring.rs:173）。ビットを引く形に変えると、候補ごとに 1 回の読み（連続した添字なので L1 に載りやすい）が乗る。受け入れ条件 2 の「0 件のクエリは揺れの内」には出ないが、履歴が空のときだけは今のほうが安い。要対処-B の (b) の bool で今の速さを保てる
+4. ビット列を引く側の `HistoryLookup::new` は、plan では `tails`（FxHashSet<&str>）を検索ごとに作り続ける（may_hit_slow が使う）。sync の入口でも「今の履歴の末尾の集合」を作るので、同じ集合を検索ごとに 2 回作る形になる。製品では may_hit_slow を呼ばないので、tails は sync が作ったものを借りるか、HistoryLookup を `cfg(test)` の部分だけ持つ形にすると、検索 1 回あたりの µs が元に戻る（履歴が数百件なら無視できる額）
+5. 検索の入口の同期の置き場所: `max_results == 0` と `prepare_query_plan` が None（空クエリ）の早期 return（search.rs:330-337）より後に置く。ウィンドウを開くたび・消すたびの空クエリで履歴の走査を足さない
+6. covered は単調に増えるだけ（prune で縮まない）。立ちすぎの上限は「そのプロセスで履歴に載ったことのある末尾」までで、正しさは変わらず、候補ごとの gain も変わらない。不変条件に「covered の上限」と書いておくと後で読み違えない
+7. `Engine::new`（engine.rs:190）は pub で cfg(test) ではないが、製品の呼び出しは空の索引だけ（state.rs:197・system.rs:41 はテスト内）。plan が同期を置かないのは問題ない（安全網が覆う）。ただし将来、非空の索引で Engine::new を使うコードが増えると、最初の打鍵が全件走査を払う。doc に一言（from_material は同期する／new は同期しない）
+8. extend_with_path_entries で「ビット列を捨てる」は、実は不要。追加は既存の添字の末尾セグメントを変えない（path_store.rs の extend_with_roots は追加のみ）ので、新しい添字ぶんだけビットを足せば足りる。plan の「捨てて組み直す」は安全側で正しいが、製品では起動の経路の中（Engine::from_material の同期より前）でしか走らないので、費用は変わらない
+
+## 並びの同値（観点 2）: 検証した内容と結果（壊れる条件は見つからなかった）
+
+- 定義: key(s) = s の先頭 8 バイトを大きい桁から詰め、足りない分を 0 で埋めた u64。`str::cmp` はバイト列の符号なし辞書順（std）
+- 命題 P: lower_name a・b について、key(a) < key(b) ならば a < b（バイト順）。key(a) == key(b) のとき key は何も言わない。証明: key が違う最初のバイト位置を p（0..8）とする。p より前は同じなので、a_p < b_p のとき a_p は実バイトか 0 の詰め物、b_p は実バイト（>… 詰め物 0 が大きい側になることは無い）。a が p で終わっていれば a は b の接頭辞で a < b。両方が実バイトなら直接比較で a < b。マルチバイト文字が 8 バイト目をまたいでもバイト単位なので同じ。内部の NUL（"a\0" と "a"）は key が等しくなるだけで、等しい key は lower_name の比較へ落ちる
+- ゆえに (key, lower_name) の辞書順は lower_name の順と同じ向きの全順序になる（key は lower_name の単調な関数で、より粗い前順序）。Ord の連鎖 score → last_launched → key → lower_name → cmp_paths は、現在の連鎖 score → last_launched → lower_name → cmp_paths と、任意の 2 件で同じ結果を返す。推移律・反対称律は、元の連鎖が全順序で key が単調写像であることから保たれる。BinaryHeap（TopK の heap）の契約は元のまま
+- TopK::push（scoring.rs:515-523）は `cmp` だけに依り、`merge`（:527）は push を通る。`into_sorted_vec`（:466-473）は `Ord` で並べる。cmp が全ペアで同値なので、採否も並びも、候補の到着順（rayon の分割）に関わらず元と同じ。cmp が Equal になるのは lower_name・paths の全項目が同じ 2 件（添字は違う重複パス）で、これは元から同じ（Equal のとき残る側は到着順に依存するが、元も同じ性質）
+- PartialEq: key を足しても結果は変わらない（key は lower_name から決まる）。`Eq`・`PartialOrd` の整合（cmp == Equal ⟺ eq）は保たれる。ただし key を lower_name と無関係に入れられる構築があると壊れる → 軽微 1（コンストラクタに一元化）
+- key は `v.lower_name`（entry_view が解決した lower_name。`lower_names[i]` が None のときは `entries.name_at(i)`・build.rs/scoring.rs:553-556）から作ること。表示名・lower_file_name から作ると並びが変わる。plan は `v.lower_name` を使うと書いてあり、finish（scoring.rs:704）が `lower_name: v.lower_name` を入れている行と同じ値を使うので整合する。ranking.rs の se()（:291-299）は `paths.name_at(index)` を lower_name に入れる（小文字化していない）が、key をそこから導く限り、整合する
+- 既存の検知器: `rank_cmp_breaks_full_tie_with_target_path`（ranking.rs:38）、`search_result_order_is_stable_across_target_path_representations`（ranking.rs の同名）。9 バイト以上で先頭 8 バイトが同じ／8 バイト目をまたぐマルチバイト／空の名前を決めるテストは、既存には無い（plan の T1・T2 が新設する。計画どおり）。key の向き（リトルエンディアン・符号付き）を取り違えた変異は T1 が殺す
+
+## 履歴のビット列（観点 1）: 検証した内容と結果
+
+上位集合の不変条件: 検索の `may_hit` の読みの時点で、`tail(i) ∈ 今の履歴の末尾` ⟹ `bits[i]`。
+- 検索の入口で sync（今の履歴の末尾のうち covered に無いものがあれば走査）が必ず走り、`bits[i] ⟺ tail(i) ∈ covered` を保つ。covered は単調に増え、sync の後は `今の末尾 ⊆ covered`。ゆえに上位集合になる。履歴を変える 3 経路（record_launch・record_folder_expansion・prune）と、別の HistoryStore を渡す呼び出し（tests・formal/experiment）はすべて、「入口で今の履歴の末尾を covered と比べる」で覆われる。判定は世代番号でも件数でもなく集合の包含なので、adversarial の F3a・F3b は起きない
+- prune で消えた末尾: covered に残りビットも立ったまま。立ちすぎは結果を変えない（score_one_entry の早期 return は finish(base,0,0)・全経路は統計 0 のとき同じ式 finish(base,0,0) に落ちる。scoring.rs:704-717・:743-755、adversarial 争点 4 と同じ読み）。prune 後に同じ末尾を record_launch し直しても covered にあるので走査は走らず、ビットは立ったまま（足りない側にならない）
+- `score` が None（名前の照合が不成立）のときは `may_hit` を呼ばない（scoring.rs:712-715 の `if let Some(base_score) = score && !history.may_hit`）ので、パスマッチ側は履歴の読みに常に進む。ビット列の影響を受けない
+- 索引側: ビット列は SearchEngine が持つので、差し替え（SearchEngine ごと入れ替わる）では古いビット列は残らない。残る穴は要対処-A（長さと covered の条件）と要対処-B（未同期のまま読む）の 2 つ
+- 製品の `extend_with_path_entries` は Engine::from_material の中（build.rs:463）で、Engine の sync の前に走る。差し替えの PrebuiltIndex も同じ SearchEngine::from_material を通る。ゆえに製品では「sync の後に extend」の順は起きない
+- スレッド: 履歴を書く 2 経路は engine lock の中（launch.rs:52-59・folder_nav.rs:82-90）、読む 2 経路（search_worker.rs:58-61・activation.rs:609-611）も同じ lock。sync は &mut self を要る search_with_options の入口で、lock を握っている。ビット列を読む rayon の worker は &Vec<u64> の共有読みだけ。SearchEngine の Send/Sync は自動導出（search.rs:174 の静的アサーションが拾う。FxHashSet<Box<str>>・Vec<u64> とも Send+Sync）
+- sync の走査: TAIL_BUF（thread_local）を使う key_tail_into は再入しない。64 件ずつの rayon で `Vec<u64>` の 1 語を 1 task が書くので競合しない（bits を `par_chunks_mut(1)` 等で配ること。件数 n を 64 で割った端数のビットを立てないこと）
+
+## 未検証
+
+1. ⚠️ HAL9000（約 170 万件）での sync の費用と、record_folder_expansion・complete_index_drain の lock 保持の実額（要対処-C の外挿は GPD の 2〜8 ms と件数比例の仮定。ビット列の組み立てが key_tail_into 件数ぶんなので比例のはずだが未測定）
+2. ⚠️ 実 history の query・folder_expansion の表のキー数が、検索の入口で毎回集める末尾の集合の費用（履歴 global 17 件の GPD では µs）を変えるか。adversarial の M1 と同じ。現状の HistoryLookup::new も同じ集合を作るので退行ではないが、sync は加えて covered との包含判定を行う
+3. T3〜T6 の fixture が cfg(test) で組める範囲（HistoryStore の fixture は `load_in`・`empty()`（cfg(test)）経由で、query・folder_expansion の表のキーを持つ履歴を作る口は record_launch(path, query)・record_folder_expansion）。T5（prune の後）は prepare_flush_in(top_n, dir) を使うので、ファイル I/O を伴う（temp dir）。Linux では実行していない
+4. key の組み立て費用は、plan の引用（N4 の計測で N3 と揺れの内）に依る。マッチした候補ごとに先頭 8 バイトの読みと詰め込みが乗る（TopK に入らなかった候補にも乗る。score で先に落ちる候補は key が要らないが、ScoredEntry の構築より前に落とす形は plan に無い）。0 件に近いクエリは影響しない

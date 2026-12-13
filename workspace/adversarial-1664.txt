@@ -1,0 +1,106 @@
+# 反証 #1664（読むだけ・コード未変更。Linux では実行できないので、すべてコードの読みによる）
+
+## 争点ごとの判定
+1. 索引は from_columns を通り、その後に変わるのは extend_with_path_entries（と set_kana）だけ : 壊せなかった（細い条件つき）
+2. 先頭8バイト鍵の大小は lower_name の str::cmp と矛盾しない / 第3キー前置で並び不変 : 壊せなかった
+3. may_hit はクエリに依らず、履歴を変えるのは record_launch / record_folder_expansion / prune だけ : 壊せなかった
+4. ビット列が上位集合なら結果は1バイトも変わらない : 壊せなかった（「上位集合を保つ」実装側に罠がある。下記 F4a-c）
+5. record_* は engine lock の中で呼ばれ、O(件数) を足すと検索が待つ : 壊せなかった（ただし影響は小さく、論点は別にある。F5a-b）
+測定環境: 「測る分岐と変える分岐が違う」形を 4 つ名指しで見つけた（M1-M4）。
+
+## 争点1
+根拠: 製品の入口は SearchEngine::from_material（build.rs:452）と Engine::new/PrebuiltIndex::new（cfg(test)）のみ。
+ - Material::Tree → new_from_tree(..).into_column_file_form() → from_columns
+ - Material::Prepared → save_columns_in が SearchEngine::from_columns(parsed.columns) を返す → set_kana → extend_with_path_entries
+ - new_with_migemo → assemble → into_column_file_form → from_columns
+ - assemble 直出し（new_from_tree / new_with_cached_masks）は pub(crate)。製品の呼び出しは cache.rs:761 だけで、直後に columns_ref → colfile::write するだけ（検索には使わない）。
+ - PathStore の &mut は mark_file_name_is_lower_name / shrink_to_fit / extend_with_roots / force_unsorted_for_test(test) のみ。
+F1a ⚠️ 壊せなかったが、メモの「製品の」は外せない。assemble 直出しの索引をそのまま検索するテストがある
+   （search/tests/path.rs:770 `SearchEngine::new_from_tree(tree,false)` は any_name_has_path_sep を読むだけだが、
+   tests/build.rs:54,334 の A/B は assemble 直出し vs new_with_cached_masks 直出しを assert_engines_agree で比べる）。
+   鍵の列を from_columns だけで組むと、assemble 直出しの索引は鍵が空/短いまま検索できてしまい、テストと製品で別の経路になる。
+   → 鍵を assemble 側でも組むか、assert_engines_agree に鍵の列を足す。
+   この所見を偽にする手順: 製品コード（src-tauri 含む）で `SearchEngine::assemble`/`new_from_tree`/`new_with_cached_masks` の
+   戻り値を into_column_file_form / columns_ref を通さずに Engine へ入れる呼び出しを 1 つ示す。grep では cache.rs:761 以外の製品呼び出しは 0 件。
+F1b メモの「ScoredEntry を作る唯一の場所は finish」は製品コードでだけ真。search/tests/ranking.rs:56,63,292 がリテラルで作る（鍵のフィールドを足すとここもコンパイルが止まる。害は無い）。
+
+## 争点2
+- str::cmp はバイト列の符号なし辞書順。「先頭8バイトを大きい桁から詰め 0 埋め」した u64 で、鍵が違う最初の位置 p を考える:
+  a が p で終わっていれば a_p=0 < b_p（かつ a は b の接頭辞）なので a<b。両方に実バイトがあれば直接比較。a 実・b 埋めは b_p=0 で a_p<b_p にならない。→ 矛盾しない。
+- NUL を含む名前（"a" と "a\0"）は鍵が等しくなるだけで、等しい鍵は lower_name の比較へ落ちるので並びは変わらない。
+- 8バイト目が UTF-8 の途中で切れても、バイト順なので同じ。
+- 鍵は ScoredEntry.lower_name（= entry_view の解決後。lower_names[i] が None なら entries.name_at(i)）から作る必要がある。表示名（name）や lower_file_name から作ると並びが変わる。
+  SPEC §4.3 は「name 昇順」と書くが実装は lower_name（既存の食い違い。この変更の外）。
+この所見を偽にする手順: (a) 鍵の組み立てをリトルエンディアンにする / 符号付きで比べる / lower_names の None を解決せず 0 にする実装を試作し、
+  ranking.rs の rank_cmp_* と search_result_order_is_stable_across_target_path_representations が赤になるか見る（メモの設計どおり実装すれば赤にならない）。
+  (b) 既存テストに「9バイト以上で先頭8バイトが同じ・マルチバイトが8バイト目をまたぐ・8バイト未満の接頭辞」の fixture があるかを grep（私は見つけていない → 新設が要る）。
+F2a ⚠️ 未検証の簡約案: 鍵を列に持たず、finish で v.lower_name（ここで既に引いている &str）の先頭8バイトから作って ScoredEntry に持たせる案は、メモが比べていない。
+   候補は ScoredEntry 構築の前に名前のバイトを読んでいる（Substring/Prefix/Fuzzy は照合で、パスクエリ c:\ は同点の cmp で）ので追加のメモリ読みはほぼ無く、
+   走査は i 昇順でアリーナを順に読む。当たれば 3.2〜13.6 MB の常駐・from_columns/extend/footprint/テスト列の追従が全部不要になる。
+   この所見を偽にする手順: その案を a9c1c38 系の試作に当てて match_cost の c:\ と Substring c で N3 と比べ、差が揺れの内に収まらなければ偽。私は計測できないので ⚠️。
+F2b メモ「N3 は N2 より遅い」（c:\ で 4.5 vs 3.2〜3.4）の原因: 鍵が等しい候補（≤7バイトの同名＝readme/license 等の重複）は lower_name → cmp_paths に落ちる。
+   cmp_paths は sorted_prefix_len の範囲内なら index 比較で安い。PATH 100 件（末尾）が絡むときだけ両辺を組み立てる。
+   製品が include_path_env=false（既定）なら sorted_by_path=true で、第4キーの高価な側は 0 回発火する。
+
+## 争点3
+- HistoryLookup::may_hit(paths, i) は self.tails（new 時に store.path_keys() から作る）と paths.key_tail_into(i) だけを読む。query・mode・options は引数に無い。
+- HistoryData は private フィールド data に入り、書くのは record_launch(150行)・record_folder_expansion(314)・prune(358: drain→truncate→retain、キーを足さない)のみ。
+  prune は prepare_save_if_dirty / prepare_flush（engine.rs:269,275）からだけ。ロード時は from_loaded の migrate_*（構築時のみ）。製品に履歴を消す/入れ替える口は無い（grep: clear/reset 0 件）。
+  Engine.history は private で、置き換える箇所は無い（engine.rs の `history` 代入は new/from_material のみ）。
+- path_keys が global + query の内側キー + folder_expansion の 3 表を連結しているので、「3 表のキーの和集合」と tails は一致する。
+この所見を偽にする手順: HistoryStore へ &mut で触れる pub 関数を grep し、上の 3 つ以外で data を書くものを 1 つ示す（私が見たのは 0 件）。
+F3a ⚠️ API 面の罠: search_with_options は任意の &HistoryStore を受ける。ビット列を SearchEngine に持たせ「履歴の世代」で再利用する設計にすると、
+   別の HistoryStore（テストは fresh な empty() を作って同じ engine に渡しうる）で世代番号が衝突して古いビットを使う。
+   製品は Engine が履歴を 1 つだけ持つので起きないが、テストと公開 API では起きる。世代は HistoryStore 内の単調な全体カウンタか、鍵集合のハッシュにする。
+   この所見を偽にする手順: 同一 SearchEngine に 2 つの別 HistoryStore を渡して検索するテストが 1 本も無く、かつ API が製品の 1 経路からしか呼ばれないことを示す。
+F3b ⚠️ 「集合が変わった」を len で判定する実装は誤る: prune で 1 件消え record_launch で 1 件増えると len が同じで中身が違う（足りないビット→結果が変わる）。
+
+## 争点4
+- score_one_entry の早期 return は finish(base,0,0)。全経路は finish(base, raw, last)。may_hit が真で実際は表に無いキーなら、
+  get_global_stats_normalized=(0,0)・query_count=0・folder=0 で raw=0・last_launched=0 となり、同じ adjusted_history_boost(mode, base, 0, options) を通るので同一。
+  FuzzyRelativeCap でも引数が同じなので差は出ない（cap が負でも同じ式）。→ 立ちすぎたビットは無害。
+- 壊れるのは「足りないビット」側。以下は上位集合を保てない実装の罠で、メモの命題そのものは偽にできない:
+F4a ⚠️ PrebuiltIndex は engine lock の外で建つ（indexing.rs build_index_from_material）。その時点の履歴でビットを組むと、
+   建っている最中に record_launch が走り、swap（complete_index_drain）時にビットが古い → 新しいキーのビットが無く、ブーストが黙って消える（テストでは検知されにくい）。
+   swap を lock 内で O(N) 組み直すと lock 保持が伸びる（RetiredIndex の drop をロック外へ出した設計と逆）。
+F4b ⚠️ extend_with_path_entries の後（PATH 100 件）で末尾分のビットを足し忘れると、PATH 側だけ履歴が効かない。足りない側は lib テストの小さい fixture では出にくい。
+F4c ⚠️ 上位集合を保てば正しさは守られるが、「全部立てる」でも正しい。つまり正しさのテストでは速さの退行（ビットが立ちすぎ）を検知できない。性能の検知器が別に要る。
+この所見を偽にする手順: early return と full path で finish の引数が食い違うケースを示す。tails に無いのに get_global_stats_normalized(key) が非 0 を返すキーを作れれば
+  （＝論証の元の #1450 が偽）、それは may_hit の述語自体の欠陥で、ビット列が足す問題ではない。key_tail_into_matches_cursor_key_tail* がこれを守る。
+
+## 争点5
+- launch.rs:52-59 record_and_save: state.engine.lock() の中で engine.record_launch と prepare_history_save_if_dirty。
+- folder_nav.rs:82-90: spawn_folder_load の別スレッドで engine.lock() の中で record_folder_expansion と prepare_history_save_if_dirty。
+- 検索は search_worker.rs:58-61 と activation.rs:609-611（Enter の同期検索）が同じ Mutex<Engine> を握って engine.search する。→ 待つ。
+- 例外: prune（prepare_*）も同じ lock の中で O(履歴) 走る（履歴は ≤ 数百件なので無視できる）。
+F5a ⚠️ 実害は小さい。record_launch は起動の直後（ウィンドウを隠す側）、record_folder_expansion はフォルダ移動中で、並走する通常検索は稀。
+   本当の問題は、record_* で組み直さず「最初の検索で遅延して組む」設計のとき、その費用（2.3〜9.0 ms @395k）が最初の打鍵に乗ることである（M3 参照）。
+F5b 起動した鍵が既に tails にあれば（同じアプリを再起動）、ビットは組み直し不要。組み直しは「新しい tail が増えたとき」だけでよい（prune は不要）。メモはここを書いていない。
+この所見を偽にする手順: engine lock を取らずに HistoryStore::record_launch を呼ぶ製品経路を 1 つ示す（grep で launch.rs:57 と folder_nav.rs:88 の 2 点のみ。どちらも lock 内）。
+
+## 測定環境（計測コードを実際に読んだ結果）
+読んだもの: snotra-core/tests/match_cost.rs（全体）、tests/path_query_cost.rs（measure_path_query_frame_cost_at_operating_point・across_settings・sample_frame_cost）。
+一致していたもの: Engine::from_material を通る（製品と同じ Prepared 経路。cache_hit を assert）、HistoryStore::load()（実 history）、
+ config の result_limit/normal_mode（match_cost は Substring/Prefix/Fuzzy を掃く）、include_path_env は match_cost が false/true を両方測る。
+ incremental の再利用は match_cost が RESET_QUERY で外す。パスクエリは caches_candidates が偽なので path_query_cost は再利用しない。→ c:\ / \bin\ / \program files\ / c の行は全件走査として測れている。
+M1 履歴の分岐: 測定は履歴 global 17 件のみ。path_query_cost 自身が「query / folder_expansion は未計測」と書いている（recent_launches は global だけ数える）。
+   may_hit の真/偽の割合、query_count・folder_expansion の経路（qcount の history_query_key、フォルダの folder_boost）は、メモの数値でも digest でも検証されていない。
+   match_cost の合成（folders_and_files）は HistoryStore::load_in(存在しないパス)＝空 → may_hit が tails.is_empty() で即 false。履歴の変更の効きは合成の行からは読めない。
+   → digest 一致（150 行）は「global 17 件の履歴での並び」の一致であり、query/folder 表のビット漏れを検出できない（F4 の罠はこの測定では見えない）。
+   これを偽にする手順: 実 history.bin の query/folder_expansion 件数を出して、ブーストされた結果が上位 200 件に入っていることを示す（この環境には無いので ⚠️）。
+M2 定常状態 vs 変更の入口: sample は WARMUP 2 回 + 30/100 標本で、履歴を一度も変えない。試作は「最初の検索の中で組む」ので、鍵 0.8〜2.2 ms とビット列 2.3〜9.0 ms は
+   ウォームアップに吸われて p50 に載らない。製品は「起動のたびに履歴が変わる」ので、新しい tail が増えた後の最初の打鍵は
+   ビット列の組み直し分が乗る。Fuzzy c（A 6.3→N3 4.7 = 1.6 ms 差）・Fuzzy code（12.0→11.1 = 0.9 ms 差）は、
+   ビット列の組み直し 2.3〜9.0 ms に負ける。Substring c:\（差 2.6 ms）でも負けうる。メモは「p50」と「組み立て」を別々に書いて合算していない。
+   これを偽にする手順: 組み直しを起動時/swap 時の背景に置く設計にし、最初の打鍵に乗らないことを示す（メモの未解決の疑問 1 番）。
+M3 規模: GPD 395,667 件・migemo 無効。issue 本文が実運用点とする HAL9000（約 170 万件・migemo 有効）は未測定（メモも認めている）。
+   ビット列 2.3〜9.0 ms は件数比例なので 170 万件では約 10〜39 ms ≒ 120Hz の 1 フレーム(8.3 ms)を超える。鍵 3.4〜9.5 ms、常駐 13.6 MB。
+   migemo 有効だと kana の分岐（primary_score none のとき kana_finder）が入り、c のように kana_query が None の語では効かないが、ローマ字 2 字以上では別の分岐を通る。
+M4 既定構成との乖離: 測定は実 config（Substring・include_path_env=true・limit 200）。既定は Fuzzy・include_path_env=false・limit 200。
+   include_path_env=false なら sorted_by_path=true で cmp_paths は index 比較（path_query_cost の doc は「既定構成には 1 µs も効かない」と書く）。
+   第3キーの str::cmp と may_hit の効きは残るが、メモの p50 差は「PATH 100 件が末尾にあるとき」の値である（c:\ の差 2.6 ms の何割が cmp_paths 由来かは分解されていない）。
+   ⚠️ 「誰に効くか」の主張を足すなら、include_path_env=false の行（match_cost は merge_path_env=false を測る）の A/N3 差を別に引く必要がある。
+   (補足) path_query_cost の `users` 行は同じクエリを繰り返すので incremental で再利用され全件走査ではない。メモは引用していないので影響なし。
+
+## 返り値用の短い列挙
+壊せた命題: 0 件。壊せかけた条件: F4a（swap 時のビット古さ）、F3a/F3b（世代の取り方）、M2（定常状態の p50 には組み直しが載らない）。

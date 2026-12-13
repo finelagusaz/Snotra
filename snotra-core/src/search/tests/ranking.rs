@@ -56,16 +56,14 @@ fn rank_cmp_breaks_full_tie_with_target_path() {
     let ra = ScoredEntry {
         score: 100,
         last_launched: 200,
-        key: crate::search::name_prefix_key("tool"),
-        lower_name: "tool",
+        rank: 1, // SPIKE: C:\\B の側が後ろ
         paths: &paths,
         index: 0,
     };
     let rb = ScoredEntry {
         score: 100,
         last_launched: 200,
-        key: crate::search::name_prefix_key("tool"),
-        lower_name: "tool",
+        rank: 0,
         paths: &paths,
         index: 1,
     };
@@ -294,8 +292,10 @@ fn se(score: i64, index: usize, paths: &PathStore) -> ScoredEntry<'_> {
     ScoredEntry {
         score,
         last_launched: 0,
-        key: crate::search::name_prefix_key(paths.name_at(index)),
-        lower_name: paths.name_at(index),
+        // SPIKE: 名前順の順位をその場で数える（名前は一意）。
+        rank: (0..paths.len())
+            .filter(|&j| paths.name_at(j) < paths.name_at(index))
+            .count() as u32,
         paths,
         index,
     }

@@ -171,7 +171,7 @@ pub struct SearchEngine {
     incremental_cache: IncrementalCache,
     /// SPIKE: 名前順の順位（`(lower_name, フルパス)` の順で 0..n）。同点の第 3・第 4 キーを整数 1 回の比較にする。
     /// 最初の検索で組み、索引を伸ばしたら捨てる。
-    name_rank: std::sync::OnceLock<Vec<u64>>,
+    name_rank: std::sync::OnceLock<Vec<u32>>,
     /// SPIKE: 履歴の末尾の集合の指紋と、その集合での `may_hit` のビット列。索引を伸ばしたら捨てる。
     history_bits: Option<(u64, Vec<u64>)>,
 }
@@ -183,15 +183,6 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<SearchEngine>();
 };
-
-/// SPIKE N3: 名前の先頭 8 バイトを大きい桁から詰める（足りない分は 0）。鍵の大小は先頭 8 バイトの辞書順と一致する。
-pub(super) fn name_prefix_key(s: &str) -> u64 {
-    let b = s.as_bytes();
-    let mut buf = [0u8; 8];
-    let k = b.len().min(8);
-    buf[..k].copy_from_slice(&b[..k]);
-    u64::from_be_bytes(buf)
-}
 
 /// incremental search（前回候補の再利用）の状態を集約する private 型（#601）。
 /// ホットパスの並列 `Vec` とは別の小さな状態であり、専用型に閉じても cache locality は不変。
@@ -321,22 +312,28 @@ impl IncrementalCache {
 impl SearchEngine {
     /// SPIKE: 名前順の順位を返す。無ければ組む（`(lower_name, フルパスの原文)` の順。
     /// `ScoredEntry::cmp` の旧第 3・第 4 キーと同じ順序）。
-    fn name_rank(&self) -> &[u64] {
-        // SPIKE N3: 並べ替えずに、照合用の名前の先頭 8 バイトを大きい桁から詰めた鍵を持つ。
+    fn name_rank(&self) -> &[u32] {
         self.name_rank.get_or_init(|| {
-            use rayon::prelude::*;
+            use rayon::slice::ParallelSliceMut;
             let t = std::time::Instant::now();
             let n = self.entries.len();
-            let keys: Vec<u64> = (0..n)
-                .into_par_iter()
-                .with_min_len(4096)
-                .map(|i| name_prefix_key(self.entry_view(i).lower_name))
-                .collect();
+            let mut idx: Vec<u32> = (0..n as u32).collect();
+            idx.par_sort_unstable_by(|&a, &b| {
+                let (a, b) = (a as usize, b as usize);
+                self.entry_view(a)
+                    .lower_name
+                    .cmp(self.entry_view(b).lower_name)
+                    .then_with(|| self.entries.cmp_paths(a, b))
+            });
+            let mut rank = vec![0u32; n];
+            for (r, &i) in idx.iter().enumerate() {
+                rank[i as usize] = r as u32;
+            }
             eprintln!(
-                "[spike] name_key built: n={n} {:.1} ms",
+                "[spike] name_rank built: n={n} {:.1} ms",
                 t.elapsed().as_secs_f64() * 1e3
             );
-            keys
+            rank
         })
     }
 

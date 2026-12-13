@@ -169,11 +169,6 @@ pub struct SearchEngine {
     /// read（再利用判定）と write（検索後更新）を [`IncrementalCache`] のメソッドに閉じ、
     /// 述語や状態を足したときの read/write 対称更新漏れを防ぐ（#601）。
     incremental_cache: IncrementalCache,
-    /// SPIKE: 名前順の順位（`(lower_name, フルパス)` の順で 0..n）。同点の第 3・第 4 キーを整数 1 回の比較にする。
-    /// 最初の検索で組み、索引を伸ばしたら捨てる。
-    name_rank: std::sync::OnceLock<Vec<u64>>,
-    /// SPIKE: 履歴の末尾の集合の指紋と、その集合での `may_hit` のビット列。索引を伸ばしたら捨てる。
-    history_bits: Option<(u64, Vec<u64>)>,
 }
 
 // **`SearchEngine` はスレッドをまたいで渡り（`PrebuiltIndex`）、rayon の並列走査が共有して読む。**
@@ -183,15 +178,6 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<SearchEngine>();
 };
-
-/// SPIKE N3: 名前の先頭 8 バイトを大きい桁から詰める（足りない分は 0）。鍵の大小は先頭 8 バイトの辞書順と一致する。
-pub(super) fn name_prefix_key(s: &str) -> u64 {
-    let b = s.as_bytes();
-    let mut buf = [0u8; 8];
-    let k = b.len().min(8);
-    buf[..k].copy_from_slice(&b[..k]);
-    u64::from_be_bytes(buf)
-}
 
 /// incremental search（前回候補の再利用）の状態を集約する private 型（#601）。
 /// ホットパスの並列 `Vec` とは別の小さな状態であり、専用型に閉じても cache locality は不変。
@@ -319,27 +305,6 @@ impl IncrementalCache {
 }
 
 impl SearchEngine {
-    /// SPIKE: 名前順の順位を返す。無ければ組む（`(lower_name, フルパスの原文)` の順。
-    /// `ScoredEntry::cmp` の旧第 3・第 4 キーと同じ順序）。
-    fn name_rank(&self) -> &[u64] {
-        // SPIKE N3: 並べ替えずに、照合用の名前の先頭 8 バイトを大きい桁から詰めた鍵を持つ。
-        self.name_rank.get_or_init(|| {
-            use rayon::prelude::*;
-            let t = std::time::Instant::now();
-            let n = self.entries.len();
-            let keys: Vec<u64> = (0..n)
-                .into_par_iter()
-                .with_min_len(4096)
-                .map(|i| name_prefix_key(self.entry_view(i).lower_name))
-                .collect();
-            eprintln!(
-                "[spike] name_key built: n={n} {:.1} ms",
-                t.elapsed().as_secs_f64() * 1e3
-            );
-            keys
-        })
-    }
-
     /// 履歴ブーストとデフォルト設定（migemo 無効）で検索する便宜 API。
     /// migemo（ローマ字→かな変換マッチ）を有効にするには
     /// [`Self::search_with_options`] に `migemo_enabled = true` の
@@ -403,19 +368,6 @@ impl SearchEngine {
         let kana_available = !self.kana_lower_names.is_empty();
         // 履歴に当たりえない候補でキーの組み立てを省く（#1450）。検索 1 回に 1 度だけ作る。
         let history = HistoryLookup::new(history);
-        // SPIKE: 履歴の末尾の集合が変わったときだけビット列を組み直す。
-        let sig = history.signature();
-        if self.history_bits.as_ref().is_none_or(|(s, _)| *s != sig) {
-            let t = std::time::Instant::now();
-            let bits = history.build_bits(&self.entries);
-            eprintln!(
-                "[spike] history_bits built: n={} {:.1} ms",
-                self.entries.len(),
-                t.elapsed().as_secs_f64() * 1e3
-            );
-            self.history_bits = Some((sig, bits));
-        }
-        let history = history.with_bits(&self.history_bits.as_ref().expect("直前に組んだ").1);
 
         // 並列スコアリング: 各 task は自分の top-k ヒープを組み、reduce() で併合する。
         //

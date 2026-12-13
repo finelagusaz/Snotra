@@ -88,6 +88,7 @@
 
 - ラウンド 1（GPD・アンカー b19fc1c）: verify:tree A,C = red（clippy `single_range_in_vec_init` 1 件・テストの `&[4..99]`。fmt / check / 各 test / doc / C の build・npm test・test:powershell・smoke:startup・smoke:egui / F は緑）。テストの範囲を `std::slice::from_ref` で渡す形に直した。委譲レビューはこのラウンドでは起動せず、直した HEAD で起動する
 - ラウンド 2（GPD・アンカー c3c86ee）: verify:tree A,C = green（warnings なし）。委譲レビュー 1 体: Critical 0 / High 0 / Medium 2 / Low 9（⚠️ 5）。変異: 純粋関数 M1〜M7 は 7/7 killed（assert で赤）、results_view.rs / wndproc.rs の 3 件は単体テストが無く survived（X1 世代交代の `icon_cache_probed.clear()` を消す・X2 `mem::take` をやめて毎回迂回・X3 WM_ENDSESSION の wParam 条件を落とす。X3 は無害、X1/X2 は検知器の無い所として残す）。実地: tao-0.38.0 の event_loop.rs で WM_ENDSESSION → exit(0)・WM_QUERYENDSESSION 未処理を確認。直したもの: R1（SPEC §3.4 に、icons.bin が未ロードの間は描く前に引けない前提を書き添え）、R2（`try_state` のコメントが偽だった。常に Some であることと、それでも `state()` にしない理由（wndproc での panic）に直した）、R3（wndproc の WM_CONTEXTMENU のコメントを自分の分岐の上へ戻した）、R9（WM_ENDSESSION の保険が効くとは限らないことを doc に足した）。残したもの: R4〜R8・R10・R11（言い回し・精度だけで、挙動を変えない）
+- ラウンド 3（GPD・アンカー cbc1d52）: verify:tree A,C = green（warnings なし）。修正は文書・コメントだけ（R1・R2・R3・R9）で、委譲レビューは繰り返さない
 
 ## 未確定（実装前に潰す）
 

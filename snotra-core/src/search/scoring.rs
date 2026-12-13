@@ -745,6 +745,7 @@ impl SearchEngine {
                     (a, b) => {
                         let ub = a.value().max(b.value());
                         if ub < floor {
+                            MEASURE_SKIP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             return Some(ScoredEntry::new(
                                 i64::MIN,
                                 0,
@@ -966,3 +967,5 @@ fn fuzzy_upper_bound(needle: &[u8], hay: &str) -> Bound {
         }
     }
 }
+pub(super) static MEASURE_SKIP: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);

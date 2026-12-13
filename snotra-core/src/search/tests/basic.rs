@@ -701,6 +701,139 @@ fn utf32_haystack_matches_utf32_string_from() {
     }
 }
 
+/// 照合器の前の判定（#1668）の試験に使う、名前と needle の材料。ASCII の区切り・拡張子に加え、
+/// 書記素の先頭でない字（結合文字・ZWJ の後の字・`\r\n` の `\n`）と多バイトの字を混ぜる。
+const GUARD_ALPHABET: &[&str] = &[
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "o",
+    " ",
+    ".",
+    "\\",
+    "-",
+    "\r",
+    "\n",
+    "\u{301}",
+    "\u{3099}",
+    "か",
+    "é",
+    "\u{200d}",
+    "\u{1f468}",
+    "日",
+    "x",
+];
+const GUARD_NEEDLE_ALPHABET: &[u8] = b"abcdeox .\\-\r\n";
+
+/// 種を固定した xorshift。試験の入力を作るだけなので、質は問わない。
+fn guard_rng(state: &mut u64) -> usize {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state as usize
+}
+
+fn guard_haystack(state: &mut u64) -> String {
+    let len = guard_rng(state) % 12;
+    (0..len)
+        .map(|_| GUARD_ALPHABET[guard_rng(state) % GUARD_ALPHABET.len()])
+        .collect()
+}
+
+/// **`formal/Snotra/Search/FuzzyGuard.lean` の仮定 (B)**。製品と同じく `Utf32String::from` で組んだ
+/// `Ascii` の needle の字が名前の字の部分列なら、製品の `is_byte_subsequence` は名前のバイト列でも
+/// 部分列と答える。needle の半分は名前の字から拾って組む（部分列が真になる入力を必ず通すため）。
+#[test]
+fn premise_ascii_needle_char_subsequence_is_byte_subsequence() {
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let (mut char_subseq, mut non_ascii) = (0usize, 0usize);
+    let mut failures = Vec::new();
+    for i in 0..200_000usize {
+        let hay = guard_haystack(&mut state);
+        let needle: String = if i.is_multiple_of(2) {
+            hay.chars()
+                .filter(|c| c.is_ascii() && guard_rng(&mut state).is_multiple_of(2))
+                .collect()
+        } else {
+            let len = guard_rng(&mut state) % 4;
+            (0..len)
+                .map(|_| {
+                    GUARD_NEEDLE_ALPHABET[guard_rng(&mut state) % GUARD_NEEDLE_ALPHABET.len()]
+                        as char
+                })
+                .collect()
+        };
+        let mut rest = hay.chars();
+        if !needle.chars().all(|c| rest.any(|d| d == c)) {
+            continue;
+        }
+        char_subseq += 1;
+        non_ascii += usize::from(!hay.is_ascii());
+        let needle_u32 = nucleo_matcher::Utf32String::from(needle.as_str());
+        let nucleo_matcher::Utf32Str::Ascii(n) = needle_u32.slice(..) else {
+            panic!("ASCII の needle が Ascii で組まれなかった: {needle:?}");
+        };
+        if !crate::search::scoring::is_byte_subsequence(n, hay.as_bytes()) {
+            failures.push(format!("{needle:?} in {hay:?}"));
+        }
+    }
+    assert!(
+        char_subseq > 1000 && non_ascii > 1000,
+        "前提: 字の部分列の入力を、非 ASCII の名前を含めて通す（{char_subseq} / {non_ascii}）"
+    );
+    assert!(
+        failures.is_empty(),
+        "{:?}",
+        &failures[..failures.len().min(12)]
+    );
+}
+
+/// **照合器の前の判定は、照合器の結果を変えない**（#1668。論証は `FuzzyGuard.lean` の `guard_exact`）。
+/// 製品の `fuzzy_match_score` と、同じ設定の照合器を判定なしで呼んだ値を、ASCII の needle と
+/// 非 ASCII を含む名前で比べる。契約に置いた仮定 (Z2)(U2) を、この入力の範囲で実物に当てる役も持つ。
+/// 判定が落としうる入力と、照合器が当てた入力の両方を通すことを要求する。判定が緩すぎる・無い変異は
+/// 結果を変えないので、ここでは落ちない（速さの側で測る）。
+#[test]
+fn fuzzy_match_score_equals_plain_matcher() {
+    let mut matcher = nucleo_matcher::Matcher::new(crate::search::scoring::matcher_config());
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let (mut hits, mut guarded) = (0usize, 0usize);
+    let mut failures = Vec::new();
+    for _ in 0..200_000 {
+        let hay = guard_haystack(&mut state);
+        let len = 1 + guard_rng(&mut state) % 3;
+        let needle: String = (0..len)
+            .map(|_| {
+                GUARD_NEEDLE_ALPHABET[guard_rng(&mut state) % GUARD_NEEDLE_ALPHABET.len()] as char
+            })
+            .collect();
+        let needle = nucleo_matcher::Utf32String::from(needle.as_str());
+        let hay_u32 = nucleo_matcher::Utf32String::from(hay.as_str());
+        let want = matcher.fuzzy_match(hay_u32.slice(..), needle.slice(..));
+        let got = crate::search::scoring::fuzzy_match_score(&hay, needle.slice(..));
+        hits += usize::from(want.is_some());
+        if let nucleo_matcher::Utf32Str::Ascii(n) = needle.slice(..)
+            && !crate::search::scoring::is_byte_subsequence(n, hay.as_bytes())
+        {
+            guarded += 1;
+        }
+        if got != want {
+            failures.push(format!("{needle:?} in {hay:?}: {got:?} != {want:?}"));
+        }
+    }
+    assert!(
+        hits > 1000 && guarded > 1000,
+        "前提: 当たりと、判定が落とす外れの両方を通す（{hits} / {guarded}）"
+    );
+    assert!(
+        failures.is_empty(),
+        "{:?}",
+        &failures[..failures.len().min(12)]
+    );
+}
+
 /// 同じ一致を、実インデックスで照合器へ渡りうる全 haystack（`entry_view` が返す照合用の文字列）で
 /// 確かめる。実インデックスが無ければ自動スキップする corpus であり、機構としての保証は上の
 /// 合成のほうが持つ。

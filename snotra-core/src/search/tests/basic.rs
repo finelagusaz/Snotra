@@ -742,9 +742,9 @@ fn guard_haystack(state: &mut u64) -> String {
         .collect()
 }
 
-/// **`formal/Snotra/Search/FuzzyGuard.lean` の仮定 (B)**。ASCII の needle の字が名前の字の部分列なら、
-/// 製品の `is_byte_subsequence` は名前のバイト列でも部分列と答える。needle の半分は名前の字から
-/// 拾って組む（部分列が真になる入力を必ず通すため）。
+/// **`formal/Snotra/Search/FuzzyGuard.lean` の仮定 (B)**。製品と同じく `Utf32String::from` で組んだ
+/// `Ascii` の needle の字が名前の字の部分列なら、製品の `is_byte_subsequence` は名前のバイト列でも
+/// 部分列と答える。needle の半分は名前の字から拾って組む（部分列が真になる入力を必ず通すため）。
 #[test]
 fn premise_ascii_needle_char_subsequence_is_byte_subsequence() {
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
@@ -771,7 +771,11 @@ fn premise_ascii_needle_char_subsequence_is_byte_subsequence() {
         }
         char_subseq += 1;
         non_ascii += usize::from(!hay.is_ascii());
-        if !crate::search::scoring::is_byte_subsequence(needle.as_bytes(), hay.as_bytes()) {
+        let needle_u32 = nucleo_matcher::Utf32String::from(needle.as_str());
+        let nucleo_matcher::Utf32Str::Ascii(n) = needle_u32.slice(..) else {
+            panic!("ASCII の needle が Ascii で組まれなかった: {needle:?}");
+        };
+        if !crate::search::scoring::is_byte_subsequence(n, hay.as_bytes()) {
             failures.push(format!("{needle:?} in {hay:?}"));
         }
     }
@@ -789,7 +793,8 @@ fn premise_ascii_needle_char_subsequence_is_byte_subsequence() {
 /// **照合器の前の判定は、照合器の結果を変えない**（#1668。論証は `FuzzyGuard.lean` の `guard_exact`）。
 /// 製品の `fuzzy_match_score` と、同じ設定の照合器を判定なしで呼んだ値を、ASCII の needle と
 /// 非 ASCII を含む名前で比べる。契約に置いた仮定 (Z2)(U2) を、この入力の範囲で実物に当てる役も持つ。
-/// 判定が外れを落とした入力と、照合器が当てた入力の両方を通すことを要求する。
+/// 判定が落としうる入力と、照合器が当てた入力の両方を通すことを要求する。判定が緩すぎる・無い変異は
+/// 結果を変えないので、ここでは落ちない（速さの側で測る）。
 #[test]
 fn fuzzy_match_score_equals_plain_matcher() {
     let mut matcher = nucleo_matcher::Matcher::new(crate::search::scoring::matcher_config());

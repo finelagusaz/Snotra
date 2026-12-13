@@ -118,18 +118,23 @@ pub(super) fn utf32_haystack<'a>(haystack: &'a str, buf: &'a mut Vec<char>) -> U
 /// 足すと規則が 2 か所になる（検知器は無い）。スレッドローカル（`MATCHER`）の借用はこの関数の中に
 /// 閉じてあり、ここから照合以外を呼ばないので再入しない。
 ///
-/// **needle が ASCII なら、照合器の前に [`is_byte_subsequence`] で外れを落とす**（#1668）。照合器は
-/// 外れの候補にも DP を組むので、当たりの少ないクエリでは照合の大半を外れの候補に払っていた。
+/// **needle が ASCII なら、照合器の前に [`is_byte_subsequence`] で外れを落とす**（#1668）。外れの候補に
+/// 照合器を呼ぶ費用（スレッドローカルの借用・[`utf32_haystack`]・照合器の入口の判定。非 ASCII の名前では
+/// 書記素への分割と照合の準備も）を払わない。どれが主かは測っていない（額は `PERFORMANCE.md`「採用: Fuzzy の
+/// 照合器の前で、ASCII の needle が名前のバイト列の部分列かを判定する（#1668・2026-12-13 計測・HAL9000）」）。
 /// 落とすのは照合器が `None` を返す候補だけで、結果は変わらない——論証の正本は
 /// `formal/Snotra/Search/FuzzyGuard.lean` の `guard_exact`（仮定 (Z2)(E)(U2)(B)）。照合器の比べ方が
 /// 等号であること（仮定 (E)、[`matcher_config`]）に乗っているので、照合器に折りたたみを入れるなら
-/// この判定を外す。非 ASCII の needle（`Utf32Str::Unicode`）には掛けない——比べるには字の列を
-/// UTF-8 へ戻す手間が要り、効く額を測っていない（`PERFORMANCE.md`「#1668」）。
+/// この判定を外す。**needle は `Utf32String::from` で組むこと**——`Utf32Str::new` は非 ASCII のバイトを
+/// 含む `Ascii` を返すことがあり（`e` + U+0301）、そのとき判定は当たりを落とす（仮定 (B) が破れる）。
+/// 非 ASCII の needle（`Utf32Str::Unicode`）には掛けない——比べるには字の列を UTF-8 へ戻す手間が要り、
+/// 効く額を測っていない。
 pub(crate) fn fuzzy_match_score(haystack: &str, needle: Utf32Str<'_>) -> Option<u16> {
-    if let Utf32Str::Ascii(n) = needle
-        && !is_byte_subsequence(n, haystack.as_bytes())
-    {
-        return None;
+    if let Utf32Str::Ascii(n) = needle {
+        debug_assert!(n.is_ascii(), "needle は Utf32String::from で組む（{n:?}）");
+        if !is_byte_subsequence(n, haystack.as_bytes()) {
+            return None;
+        }
     }
     MATCHER.with(|m| {
         let scratch = &mut *m.borrow_mut();

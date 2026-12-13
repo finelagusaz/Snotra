@@ -17,6 +17,11 @@ on:
       # 偶然発火していた＝「緑」が「検査が走った」を意味しない形の一種・#686 と同族）
       - 'snotra-egui-raster/**'
       - 'snotra-egui-runtime/**'
+      # 本体が依存し、smoke が通る config の読み込み・索引の読み込みと構築・ホットキー・
+      # window.bin・検索を所有する crate。core だけを触る PR は、マージ後の main の run まで
+      # smoke を通らなかった。snotra-settings は入れない——下の build は `-p snotra` だけで、
+      # smoke は seed で first-run の spawn を避けるため、settings の変更は smoke の結果を変えない
+      - 'snotra-core/**'
       - '.github/workflows/smoke.yml'
       # workflow の各ステップが直接呼ぶスクリプト（変更で自己検証する）
       - 'scripts/smoke-startup.ps1'      # "Run startup smoke" ステップ

@@ -519,13 +519,17 @@ fn match_score_single_cached(mode: SearchMode, lower_name: &str, plan: &QueryPla
             .find(lower_name.as_bytes())
             .map(|idx| score_tier::SUBSTRING_BASE - idx as i64),
         SearchMode::Fuzzy => {
-            // MEASURE V_subseq: 照合器は normalize・ignore_case を切っているので、一致は needle の字が
-            // 名前の中に順に現れることを要する。ASCII の needle なら、バイトの部分列で先に落とせる。
+            MEASURE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let q = plan.norm_query.as_bytes();
-            if q.is_ascii() && !is_byte_subsequence(q, lower_name.as_bytes()) {
-                return None;
+            if q.is_ascii() && {
+                let mut rest = lower_name.as_bytes();
+                !q.iter().all(|&c| match memchr::memchr(c, rest) { Some(p) => { rest = &rest[p + 1..]; true } None => false })
+            } {
+                MEASURE_SUBSEQ_REJECT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
-            fuzzy_match_score(lower_name, plan.needle_u32.slice(..)).map(|s| s as i64)
+            let r = fuzzy_match_score(lower_name, plan.needle_u32.slice(..)).map(|s| s as i64);
+            if r.is_some() { MEASURE_HIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+            r
         }
     }
 }
@@ -698,6 +702,7 @@ impl SearchEngine {
         {
             return None;
         }
+        MEASURE_PRE.fetch_add(1, std::sync::atomic::Ordering::Relaxed); // MEASURE V_count
 
         let norm_query_str: &str = plan.norm_query.as_ref();
 
@@ -853,14 +858,8 @@ impl SearchEngine {
 #[cfg(test)]
 mod tests;
 
-/// MEASURE V_subseq: `needle` のバイトが `hay` の中に順に現れるか。
-fn is_byte_subsequence(needle: &[u8], hay: &[u8]) -> bool {
-    let mut rest = hay;
-    for &c in needle {
-        match memchr::memchr(c, rest) {
-            Some(p) => rest = &rest[p + 1..],
-            None => return false,
-        }
-    }
-    true
-}
+// MEASURE V_count
+pub(super) static MEASURE_PRE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub(super) static MEASURE_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub(super) static MEASURE_HIT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub(super) static MEASURE_SUBSEQ_REJECT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

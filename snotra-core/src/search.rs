@@ -392,6 +392,11 @@ impl SearchEngine {
         let kana_available = !self.kana_lower_names.is_empty();
         // 履歴に当たりえない候補でキーの組み立てを省く（#1450）。検索 1 回に 1 度だけ作る。
         let history = HistoryLookup::new(history);
+        {
+            use std::sync::atomic::Ordering::Relaxed;
+            for c in [&scoring::MEASURE_PRE, &scoring::MEASURE_CALLS, &scoring::MEASURE_HIT, &scoring::MEASURE_SUBSEQ_REJECT] { c.store(0, Relaxed); }
+        }
+        let _measure_q = query.to_string(); // MEASURE V_count
         // 候補ごとの末尾の照合をビット列の読みに置き換える（#1664）。**履歴を変える経路と
         // 索引を替える経路を、この同期がすべて覆う**——ほかの場所での同期は、この入口へ
         // 費用を乗せないための前倒しである（`Engine::from_material`・`Engine::record_launch`）。
@@ -481,6 +486,15 @@ impl SearchEngine {
             plan.kana_query,
         );
 
+        {
+            use std::sync::atomic::Ordering::Relaxed;
+            eprintln!(
+                "[measure] mode={mode:?} q={:?} n={} prefilter_pass={} name_or_file_match_calls={} hit={} subseq_reject={}",
+                _measure_q, self.entries.len(),
+                scoring::MEASURE_PRE.load(Relaxed), scoring::MEASURE_CALLS.load(Relaxed),
+                scoring::MEASURE_HIT.load(Relaxed), scoring::MEASURE_SUBSEQ_REJECT.load(Relaxed)
+            );
+        }
         results
     }
 

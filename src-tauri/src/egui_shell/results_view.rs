@@ -238,17 +238,18 @@ impl ResultsView {
             &self.icon_attempts,
             &self.icon_pending,
         );
-        // 世代ごとに最初の 1 回だけ迂回する（`icon_wake_bypass_pending` の doc）。旗は UI スレッドで
-        // 取り出して worker のクロージャへ**値で**渡す——共有の旗にすると、古い世代の worker が
-        // 新しい世代の分を消費する。**`wanted` が空でも取り出す**——空で返したあと旗が残ると、
-        // 同じ世代の後のスクロールで積む分が迂回し、スクロールの連打が下限間隔の外へ出る。
-        let bypass_gate = std::mem::take(&mut self.icon_wake_bypass_pending);
         if wanted.is_empty() {
             return;
         }
         for p in &wanted {
             self.icon_pending.insert(p.clone());
         }
+        // 世代ごとに最初の 1 回だけ迂回する（`icon_wake_bypass_pending` の doc）。旗は UI スレッドで
+        // 取り出して worker のクロージャへ**値で**渡す——共有の旗にすると、古い世代の worker が
+        // 新しい世代の分を消費する。**`wanted` が空の早期 return より後で取り出す**——描く前に
+        // すべて引けて空だった世代でも、後でスクロールやリサイズで積む最初の分は迂回させる。それでも
+        // 迂回は世代あたり高々 1 回なので、打鍵に比例する（スクロールの連打には比例しない）。
+        let bypass_gate = std::mem::take(&mut self.icon_wake_bypass_pending);
         self.spawn_icon_load(wanted, ctx.clone(), bypass_gate);
     }
 

@@ -519,6 +519,12 @@ fn match_score_single_cached(mode: SearchMode, lower_name: &str, plan: &QueryPla
             .find(lower_name.as_bytes())
             .map(|idx| score_tier::SUBSTRING_BASE - idx as i64),
         SearchMode::Fuzzy => {
+            // MEASURE V_subseq: 照合器は normalize・ignore_case を切っているので、一致は needle の字が
+            // 名前の中に順に現れることを要する。ASCII の needle なら、バイトの部分列で先に落とせる。
+            let q = plan.norm_query.as_bytes();
+            if q.is_ascii() && !is_byte_subsequence(q, lower_name.as_bytes()) {
+                return None;
+            }
             fuzzy_match_score(lower_name, plan.needle_u32.slice(..)).map(|s| s as i64)
         }
     }
@@ -753,7 +759,6 @@ impl SearchEngine {
         };
 
         let mut score = primary_score.or(kana_score);
-        if std::hint::black_box(true) { std::hint::black_box(score); return None; } // MEASURE V_kana
 
         // **パスクエリは、まずキーを組み立てずに親の照合状態から決める**（#1631・
         // [`super::path_store::with_parent_match`]）。決まらなければ（近道の条件を満たさない候補）、
@@ -847,3 +852,15 @@ impl SearchEngine {
 
 #[cfg(test)]
 mod tests;
+
+/// MEASURE V_subseq: `needle` のバイトが `hay` の中に順に現れるか。
+fn is_byte_subsequence(needle: &[u8], hay: &[u8]) -> bool {
+    let mut rest = hay;
+    for &c in needle {
+        match memchr::memchr(c, rest) {
+            Some(p) => rest = &rest[p + 1..],
+            None => return false,
+        }
+    }
+    true
+}

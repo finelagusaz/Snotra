@@ -6,6 +6,7 @@
 //! （struct 化はベンチ劣化を確認済み——根拠は `SearchEngine` の struct doc を参照）。
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
@@ -43,6 +44,8 @@ const FOLDER_EXPANSION_WEIGHT: i64 = 5;
 /// Below this threshold, thread-splitting overhead exceeds the scoring cost
 /// (typical after several keystrokes when incremental search narrows candidates).
 const MIN_PAR_CANDIDATES: usize = 512;
+/// 収集した件数を葉の間で数え合わせる刻み（#1669 の試作）。
+const COLLECT_TALLY_STEP: usize = 1024;
 
 /// 検索エンジン内部で使うマッチ方式のドメイン enum。
 ///
@@ -371,6 +374,14 @@ impl SearchEngine {
 
         // 次回のために集める全一致 index の上限（IncrementalCache::candidate_cap）。
         let collect_cap = IncrementalCache::candidate_cap(&plan, self.entries.len());
+        // **試作**: 葉をまたいで集めた件数を数え合わせ、上限を超えたら早く止める形
+        // （`SNOTRA_PROTO_PATH_CAP_SHARED=0` で葉ごとの上限だけの形に戻す）。
+        static SHARED_TALLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let shared_tally = *SHARED_TALLY.get_or_init(|| {
+            std::env::var("SNOTRA_PROTO_PATH_CAP_SHARED").map_or(true, |v| v != "0")
+        });
+        let collected = AtomicUsize::new(0);
+        let collected = &collected;
 
         // 再利用しない検索は添字を範囲のまま走査する。`Vec<usize>` へ集めると全件ぶんの確保と
         // 書き込みが全件走査のたびに乗る。
@@ -438,6 +449,18 @@ impl SearchEngine {
                             overflowed = true;
                             local_matches = Vec::new();
                         }
+                        // 葉をまたいで集めた件数を、`COLLECT_TALLY_STEP` 件ごとに数え合わせる。
+                        // 数えた件数は一致の件数を超えないので、上限を超えたと見たら本当に超えている。
+                        if !overflowed
+                            && shared_tally
+                            && local_matches.len() % COLLECT_TALLY_STEP == COLLECT_TALLY_STEP - 1
+                            && collected.fetch_add(COLLECT_TALLY_STEP, Ordering::Relaxed)
+                                + COLLECT_TALLY_STEP
+                                > collect_cap
+                        {
+                            overflowed = true;
+                            local_matches = Vec::new();
+                        }
                         if !overflowed {
                             // 容量 0 から倍々で伸ばすと葉ごとに十数回確保する。一致が少ない
                             // 葉でも、予約は同じ大きさで取る（大きさは `leaf_reserve` の上のコメント）。
@@ -457,7 +480,11 @@ impl SearchEngine {
             .reduce_with(
                 |(mut a_top, mut a_matches, a_over), (b_top, b_matches, b_over)| {
                     a_top.merge(b_top);
-                    if a_over || b_over || a_matches.len() + b_matches.len() > collect_cap {
+                    if a_over
+                        || b_over
+                        || a_matches.len() + b_matches.len() > collect_cap
+                        || (shared_tally && collected.load(Ordering::Relaxed) > collect_cap)
+                    {
                         return (a_top, Vec::new(), true);
                     }
                     // 左辺に一致が無ければ右辺をそのまま使う——新しく確保して写すと、identity を

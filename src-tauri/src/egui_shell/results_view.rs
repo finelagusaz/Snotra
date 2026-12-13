@@ -180,6 +180,11 @@ pub(crate) struct ResultsView {
     icon_pending: HashSet<String>,
     icon_tx: Sender<IconMsg>,
     icon_rx: Receiver<IconMsg>,
+    /// 計測用の一時的な足場（`SNOTRA_ICON_PROBE_SYNC`）。前フレームのスクロール位置と表示高、
+    /// この世代で icons.bin を引き済みのキー。
+    probe_last_offset_y: f32,
+    probe_last_viewport_h: f32,
+    probe_sync_checked: HashSet<String>,
 }
 
 impl ResultsView {
@@ -195,6 +200,9 @@ impl ResultsView {
             icon_pending: HashSet::new(),
             icon_tx,
             icon_rx,
+            probe_last_offset_y: 0.0,
+            probe_last_viewport_h: 0.0,
+            probe_sync_checked: HashSet::new(),
         }
     }
 
@@ -237,6 +245,81 @@ impl ResultsView {
             }),
         );
         self.spawn_icon_load(wanted, ctx.clone());
+    }
+
+    /// 計測用の一時的な足場（`SNOTRA_ICON_PROBE_SYNC`）。描く前に、見えそうな行のうち icons.bin に
+    /// 在るものを UI スレッドで decode してテクスチャにする。無いものは従来どおり worker へ回る。
+    fn probe_sync_load(
+        &mut self,
+        rows: &[SearchResult],
+        selected: usize,
+        row_height: f32,
+        ctx: &egui::Context,
+    ) {
+        let t0 = crate::icon::probe_now_us();
+        let len = rows.len();
+        let prev = crate::egui_shell::layout::icon_prefetch_range(
+            self.probe_last_offset_y,
+            self.probe_last_viewport_h,
+            row_height,
+            len,
+        );
+        let in_view = if self.probe_last_viewport_h > 0.0 && row_height > 0.0 {
+            (self.probe_last_viewport_h / row_height).ceil() as usize + 1
+        } else {
+            10
+        };
+        let around = selected.saturating_sub(in_view)..(selected + 2 * in_view).min(len);
+        let mut keys: Vec<String> = Vec::new();
+        for r in prev.chain(around).map(|i| &rows[i]) {
+            let Some(k) = r.icon_key() else { continue };
+            if self.icon_textures.contains_key(k)
+                || self.icon_pending.contains(k)
+                || self.probe_sync_checked.contains(k)
+                || keys.iter().any(|x| x == k)
+            {
+                continue;
+            }
+            keys.push(k.to_owned());
+        }
+        if keys.is_empty() {
+            return;
+        }
+        let Some(icons) = self.app_handle.try_state::<crate::icon::IconCacheState>() else {
+            return;
+        };
+        let Ok(guard) = icons.try_lock() else {
+            crate::trace::trace("icon_probe:sync_busy", serde_json::json!({}));
+            return;
+        };
+        let Some(cache) = guard.as_ref() else {
+            return;
+        };
+        let mut imgs: Vec<(String, egui::ColorImage)> = Vec::new();
+        let n_keys = keys.len();
+        for k in keys {
+            if let Some(png) = cache.get(&k)
+                && let Some(img) = crate::egui_shell::png_to_color_image(png)
+            {
+                imgs.push((k.clone(), img));
+            }
+            self.probe_sync_checked.insert(k);
+        }
+        drop(guard);
+        let hits = imgs.len();
+        for (k, img) in imgs {
+            let h = ctx.load_texture(&k, img, egui::TextureOptions::LINEAR);
+            self.icon_textures.insert(k, h);
+        }
+        crate::trace::trace(
+            "icon_probe:sync",
+            serde_json::json!({
+                "now_us": crate::icon::probe_now_us(),
+                "looked": n_keys,
+                "hits": hits,
+                "us": crate::icon::probe_now_us() - t0,
+            }),
+        );
     }
 
     /// 現結果集合の未取得アイコンを別スレッドで抽出し IconMsg を channel へ送る（#532）。folder の
@@ -295,7 +378,11 @@ impl ResultsView {
                     "end_us": crate::icon::probe_now_us(),
                 }),
             );
-            egui_ctx.request_repaint(); // イベント駆動 runtime を起こす（folder/main と同理由）
+            if crate::trace::env_flag_cached_probe_bypass() {
+                crate::egui_shell::wake_results_bypassing_gate(&app);
+            } else {
+                egui_ctx.request_repaint(); // イベント駆動 runtime を起こす（folder/main と同理由）
+            }
         });
     }
 }
@@ -767,6 +854,23 @@ impl snotra_egui_runtime::EguiView for ResultsView {
         // 行の描画は `results_list_ui`（`AppHandle` 非依存の自由関数）へ出してある——
         // 行ピッチとウィンドウ高の対を kittest が実コードのまま測れるようにするため（同関数の doc）。
         let row_height = metrics.row_height as f32;
+        if generation_changed {
+            self.probe_sync_checked.clear();
+        }
+        if show_icons && crate::trace::env_flag_cached_probe_sync() {
+            self.probe_sync_load(&snapshot.rows, snapshot.selected, row_height, &icon_ctx);
+        }
+        if generation_changed {
+            crate::trace::trace(
+                "icon_probe:gen",
+                serde_json::json!({
+                    "now_us": crate::icon::probe_now_us(),
+                    "rows": snapshot.rows.len(),
+                    "textures": self.icon_textures.len(),
+                    "input_idle": snapshot.input_idle,
+                }),
+            );
+        }
         let list_out = results_list_ui(
             ui,
             &snapshot.rows,
@@ -781,6 +885,8 @@ impl snotra_egui_runtime::EguiView for ResultsView {
             metrics.bar_inset,
         );
         let clicked = list_out.inner;
+        self.probe_last_offset_y = list_out.state.clamped_offset().y;
+        self.probe_last_viewport_h = list_out.inner_rect.height();
         if do_scroll {
             self.last_scrolled_selected = Some(snapshot.selected);
         }
@@ -830,6 +936,14 @@ impl snotra_egui_runtime::EguiView for ResultsView {
             //
             // **`clamped_offset` を読む**——0.37 で入った端の跳ね返り（rubber-band）の間、
             // `unclamped_offset` は有効範囲の外へ出る。先読みするのは実在する行だけでよい。
+            let range = crate::egui_shell::layout::icon_prefetch_range(
+                list_out.state.clamped_offset().y,
+                list_out.inner_rect.height(),
+                row_height,
+                snapshot.rows.len(),
+            );
+            self.request_icons_for_results(&snapshot.rows[range], show_icons, &icon_ctx);
+        } else if crate::trace::env_flag_cached_probe_nogate() {
             let range = crate::egui_shell::layout::icon_prefetch_range(
                 list_out.state.clamped_offset().y,
                 list_out.inner_rect.height(),

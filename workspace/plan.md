@@ -57,7 +57,7 @@
 
 - [x] `name_prefix_key` と、その性質のテスト（下の T1）を先に書く（Red → Green）
 - [x] `ScoredEntry` に `key` を足し、`Ord`・`PartialEq`・`finish` を直す。`ranking.rs` の既存テストを追従させ、T2 を足す
-- [ ] `cargo test -p snotra-core --lib` を緑にしてコミット
+- [x] `cargo test -p snotra-core --lib` を緑にしてコミット
 
 ### Phase 2: ビット列
 
@@ -65,13 +65,13 @@
 - [x] `HistoryBits`・`sync_history_bits`・`HistoryLookup` の借用・`may_hit_slow`、`search_with_options` の入口の同期
 - [x] `extend_with_path_entries` で捨てる、網羅パターンと footprint の行
 - [x] `Engine` の 2 か所（`from_material`・`record_launch`）で同期し、`new`・`complete_index_drain`・`record_folder_expansion` には同期しない理由を doc に書く
-- [ ] lib テストと clippy を緑にしてコミット
+- [x] lib テストと clippy を緑にしてコミット
 
 ### Phase 3: 計測と記録
 
 - [x] GPD で基準と交互に `match_cost`・`path_query_cost`（6 本ずつ）・`bench:startup`（基準と交互）を測る（受け入れ条件 1〜3）
-- [ ] HAL9000 で同じ 2 本を基準と交互に測る（受け入れ条件 4）
-- [ ] `PERFORMANCE.md` に末尾の H2 として記録する（出所: 日付・機体・規模・版・標本数）
+- [x] HAL9000 で同じ 2 本を基準と交互に測る（受け入れ条件 4）
+- [x] `PERFORMANCE.md` に末尾の H2 として記録する（出所: 日付・機体・規模・版・標本数）
 
 ## 不変条件と異常系
 
@@ -132,3 +132,5 @@
 - 3a check: `/race-check` — `npm run race:boundaries -- --base origin/main` は ①〜⑧ すべて 0 件。`sync_history_tails` の rayon 走査は語ごとに別の `&mut u64` へ書くだけで、スレッドをまたぐ状態は `&mut SearchEngine`（製品では engine lock の中）に閉じる。[非該当]。`/dry-check` — 末尾の照合は `scoring::tail_in` 1 本を `may_hit_slow` と同期が共有する。ビットの読み（`bits[i / 64] >> (i % 64) & 1`）は製品の `may_hit` とテスト用の `history_bit` の 2 か所で、後者は `#[cfg(test)]`。重複の指摘なし
 - ラウンド 1（fa0b44b・GPD）: verify:tree red（`cargo test -p snotra-core` の 1 件 `history_bits_cover_entries_added_by_path_merge`。足す前の検索と同じクエリで incremental の候補が使い回され、足した件が候補に入らない。テストの欠陥で、製品は PATH の件を最初の検索より前にしか足さない。`extend_with_path_entries` が incremental の状態を捨てないのは main からの形で、この PR では触らない）。委譲レビュー Critical 0・High 0・Medium 2（上のテスト／`sync_history_bits` が `recent_history` の doc と本体の間に挟まった）・Low 2（`PERFORMANCE.md` の記録がまだ無い／`record_launch` の doc の「ウィンドウは隠れている」が未検証）。すべて直した（テストは足す前を同期にする・doc を移す・記録を足す・文言を弱める）。主の変異 4 件はすべて赤（(c) は直したテストで赤を確認）。委譲先の変異 10 件のうち生き残り 5 件: PartialEq の key 連言・extend のリセットだけの削除は設計どおりの冗長、`from_material`・`record_launch` の同期の削除は性能だけの退行（`bench:startup` の `engine_build` で見える）、`covered.extend` の削除は性能だけの退行で、T3 に「覆った末尾を覚えている」の assert を足して捕まえる形にした
 - ラウンド 2（d0c9bd1・GPD）: verify:tree green（A・E・F。snotra-core lib 877 passed・統合テストまで走った）。前回の 4 件はすべて解消。新しい指摘 2 件（`PERFORMANCE.md` の「上限に達するクエリはすべて縮んだ」が表と矛盾／順位の組み立ての額の出所）を直した。変異 (c) は直したテストで赤。委譲先の生き残り 3 件（覆った末尾を絞り込みに使わない・`from_material` と `record_launch` の同期の削除）はどれも性能だけの退行で、検知器を置かない（結果を変えないので挙動のテストでは捕まらず、走査回数を数える計装を製品に足すほどの額ではない。起動の額は `bench:startup` の `engine_build` に出る）
+- HAL9000（2285e50）: verify:tree green（A・E・F・11 コマンド exit 0）。A/B は A N N A A N N A、結果は 114 行のダイジェストと 32 行の件数が一致、`c:\` 3.55 → 2.03 ms、Substring `c` 2.17 → 1.60 ms。同期の額 0.78〜1.06 ms、`record_launch` の新しい末尾 0.82〜0.95 ms・覆われた末尾 0.001〜0.006 ms、`engine_build` 0 → 1 ms。索引は 24.8 万件で、受け入れ条件 4 の「約 170 万件」は測った時点の実運用点と違った（記録に書いた）
+- 最終（HAL9000 の記録を足した後・クラウド）: `npm run governance:check` 14 件 passed、`vitest run` 1405 passed。Rust の差分は 2285e50 から変わっていない

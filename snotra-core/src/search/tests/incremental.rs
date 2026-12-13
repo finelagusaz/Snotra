@@ -246,6 +246,8 @@ fn path_reuse_entries() -> Vec<AppEntry> {
         "C:\\My  Tools",
         "D:\\caf\u{e9}\\x",
         "D:\\cafe\u{301}\\y",
+        // 結合文字を足す前の `d:\cafe` に当たる対照（無いと前回の候補が空で、使い回しが起きない）。
+        "D:\\cafe\\w",
         "C:\\\u{3a3}\u{391}\u{3a3}\\s",
         "C:/Users/fine/slash",
         "E:\\\u{600}\\z",

@@ -433,15 +433,9 @@ impl SearchEngine {
                     // **収集そのものは collect_candidates が条件づける**（#1070）——
                     // 再利用されえないクエリで集めないだけであり、top_k.push は影響を受けない
                     // ので結果は 1 件も変わらない（IncrementalCache::caches_candidates の doc）。
-                    if let Some(scored) = self.score_one_entry_floor(
-                        i,
-                        &plan,
-                        mode,
-                        kana_available,
-                        &history,
-                        options,
-                        top_k.floor(),
-                    ) {
+                    if let Some(scored) =
+                        self.score_one_entry(i, &plan, mode, kana_available, &history, options)
+                    {
                         if collect_candidates {
                             // 容量 0 から倍々で伸ばすと葉ごとに十数回確保する。一致が少ない
                             // 葉でも、予約は同じ大きさで取る（大きさは `leaf_reserve` の上のコメント）。

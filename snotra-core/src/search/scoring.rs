@@ -519,20 +519,6 @@ fn match_score_single_cached(mode: SearchMode, lower_name: &str, plan: &QueryPla
             .find(lower_name.as_bytes())
             .map(|idx| score_tier::SUBSTRING_BASE - idx as i64),
         SearchMode::Fuzzy => {
-            // MEASURE V_both: ASCII の needle がバイトの部分列でなければ照合器を呼ばない。
-            let q = plan.norm_query.as_bytes();
-            if q.is_ascii() && {
-                let mut rest = lower_name.as_bytes();
-                !q.iter().all(|&c| match memchr::memchr(c, rest) {
-                    Some(p) => {
-                        rest = &rest[p + 1..];
-                        true
-                    }
-                    None => false,
-                })
-            } {
-                return None;
-            }
             fuzzy_match_score(lower_name, plan.needle_u32.slice(..)).map(|s| s as i64)
         }
     }
@@ -608,15 +594,6 @@ impl<'a> TopK<'a> {
 
     /// 単一候補を top-k 規則で挿入する。limit 未満なら push、満杯なら現在の worst
     /// （`peek_mut` = max by Ord = 最悪）より良い（`Ordering::Less`）ときだけ置換する。
-    /// MEASURE V_bound: 満杯なら最下位の点。
-    pub(super) fn floor(&self) -> i64 {
-        if self.heap.len() < self.limit {
-            i64::MIN
-        } else {
-            self.heap.peek().map_or(i64::MIN, |w| w.score)
-        }
-    }
-
     pub(super) fn push(&mut self, scored: ScoredEntry<'a>) {
         if self.heap.len() < self.limit {
             self.heap.push(scored);
@@ -702,22 +679,6 @@ impl SearchEngine {
         history: &HistoryLookup,
         options: SearchOptions,
     ) -> Option<ScoredEntry<'a>> {
-        self.score_one_entry_floor(i, plan, mode, kana_available, history, options, i64::MIN)
-    }
-
-    /// MEASURE V_bound: `floor` は葉の上位 k 件が満杯のときの最下位の点（満杯でなければ `i64::MIN`）。
-    #[inline]
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn score_one_entry_floor<'a>(
-        &'a self,
-        i: usize,
-        plan: &QueryPlan,
-        mode: SearchMode,
-        kana_available: bool,
-        history: &HistoryLookup,
-        options: SearchOptions,
-        floor: i64,
-    ) -> Option<ScoredEntry<'a>> {
         // Bitmask pre-filter: 照合で当たりえないエントリを棄却する（全モード）。
         // 当たる候補を棄却しない論証は [`latin_mask_passes`] の doc。
         // **kana の一致もこのマスクだけで棄却しない。** kana を持つエントリは、照合用に正規化した
@@ -738,39 +699,6 @@ impl SearchEngine {
         let skip_name = skips_name_match(plan, self.any_name_has_path_sep);
         // 名前を照合するときだけ先に引く。飛ばすときは一致が決まった後で引く（下の早期 return の直後）。
         let v_early = (!skip_name).then(|| self.entry_view(i));
-        // MEASURE V_bound: 履歴の加点が無い候補で、点の上限が葉の最下位に届かなければ採点しない。
-        if mode == SearchMode::Fuzzy
-            && floor > i64::MIN
-            && let Some(v) = v_early.as_ref()
-            && plan.norm_query.is_ascii()
-            && !history.may_hit(&self.entries, i)
-        {
-            let q = plan.norm_query.as_bytes();
-            let name_ub = fuzzy_upper_bound(q, v.lower_name);
-            let fn_ub = if plan.has_dot && !v.entry.file_name_is_lower_name() {
-                v.lower_file_name.map(|f| fuzzy_upper_bound(q, f))
-            } else {
-                Some(Bound::NoMatch)
-            };
-            if let Some(fn_ub) = fn_ub {
-                match (name_ub, fn_ub) {
-                    (Bound::Unknown, _) | (_, Bound::Unknown) => {}
-                    (Bound::NoMatch, Bound::NoMatch) => {}
-                    (a, b) => {
-                        let ub = a.value().max(b.value());
-                        if ub < floor {
-                            return Some(ScoredEntry::new(
-                                i64::MIN,
-                                0,
-                                v.lower_name,
-                                &self.entries,
-                                i,
-                            ));
-                        }
-                    }
-                }
-            }
-        }
 
         let name_score = v_early
             .as_ref()
@@ -918,65 +846,3 @@ impl SearchEngine {
 
 #[cfg(test)]
 mod tests;
-
-/// MEASURE V_bound: 照合器の点の上限。
-#[derive(Clone, Copy)]
-enum Bound {
-    /// 名前が ASCII でない（上限を出さない）。
-    Unknown,
-    /// needle が部分列でない（照合器も外す）。
-    NoMatch,
-    /// 一致し、点はこの値以下。
-    Ub(i64),
-}
-
-impl Bound {
-    fn value(self) -> i64 {
-        match self {
-            Bound::Ub(v) => v,
-            _ => i64::MIN,
-        }
-    }
-}
-
-/// MEASURE V_bound: `needle`（ASCII）を `hay` で Fuzzy 照合したときの点の上限。
-/// 1 字目は 16 + 2×10、2 字目以降は 16 + 10 が上限で、needle を含む最短の窓の幅が `w` なら、
-/// 隙間の字数 `w − n` に、隙間 1 つあたり 2 を足した罰が少なくとも引かれる。
-fn fuzzy_upper_bound(needle: &[u8], hay: &str) -> Bound {
-    if !hay.is_ascii() {
-        return Bound::Unknown;
-    }
-    let h = hay.as_bytes();
-    let n = needle.len();
-    let mut best: Option<usize> = None;
-    let mut from = 0;
-    while let Some(p) = memchr::memchr(needle[0], &h[from..]) {
-        let i = from + p;
-        let mut j = 1;
-        let mut e = i;
-        let mut k = i + 1;
-        while j < n && k < h.len() {
-            if h[k] == needle[j] {
-                j += 1;
-                e = k;
-            }
-            k += 1;
-        }
-        if j < n {
-            break;
-        }
-        let w = e - i + 1;
-        best = Some(best.map_or(w, |b| b.min(w)));
-        if w == n {
-            break;
-        }
-        from = i + 1;
-    }
-    match best {
-        None => Bound::NoMatch,
-        Some(w) => {
-            let g = (w - n) as i64;
-            Bound::Ub(26 * n as i64 + 10 - if g > 0 { g + 2 } else { 0 })
-        }
-    }
-}

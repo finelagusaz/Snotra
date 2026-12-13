@@ -91,6 +91,8 @@
 - ラウンド 3（GPD・アンカー cbc1d52）: verify:tree A,C = green（warnings なし）。修正は文書・コメントだけ（R1・R2・R3・R9）で、委譲レビューは繰り返さない
 
 - /code-review high（claude/project-thread-bkhh78・e99a200）: 5 件（important 1・nit 4）。直したもの 4 件: (1) in-flight のキーを描く前に引く候補から外していたため、同じ要求の遅い抽出を待つ間に来た新しい世代で、icons.bin にあるアイコンが描かれなかった → in-flight も引く (2) decode できないバイト列を世代ごとに decode し直していた → worker が諦めたキーは引かない (4) 世代交代のフレームで前の世代のスクロール位置の行まで decode していた → そのフレームは選択行の近傍だけ (5) `wake_results_bypassing_gate` の doc の呼び手の数え上げ → 正本を指す形に。残したもの 1 件: (3) 毒された mutex での `unwrap` が wndproc で panic しうる——release は `panic = "abort"` で、毒されるのは先に panic したときだけなので、その時点でプロセスは既に落ちている
+- /code-review high（b017d0a）: 2 周目。直したもの: architecture.md の迂回の一覧を正本への参照に、`spawn_icon_load` の doc を 2 つの wake に、世代交代のクリアを `generation_changed` の分岐へ、SPEC §3.4 の効かない場合に索引の再構築を含める。(a)「`wanted` が空でも旗を取り出す」は 1f3aa93 で入れたが、3 周目（b017d0a..1f3aa93）で「`mem::take` により元から世代あたり高々 1 回で、前へ動かすと後から積む最初の分が迂回しなくなるだけ」と指摘され、10b95cf で戻した
+- /code-review high（b017d0a..10b95cf）: correctness 0 件・nit 4 件。直したもの: doc の重複・回数の上限の言い方（打鍵ではなく世代の変わり目）・見出し名（bed449a、文書とコメントだけ）。残したもの: 旗を取り出す位置を守るテストが無い（ResultsView は AppHandle を要し単体で組めない。変異 X2 と同じ検知器の無い所として PR に書く）
 
 ## 未確定（実装前に潰す）
 

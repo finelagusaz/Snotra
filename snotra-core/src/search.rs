@@ -45,7 +45,7 @@ const FOLDER_EXPANSION_WEIGHT: i64 = 5;
 /// (typical after several keystrokes when incremental search narrows candidates).
 const MIN_PAR_CANDIDATES: usize = 512;
 /// 収集した件数を葉の間で数え合わせる刻み（#1669 の試作）。
-const COLLECT_TALLY_STEP: usize = 1024;
+const COLLECT_TALLY_STEP: usize = 64;
 
 /// 検索エンジン内部で使うマッチ方式のドメイン enum。
 ///
@@ -451,12 +451,15 @@ impl SearchEngine {
                         }
                         // 葉をまたいで集めた件数を、`COLLECT_TALLY_STEP` 件ごとに数え合わせる。
                         // 数えた件数は一致の件数を超えないので、上限を超えたと見たら本当に超えている。
+                        // ほかの葉が上限を超えたと数えていれば、この葉も集めない。
                         if !overflowed
                             && shared_tally
-                            && local_matches.len() % COLLECT_TALLY_STEP == COLLECT_TALLY_STEP - 1
-                            && collected.fetch_add(COLLECT_TALLY_STEP, Ordering::Relaxed)
-                                + COLLECT_TALLY_STEP
-                                > collect_cap
+                            && (collected.load(Ordering::Relaxed) > collect_cap
+                                || (local_matches.len() % COLLECT_TALLY_STEP
+                                    == COLLECT_TALLY_STEP - 1
+                                    && collected.fetch_add(COLLECT_TALLY_STEP, Ordering::Relaxed)
+                                        + COLLECT_TALLY_STEP
+                                        > collect_cap))
                         {
                             overflowed = true;
                             local_matches = Vec::new();

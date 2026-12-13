@@ -39,6 +39,18 @@ pub(crate) fn env_flag(name: &str) -> bool {
     )
 }
 
+/// 計測用の一時的な足場（`icon::probe_maybe_com_init` の注記に撤去条件がある）。
+pub(crate) fn env_flag_cached_probe_com() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| env_flag("SNOTRA_ICON_PROBE_COM"))
+}
+
+/// 計測用の一時的な足場。`SNOTRA_ICON_PROBE_SERIAL=1` で抽出を rayon でなく直列にする。
+pub(crate) fn env_flag_cached_probe_serial() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| env_flag("SNOTRA_ICON_PROBE_SERIAL"))
+}
+
 pub(crate) fn trace_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| env_flag("SNOTRA_TRACE"))

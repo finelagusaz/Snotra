@@ -147,6 +147,43 @@ impl IconFailure {
     }
 }
 
+// ---- 計測用の一時的な足場（アイコン表示の速さの調査・2026-12-13）----------------------
+// **撤去条件**: 調査ブランチ claude/project-thread-bkhh78 の外へ出さない（main へ入れない）。
+// 製品化するときは、この節と `icon_probe:*` の trace を呼ぶ箇所をすべて消す。
+
+/// プロセス内で単調な µs（trace の `ts_ms` は ms 刻みなので、区間の差を取るために足す）。
+pub(crate) fn probe_now_us() -> u64 {
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    EPOCH
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_micros() as u64
+}
+
+/// `SNOTRA_ICON_PROBE_COM=1` のとき、呼んだスレッドで 1 回だけ STA の COM を初期化する。
+/// 返り値は「このスレッドで COM を初期化済みか」（初期化を試みていなければ false）。
+pub(crate) fn probe_maybe_com_init() -> bool {
+    use std::cell::Cell;
+    thread_local! { static DONE: Cell<Option<bool>> = const { Cell::new(None) }; }
+    if !crate::trace::env_flag_cached_probe_com() {
+        return false;
+    }
+    DONE.with(|d| {
+        if let Some(v) = d.get() {
+            return v;
+        }
+        let ok = unsafe {
+            windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+            )
+            .is_ok()
+        };
+        d.set(Some(ok));
+        ok
+    })
+}
+
 /// Extract PNG bytes for a path without holding any lock.
 pub fn extract_png(path: &str) -> Result<Vec<u8>, IconFailure> {
     let icon_data = extract_icon(path)?;

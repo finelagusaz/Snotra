@@ -227,6 +227,15 @@ impl ResultsView {
         for p in &wanted {
             self.icon_pending.insert(p.clone());
         }
+        crate::trace::trace(
+            "icon_probe:request",
+            serde_json::json!({
+                "now_us": crate::icon::probe_now_us(),
+                "n": wanted.len(),
+                "rows": rows.len(),
+                "textures": self.icon_textures.len(),
+            }),
+        );
         self.spawn_icon_load(wanted, ctx.clone());
     }
 
@@ -240,7 +249,9 @@ impl ResultsView {
         }
         let app = self.app_handle.clone();
         let tx = self.icon_tx.clone();
+        let spawned_us = crate::icon::probe_now_us();
         std::thread::spawn(move || {
+            let begin_us = crate::icon::probe_now_us();
             let (Some(state), Some(icons)) = (
                 app.try_state::<crate::AppState>(),
                 app.try_state::<crate::icon::IconCacheState>(),
@@ -248,6 +259,8 @@ impl ResultsView {
                 return;
             };
             let loaded = crate::commands::load_icon_pngs(&state, &icons, paths);
+            let loaded_us = crate::icon::probe_now_us();
+            let n_loaded = loaded.len();
             for (path, outcome) in loaded {
                 // **「取れなかった」を 1 つに潰さない**（#692）。`retryable=false` は
                 // 「このパスにアイコンは無い」に近い恒久的失敗で、driver は即座に打ち切る。
@@ -272,6 +285,16 @@ impl ResultsView {
                 };
                 let _ = tx.send(msg);
             }
+            crate::trace::trace(
+                "icon_probe:worker",
+                serde_json::json!({
+                    "n": n_loaded,
+                    "spawn_lag_us": begin_us - spawned_us,
+                    "load_us": loaded_us - begin_us,
+                    "decode_send_us": crate::icon::probe_now_us() - loaded_us,
+                    "end_us": crate::icon::probe_now_us(),
+                }),
+            );
             egui_ctx.request_repaint(); // イベント駆動 runtime を起こす（folder/main と同理由）
         });
     }
@@ -719,6 +742,14 @@ impl snotra_egui_runtime::EguiView for ResultsView {
             }
         }
         if icon_arrived {
+            crate::trace::trace(
+                "icon_probe:drain",
+                serde_json::json!({
+                    "now_us": crate::icon::probe_now_us(),
+                    "textures": self.icon_textures.len(),
+                    "pending": self.icon_pending.len(),
+                }),
+            );
             icon_ctx.request_repaint();
         }
         // #632・#646: 結果集合が総入れ替えされた

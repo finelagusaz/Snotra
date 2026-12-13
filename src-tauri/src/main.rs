@@ -705,23 +705,23 @@ fn setup_open_settings_listener(app_handle: &AppHandle) {
     });
 }
 
-/// 終了時と updater install 前（`on_before_exit`）が共有する保存専用ルーチン（#532 SU5）。
+/// 終了時と updater install 前（`on_before_exit`）と OS の終了の知らせ（platform スレッドの
+/// `WM_QUERYENDSESSION` / `WM_ENDSESSION`・#1666）が共有する保存専用ルーチン（#532 SU5）。
 /// exit-requested の flush 列は保存 + exit(0) の不可分列だったため、保存だけを再利用可能に
 /// 切り出した（spec「決着済み: 保存順序」）。二重 flush（install 前 + 通常終了）は
 /// `NEXT_SAVE_SEQUENCE` の単調ガードで安全（最新 seq 勝ち・並行性レビュー実測）。
 pub(crate) fn flush_persistent_state(app_handle: &AppHandle) {
     // Capture a consistent final snapshot under the Engine lock, then flush
     // it without holding the lock through filesystem I/O.
-    let history_save = {
-        let app_state = app_handle.state::<AppState>();
-        let mut engine = app_state.engine.lock().unwrap();
-        engine.prepare_history_flush()
-    };
+    // **`try_state` で引く**——OS の終了の知らせは、起動の途中（managed state を入れる前）にも
+    // 届きうる（#1666）。入っていないものは保存しない。
+    let history_save = app_handle
+        .try_state::<AppState>()
+        .and_then(|app_state| app_state.engine.lock().unwrap().prepare_history_flush());
     if let Some(save) = history_save {
         let _ = save.save();
     }
-    {
-        let icon_state = app_handle.state::<IconCacheState>();
+    if let Some(icon_state) = app_handle.try_state::<IconCacheState>() {
         let mut cache = icon_state.lock().unwrap();
         if let Some(c) = cache.as_mut() {
             c.save_if_dirty();

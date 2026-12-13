@@ -99,6 +99,64 @@ pub(crate) fn wanted_icon_keys<V>(
     wanted
 }
 
+/// 描く前に icons.bin から引いてよい行の範囲（#1666）。2 つの半開区間を返し、どちらも
+/// `total_rows` でクランプ済みである。
+///
+/// **描画より前には、このフレームのスクロール位置が分からない**——`scroll_to_me` の行き先は
+/// `ScrollArea::end()` が描画の後に決める（`layout::icon_prefetch_range` の呼び出し点の注記）。
+/// ゆえに 2 つの近似の和を取る:
+/// - `prefetch`: 前フレームのスクロール位置から導いた先読みの範囲（世代内のスクロールを覆う）
+/// - 選択行の上下 `rows_in_view` 行（世代交代で選択行へ飛ぶ先を覆う）
+///
+/// 外れた行は失うものが無い——worker の経路（ゲートの後）がこれまでどおり拾う。
+pub(crate) fn cached_icon_rows(
+    prefetch: std::ops::Range<usize>,
+    selected: usize,
+    rows_in_view: usize,
+    total_rows: usize,
+) -> [std::ops::Range<usize>; 2] {
+    let clamp = |r: std::ops::Range<usize>| {
+        let end = r.end.min(total_rows);
+        r.start.min(end)..end
+    };
+    let around = selected.saturating_sub(rows_in_view)
+        ..selected.saturating_add(rows_in_view).saturating_add(1);
+    [clamp(prefetch), clamp(around)]
+}
+
+/// [`cached_icon_rows`] の範囲の行のうち、描く前に icons.bin から引くべきキー（重複排除済み）。
+///
+/// 除くのは、テクスチャを持つキー・worker が抽出中（in-flight）のキー・この世代で引き済みの
+/// キーである。**in-flight を引かないのは、worker の結果と二重にしないため**であり、引き済みを
+/// 引かないのは、icons.bin に無いキーを毎フレーム引き直さないためである（引き済みの集合は
+/// 世代交代で空にする・`results_view.rs` の `icon_cache_probed`）。
+/// キーの導出は [`wanted_icon_keys`] と同じく `SearchResult::icon_key` ただ 1 つである。
+pub(crate) fn cached_icon_candidates<V>(
+    rows: &[SearchResult],
+    ranges: &[std::ops::Range<usize>],
+    have: &HashMap<String, V>,
+    pending: &HashSet<String>,
+    probed: &HashSet<String>,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for range in ranges {
+        let Some(slice) = rows.get(range.clone()) else {
+            continue;
+        };
+        for r in slice {
+            let Some(key) = r.icon_key() else { continue };
+            if !have.contains_key(key)
+                && !pending.contains(key)
+                && !probed.contains(key)
+                && !out.iter().any(|k| k == key)
+            {
+                out.push(key.to_string());
+            }
+        }
+    }
+    out
+}
+
 /// 世代交代フレームで保持してよいキーの集合（`retain_visible` の入力）。
 ///
 /// **行の性質でここを絞らない**（#1133）。狭いと、抽出した直後の世代交代でテクスチャを落として
@@ -208,6 +266,43 @@ mod tests {
             is_error: false,
             icon,
         }
+    }
+
+    #[test]
+    fn cached_icon_rows_unions_prefetch_and_the_selected_neighbourhood() {
+        // 前フレームの範囲と、選択行の上下 rows_in_view 行。
+        assert_eq!(super::cached_icon_rows(0..10, 30, 8, 200), [0..10, 22..39]);
+        // 選択行が先頭: 下側だけ。
+        assert_eq!(super::cached_icon_rows(0..10, 0, 8, 200), [0..10, 0..9]);
+        // 末尾でクランプする（前フレームの範囲が新しい世代の件数を超えても落ちない）。
+        assert_eq!(super::cached_icon_rows(150..180, 3, 8, 5), [5..5, 0..5]);
+        // 行が無い。
+        assert_eq!(super::cached_icon_rows(0..10, 0, 8, 0), [0..0, 0..0]);
+        // rows_in_view = 0 でも選択行そのものは引く。
+        assert_eq!(super::cached_icon_rows(0..0, 4, 0, 10), [0..0, 4..5]);
+    }
+
+    #[test]
+    fn cached_icon_candidates_skips_held_in_flight_probed_and_keyless_rows() {
+        use snotra_core::ui_types::IconSource;
+        let rows = vec![
+            row(r"C:\held.exe", IconSource::FromPath),
+            row(r"C:\pending.exe", IconSource::FromPath),
+            row(r"C:\probed.exe", IconSource::FromPath),
+            row("https://example.com", IconSource::Skip),
+            row(r"C:\new.exe", IconSource::FromPath),
+            row(r"C:\far.exe", IconSource::FromPath),
+        ];
+        let mut have: HashMap<String, u32> = HashMap::new();
+        have.insert(r"C:\held.exe".into(), 1);
+        let pending: HashSet<String> = [r"C:\pending.exe".to_string()].into();
+        let probed: HashSet<String> = [r"C:\probed.exe".to_string()].into();
+        // 2 つの範囲が重なっても 1 回だけ。範囲外（far）は載らない。
+        let got = super::cached_icon_candidates(&rows, &[0..5, 3..5], &have, &pending, &probed);
+        assert_eq!(got, vec![r"C:\new.exe".to_string()]);
+        // 範囲が行数を超えていたら、その範囲は飛ばす（パニックしない）。
+        let got = super::cached_icon_candidates(&rows, &[4..99], &have, &pending, &probed);
+        assert!(got.is_empty());
     }
 
     #[test]
@@ -416,6 +511,10 @@ mod tests {
     ///    条件を足せば、同じ害を、ここが見ている `view.rs` の 1 行を 1 文字も変えずに達成できる。
     ///    **そこまで綴りで縛る形は採らない**——正当なリファクタリングまで赤にする検知器は無視される
     ///    ようになる（#1133 のユーザー裁定「必要な分だけ縛る」）。
+    ///
+    /// **icons.bin からの描画（`ResultsView::draw_cached_icons`）はこのゲートの外にある**（#1666）。
+    /// ゲートが控えるのはシェルへの問い合わせ（worker の抽出）であって、icons.bin からの decode では
+    /// ない。この検査はゲートの綴りを見るだけで、その外に何があるかは見ない。
     ///
     /// **存在形の assert だけで書く**（否定形は母集団が消えたときに沈黙する）。`include_str!` の
     /// 母集団は実ファイル全体なので空になりえない。

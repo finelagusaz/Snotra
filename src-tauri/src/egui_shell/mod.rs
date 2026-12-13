@@ -64,7 +64,8 @@ pub(crate) use visual::{RowTheme, ScrollbarColors, VisualSnapshot};
 // （#1133）。行からアイコンキーを導く読みが散っていると、片方だけが `path` を見た瞬間に
 // 「抽出したのに引けない」が起きるので、述語だけを直に呼べる口を残さない。
 pub(crate) use icon_textures::{
-    IconMsg, icon_for_row, png_to_color_image, retain_visible, visible_icon_keys, wanted_icon_keys,
+    IconMsg, cached_icon_candidates, cached_icon_rows, icon_for_row, png_to_color_image,
+    retain_visible, visible_icon_keys, wanted_icon_keys,
 };
 // `blur_should_hide` / `blur_grace_action` / `BLUR_GRACE` は re-export しない——**判定の消費点は
 // `BlurGrace::observe` に一本化した**（#711 で判定と再要求の 2 経路を型で塞いだものを、

@@ -679,11 +679,13 @@ pub(crate) fn wake_main_bypassing_gate(app: &tauri::AppHandle) {
     }
 }
 
-/// `wake_results` の、配送の下限間隔（gate）を待たない版（#1612）。snapshot を発行したフレーム
-/// （`ResultsShared::publish` が真を返したとき）だけが使う。
+/// `wake_results` の、配送の下限間隔（gate）を待たない版（#1612）。使うのは 2 か所である:
+/// snapshot を発行したフレーム（`ResultsShared::publish` が真を返したとき）と、結果の世代ごとに
+/// 最初の 1 回のアイコン抽出の完了（`ResultsView::spawn_icon_load`・#1666）。
 ///
 /// snapshot は行・選択・世代・`input_idle` が変わったときだけ発行され、ポインタ移動・ホバー・
-/// スクロール・キャレットの点滅では変わらない。迂回してよい条件は `wake_main_bypassing_gate` と同じ。
+/// スクロール・キャレットの点滅では変わらない。抽出の完了で迂回するのも世代ごとに 1 回で、スクロールで
+/// 積まれる 2 回目以降の要求は迂回しない。迂回してよい条件は `wake_main_bypassing_gate` と同じ。
 pub(crate) fn wake_results_bypassing_gate(app: &tauri::AppHandle) {
     if let Some(sh) = app.try_state::<EguiShellState>() {
         sh.results_waker.wake_bypassing_gate();

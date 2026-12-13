@@ -62,23 +62,23 @@
 
 ### フェーズ 1: 描く前に引く
 
-- [ ] `cached_icon_rows` / `cached_icon_candidates` とテスト
-- [ ] `ResultsView` のフィールドと `draw_cached_icons`、`update` の配線
-- [ ] `RowsSnapshot::input_idle` とゲート検査の doc
+- [x] `cached_icon_rows` / `cached_icon_candidates` とテスト
+- [x] `ResultsView` のフィールドと `draw_cached_icons`、`update` の配線
+- [x] `RowsSnapshot::input_idle` とゲート検査の doc
 
 ### フェーズ 2: 世代ごとの迂回
 
-- [ ] `spawn_icon_load(bypass_gate)` と `icon_wake_bypass_pending`
-- [ ] `wake_results_bypassing_gate` の doc と `snotra-egui-runtime/CLAUDE.md`
+- [x] `spawn_icon_load(bypass_gate)` と `icon_wake_bypass_pending`
+- [x] `wake_results_bypassing_gate` の doc と `snotra-egui-runtime/CLAUDE.md`
 
 ### フェーズ 3: シャットダウンの保存
 
-- [ ] `wndproc.rs` の `WM_QUERYENDSESSION` と、`platform/mod.rs` の thread_local
-- [ ] `flush_persistent_state` の doc
+- [x] `wndproc.rs` の `WM_QUERYENDSESSION` と、`platform/mod.rs` の thread_local
+- [x] `flush_persistent_state` の doc（OS の終了の知らせは起動の途中にも届きうるので、`state` を `try_state` にした）
 
 ### フェーズ 4: 文書と計測
 
-- [ ] `SPEC.md` §3.4 / §13.2、`docs/architecture.md`
+- [x] `SPEC.md` §3.4 / §13.2、`docs/architecture.md`
 - [ ] GPD で検証（カテゴリ A・C）、A/B、`WM_QUERYENDSESSION` の確認
 - [ ] `PERFORMANCE.md` の節
 
@@ -91,7 +91,7 @@
 
 ## 承認
 
-- [ ] 承認待ち
+- [x] 承認済み — 2026-12-13 / 問い: "この計画で実装に進めてよろしいですか" / 回答: "この計画で進める"
 
 ## セルフレビュー
 

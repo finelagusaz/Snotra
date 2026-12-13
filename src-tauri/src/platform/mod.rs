@@ -189,6 +189,9 @@ fn platform_thread_loop(
         // 自身の所有なら `SendMessage` 系は wndproc を直接呼んで即座に戻る no-op になる——tao の
         // main / results を宛先にしてはならないのはそのため）。
         let class_name = w!("SnotraPlatformWindow");
+        // 終了の知らせ（`WM_QUERYENDSESSION` / `WM_ENDSESSION`）で保存するため、ウィンドウを作る前に
+        // 入れる（#1666・`wndproc::set_shutdown_app`）。
+        wndproc::set_shutdown_app(app_handle.clone());
 
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,

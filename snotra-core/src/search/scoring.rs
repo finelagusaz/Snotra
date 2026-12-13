@@ -156,9 +156,17 @@ pub(super) fn with_normalized_key<R>(paths: &PathStore, i: usize, f: impl FnOnce
 ///
 /// 履歴は小さい（数十〜数百件）ので、組み立ては µs で済む。一方、名前で一致した候補ごとの
 /// キーの組み立ては 1 文字のクエリで全件近くに乗る（額は `PERFORMANCE.md`）。
+///
+/// **候補ごとの末尾セグメントの照合も、索引が持つ履歴のビット列（[`super::HistoryBits`]）で
+/// 置き換える**（#1664）。ビット列は「末尾が集合にありうる」の上位集合で、偽の件は照合しても
+/// 偽になる。検索の入口が同期してから [`Self::with_bits`] で借りる。借りていなければ、
+/// 候補ごとに末尾を書いて照合する（[`Self::may_hit_slow`]）。
 pub(super) struct HistoryLookup<'h> {
     store: &'h HistoryStore,
     tails: FxHashSet<&'h str>,
+    /// 索引の `i` 番のビットが立つ ⟸ `i` の末尾セグメントが `tails` にある（逆は言わない）。
+    /// 長さは索引の件数ぶんで、同期の後にだけ借りる。
+    bits: Option<&'h [u64]>,
 }
 
 impl<'h> HistoryLookup<'h> {
@@ -166,7 +174,20 @@ impl<'h> HistoryLookup<'h> {
         Self {
             store,
             tails: store.path_keys().map(key_tail).collect(),
+            bits: None,
         }
+    }
+
+    /// 履歴のキーの末尾セグメントの集合（索引のビット列の同期が読む）。
+    pub(super) fn tails(&self) -> &FxHashSet<&'h str> {
+        &self.tails
+    }
+
+    /// 同期した索引のビット列を借りる。**`bits` は `tails` のどの末尾に当たる件も立っていること**
+    /// （[`super::SearchEngine::sync_history_tails`] の後）。
+    pub(super) fn with_bits(mut self, bits: &'h [u64]) -> Self {
+        self.bits = Some(bits);
+        self
     }
 
     /// `i` の正規化キーが履歴の表にありうるか。偽なら確実に無い（真は「ありうる」だけを言う）。
@@ -174,15 +195,29 @@ impl<'h> HistoryLookup<'h> {
         if self.tails.is_empty() {
             return false;
         }
-        TAIL_BUF.with(|cell| {
-            let mut buf = cell.borrow_mut();
-            self.tails.contains(paths.key_tail_into(&mut buf, i))
-        })
+        match self.bits {
+            Some(bits) => bits[i / 64] >> (i % 64) & 1 == 1,
+            None => self.may_hit_slow(paths, i),
+        }
+    }
+
+    /// ビット列を使わない素の答え（候補の末尾セグメントを書いて集合を引く）。
+    pub(super) fn may_hit_slow(&self, paths: &PathStore, i: usize) -> bool {
+        !self.tails.is_empty() && tail_in(&self.tails, paths, i)
     }
 }
 
+/// 索引 `i` の末尾セグメントが `tails` にあるか。[`HistoryLookup::may_hit_slow`] と、
+/// 索引のビット列の同期（[`super::SearchEngine::sync_history_tails`]）が共有する照合の 1 本。
+pub(super) fn tail_in(tails: &FxHashSet<&str>, paths: &PathStore, i: usize) -> bool {
+    TAIL_BUF.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        tails.contains(paths.key_tail_into(&mut buf, i))
+    })
+}
+
 thread_local! {
-    /// [`HistoryLookup::may_hit`] が候補の末尾セグメントを書く先。容量を再利用する。
+    /// [`tail_in`] が候補の末尾セグメントを書く先。容量を再利用する。
     static TAIL_BUF: RefCell<String> = const { RefCell::new(String::new()) };
 }
 

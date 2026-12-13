@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use rayon::prelude::*;
+use rustc_hash::FxHashSet;
 
 use crate::columns::SegVec;
 use crate::config::{SearchConfig, SearchHistoryNormalizationConfig};
@@ -169,6 +170,29 @@ pub struct SearchEngine {
     /// read（再利用判定）と write（検索後更新）を [`IncrementalCache`] のメソッドに閉じ、
     /// 述語や状態を足したときの read/write 対称更新漏れを防ぐ（#601）。
     incremental_cache: IncrementalCache,
+    /// 各件が履歴に当たりうるかのビット列（#1664）。検索ごとの末尾セグメントの照合を、
+    /// 1 件 1 ビットの読みに置き換える。**索引の列ではない**（列ファイルに載せず、組み立ては
+    /// 空で始める）。同期は [`Self::sync_history_tails`]。
+    history_bits: HistoryBits,
+}
+
+/// 履歴のビット列（`SearchEngine::history_bits`）。
+///
+/// **不変条件: `len` が索引の件数に等しい間、`covered` のどの末尾セグメントに当たる件も、
+/// `bits` のビットが立っている。** 同期は、件数が違えば全件を組み直し、等しければ `covered` に
+/// 無い末尾だけを全件の走査で足す（末尾が増えないかぎり何もしない）。
+///
+/// **ビットは下ろさない。** 履歴から消えた末尾（`prune`）の件は立ったまま残る。ビット列は
+/// 「当たりうる」の上位集合で、立ちすぎた件は照合が 0 を返すので、結果は変わらない
+/// （`HistoryLookup` の doc の論証と同じ）。`covered` はプロセスの間、増えるだけである。
+#[derive(Default)]
+struct HistoryBits {
+    /// `bits` を組んだときの索引の件数。
+    len: usize,
+    /// ビットを立て終えた末尾セグメント。
+    covered: FxHashSet<Box<str>>,
+    /// `i` 番のビットは `bits[i / 64] >> (i % 64) & 1`。
+    bits: Vec<u64>,
 }
 
 // **`SearchEngine` はスレッドをまたいで渡り（`PrebuiltIndex`）、rayon の並列走査が共有して読む。**
@@ -368,6 +392,11 @@ impl SearchEngine {
         let kana_available = !self.kana_lower_names.is_empty();
         // 履歴に当たりえない候補でキーの組み立てを省く（#1450）。検索 1 回に 1 度だけ作る。
         let history = HistoryLookup::new(history);
+        // 候補ごとの末尾の照合をビット列の読みに置き換える（#1664）。**履歴を変える経路と
+        // 索引を替える経路を、この同期がすべて覆う**——ほかの場所での同期は、この入口へ
+        // 費用を乗せないための前倒しである（`Engine::from_material`・`Engine::record_launch`）。
+        self.sync_history_tails(history.tails());
+        let history = history.with_bits(&self.history_bits.bits);
 
         // 並列スコアリング: 各 task は自分の top-k ヒープを組み、reduce() で併合する。
         //
@@ -466,6 +495,59 @@ impl SearchEngine {
     /// 組むと索引の規模に比例した確保が毎回走り、312,377 エントリで 65.4 ms を実測した
     /// （`recent_launches` が返すのは既定 8 件である）。走査は 1 パスで、キーは
     /// [`scoring::with_normalized_key`] が導出する。
+    /// 履歴のビット列を `history` に合わせる（[`Self::sync_history_tails`]）。
+    ///
+    /// 検索の入口が毎回同期するので、呼ばなくても結果は変わらない。**呼ぶのは、全件の走査を
+    /// 打鍵の後の最初の検索から前へ移すときである**（起動と、起動を記録した後・`Engine`）。
+    pub(crate) fn sync_history_bits(&mut self, history: &HistoryStore) {
+        let lookup = HistoryLookup::new(history);
+        self.sync_history_tails(lookup.tails());
+    }
+
+    /// 履歴のビット列を、末尾セグメントの集合 `tails` に合わせる（不変条件は [`HistoryBits`]）。
+    ///
+    /// 件数が組んだときと違えば（索引を伸ばした・初回）、全件を組み直す。等しければ、
+    /// まだ覆っていない末尾だけを探し、無ければ集合の引き 1 回ずつで戻る。走査は rayon で
+    /// 64 件（1 語）ずつ割る。照合は [`scoring::tail_in`]——素の答え
+    /// （`HistoryLookup::may_hit_slow`）と同じ 1 本を通る。
+    fn sync_history_tails(&mut self, tails: &FxHashSet<&str>) {
+        let n = self.entries.len();
+        let HistoryBits { len, covered, bits } = &mut self.history_bits;
+        if *len != n || bits.len() != n.div_ceil(64) {
+            *len = n;
+            covered.clear();
+            bits.clear();
+            bits.resize(n.div_ceil(64), 0);
+        }
+        let fresh: FxHashSet<&str> = tails
+            .iter()
+            .copied()
+            .filter(|t| !covered.contains(*t))
+            .collect();
+        if fresh.is_empty() {
+            return;
+        }
+        let paths = &self.entries;
+        bits.par_iter_mut().enumerate().for_each(|(w, word)| {
+            for b in 0..64 {
+                let i = w * 64 + b;
+                if i >= n {
+                    break;
+                }
+                if scoring::tail_in(&fresh, paths, i) {
+                    *word |= 1 << b;
+                }
+            }
+        });
+        covered.extend(fresh.into_iter().map(Box::from));
+    }
+
+    /// テスト用: 同期済みのビット列で、`i` 番のビットが立っているか。
+    #[cfg(test)]
+    pub(crate) fn history_bit(&self, i: usize) -> bool {
+        self.history_bits.bits[i / 64] >> (i % 64) & 1 == 1
+    }
+
     pub fn recent_history(&self, history: &HistoryStore, max_results: usize) -> Vec<SearchResult> {
         // recent_launches() は正規化済みキーを返すため、照合側も同じ正規化を通した値で引く。
         let recent = history.recent_launches(max_results);

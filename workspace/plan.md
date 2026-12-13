@@ -45,7 +45,7 @@
 - `snotra-core/src/search.rs` — `SearchEngine` に `history_bits` を足す、`HistoryBits` 型（新設）、`sync_history_bits`（新設）、`search_with_options` の入口での同期
 - `snotra-core/src/search/build.rs` — `assemble`・`from_columns` の初期化、`extend_with_path_entries` で捨てる、`columns_ref` などの網羅パターン
 - `snotra-core/src/search/footprint.rs` — 網羅パターン 2 つ、ビット列の常駐の行
-- `snotra-core/src/engine.rs` — `from_material`・`complete_index_drain`・`record_launch`・`record_folder_expansion` で同期
+- `snotra-core/src/engine.rs` — `from_material`・`record_launch` で同期（`complete_index_drain`・`record_folder_expansion`・`new` は同期しない理由を doc に書く）
 - `snotra-core/src/search/tests/ranking.rs` — `ScoredEntry` を組むテストの追従、鍵のテスト
 - `snotra-core/src/search/tests/basic.rs` — `score_at` の追従（必要なら）
 - `snotra-core/src/search/tests/history.rs` またはビット列のテストを置く既存のテストファイル（実装時に既存の履歴のテストの置き場所に合わせる）
@@ -61,10 +61,10 @@
 
 ### Phase 2: ビット列
 
-- [ ] T3〜T6 を先に書く
-- [ ] `HistoryBits`・`sync_history_bits`・`HistoryLookup` の借用・`may_hit_slow`、`search_with_options` の入口の同期
-- [ ] `extend_with_path_entries` で捨てる、網羅パターンと footprint の行
-- [ ] `Engine` の 4 か所で同期
+- [x] T3〜T6 を先に書く
+- [x] `HistoryBits`・`sync_history_bits`・`HistoryLookup` の借用・`may_hit_slow`、`search_with_options` の入口の同期
+- [x] `extend_with_path_entries` で捨てる、網羅パターンと footprint の行
+- [x] `Engine` の 2 か所（`from_material`・`record_launch`）で同期し、`new`・`complete_index_drain`・`record_folder_expansion` には同期しない理由を doc に書く
 - [ ] lib テストと clippy を緑にしてコミット
 
 ### Phase 3: 計測と記録

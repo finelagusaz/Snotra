@@ -623,3 +623,154 @@ fn search_result_order_is_stable_across_target_path_representations() {
         assert_eq!(got, *golden, "クエリ {query:?}（{mode:?}）で順序が動いた");
     }
 }
+
+// --- 履歴のビット列（#1664） ---
+
+fn hist_entry(name: &str, path: &str, is_folder: bool) -> AppEntry {
+    AppEntry {
+        name: name.into(),
+        target_path: path.into(),
+        is_folder,
+    }
+}
+
+/// 検索の結果を `(名前, パス)` の列で返す。
+fn ranked(
+    engine: &mut SearchEngine,
+    query: &str,
+    history: &crate::history::HistoryStore,
+) -> Vec<(String, String)> {
+    engine
+        .search(query, 20, history, SearchMode::Substring)
+        .into_iter()
+        .map(|r| (r.name, r.path))
+        .collect()
+}
+
+/// 同期の直後、ビット列は全件で素の答え（`HistoryLookup::may_hit_slow`）と一致する。履歴は
+/// global・query・folder_expansion の 3 つの表にキーを持ち、`prune` を経ていない。64 件を
+/// またぐ件数にして、語の境目と最後の語の端を通す。
+#[test]
+fn history_bits_match_slow_answer_after_sync() {
+    let mut entries = Vec::new();
+    for i in 0..150 {
+        entries.push(hist_entry(
+            &format!("e{i}"),
+            &format!("C:\\d{}\\t{}.exe", i % 7, i % 11),
+            false,
+        ));
+    }
+    for i in 0..20 {
+        entries.push(hist_entry(
+            &format!("f{i}"),
+            &format!("C:\\dirs\\folder{}", i % 5),
+            true,
+        ));
+    }
+    let mut history = crate::history::HistoryStore::empty();
+    history.record_launch("C:\\d0\\T3.EXE", ""); // global
+    history.record_launch("C:\\d1\\t5.exe", "t5"); // global + query
+    history.record_folder_expansion("c:\\dirs\\FOLDER2"); // folder_expansion
+    let mut engine = SearchEngine::new(entries);
+    engine.sync_history_bits(&history);
+
+    let lookup = crate::search::scoring::HistoryLookup::new(&history);
+    let n = engine.entry_count();
+    let mut hits = 0;
+    for i in 0..n {
+        let slow = lookup.may_hit_slow(&engine.entries, i);
+        assert_eq!(engine.history_bit(i), slow, "{i}");
+        hits += usize::from(slow);
+    }
+    assert!(
+        0 < hits && hits < n,
+        "前提: 立つ件と立たない件の両方がある（{hits}/{n}）"
+    );
+}
+
+/// 同期の後に履歴へ新しい末尾が載ると、次の検索がその件に履歴の加点を与える（起動・フォルダの展開）。
+/// 最初の検索で別の末尾を覆わせておき、「末尾が増えたときだけ走査する」経路を通す。
+#[test]
+fn history_bits_follow_new_launch_and_folder_expansion() {
+    let mut engine = SearchEngine::new(vec![
+        hist_entry("app", "C:\\a\\alpha.exe", false),
+        hist_entry("app", "C:\\b\\beta.exe", false),
+        hist_entry("proj", "C:\\x\\proj1", true),
+        hist_entry("proj", "C:\\y\\proj2", true),
+        hist_entry("other", "C:\\o\\other.exe", false),
+    ]);
+    let mut history = crate::history::HistoryStore::empty();
+    history.record_launch("C:\\o\\other.exe", "");
+    let base = ranked(&mut engine, "app", &history);
+    assert_eq!(base[0].1, "C:\\a\\alpha.exe", "前提: 同点はパスの順");
+
+    history.record_launch("C:\\b\\beta.exe", "");
+    let after = ranked(&mut engine, "app", &history);
+    assert_eq!(
+        after[0].1, "C:\\b\\beta.exe",
+        "新しい起動の加点が外れた: {after:?}"
+    );
+
+    let base = ranked(&mut engine, "proj", &history);
+    assert_eq!(base[0].1, "C:\\x\\proj1", "前提: 同点はパスの順");
+    history.record_folder_expansion("C:\\y\\proj2");
+    let after = ranked(&mut engine, "proj", &history);
+    assert_eq!(
+        after[0].1, "C:\\y\\proj2",
+        "新しい展開の加点が外れた: {after:?}"
+    );
+}
+
+/// `prune` で履歴から消えた末尾は、ビットが立ったまま残っても結果を変えない（上位集合）。
+/// 比べる相手は、消えた後の履歴だけを見た新しい索引である。
+#[test]
+fn history_bits_left_set_after_prune_do_not_change_results() {
+    let entries = vec![
+        hist_entry("app", "C:\\a\\alpha.exe", false),
+        hist_entry("app", "C:\\b\\beta.exe", false),
+        hist_entry("app", "C:\\c\\gamma.exe", false),
+    ];
+    let mut history = crate::history::HistoryStore::empty();
+    history.record_launch("C:\\a\\alpha.exe", "");
+    history.record_launch("C:\\a\\alpha.exe", "");
+    history.record_launch("C:\\c\\gamma.exe", "");
+    let mut engine = SearchEngine::new(entries.clone());
+    let before = ranked(&mut engine, "app", &history);
+    assert_eq!(
+        before[1].1, "C:\\c\\gamma.exe",
+        "前提: gamma は加点で beta より前"
+    );
+
+    // 起動回数の上位 1 件だけを残す（gamma が消える）。書き込みはしない（準備だけ）。
+    let _ = history.prepare_flush_in(1, &std::env::temp_dir());
+    assert_eq!(
+        history.global_count("C:\\c\\gamma.exe"),
+        0,
+        "前提: prune で消えた"
+    );
+
+    let got = ranked(&mut engine, "app", &history);
+    let fresh = ranked(&mut SearchEngine::new(entries), "app", &history);
+    assert_eq!(got, fresh);
+    assert_eq!(got[1].1, "C:\\b\\beta.exe", "消えた加点が残った: {got:?}");
+}
+
+/// PATH エントリを足した後の検索で、足した件が履歴の加点を受ける。末尾は足す前の検索で
+/// 覆わせておく（覆った末尾を新しい件へ当て直さないと、加点が外れる）。
+#[test]
+fn history_bits_cover_entries_added_by_path_merge() {
+    let mut engine = SearchEngine::new(vec![
+        hist_entry("tool", "C:\\a\\tool.exe", false),
+        hist_entry("other", "C:\\o\\other.exe", false),
+    ]);
+    let mut history = crate::history::HistoryStore::empty();
+    history.record_launch("C:\\p\\tool.exe", "");
+    let _ = ranked(&mut engine, "tool", &history);
+
+    engine.extend_with_path_entries(&[hist_entry("tool", "C:\\p\\tool.exe", false)], false);
+    let got = ranked(&mut engine, "tool", &history);
+    assert_eq!(
+        got[0].1, "C:\\p\\tool.exe",
+        "PATH の件の加点が外れた: {got:?}"
+    );
+}

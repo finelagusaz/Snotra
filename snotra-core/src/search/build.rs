@@ -26,7 +26,7 @@ use crate::query::{
 };
 use crate::str_arena::{LowerFileColumn, LowerFileSlot, LowerNameColumn};
 
-use super::{IncrementalCache, PathStore, SearchEngine};
+use super::{HistoryBits, IncrementalCache, PathStore, SearchEngine};
 
 /// `assemble` へ渡す派生文字列。**測定が済んでいるかを型で区別する。**
 ///
@@ -370,6 +370,8 @@ impl SearchEngine {
             // incremental cache は Default（空 query / 空候補 / mode 未設定）で初期化し、
             // 構築直後の初回検索は必ず full scan になる（#601）。
             incremental_cache: IncrementalCache::default(),
+            // 空で始め、最初の同期で全件を組む（`SearchEngine::sync_history_tails`）。
+            history_bits: HistoryBits::default(),
         };
         // **`..` を書かない。** 列を足すと、ここで `shrink_to_fit` と長さの検証に入れるまで
         // コンパイルが通らない——この網羅パターンが余剰容量と長さずれのガードである。
@@ -386,6 +388,8 @@ impl SearchEngine {
             any_name_has_path_sep: _,
             // `Default` の空で、検索ごとの一時状態である。
             incremental_cache: _,
+            // `Default` の空で、索引の列ではない（同期のときに組む）。
+            history_bits: _,
         } = &mut engine;
         lower_names.shrink_to_fit();
         lower_file_names.shrink_to_fit();
@@ -592,6 +596,8 @@ impl SearchEngine {
             any_name_has_path_sep: _,
             // 検索ごとの一時状態で、索引の列ではない。
             incremental_cache: _,
+            // 履歴から導く状態で、索引の列ではない（列ファイルに持たない）。
+            history_bits: _,
         } = self;
         let (entries, names, table, sorted_prefix_len) = paths.columns();
         ColumnsRef {
@@ -632,6 +638,8 @@ impl SearchEngine {
             kana_lower_names,
             any_name_has_path_sep,
             incremental_cache: IncrementalCache::default(),
+            // 列ファイルに持たない。空で始め、最初の同期で全件を組む。
+            history_bits: HistoryBits::default(),
         }
     }
 
@@ -673,7 +681,10 @@ impl SearchEngine {
             any_name_has_path_sep,
             // 検索ごとの一時状態で、索引の列ではない。
             incremental_cache: _,
+            history_bits,
         } = self;
+        // 件数が変わるのでビット列を捨てる。次の同期が全件を組み直す（`HistoryBits` の doc）。
+        *history_bits = HistoryBits::default();
         let start = paths.len();
         paths.extend_with_roots(entries);
         for (k, entry) in entries.iter().enumerate() {

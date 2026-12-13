@@ -16,7 +16,8 @@ Rust の該当部（`match_score_single_cached`）:
   `x` + U+0302 は字の列が同じだが、ASCII の名前に対する結果が違う）
 - `toU32`: nucleo の `Utf32String::from`（＝ `utf32_haystack`。一致は Rust のテストが固定）
 - `chars`: `Utf32Str::chars`
-- `fuzzy`: nucleo の `fuzzy_match`
+- `fuzzy`: nucleo の `fuzzy_match`。`fuzzy_match_score` は照合器の前に部分列の判定を置くが、値は照合器と同じなので
+  （`FuzzyGuard.lean` の `guard_exact`）、ここでは写さない
 - `eqIC`: nucleo が文字を比べる規則。`matcher_config` が `ignore_case` と `normalize` を切るので、等号である
   （仮定 (E)。大文字小文字は照合の入口の `normalize_for_match` が畳む・#1593）
 
@@ -33,7 +34,7 @@ kana の照合（#1634）は系 `skip_kana_sound` が持つ。Rust の該当部�
 赤になる）。
 -/
 -- 対応: snotra-core/src/search/scoring.rs match_score_single_cached 14e7b2aa4d9918ce
--- 対応: snotra-core/src/search/scoring.rs fuzzy_match_score a662a620d27e4f89
+-- 対応: snotra-core/src/search/scoring.rs fuzzy_match_score 8657a87aa88b3d25
 -- 対応: snotra-core/src/search/scoring.rs matcher_config fd77c4c99346cbcc
 -- 対応: snotra-core/src/search/query_plan.rs matcher_inputs 00a39e855940eb8d
 -- 対応: snotra-core/src/search/scoring.rs utf32_haystack 9341a188d4c28788

@@ -692,6 +692,7 @@ impl SearchEngine {
         {
             return None;
         }
+        if std::hint::black_box(true) { return None; } // MEASURE V_pre
 
         let norm_query_str: &str = plan.norm_query.as_ref();
 

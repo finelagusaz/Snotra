@@ -527,6 +527,8 @@ fn measure_path_query_keystrokes() {
         "c:\\users\\",
         "c:\\program files\\",
         "\\windows\\system32\\",
+        // 0 件の全件走査（下限の対照。伸ばした先では前回の候補が空なので使い回さない）。
+        "\\zzz-no-such-path\\",
     ] {
         let prefixes: Vec<String> = target
             .char_indices()
@@ -535,6 +537,13 @@ fn measure_path_query_keystrokes() {
         let mut samples: Vec<Vec<u64>> = vec![Vec::with_capacity(SAMPLES); prefixes.len()];
         let mut counts = vec![0usize; prefixes.len()];
         let mut digests = vec![0u64; prefixes.len()];
+        // 本当の一致件数（top-k の頭打ちの無い件数）を、計時の外で 1 巡だけ数える。
+        let mut all = config.clone();
+        all.search.result_limit = Some(usize::MAX / 2);
+        engine.update_config(all);
+        let _ = engine.search("qqqq-reset");
+        let matches: Vec<usize> = prefixes.iter().map(|q| engine.search(q).len()).collect();
+        engine.update_config(config.clone());
         for round in 0..WARMUP + SAMPLES {
             let _ = engine.search("qqqq-reset");
             for (k, q) in prefixes.iter().enumerate() {
@@ -558,18 +567,19 @@ fn measure_path_query_keystrokes() {
                 digests[k] = d;
             }
         }
-        println!("  query                  results     min      p50      p90      max");
+        println!("  query                  results     min      p50      p90      max   matches");
         for (k, q) in prefixes.iter().enumerate() {
             let s = &mut samples[k];
             s.sort_unstable();
             let at = |q: f64| s[((s.len() - 1) as f64 * q).round() as usize];
             println!(
-                "  {q:<22}{:>7}{:>8}{:>9}{:>9}{:>9}",
+                "  {q:<22}{:>7}{:>8}{:>9}{:>9}{:>9}{:>10}",
                 counts[k],
                 s[0],
                 at(0.5),
                 at(0.9),
                 s[s.len() - 1],
+                matches[k],
             );
         }
         for (q, d) in prefixes.iter().zip(&digests) {

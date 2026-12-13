@@ -380,6 +380,8 @@ impl SearchEngine {
         let shared_tally = *SHARED_TALLY.get_or_init(|| {
             std::env::var("SNOTRA_PROTO_PATH_CAP_SHARED").map_or(true, |v| v != "0")
         });
+        // 上限の無いクエリ（非パス）では数え合わせない（共有の読みを一致ごとに乗せない）。
+        let shared_tally = shared_tally && collect_cap != usize::MAX;
         let collected = AtomicUsize::new(0);
         let collected = &collected;
 

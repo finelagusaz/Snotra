@@ -699,7 +699,6 @@ impl SearchEngine {
         let skip_name = skips_name_match(plan, self.any_name_has_path_sep);
         // 名前を照合するときだけ先に引く。飛ばすときは一致が決まった後で引く（下の早期 return の直後）。
         let v_early = (!skip_name).then(|| self.entry_view(i));
-        if std::hint::black_box(true) { std::hint::black_box(&v_early); return None; } // MEASURE V_view
 
         let name_score = v_early
             .as_ref()
@@ -738,6 +737,7 @@ impl SearchEngine {
             name_score
         };
 
+        if std::hint::black_box(true) { std::hint::black_box(primary_score); return None; } // MEASURE V_match
         // kana マッチ: primary_score がない場合のみ試みる（OR 関係）。
         // kana_available=false（migemo 無効で構築＝空のアリーナ）のときは
         // self.kana_lower_names.get(i) に到達させない（panic ガード）。

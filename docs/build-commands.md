@@ -82,7 +82,7 @@ npm run smoke:egui          # 必須: egui show/hide スモーク（hotkey 注�
 - E2E テストは無い。自動回帰の最低線は `smoke:egui` で、残りは手動の GUI smoke（カテゴリ D）が見る
 - **「通常の CI が緑」だけで、smoke 済みと読まない**
   - `npm test` は通常の PR CI（`ci.yml`）で自動実行されるが、`smoke:startup` / `smoke:egui` は通常の PR CI では走らない
-  - `src-tauri`・`snotra-egui-runtime`（描画ループを所有する・#701）・`snotra-egui-raster`（その CPU ラスタ）・依存の manifest / lockfile などを含む変更では、`Smoke` workflow（`smoke.yml`）が paths によって自動起動し、両 smoke を実行する。paths の外の変更で回したいときは、`workflow_dispatch`（手動実行）を使う
+  - `src-tauri`・`snotra-egui-runtime`（描画ループを所有する・#701）・`snotra-egui-raster`（その CPU ラスタ）・`snotra-core`（smoke が通る config・索引・ホットキーを所有する）・依存の manifest / lockfile などを含む変更では、`Smoke` workflow（`smoke.yml`）が paths によって自動起動し、両 smoke を実行する。paths の外の変更で回したいときは、`workflow_dispatch`（手動実行）を使う
   - **CI に検証を委ねるなら、その job が実際に何を実行したかを確かめる**（#671）。「緑」が「検査が走った」を意味しない形は作れる。委ねる前に、その job のステップと渡す引数を読む
 
 ### D. UI のスタイル・レイアウト・テキスト表示に影響する変更（A／B／C に追加）

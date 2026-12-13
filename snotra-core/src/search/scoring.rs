@@ -737,7 +737,6 @@ impl SearchEngine {
             name_score
         };
 
-        if std::hint::black_box(true) { std::hint::black_box(primary_score); return None; } // MEASURE V_match
         // kana マッチ: primary_score がない場合のみ試みる（OR 関係）。
         // kana_available=false（migemo 無効で構築＝空のアリーナ）のときは
         // self.kana_lower_names.get(i) に到達させない（panic ガード）。
@@ -754,6 +753,7 @@ impl SearchEngine {
         };
 
         let mut score = primary_score.or(kana_score);
+        if std::hint::black_box(true) { std::hint::black_box(score); return None; } // MEASURE V_kana
 
         // **パスクエリは、まずキーを組み立てずに親の照合状態から決める**（#1631・
         // [`super::path_store::with_parent_match`]）。決まらなければ（近道の条件を満たさない候補）、

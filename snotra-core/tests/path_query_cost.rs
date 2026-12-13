@@ -487,6 +487,85 @@ fn measure_path_query_cost_across_settings() {
     );
 }
 
+/// パスを 1 文字ずつ打つ列の、打鍵ごとのコストを実運用点で測る（#1669）。
+///
+/// [`sample_frame_cost`] は同じクエリを続けて叩くので、前回の候補を使い回す版では 2 回目から
+/// 自分の候補を使い回した額になる。ここは 1 巡ごとに接頭辞にならないクエリを挟んで前回の状態を
+/// 切り、列を頭から打ち直して、打鍵ごとに 1 標本を採る。
+///
+/// 構成は PATH マージありと実 config の `normal_mode` の 1 つだけである。
+///
+/// **撤去条件**: #1669 の判断を終えたとき。製品化するなら残し方をそのとき決める。
+#[test]
+#[ignore = "計測専用。release + --nocapture で手動実行する"]
+fn measure_path_query_keystrokes() {
+    let config = Config::load();
+    if config.paths.scan.is_empty() {
+        println!("実 config に scan パスが無いため計測をスキップします。");
+        return;
+    }
+    let result = indexer::load_or_scan_with_stats(
+        indexer::ScanTarget::from_config(&config),
+        config.search.migemo_enabled,
+    );
+    let mut material = result.material;
+    if config.search.include_path_env {
+        let path_entries = material.scan_path_env(config.search.show_hidden_system);
+        material.extend_with_path_entries(path_entries);
+    }
+    let n = material.len();
+    let mut engine = Engine::from_material(material, HistoryStore::load(), config.clone());
+
+    println!(
+        "\n=== パスを 1 文字ずつ打つ列（実運用点・{n} 件・normal_mode = {:?}・migemo = {}・\
+         SNOTRA_PROTO_PATH_CAP_DIV = {:?}）===",
+        config.search.normal_mode,
+        config.search.migemo_enabled,
+        std::env::var("SNOTRA_PROTO_PATH_CAP_DIV").ok(),
+    );
+    for target in [
+        "c:\\users\\",
+        "c:\\program files\\",
+        "\\windows\\system32\\",
+    ] {
+        let prefixes: Vec<String> = target
+            .char_indices()
+            .map(|(i, c)| target[..i + c.len_utf8()].to_string())
+            .collect();
+        let mut samples: Vec<Vec<u64>> = vec![Vec::with_capacity(SAMPLES); prefixes.len()];
+        let mut counts = vec![0usize; prefixes.len()];
+        for round in 0..WARMUP + SAMPLES {
+            let _ = engine.search("qqqq-reset");
+            for (k, q) in prefixes.iter().enumerate() {
+                let started = Instant::now();
+                let out = engine.search(q);
+                let us = started.elapsed().as_micros() as u64;
+                if round >= WARMUP {
+                    samples[k].push(us);
+                }
+                counts[k] = out.len();
+            }
+        }
+        println!("  query                  results     min      p50      p90      max");
+        for (k, q) in prefixes.iter().enumerate() {
+            let s = &mut samples[k];
+            s.sort_unstable();
+            let at = |q: f64| s[((s.len() - 1) as f64 * q).round() as usize];
+            println!(
+                "  {q:<22}{:>7}{:>8}{:>9}{:>9}{:>9}",
+                counts[k],
+                s[0],
+                at(0.5),
+                at(0.9),
+                s[s.len() - 1],
+            );
+        }
+        let total: u64 = samples.iter().map(|s| s[s.len() / 2]).sum();
+        println!("  （列の p50 の和 {total} µs）\n");
+    }
+    println!("  （µs。ウォームアップ {WARMUP} 巡のあと {SAMPLES} 巡）");
+}
+
 /// 計測するクエリ。**先頭の 6 本は既存ハーネスと同じものを同じ順で並べる**（比較可能性）。
 /// 末尾の 2 本は kana のクエリが生じるパスクエリである（#1634）。`\bin\` は kana のクエリが区切りを
 /// 残し（「\びん\」）、`/bin/` は `/` が `・` に変わって区切りを残さない（kana の照合を飛ばせない対照）。

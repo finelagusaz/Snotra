@@ -238,16 +238,17 @@ impl ResultsView {
             &self.icon_attempts,
             &self.icon_pending,
         );
+        // 世代ごとに最初の 1 回だけ迂回する（`icon_wake_bypass_pending` の doc）。旗は UI スレッドで
+        // 取り出して worker のクロージャへ**値で**渡す——共有の旗にすると、古い世代の worker が
+        // 新しい世代の分を消費する。**`wanted` が空でも取り出す**——空で返したあと旗が残ると、
+        // 同じ世代の後のスクロールで積む分が迂回し、スクロールの連打が下限間隔の外へ出る。
+        let bypass_gate = std::mem::take(&mut self.icon_wake_bypass_pending);
         if wanted.is_empty() {
             return;
         }
         for p in &wanted {
             self.icon_pending.insert(p.clone());
         }
-        // 世代ごとに最初の 1 回だけ迂回する（`icon_wake_bypass_pending` の doc）。旗は UI スレッドで
-        // 取り出して worker のクロージャへ**値で**渡す——共有の旗にすると、古い世代の worker が
-        // 新しい世代の分を消費する。
-        let bypass_gate = std::mem::take(&mut self.icon_wake_bypass_pending);
         self.spawn_icon_load(wanted, ctx.clone(), bypass_gate);
     }
 
@@ -338,8 +339,8 @@ impl ResultsView {
 
     /// 現結果集合の未取得アイコンを別スレッドで抽出し IconMsg を channel へ送る（#532）。folder の
     /// per-nav thread パターン踏襲。token は載せない（staleness はアイコンキーで無害）。
-    /// show_icons=false 時は呼ばない（呼び出し側でガード）。worker の wake は clone した results の
-    /// ctx の `request_repaint()` である（#646）。
+    /// show_icons=false 時は呼ばない（呼び出し側でガード）。worker の wake は、`bypass_gate` が偽なら
+    /// clone した results の ctx の `request_repaint()`（#646）、真なら下限間隔を迂回する wake である。
     ///
     /// `bypass_gate` が真なら、抽出完了の wake を配送の下限間隔の外へ出す（#1666。真にしてよい条件は
     /// `icon_wake_bypass_pending` の doc）。偽ならこれまでどおり `request_repaint` で、下限間隔に従う。
@@ -844,15 +845,14 @@ impl snotra_egui_runtime::EguiView for ResultsView {
         if generation_changed {
             self.last_scrolled_selected = None;
             self.last_generation = snapshot.generation;
-        }
-        // 選択変化時のみ scroll_to_me(#632 のゲートを view 内フィールドで維持)。
-        // 世代交代フレームはアニメーションなし（#714・指示の導出は scroll_directive）。
-        // **`draw_cached_icons` より前に置く**（#1666）——後ろへ動かすと、世代交代のフレームで前の世代の
-        // 引き済みの集合のまま引き、新しい世代の行を引かない。
-        if generation_changed {
+            // 描く前に引いた集合と、抽出完了の wake の迂回は世代ごとに 1 からやり直す（#1666）。
+            // **`draw_cached_icons` より前に置く**——後ろへ動かすと、世代交代のフレームで前の世代の
+            // 引き済みの集合のまま引き、新しい世代の行を引かない。
             self.icon_cache_probed.clear();
             self.icon_wake_bypass_pending = true;
         }
+        // 選択変化時のみ scroll_to_me(#632 のゲートを view 内フィールドで維持)。
+        // 世代交代フレームはアニメーションなし（#714・指示の導出は scroll_directive）。
         let do_scroll = self.last_scrolled_selected != Some(snapshot.selected);
         // 行の描画は `results_list_ui`（`AppHandle` 非依存の自由関数）へ出してある——
         // 行ピッチとウィンドウ高の対を kittest が実コードのまま測れるようにするため（同関数の doc）。

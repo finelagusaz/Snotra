@@ -301,7 +301,14 @@ mod tests {
         let got = super::cached_icon_candidates(&rows, &[0..5, 3..5], &have, &pending, &probed);
         assert_eq!(got, vec![r"C:\new.exe".to_string()]);
         // 範囲が行数を超えていたら、その範囲は飛ばす（パニックしない）。
-        let got = super::cached_icon_candidates(&rows, &[4..99], &have, &pending, &probed);
+        let beyond = 4..99;
+        let got = super::cached_icon_candidates(
+            &rows,
+            std::slice::from_ref(&beyond),
+            &have,
+            &pending,
+            &probed,
+        );
         assert!(got.is_empty());
     }
 

@@ -392,8 +392,6 @@ impl SearchEngine {
         let kana_available = !self.kana_lower_names.is_empty();
         // 履歴に当たりえない候補でキーの組み立てを省く（#1450）。検索 1 回に 1 度だけ作る。
         let history = HistoryLookup::new(history);
-        scoring::MEASURE_SKIP.store(0, std::sync::atomic::Ordering::Relaxed);
-        let _measure_q = query.to_string();
         // 候補ごとの末尾の照合をビット列の読みに置き換える（#1664）。**履歴を変える経路と
         // 索引を替える経路を、この同期がすべて覆う**——ほかの場所での同期は、この入口へ
         // 費用を乗せないための前倒しである（`Engine::from_material`・`Engine::record_launch`）。
@@ -489,12 +487,6 @@ impl SearchEngine {
             plan.kana_query,
         );
 
-        eprintln!(
-            "[measure-bound] mode={mode:?} q={:?} n={} skipped={}",
-            _measure_q,
-            self.entries.len(),
-            scoring::MEASURE_SKIP.load(std::sync::atomic::Ordering::Relaxed)
-        );
         results
     }
 

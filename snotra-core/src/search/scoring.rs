@@ -692,7 +692,6 @@ impl SearchEngine {
         {
             return None;
         }
-        if std::hint::black_box(true) { return None; } // MEASURE V_pre
 
         let norm_query_str: &str = plan.norm_query.as_ref();
 
@@ -700,6 +699,7 @@ impl SearchEngine {
         let skip_name = skips_name_match(plan, self.any_name_has_path_sep);
         // 名前を照合するときだけ先に引く。飛ばすときは一致が決まった後で引く（下の早期 return の直後）。
         let v_early = (!skip_name).then(|| self.entry_view(i));
+        if std::hint::black_box(true) { std::hint::black_box(&v_early); return None; } // MEASURE V_view
 
         let name_score = v_early
             .as_ref()

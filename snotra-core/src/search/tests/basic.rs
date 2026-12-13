@@ -355,7 +355,7 @@ fn score_at(
     let history = empty_history();
     let history = HistoryLookup::new(&history);
     engine
-        .score_one_entry(i, &plan, mode, kana_available, &history, options, engine.name_rank())
+        .score_one_entry(i, &plan, mode, kana_available, &history, options)
         .map(|s| s.score)
 }
 

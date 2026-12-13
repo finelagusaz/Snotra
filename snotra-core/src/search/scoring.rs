@@ -295,6 +295,12 @@ pub(super) struct EntryView<'a> {
 pub(super) struct ScoredEntry<'a> {
     pub(super) score: i64,
     pub(super) last_launched: u64,
+    /// `lower_name` の先頭 8 バイトの鍵（[`name_prefix_key`]）。第 3 キーの前段として、名前の
+    /// 文字列の比較を整数 1 回の比較へ置き換える（#1664）。
+    ///
+    /// **`lower_name` から導く値なので、ほかのフィールドと別に組めないよう非公開にしてある。**
+    /// 作るのは [`ScoredEntry::new`] だけである（鍵と名前が食い違う値を作らせない）。
+    key: u64,
     pub(super) lower_name: &'a str, // tie-breaking key (alphabetical) = &self.lower_names[index]
     /// tie-break の最終キー（`index` のフルパス）を組み立てるための参照。
     ///
@@ -305,13 +311,52 @@ pub(super) struct ScoredEntry<'a> {
     pub(super) index: usize, // SearchResult 組立時に entries[index] から clone する
 }
 
+impl<'a> ScoredEntry<'a> {
+    /// 鍵（`key`）を `lower_name` から求めて組む。`ScoredEntry` を作る経路はここ 1 本である。
+    pub(super) fn new(
+        score: i64,
+        last_launched: u64,
+        lower_name: &'a str,
+        paths: &'a PathStore,
+        index: usize,
+    ) -> Self {
+        Self {
+            score,
+            last_launched,
+            key: name_prefix_key(lower_name),
+            lower_name,
+            paths,
+            index,
+        }
+    }
+}
+
+/// 名前の先頭 8 バイトを、大きい桁から詰めた整数にする（足りない分は 0 で埋める）。
+///
+/// **鍵が違えば、鍵の大小は名前の `str::cmp`（バイト列の辞書順）と同じ向きである。** 0 で埋めた
+/// 8 バイトの列で最初に違う位置を `q` とする。`q` で両方が実のバイトを持てば、名前もそこで初めて
+/// 違う。片方が `q` より前で尽きていれば、それまでの実のバイトは他方と等しい（埋めた 0 と実の
+/// 0 も等しい）ので、尽きたほうは他方の接頭辞で `str::cmp` でも小さく、鍵でも `q` の桁が 0 で、
+/// 他方の 0 でない実のバイトより小さい。鍵が等しいときは、呼び出し側が名前の比較へ落とす。
+/// 性質は `search/tests/ranking.rs` の `name_prefix_key_orders_like_str_cmp` が守る。
+pub(super) fn name_prefix_key(lower_name: &str) -> u64 {
+    let bytes = lower_name.as_bytes();
+    let mut buf = [0u8; 8];
+    let n = bytes.len().min(8);
+    buf[..n].copy_from_slice(&bytes[..n]);
+    u64::from_be_bytes(buf)
+}
+
 // Higher score is better; better entries are ordered as `Ordering::Less`.
 // This makes BinaryHeap::peek() point to the current worst (max by Ord = least good).
 // scored.sort() (ascending) then puts the best entry first.
 impl PartialEq for ScoredEntry<'_> {
     fn eq(&self, other: &Self) -> bool {
+        // `key` の連言は論理上は冗長（`lower_name` が等しければ `key` も等しい）だが、
+        // `cmp` と同じ連言にそろえておく（片方だけを直す誤りを読んで気づけるように）。
         self.score == other.score
             && self.last_launched == other.last_launched
+            && self.key == other.key
             && self.lower_name == other.lower_name
             // `cmp` と同じ経路で判定する（フルパスは組み立てないと比べられない）。
             && self.paths.cmp_paths(self.index, other.index) == Ordering::Equal
@@ -332,6 +377,8 @@ impl Ord for ScoredEntry<'_> {
             .score
             .cmp(&self.score)
             .then_with(|| other.last_launched.cmp(&self.last_launched))
+            // 鍵が違えば名前も同じ向きに違う（[`name_prefix_key`]）。等しいときだけ名前を比べる。
+            .then_with(|| self.key.cmp(&other.key))
             .then_with(|| self.lower_name.cmp(other.lower_name))
             // フルパスの**原文のバイト列**で比べる。組み立てはここまで落ちたときだけ走る。
             .then_with(|| self.paths.cmp_paths(self.index, other.index))
@@ -701,14 +748,13 @@ impl SearchEngine {
         // **下でキーを読む処理を足すなら、この早期 return の条件も見直す。**
         // 照合の結果から `ScoredEntry` を作る。2 つの出口（下の早期 return と末尾）が共有する。
         let finish = |base_score: i64, raw_history_boost: i64, last_launched: u64| {
-            Some(ScoredEntry {
-                score: base_score
-                    + adjusted_history_boost(mode, base_score, raw_history_boost, options),
+            Some(ScoredEntry::new(
+                base_score + adjusted_history_boost(mode, base_score, raw_history_boost, options),
                 last_launched,
-                lower_name: v.lower_name,
-                paths: &self.entries,
-                index: i,
-            })
+                v.lower_name,
+                &self.entries,
+                i,
+            ))
         };
         if let Some(base_score) = score
             && !history.may_hit(&self.entries, i)

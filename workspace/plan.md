@@ -55,8 +55,8 @@
 
 ### Phase 1: 鍵
 
-- [ ] `name_prefix_key` と、その性質のテスト（下の T1）を先に書く（Red → Green）
-- [ ] `ScoredEntry` に `key` を足し、`Ord`・`PartialEq`・`finish` を直す。`ranking.rs` の既存テストを追従させ、T2 を足す
+- [x] `name_prefix_key` と、その性質のテスト（下の T1）を先に書く（Red → Green）
+- [x] `ScoredEntry` に `key` を足し、`Ord`・`PartialEq`・`finish` を直す。`ranking.rs` の既存テストを追従させ、T2 を足す
 - [ ] `cargo test -p snotra-core --lib` を緑にしてコミット
 
 ### Phase 2: ビット列

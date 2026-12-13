@@ -4,7 +4,7 @@ use super::common::{empty_history, make_entries, pool_of};
 use crate::config::SearchHistoryNormalizationConfig;
 use crate::indexer::AppEntry;
 use crate::query::{char_bitmask, normalize_for_match};
-use crate::search::scoring::{ScoredEntry, TopK, adjusted_history_boost};
+use crate::search::scoring::{ScoredEntry, TopK, adjusted_history_boost, name_prefix_key};
 use crate::search::*;
 use nucleo_matcher::Utf32String;
 
@@ -38,7 +38,7 @@ fn search_top_k_is_independent_from_input_order() {
 
 #[test]
 fn rank_cmp_breaks_full_tie_with_target_path() {
-    // tie-break キーは score→last_launched→lower_name→path。**`index` は順序に不参加である**
+    // tie-break キーは score→last_launched→（名前の先頭 8 バイトの鍵）→lower_name→path。**`index` は順序に不参加である**
     // ——`ScoredEntry` は `index` を持つが、それは `paths` からフルパスを組み立てるための
     // 添字であって順序のキーではない。index の小さい `B` が後ろへ回ることがそれを示す。
     let paths = PathStore::build(vec![
@@ -53,24 +53,102 @@ fn rank_cmp_breaks_full_tie_with_target_path() {
             is_folder: false,
         },
     ]);
-    let ra = ScoredEntry {
-        score: 100,
-        last_launched: 200,
-        lower_name: "tool",
-        paths: &paths,
-        index: 0,
-    };
-    let rb = ScoredEntry {
-        score: 100,
-        last_launched: 200,
-        lower_name: "tool",
-        paths: &paths,
-        index: 1,
-    };
+    let ra = ScoredEntry::new(100, 200, "tool", &paths, 0);
+    let rb = ScoredEntry::new(100, 200, "tool", &paths, 1);
     let mut scored = [ra, rb];
     scored.sort();
     assert_eq!(paths.to_path(scored[0].index), "C:\\A\\tool.exe");
     assert_eq!(paths.to_path(scored[1].index), "C:\\B\\tool.exe");
+}
+
+/// 鍵が違う 2 つの名前で、鍵の大小が `str::cmp` と同じ向きになる（#1664）。鍵が等しい組は
+/// 比較を名前へ落とすので、ここでは何も言わない（並びの全体は下の同点のテストが見る）。
+#[test]
+fn name_prefix_key_orders_like_str_cmp() {
+    let mut names: Vec<String> = [
+        "",
+        "a",
+        "ab",
+        "abcdefgh",  // 8 バイトちょうど
+        "abcdefgha", // 9 バイト・先頭 8 バイトが上と同じ
+        "abcdefghb",
+        "abcdefg",   // 7 バイト・上の接頭辞
+        "abcdefg\0", // 実の 0 で 8 バイト目を埋めた名前
+        "abd",
+        "b",
+        "microsoft edge",
+        "microsoft teams",
+        "microsof",
+        "zzzzzzzz",
+        "あいう", // 9 バイト（3 バイト × 3）・8 バイト目が文字の途中
+        "あいえ",
+        "あい",
+        "abcdefgあ", // マルチバイトが 8 バイト目をまたぐ
+        "abcdefgい",
+        "abcdefg~",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    // 疑似乱数の名前を足す（先頭の文字の種類を絞り、鍵が近い組を多く作る）。
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    for _ in 0..300 {
+        let len = (x % 12) as usize;
+        let mut s = String::new();
+        for _ in 0..len {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            s.push(['a', 'b', 'c', '\0', 'あ', '~'][(x % 6) as usize]);
+        }
+        x = x.wrapping_add(0x9e37_79b9);
+        names.push(s);
+    }
+    for a in &names {
+        for b in &names {
+            let (ka, kb) = (name_prefix_key(a), name_prefix_key(b));
+            if ka != kb {
+                assert_eq!(ka.cmp(&kb), a.as_str().cmp(b.as_str()), "{a:?} vs {b:?}");
+            }
+        }
+    }
+}
+
+/// 点も最終起動も同じ候補（同点）が、名前の昇順→パスの順に並ぶ。先頭 8 バイトが同じ名前と、
+/// 同名で別のパスの組を含める（#1664: 鍵を前段に置いても並びが変わらない）。
+#[test]
+fn tie_order_with_shared_8_byte_prefix_is_name_then_path() {
+    let entry = |name: &str, path: &str| AppEntry {
+        name: name.into(),
+        target_path: path.into(),
+        is_folder: false,
+    };
+    let mut engine = SearchEngine::new(vec![
+        entry("Microsoft Teams", "C:\\p\\teams.lnk"),
+        entry("Microsoft Edge", "C:\\q\\edge.lnk"),
+        entry("Microsoft Edge", "C:\\p\\edge.lnk"),
+        entry("Microsoft Edge Beta", "C:\\p\\edgebeta.lnk"),
+        entry("Microsof", "C:\\p\\microsof.lnk"),
+        entry("Microsoft", "C:\\p\\microsoft.lnk"),
+    ]);
+    // Substring の点は一致位置だけで決まり、全件が位置 0 で同点になる。
+    let got: Vec<(String, String)> = engine
+        .search("microsof", 10, &empty_history(), SearchMode::Substring)
+        .into_iter()
+        .map(|r| (r.name, r.path))
+        .collect();
+    let want: Vec<(String, String)> = [
+        ("Microsof", "C:\\p\\microsof.lnk"),
+        ("Microsoft", "C:\\p\\microsoft.lnk"),
+        ("Microsoft Edge", "C:\\p\\edge.lnk"),
+        ("Microsoft Edge", "C:\\q\\edge.lnk"),
+        ("Microsoft Edge Beta", "C:\\p\\edgebeta.lnk"),
+        ("Microsoft Teams", "C:\\p\\teams.lnk"),
+    ]
+    .iter()
+    .map(|(n, p)| (n.to_string(), p.to_string()))
+    .collect();
+    assert_eq!(got, want);
 }
 
 #[test]
@@ -289,13 +367,7 @@ fn topk_entries(n: usize) -> PathStore {
 /// score と index を指定した `ScoredEntry`。lower_name は索引から借用し、フルパスは
 /// `paths` + `index` から組み立てるため、`paths` は TopK より長生きする必要がある。
 fn se(score: i64, index: usize, paths: &PathStore) -> ScoredEntry<'_> {
-    ScoredEntry {
-        score,
-        last_launched: 0,
-        lower_name: paths.name_at(index),
-        paths,
-        index,
-    }
+    ScoredEntry::new(score, 0, paths.name_at(index), paths, index)
 }
 
 /// `(score, index)` 列を limit の TopK に push し、best-first の name 列を返す。

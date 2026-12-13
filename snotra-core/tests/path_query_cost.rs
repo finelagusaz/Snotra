@@ -534,6 +534,7 @@ fn measure_path_query_keystrokes() {
             .collect();
         let mut samples: Vec<Vec<u64>> = vec![Vec::with_capacity(SAMPLES); prefixes.len()];
         let mut counts = vec![0usize; prefixes.len()];
+        let mut digests = vec![0u64; prefixes.len()];
         for round in 0..WARMUP + SAMPLES {
             let _ = engine.search("qqqq-reset");
             for (k, q) in prefixes.iter().enumerate() {
@@ -544,6 +545,17 @@ fn measure_path_query_keystrokes() {
                     samples[k].push(us);
                 }
                 counts[k] = out.len();
+                // 版の間で結果が同じかを、並びごとのダイジェストで見る（巡ごとにも変わらないこと）。
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                for r in &out {
+                    std::hash::Hash::hash(&(&r.name, &r.path), &mut h);
+                }
+                let d = std::hash::Hasher::finish(&h);
+                assert!(
+                    round == 0 || digests[k] == d,
+                    "巡ごとに結果が変わった: {q:?}"
+                );
+                digests[k] = d;
             }
         }
         println!("  query                  results     min      p50      p90      max");
@@ -559,6 +571,9 @@ fn measure_path_query_keystrokes() {
                 at(0.9),
                 s[s.len() - 1],
             );
+        }
+        for (q, d) in prefixes.iter().zip(&digests) {
+            println!("  digest {q} {d:016x}");
         }
         let total: u64 = samples.iter().map(|s| s[s.len() / 2]).sum();
         println!("  （列の p50 の和 {total} µs）\n");

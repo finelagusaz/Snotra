@@ -190,7 +190,8 @@ pub(crate) struct ResultsView {
     last_list_offset_y: f32,
     /// 世代が変わってから、まだ worker へ 1 度も積んでいないか（#1666）。真の間に積んだ最初の
     /// 要求だけが、抽出完了の wake を配送の下限間隔の外へ出す。**世代ごとに 1 回に絞るのは、
-    /// 迂回が許されるのは打鍵の速さに比例する要求だけだからである**（`snotra-egui-runtime/CLAUDE.md`
+    /// 迂回が許されるのは入力の洪水に比例しない要求だけだからである**。回数は世代の変わり目
+    /// （打鍵・モードの出入り・索引の再構築後の再検索・表示し直し）の数で抑えられる（`snotra-egui-runtime/CLAUDE.md`
     /// 「配送の規律（フレームスケジューリング契約）」）——スクロールで積まれる 2 回目以降の要求まで
     /// 迂回させると、ホイールの洪水に比例する。
     icon_wake_bypass_pending: bool,
@@ -248,7 +249,7 @@ impl ResultsView {
         // 取り出して worker のクロージャへ**値で**渡す——共有の旗にすると、古い世代の worker が
         // 新しい世代の分を消費する。**`wanted` が空の早期 return より後で取り出す**——描く前に
         // すべて引けて空だった世代でも、後でスクロールやリサイズで積む最初の分は迂回させる。それでも
-        // 迂回は世代あたり高々 1 回なので、打鍵に比例する（スクロールの連打には比例しない）。
+        // 迂回は世代の変わり目の数で抑えられる（条件は `icon_wake_bypass_pending` の doc）。
         let bypass_gate = std::mem::take(&mut self.icon_wake_bypass_pending);
         self.spawn_icon_load(wanted, ctx.clone(), bypass_gate);
     }
@@ -342,9 +343,7 @@ impl ResultsView {
     /// per-nav thread パターン踏襲。token は載せない（staleness はアイコンキーで無害）。
     /// show_icons=false 時は呼ばない（呼び出し側でガード）。worker の wake は、`bypass_gate` が偽なら
     /// clone した results の ctx の `request_repaint()`（#646）、真なら下限間隔を迂回する wake である。
-    ///
-    /// `bypass_gate` が真なら、抽出完了の wake を配送の下限間隔の外へ出す（#1666。真にしてよい条件は
-    /// `icon_wake_bypass_pending` の doc）。偽ならこれまでどおり `request_repaint` で、下限間隔に従う。
+    /// 真にしてよい条件は `icon_wake_bypass_pending` の doc にある（#1666）。
     fn spawn_icon_load(&self, paths: Vec<String>, egui_ctx: egui::Context, bypass_gate: bool) {
         if paths.is_empty() {
             return;

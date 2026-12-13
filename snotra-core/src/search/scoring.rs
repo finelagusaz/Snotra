@@ -339,14 +339,14 @@ pub(super) struct EntryView<'a> {
 pub(super) struct ScoredEntry<'a> {
     pub(super) score: i64,
     pub(super) last_launched: u64,
-    /// SPIKE: 名前順の順位（旧 `lower_name` とフルパスの tie-break を 1 本の整数で表す）。
-    pub(super) rank: u32,
+    /// SPIKE N3: `lower_name` の先頭 8 バイトの鍵（第 3 キーの前段）。
+    pub(super) key: u64,
+    pub(super) lower_name: &'a str,
     /// tie-break の最終キー（`index` のフルパス）を組み立てるための参照。
     ///
     /// **フルパスの `&str` は借用できない**——索引はフルパスを連続したバイト列として
     /// 持っておらず、組み立て先はスレッドローカルの一時バッファだからである。参照 1 本を
     /// 持ち、比較のときだけ [`PathStore::cmp_paths`] へ `index` を渡す。
-    #[allow(dead_code)] // SPIKE: 比較はもう読まない（寿命の引数を保つために残す）。
     pub(super) paths: &'a PathStore,
     pub(super) index: usize, // SearchResult 組立時に entries[index] から clone する
 }
@@ -358,7 +358,9 @@ impl PartialEq for ScoredEntry<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.score == other.score
             && self.last_launched == other.last_launched
-            && self.rank == other.rank
+            && self.key == other.key
+            && self.lower_name == other.lower_name
+            && self.paths.cmp_paths(self.index, other.index) == Ordering::Equal
     }
 }
 
@@ -376,7 +378,9 @@ impl Ord for ScoredEntry<'_> {
             .score
             .cmp(&self.score)
             .then_with(|| other.last_launched.cmp(&self.last_launched))
-            .then_with(|| self.rank.cmp(&other.rank))
+            .then_with(|| self.key.cmp(&other.key))
+            .then_with(|| self.lower_name.cmp(other.lower_name))
+            .then_with(|| self.paths.cmp_paths(self.index, other.index))
     }
 }
 
@@ -638,7 +642,7 @@ impl SearchEngine {
         kana_available: bool,
         history: &HistoryLookup,
         options: SearchOptions,
-        rank: &[u32],
+        rank: &[u64],
     ) -> Option<ScoredEntry<'a>> {
         // Bitmask pre-filter: 照合で当たりえないエントリを棄却する（全モード）。
         // 当たる候補を棄却しない論証は [`latin_mask_passes`] の doc。
@@ -748,7 +752,8 @@ impl SearchEngine {
                 score: base_score
                     + adjusted_history_boost(mode, base_score, raw_history_boost, options),
                 last_launched,
-                rank: rank[i],
+                key: rank[i],
+                lower_name: v.lower_name,
                 paths: &self.entries,
                 index: i,
             })

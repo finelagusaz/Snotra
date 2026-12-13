@@ -51,24 +51,6 @@ pub(crate) fn env_flag_cached_probe_serial() -> bool {
     *V.get_or_init(|| env_flag("SNOTRA_ICON_PROBE_SERIAL"))
 }
 
-/// 計測用の一時的な足場。`SNOTRA_ICON_PROBE_SYNC=1`: icons.bin に在るアイコンを、描く前に UI スレッドで引く。
-pub(crate) fn env_flag_cached_probe_sync() -> bool {
-    static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| env_flag("SNOTRA_ICON_PROBE_SYNC"))
-}
-
-/// 計測用の一時的な足場。`SNOTRA_ICON_PROBE_NOGATE=1`: 打鍵中（armed）でも抽出を積む。
-pub(crate) fn env_flag_cached_probe_nogate() -> bool {
-    static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| env_flag("SNOTRA_ICON_PROBE_NOGATE"))
-}
-
-/// 計測用の一時的な足場。`SNOTRA_ICON_PROBE_BYPASS=1`: 抽出完了の wake を配送の下限間隔の外へ出す。
-pub(crate) fn env_flag_cached_probe_bypass() -> bool {
-    static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| env_flag("SNOTRA_ICON_PROBE_BYPASS"))
-}
-
 pub(crate) fn trace_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| env_flag("SNOTRA_TRACE"))

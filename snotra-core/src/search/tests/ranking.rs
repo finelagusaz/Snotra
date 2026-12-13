@@ -4,7 +4,7 @@ use super::common::{empty_history, make_entries, pool_of};
 use crate::config::SearchHistoryNormalizationConfig;
 use crate::indexer::AppEntry;
 use crate::query::{char_bitmask, normalize_for_match};
-use crate::search::scoring::{ScoredEntry, TopK, adjusted_history_boost};
+use crate::search::scoring::{ScoredEntry, TopK, adjusted_history_boost, name_prefix_key};
 use crate::search::*;
 use nucleo_matcher::Utf32String;
 
@@ -38,7 +38,7 @@ fn search_top_k_is_independent_from_input_order() {
 
 #[test]
 fn rank_cmp_breaks_full_tie_with_target_path() {
-    // tie-break キーは score→last_launched→lower_name→path。**`index` は順序に不参加である**
+    // tie-break キーは score→last_launched→（名前の先頭 8 バイトの鍵）→lower_name→path。**`index` は順序に不参加である**
     // ——`ScoredEntry` は `index` を持つが、それは `paths` からフルパスを組み立てるための
     // 添字であって順序のキーではない。index の小さい `B` が後ろへ回ることがそれを示す。
     let paths = PathStore::build(vec![
@@ -53,24 +53,102 @@ fn rank_cmp_breaks_full_tie_with_target_path() {
             is_folder: false,
         },
     ]);
-    let ra = ScoredEntry {
-        score: 100,
-        last_launched: 200,
-        lower_name: "tool",
-        paths: &paths,
-        index: 0,
-    };
-    let rb = ScoredEntry {
-        score: 100,
-        last_launched: 200,
-        lower_name: "tool",
-        paths: &paths,
-        index: 1,
-    };
+    let ra = ScoredEntry::new(100, 200, "tool", &paths, 0);
+    let rb = ScoredEntry::new(100, 200, "tool", &paths, 1);
     let mut scored = [ra, rb];
     scored.sort();
     assert_eq!(paths.to_path(scored[0].index), "C:\\A\\tool.exe");
     assert_eq!(paths.to_path(scored[1].index), "C:\\B\\tool.exe");
+}
+
+/// 鍵が違う 2 つの名前で、鍵の大小が `str::cmp` と同じ向きになる（#1664）。鍵が等しい組は
+/// 比較を名前へ落とすので、ここでは何も言わない（並びの全体は下の同点のテストが見る）。
+#[test]
+fn name_prefix_key_orders_like_str_cmp() {
+    let mut names: Vec<String> = [
+        "",
+        "a",
+        "ab",
+        "abcdefgh",  // 8 バイトちょうど
+        "abcdefgha", // 9 バイト・先頭 8 バイトが上と同じ
+        "abcdefghb",
+        "abcdefg",   // 7 バイト・上の接頭辞
+        "abcdefg\0", // 実の 0 で 8 バイト目を埋めた名前
+        "abd",
+        "b",
+        "microsoft edge",
+        "microsoft teams",
+        "microsof",
+        "zzzzzzzz",
+        "あいう", // 9 バイト（3 バイト × 3）・8 バイト目が文字の途中
+        "あいえ",
+        "あい",
+        "abcdefgあ", // マルチバイトが 8 バイト目をまたぐ
+        "abcdefgい",
+        "abcdefg~",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    // 疑似乱数の名前を足す（先頭の文字の種類を絞り、鍵が近い組を多く作る）。
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    for _ in 0..300 {
+        let len = (x % 12) as usize;
+        let mut s = String::new();
+        for _ in 0..len {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            s.push(['a', 'b', 'c', '\0', 'あ', '~'][(x % 6) as usize]);
+        }
+        x = x.wrapping_add(0x9e37_79b9);
+        names.push(s);
+    }
+    for a in &names {
+        for b in &names {
+            let (ka, kb) = (name_prefix_key(a), name_prefix_key(b));
+            if ka != kb {
+                assert_eq!(ka.cmp(&kb), a.as_str().cmp(b.as_str()), "{a:?} vs {b:?}");
+            }
+        }
+    }
+}
+
+/// 点も最終起動も同じ候補（同点）が、名前の昇順→パスの順に並ぶ。先頭 8 バイトが同じ名前と、
+/// 同名で別のパスの組を含める（#1664: 鍵を前段に置いても並びが変わらない）。
+#[test]
+fn tie_order_with_shared_8_byte_prefix_is_name_then_path() {
+    let entry = |name: &str, path: &str| AppEntry {
+        name: name.into(),
+        target_path: path.into(),
+        is_folder: false,
+    };
+    let mut engine = SearchEngine::new(vec![
+        entry("Microsoft Teams", "C:\\p\\teams.lnk"),
+        entry("Microsoft Edge", "C:\\q\\edge.lnk"),
+        entry("Microsoft Edge", "C:\\p\\edge.lnk"),
+        entry("Microsoft Edge Beta", "C:\\p\\edgebeta.lnk"),
+        entry("Microsof", "C:\\p\\microsof.lnk"),
+        entry("Microsoft", "C:\\p\\microsoft.lnk"),
+    ]);
+    // Substring の点は一致位置だけで決まり、全件が位置 0 で同点になる。
+    let got: Vec<(String, String)> = engine
+        .search("microsof", 10, &empty_history(), SearchMode::Substring)
+        .into_iter()
+        .map(|r| (r.name, r.path))
+        .collect();
+    let want: Vec<(String, String)> = [
+        ("Microsof", "C:\\p\\microsof.lnk"),
+        ("Microsoft", "C:\\p\\microsoft.lnk"),
+        ("Microsoft Edge", "C:\\p\\edge.lnk"),
+        ("Microsoft Edge", "C:\\q\\edge.lnk"),
+        ("Microsoft Edge Beta", "C:\\p\\edgebeta.lnk"),
+        ("Microsoft Teams", "C:\\p\\teams.lnk"),
+    ]
+    .iter()
+    .map(|(n, p)| (n.to_string(), p.to_string()))
+    .collect();
+    assert_eq!(got, want);
 }
 
 #[test]
@@ -289,13 +367,7 @@ fn topk_entries(n: usize) -> PathStore {
 /// score と index を指定した `ScoredEntry`。lower_name は索引から借用し、フルパスは
 /// `paths` + `index` から組み立てるため、`paths` は TopK より長生きする必要がある。
 fn se(score: i64, index: usize, paths: &PathStore) -> ScoredEntry<'_> {
-    ScoredEntry {
-        score,
-        last_launched: 0,
-        lower_name: paths.name_at(index),
-        paths,
-        index,
-    }
+    ScoredEntry::new(score, 0, paths.name_at(index), paths, index)
 }
 
 /// `(score, index)` 列を limit の TopK に push し、best-first の name 列を返す。
@@ -550,4 +622,166 @@ fn search_result_order_is_stable_across_target_path_representations() {
         let got = ordering_paths(&mut engine, query, *mode);
         assert_eq!(got, *golden, "クエリ {query:?}（{mode:?}）で順序が動いた");
     }
+}
+
+// --- 履歴のビット列（#1664） ---
+
+fn hist_entry(name: &str, path: &str, is_folder: bool) -> AppEntry {
+    AppEntry {
+        name: name.into(),
+        target_path: path.into(),
+        is_folder,
+    }
+}
+
+/// 検索の結果を `(名前, パス)` の列で返す。
+fn ranked(
+    engine: &mut SearchEngine,
+    query: &str,
+    history: &crate::history::HistoryStore,
+) -> Vec<(String, String)> {
+    engine
+        .search(query, 20, history, SearchMode::Substring)
+        .into_iter()
+        .map(|r| (r.name, r.path))
+        .collect()
+}
+
+/// 同期の直後、ビット列は全件で素の答え（`HistoryLookup::may_hit_slow`）と一致する。履歴は
+/// global・query・folder_expansion の 3 つの表にキーを持ち、`prune` を経ていない。64 件を
+/// またぐ件数にして、語の境目と最後の語の端を通す。
+#[test]
+fn history_bits_match_slow_answer_after_sync() {
+    let mut entries = Vec::new();
+    for i in 0..150 {
+        entries.push(hist_entry(
+            &format!("e{i}"),
+            &format!("C:\\d{}\\t{}.exe", i % 7, i % 11),
+            false,
+        ));
+    }
+    for i in 0..20 {
+        entries.push(hist_entry(
+            &format!("f{i}"),
+            &format!("C:\\dirs\\folder{}", i % 5),
+            true,
+        ));
+    }
+    let mut history = crate::history::HistoryStore::empty();
+    history.record_launch("C:\\d0\\T3.EXE", ""); // global
+    history.record_launch("C:\\d1\\t5.exe", "t5"); // global + query
+    history.record_folder_expansion("c:\\dirs\\FOLDER2"); // folder_expansion
+    let mut engine = SearchEngine::new(entries);
+    engine.sync_history_bits(&history);
+
+    let lookup = crate::search::scoring::HistoryLookup::new(&history);
+    let n = engine.entry_count();
+    let mut hits = 0;
+    for i in 0..n {
+        let slow = lookup.may_hit_slow(&engine.entries, i);
+        assert_eq!(engine.history_bit(i), slow, "{i}");
+        hits += usize::from(slow);
+    }
+    assert!(
+        0 < hits && hits < n,
+        "前提: 立つ件と立たない件の両方がある（{hits}/{n}）"
+    );
+    // 覆った末尾を覚えている（覚えないと、次の同期が毎回全件を走査し直す。結果は変わらないので、
+    // 挙動のテストでは捕まらない）。
+    for t in lookup.tails() {
+        assert!(
+            engine.history_bits.covered.contains(*t),
+            "覆った末尾を忘れた: {t}"
+        );
+    }
+}
+
+/// 同期の後に履歴へ新しい末尾が載ると、次の検索がその件に履歴の加点を与える（起動・フォルダの展開）。
+/// 最初の検索で別の末尾を覆わせておき、「末尾が増えたときだけ走査する」経路を通す。
+#[test]
+fn history_bits_follow_new_launch_and_folder_expansion() {
+    let mut engine = SearchEngine::new(vec![
+        hist_entry("app", "C:\\a\\alpha.exe", false),
+        hist_entry("app", "C:\\b\\beta.exe", false),
+        hist_entry("proj", "C:\\x\\proj1", true),
+        hist_entry("proj", "C:\\y\\proj2", true),
+        hist_entry("other", "C:\\o\\other.exe", false),
+    ]);
+    let mut history = crate::history::HistoryStore::empty();
+    history.record_launch("C:\\o\\other.exe", "");
+    let base = ranked(&mut engine, "app", &history);
+    assert_eq!(base[0].1, "C:\\a\\alpha.exe", "前提: 同点はパスの順");
+
+    history.record_launch("C:\\b\\beta.exe", "");
+    let after = ranked(&mut engine, "app", &history);
+    assert_eq!(
+        after[0].1, "C:\\b\\beta.exe",
+        "新しい起動の加点が外れた: {after:?}"
+    );
+
+    let base = ranked(&mut engine, "proj", &history);
+    assert_eq!(base[0].1, "C:\\x\\proj1", "前提: 同点はパスの順");
+    history.record_folder_expansion("C:\\y\\proj2");
+    let after = ranked(&mut engine, "proj", &history);
+    assert_eq!(
+        after[0].1, "C:\\y\\proj2",
+        "新しい展開の加点が外れた: {after:?}"
+    );
+}
+
+/// `prune` で履歴から消えた末尾は、ビットが立ったまま残っても結果を変えない（上位集合）。
+/// 比べる相手は、消えた後の履歴だけを見た新しい索引である。
+#[test]
+fn history_bits_left_set_after_prune_do_not_change_results() {
+    let entries = vec![
+        hist_entry("app", "C:\\a\\alpha.exe", false),
+        hist_entry("app", "C:\\b\\beta.exe", false),
+        hist_entry("app", "C:\\c\\gamma.exe", false),
+    ];
+    let mut history = crate::history::HistoryStore::empty();
+    history.record_launch("C:\\a\\alpha.exe", "");
+    history.record_launch("C:\\a\\alpha.exe", "");
+    history.record_launch("C:\\c\\gamma.exe", "");
+    let mut engine = SearchEngine::new(entries.clone());
+    let before = ranked(&mut engine, "app", &history);
+    assert_eq!(
+        before[1].1, "C:\\c\\gamma.exe",
+        "前提: gamma は加点で beta より前"
+    );
+
+    // 起動回数の上位 1 件だけを残す（gamma が消える）。書き込みはしない（準備だけ）。
+    let _ = history.prepare_flush_in(1, &std::env::temp_dir());
+    assert_eq!(
+        history.global_count("C:\\c\\gamma.exe"),
+        0,
+        "前提: prune で消えた"
+    );
+
+    let got = ranked(&mut engine, "app", &history);
+    let fresh = ranked(&mut SearchEngine::new(entries), "app", &history);
+    assert_eq!(got, fresh);
+    assert_eq!(got[1].1, "C:\\b\\beta.exe", "消えた加点が残った: {got:?}");
+}
+
+/// PATH エントリを足した後の検索で、足した件が履歴の加点を受ける。末尾は足す前の同期で
+/// 覆わせておく（覆った末尾を新しい件へ当て直さないと、加点が外れる）。
+#[test]
+fn history_bits_cover_entries_added_by_path_merge() {
+    let mut engine = SearchEngine::new(vec![
+        hist_entry("tool", "C:\\a\\tool.exe", false),
+        hist_entry("other", "C:\\o\\other.exe", false),
+    ]);
+    let mut history = crate::history::HistoryStore::empty();
+    history.record_launch("C:\\p\\tool.exe", "");
+    // 末尾を覆わせるのは検索ではなく同期で行う。同じクエリを検索すると、PATH の件を足した後の
+    // 検索が前回の候補を使い回し、足した件がそもそも候補に入らない（製品では PATH の件を足すのは
+    // 最初の検索より前に限る・`SearchEngine::from_material`）。
+    engine.sync_history_bits(&history);
+
+    engine.extend_with_path_entries(&[hist_entry("tool", "C:\\p\\tool.exe", false)], false);
+    let got = ranked(&mut engine, "tool", &history);
+    assert_eq!(
+        got[0].1, "C:\\p\\tool.exe",
+        "PATH の件の加点が外れた: {got:?}"
+    );
 }

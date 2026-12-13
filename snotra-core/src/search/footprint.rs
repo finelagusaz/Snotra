@@ -118,6 +118,7 @@ impl SearchEngine {
             // 隙間が無く、実体は 8 B の純増である（導出。実測はしていない）。
             any_name_has_path_sep: _,
             incremental_cache,
+            history_bits,
         } = self;
 
         let mut rows = Vec::new();
@@ -220,6 +221,17 @@ impl SearchEngine {
         ));
 
         rows.push(incremental_cache.footprint_row());
+        // 同期の前（構築直後）は空で、どちらの行も 0 になる。**集合のハッシュ表そのものは数えない**
+        // （`FxHashSet` の表の確保の大きさは公開されない）。数えない分は未帰属へ回り、合計が実測を
+        // 超えることはない。
+        rows.push(vec_body::<u64>(
+            "history_bits（ビット列）",
+            history_bits.bits.capacity(),
+        ));
+        rows.push(boxed_strs(
+            "history_bits（覆っている末尾・表を除く）",
+            history_bits.covered.iter().map(|s| &**s),
+        ));
         rows
     }
 
@@ -242,6 +254,7 @@ impl SearchEngine {
             // 列ファイルに持たない（本体を指さない）。
             any_name_has_path_sep: _,
             incremental_cache: _,
+            history_bits: _,
         } = self;
         let (entries, names, _, _) = paths.columns();
         let (nb, no) = names.base_bytes();

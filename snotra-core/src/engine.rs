@@ -187,6 +187,8 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// 履歴のビット列（#1664）はここでは組まない（製品は空の索引でしか呼ばない）。最初の検索の
+    /// 入口が同期する（`SearchEngine::search_with_options`）。
     pub fn new(entries: Vec<AppEntry>, history: HistoryStore, config: Config) -> Self {
         let search_engine = SearchEngine::new_with_migemo(entries, config.search.migemo_enabled);
         Self {
@@ -205,8 +207,12 @@ impl Engine {
     /// **材料の形で入口を分けない**（かつては `new_from_tree` / `new_from_cache` の 2 本があり、呼び出し側が `match` で捌いていた）。分岐は `SearchEngine::from_material` の 1 か所に閉じており、**どちらの分岐が選ばれるかの正本は `IndexMaterial::from_tree` の呼び出し元（`IndexMaterial` の doc）である**。
     ///
     /// **版の番号を書かない。** 番号を書くと版を上げるたびにこの散文だけが古くなる（`INDEX_CACHE_VERSION` の doc が「現行は v5・実運用点は v6 のまま」というそれ自体矛盾した文が残った事例を記録している）。
+    ///
+    /// **履歴のビット列（#1664）をここで組む**——組まないと、最初の打鍵の検索が全件の走査を払う
+    /// （額は `PERFORMANCE.md`）。
     pub fn from_material(material: IndexMaterial, history: HistoryStore, config: Config) -> Self {
-        let search_engine = SearchEngine::from_material(material, config.search.migemo_enabled);
+        let mut search_engine = SearchEngine::from_material(material, config.search.migemo_enabled);
+        search_engine.sync_history_bits(&history);
         Self {
             search_engine,
             history,
@@ -258,10 +264,15 @@ impl Engine {
         folder::sort_entries_unlimited(entries, &self.history)
     }
 
+    /// 起動を記録し、履歴のビット列（#1664）を合わせる。新しい末尾セグメントが増えたときだけ
+    /// 全件の走査が乗る（打鍵の後の検索ではなく、起動の記録の時点で払う。増えなければ集合の引きだけで戻る）。
     pub fn record_launch(&mut self, path: &str, query: &str) {
         self.history.record_launch(path, query);
+        self.search_engine.sync_history_bits(&self.history);
     }
 
+    /// フォルダの展開を記録する。**履歴のビット列はここで合わせない**——呼び出し側はロックを
+    /// 握ったまま、この後でフォルダを読む。次の検索の入口が同期する（#1664）。
     pub fn record_folder_expansion(&mut self, path: &str) {
         self.history.record_folder_expansion(path);
     }
@@ -376,6 +387,9 @@ impl Engine {
     /// 外へ出ており、書きは外側の `Mutex` の内側に留めてある。
     ///
     /// 外した索引を返す。呼び出し側はロックを外してから drop する（[`RetiredIndex`]）。
+    ///
+    /// **新しい索引の履歴のビット列（#1664）はここで組まない**——全件の走査をロックの中へ足すことに
+    /// なり、外した索引をロックの外へ出した設計と逆向きになる。差し替えの後の最初の検索の入口が組む。
     pub fn complete_index_drain(
         &mut self,
         index: PrebuiltIndex,

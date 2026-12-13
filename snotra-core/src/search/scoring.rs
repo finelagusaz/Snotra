@@ -156,9 +156,17 @@ pub(super) fn with_normalized_key<R>(paths: &PathStore, i: usize, f: impl FnOnce
 ///
 /// 履歴は小さい（数十〜数百件）ので、組み立ては µs で済む。一方、名前で一致した候補ごとの
 /// キーの組み立ては 1 文字のクエリで全件近くに乗る（額は `PERFORMANCE.md`）。
+///
+/// **候補ごとの末尾セグメントの照合も、索引が持つ履歴のビット列（[`super::HistoryBits`]）で
+/// 置き換える**（#1664）。ビット列は「末尾が集合にありうる」の上位集合で、偽の件は照合しても
+/// 偽になる。検索の入口が同期してから [`Self::with_bits`] で借りる。借りていなければ、
+/// 候補ごとに末尾を書いて照合する（[`Self::may_hit_slow`]）。
 pub(super) struct HistoryLookup<'h> {
     store: &'h HistoryStore,
     tails: FxHashSet<&'h str>,
+    /// 索引の `i` 番のビットが立つ ⟸ `i` の末尾セグメントが `tails` にある（逆は言わない）。
+    /// 長さは索引の件数ぶんで、同期の後にだけ借りる。
+    bits: Option<&'h [u64]>,
 }
 
 impl<'h> HistoryLookup<'h> {
@@ -166,7 +174,20 @@ impl<'h> HistoryLookup<'h> {
         Self {
             store,
             tails: store.path_keys().map(key_tail).collect(),
+            bits: None,
         }
+    }
+
+    /// 履歴のキーの末尾セグメントの集合（索引のビット列の同期が読む）。
+    pub(super) fn tails(&self) -> &FxHashSet<&'h str> {
+        &self.tails
+    }
+
+    /// 同期した索引のビット列を借りる。**`bits` は `tails` のどの末尾に当たる件も立っていること**
+    /// （[`super::SearchEngine::sync_history_tails`] の後）。
+    pub(super) fn with_bits(mut self, bits: &'h [u64]) -> Self {
+        self.bits = Some(bits);
+        self
     }
 
     /// `i` の正規化キーが履歴の表にありうるか。偽なら確実に無い（真は「ありうる」だけを言う）。
@@ -174,15 +195,29 @@ impl<'h> HistoryLookup<'h> {
         if self.tails.is_empty() {
             return false;
         }
-        TAIL_BUF.with(|cell| {
-            let mut buf = cell.borrow_mut();
-            self.tails.contains(paths.key_tail_into(&mut buf, i))
-        })
+        match self.bits {
+            Some(bits) => bits[i / 64] >> (i % 64) & 1 == 1,
+            None => self.may_hit_slow(paths, i),
+        }
+    }
+
+    /// ビット列を使わない素の答え（候補の末尾セグメントを書いて集合を引く）。
+    pub(super) fn may_hit_slow(&self, paths: &PathStore, i: usize) -> bool {
+        !self.tails.is_empty() && tail_in(&self.tails, paths, i)
     }
 }
 
+/// 索引 `i` の末尾セグメントが `tails` にあるか。[`HistoryLookup::may_hit_slow`] と、
+/// 索引のビット列の同期（[`super::SearchEngine::sync_history_tails`]）が共有する照合の 1 本。
+pub(super) fn tail_in(tails: &FxHashSet<&str>, paths: &PathStore, i: usize) -> bool {
+    TAIL_BUF.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        tails.contains(paths.key_tail_into(&mut buf, i))
+    })
+}
+
 thread_local! {
-    /// [`HistoryLookup::may_hit`] が候補の末尾セグメントを書く先。容量を再利用する。
+    /// [`tail_in`] が候補の末尾セグメントを書く先。容量を再利用する。
     static TAIL_BUF: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
@@ -295,6 +330,12 @@ pub(super) struct EntryView<'a> {
 pub(super) struct ScoredEntry<'a> {
     pub(super) score: i64,
     pub(super) last_launched: u64,
+    /// `lower_name` の先頭 8 バイトの鍵（[`name_prefix_key`]）。第 3 キーの前段として、名前の
+    /// 文字列の比較を整数 1 回の比較へ置き換える（#1664）。
+    ///
+    /// **`lower_name` から導く値なので、ほかのフィールドと別に組めないよう非公開にしてある。**
+    /// 作るのは [`ScoredEntry::new`] だけである（鍵と名前が食い違う値を作らせない）。
+    key: u64,
     pub(super) lower_name: &'a str, // tie-breaking key (alphabetical) = &self.lower_names[index]
     /// tie-break の最終キー（`index` のフルパス）を組み立てるための参照。
     ///
@@ -305,13 +346,52 @@ pub(super) struct ScoredEntry<'a> {
     pub(super) index: usize, // SearchResult 組立時に entries[index] から clone する
 }
 
+impl<'a> ScoredEntry<'a> {
+    /// 鍵（`key`）を `lower_name` から求めて組む。`ScoredEntry` を作る経路はここ 1 本である。
+    pub(super) fn new(
+        score: i64,
+        last_launched: u64,
+        lower_name: &'a str,
+        paths: &'a PathStore,
+        index: usize,
+    ) -> Self {
+        Self {
+            score,
+            last_launched,
+            key: name_prefix_key(lower_name),
+            lower_name,
+            paths,
+            index,
+        }
+    }
+}
+
+/// 名前の先頭 8 バイトを、大きい桁から詰めた整数にする（足りない分は 0 で埋める）。
+///
+/// **鍵が違えば、鍵の大小は名前の `str::cmp`（バイト列の辞書順）と同じ向きである。** 0 で埋めた
+/// 8 バイトの列で最初に違う位置を `q` とする。`q` で両方が実のバイトを持てば、名前もそこで初めて
+/// 違う。片方が `q` より前で尽きていれば、それまでの実のバイトは他方と等しい（埋めた 0 と実の
+/// 0 も等しい）ので、尽きたほうは他方の接頭辞で `str::cmp` でも小さく、鍵でも `q` の桁が 0 で、
+/// 他方の 0 でない実のバイトより小さい。鍵が等しいときは、呼び出し側が名前の比較へ落とす。
+/// 性質は `search/tests/ranking.rs` の `name_prefix_key_orders_like_str_cmp` が守る。
+pub(super) fn name_prefix_key(lower_name: &str) -> u64 {
+    let bytes = lower_name.as_bytes();
+    let mut buf = [0u8; 8];
+    let n = bytes.len().min(8);
+    buf[..n].copy_from_slice(&bytes[..n]);
+    u64::from_be_bytes(buf)
+}
+
 // Higher score is better; better entries are ordered as `Ordering::Less`.
 // This makes BinaryHeap::peek() point to the current worst (max by Ord = least good).
 // scored.sort() (ascending) then puts the best entry first.
 impl PartialEq for ScoredEntry<'_> {
     fn eq(&self, other: &Self) -> bool {
+        // `key` の連言は論理上は冗長（`lower_name` が等しければ `key` も等しい）だが、
+        // `cmp` と同じ連言にそろえておく（片方だけを直す誤りを読んで気づけるように）。
         self.score == other.score
             && self.last_launched == other.last_launched
+            && self.key == other.key
             && self.lower_name == other.lower_name
             // `cmp` と同じ経路で判定する（フルパスは組み立てないと比べられない）。
             && self.paths.cmp_paths(self.index, other.index) == Ordering::Equal
@@ -332,6 +412,8 @@ impl Ord for ScoredEntry<'_> {
             .score
             .cmp(&self.score)
             .then_with(|| other.last_launched.cmp(&self.last_launched))
+            // 鍵が違えば名前も同じ向きに違う（[`name_prefix_key`]）。等しいときだけ名前を比べる。
+            .then_with(|| self.key.cmp(&other.key))
             .then_with(|| self.lower_name.cmp(other.lower_name))
             // フルパスの**原文のバイト列**で比べる。組み立てはここまで落ちたときだけ走る。
             .then_with(|| self.paths.cmp_paths(self.index, other.index))
@@ -701,14 +783,13 @@ impl SearchEngine {
         // **下でキーを読む処理を足すなら、この早期 return の条件も見直す。**
         // 照合の結果から `ScoredEntry` を作る。2 つの出口（下の早期 return と末尾）が共有する。
         let finish = |base_score: i64, raw_history_boost: i64, last_launched: u64| {
-            Some(ScoredEntry {
-                score: base_score
-                    + adjusted_history_boost(mode, base_score, raw_history_boost, options),
+            Some(ScoredEntry::new(
+                base_score + adjusted_history_boost(mode, base_score, raw_history_boost, options),
                 last_launched,
-                lower_name: v.lower_name,
-                paths: &self.entries,
-                index: i,
-            })
+                v.lower_name,
+                &self.entries,
+                i,
+            ))
         };
         if let Some(base_score) = score
             && !history.may_hit(&self.entries, i)

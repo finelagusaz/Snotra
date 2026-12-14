@@ -1,8 +1,8 @@
 //! パスクエリ（`has_path_sep`）の走査コスト実測ハーネス。
 //!
 //! パスクエリは Fuzzy ビットマスク pre-filter を**スキップする**（`snotra-core/src/search/query_plan.rs` の `//!`）。ゆえに全エントリの `normalized_key` に対する
-//! 部分文字列検索が、区切りを打った打鍵（と一致が上限を超えた後の打鍵）で走る。索引規模がそのまま乗る
-//! 唯一の経路である（伸ばした打鍵は前回の候補に絞られる・#1669）。
+//! 部分文字列検索が、前回の候補を使い回せない打鍵（初めて区切りを打った打鍵など。条件の正本は
+//! `IncrementalCache::can_reuse`・#1669）で走る。索引規模がそのまま乗る唯一の経路である。
 //! `search/tests/performance.rs` の `bench_fuzzy_path_query_scaling` もパス区切りのクエリを持つが、
 //! 合成索引の `SearchEngine` 層である。**実 `index.bin` × 製品の層で測るのはここだけ**である。
 //!
@@ -165,14 +165,15 @@ fn read_real_config_read_only() -> Option<Config> {
 /// パス区切りクエリを 1 本も持たない（しかもパス長 66.4 B・浅い一様ツリーで、実運用の
 /// 119.3 B・深さ平均 6.05 段とは別物）。
 ///
-/// **標本ごとに [`RESET_QUERY`] を挟み、前回の候補を切ってから測る**（#1669 から、同じクエリを続けて
-/// 叩くと 2 回目から自分の前回の候補を使い回すため・`IncrementalCache::can_reuse`）。ゆえに各標本は
-/// 全件走査の額であり、#1669 より前の表と比べられる。伸ばした打鍵で前回の候補を使い回す額は
+/// **パスクエリの行では、標本ごとに [`RESET_QUERY`] を挟み、前回の候補を切ってから測る**（#1669 から、
+/// 同じクエリを続けて叩くと 2 回目から自分の前回の候補を使い回すため・`IncrementalCache::can_reuse`）。
+/// ゆえにパスクエリの行の標本は全件走査の額であり、#1669 より前の表と比べられる。区切りを含まない行
+/// （`users`）は #1669 より前から使い回していたので、切らずに測る（[`reset_before_sample`]）。伸ばした打鍵で前回の候補を使い回す額は
 /// [`measure_path_query_keystrokes`] が測る（検索は #1004 から UI スレッドではなく worker で走る）。
 ///
 /// **撤去条件**: 過去の表との比較が要らなくなったとき（この計測コードの値を引く `PERFORMANCE.md` の節を
 /// 履歴へ落とす変更と同じ PR で）消す。実運用点に追従する側は `measure_path_query_frame_cost_at_operating_point` である。
-/// クエリは「パスを 1 文字ずつ打っていく」形に並べる——区切りを打った打鍵で全件走査へ
+/// クエリは「パスを 1 文字ずつ打っていく」形に並べる——初めて区切りを打った打鍵で全件走査へ
 /// 切り替わるので、その前後を同じ表で見られるようにする。
 #[test]
 #[ignore = "計測専用。release + --nocapture で手動実行する"]
@@ -195,7 +196,7 @@ fn measure_path_query_frame_cost() {
     println!("  query                  results     min      p50      max");
     for query in [
         "users",       // 区切り無し = bitmask pre-filter が効く（比較の基準）
-        "c:\\",        // 区切りを打った打鍵は全件走査
+        "c:\\",        // 初めて区切りを打った打鍵は全件走査
         "c:\\users",   //
         "c:\\users\\", //
         "\\program files\\",
@@ -204,13 +205,13 @@ fn measure_path_query_frame_cost() {
         // 2 回のウォームアップのあと 20 回。min/p50/max を出す——**平均は出さない**。1 フレームを
         // 落とすかどうかを決めるのは中央値と最悪値であって平均ではない。
         for _ in 0..2 {
-            let _ = engine.search(RESET_QUERY);
+            reset_before_sample(&mut engine, query);
             let _ = engine.search(query);
         }
         let mut samples_us = Vec::with_capacity(20);
         let mut results = 0usize;
         for _ in 0..20 {
-            let _ = engine.search(RESET_QUERY);
+            reset_before_sample(&mut engine, query);
             let started = Instant::now();
             let out = engine.search(query);
             samples_us.push(started.elapsed().as_micros() as u64);
@@ -493,7 +494,7 @@ fn measure_path_query_cost_across_settings() {
 
 /// パスを 1 文字ずつ打つ列の、打鍵ごとのコストを実運用点で測る（#1669）。
 ///
-/// [`sample_frame_cost`] は標本ごとに前回の候補を切り、全件走査の額を測る。ここは 1 巡ごとに接頭辞にならないクエリを挟んで前回の状態を
+/// [`sample_frame_cost`] はパスクエリの行で標本ごとに前回の候補を切り、全件走査の額を測る。ここは 1 巡ごとに接頭辞にならないクエリを挟んで前回の状態を
 /// 切り、列を頭から打ち直して、打鍵ごとに 1 標本を採る。
 ///
 /// 構成は実 config のとおり（`include_path_env` が真なら PATH を併合し、`normal_mode` もそのまま使う）の 1 つだけである。
@@ -609,6 +610,15 @@ const PATH_QUERY_ROWS: [&str; 8] = [
 
 /// 前回の候補を切るためのクエリ。どの計測クエリの接頭辞にもならず、一致を持たない。
 const RESET_QUERY: &str = "qqqq-reset";
+
+/// パスクエリなら、計時の外で前回の候補を切る（#1669 から、同じパスクエリを続けて叩くと 2 回目から
+/// 自分の前回の候補を使い回すため）。区切りを含まないクエリは #1669 より前から使い回していたので、
+/// 過去の表と比べられるよう切らない。
+fn reset_before_sample(engine: &mut Engine, query: &str) {
+    if query.contains(['\\', '/', '\u{a5}']) {
+        let _ = engine.search(RESET_QUERY);
+    }
+}
 /// ウォームアップの回数。
 const WARMUP: usize = 2;
 /// 標本数。**既存ハーネスの 20 では max の帰属に足りない**——#1067 の実測で max が
@@ -629,14 +639,13 @@ struct FrameSamples {
 /// `engine.search(query)` をウォームアップのあと [`SAMPLES`] 回叩き、返した件数と分位点を返す。
 fn sample_frame_cost(engine: &mut Engine, query: &str) -> (usize, FrameSamples) {
     for _ in 0..WARMUP {
-        let _ = engine.search(RESET_QUERY);
+        reset_before_sample(engine, query);
         let _ = engine.search(query);
     }
     let mut samples_us = Vec::with_capacity(SAMPLES);
     let mut results = 0usize;
     for _ in 0..SAMPLES {
-        // 同じクエリを続けて叩くと、2 回目から自分の前回の候補を使い回す（#1669）。計時の外で切る。
-        let _ = engine.search(RESET_QUERY);
+        reset_before_sample(engine, query);
         let started = Instant::now();
         let out = engine.search(query);
         samples_us.push(started.elapsed().as_micros() as u64);

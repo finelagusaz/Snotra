@@ -436,8 +436,9 @@ impl SearchEngine {
                     // name/file_name/kana/path スコア → 履歴ブースト → ScoredEntry 構築）。
                     // Some ⟺ マッチ成立。local_matches.push(i) は top-k 採否とは独立に
                     // 行い、top-k から落ちた一致も incremental cache に残す（縮小を防ぐ）。
-                    // **収集は上限（collect_cap）を超えたと分かったら止める**（#1669）——top_k.push は
-                    // 影響を受けないので結果は 1 件も変わらない（IncrementalCache::candidate_cap）。
+                    // **収集は上限（collect_cap）を超えたと分かったら、集めた分を全部捨てて止める**
+                    // （#1669・IncrementalCache::candidate_cap）。top_k.push は影響を受けないので結果は
+                    // 変わらない。**一部だけ残してはならない**——次の打鍵がそれを使い回し、残りの一致を落とす。
                     if let Some(scored) =
                         self.score_one_entry(i, &plan, mode, kana_available, &history, options)
                     {

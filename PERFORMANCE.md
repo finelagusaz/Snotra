@@ -2628,7 +2628,7 @@ p50 13,390・max 16,444 で 1 フレームの内側にある。** 落ちてい�
 集めない。読み手は `IncrementalCache::can_reuse` ただ 1 つで、その述語が `!has_path_sep` を要求する
 ——実運用点では索引の**ほぼ全件が `c:\` にマッチする**ため、312,208 個の `usize`（約 2.4 MiB）を
 毎打鍵で組み立てては読まれないまま捨てていた。**収集（write）と再利用（read）は
-`IncrementalCache::caches_candidates` の 1 本を通す**（不変条件は `snotra-core/CLAUDE.md`「incremental cache とパスクエリ」、却下した案は「`max < 16,700` に届かなかった実測と、その理由」）。
+`IncrementalCache::caches_candidates` の 1 本を通す**（#1669 で、パスクエリも集めて使い回す形に置き換えた。「採用: パスクエリでも伸ばしたクエリで前回の候補を使い回す（#1669・2026-12-14 計測・HAL9000 と GPDWINMINI）」）（不変条件は `snotra-core/CLAUDE.md`「incremental cache とパスクエリ」、却下した案は「`max < 16,700` に届かなかった実測と、その理由」）。
 
 計測コード・機体・構成は、「実運用点のパスクエリのフレームコストと、マッチ後の分解」と同じである
 （`measure_path_query_frame_cost_at_operating_point`。**1 バイトも触っていない**）。

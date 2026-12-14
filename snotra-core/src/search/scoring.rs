@@ -686,7 +686,8 @@ impl SearchEngine {
     /// `Some` ⟺ マッチ成立（= base score が Some）。呼び出し側は**この条件が立ち、かつ集めた件数が
     /// 上限（`IncrementalCache::candidate_cap`）を超えていない**ときに incremental cache 用の
     /// index 記録（`local_matches.push(i)`）を行う（#1070・#1669）。**top-k への採否は上限に
-    /// 依存しない**——ゆえに収集を止めても検索結果は 1 件も変わらない。
+    /// 依存しない**——ゆえに上限を超えて集めた分を全部捨てても、検索結果は 1 件も変わらない
+    /// （一部だけを残すと、次の打鍵がそれを使い回して残りの一致を落とす）。
     ///
     /// **内部順序の不変条件（性能）**:
     /// - bitmask pre-filter を関数**先頭**に置く（`entry_view` / [`utf32_haystack`] より前）。

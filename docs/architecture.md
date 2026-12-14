@@ -301,7 +301,7 @@ worker は `engine.search` の間じゅう `Mutex<Engine>` を握る（実運用
 | incremental cache（`IncrementalCache::can_reuse`） | 候補数を前回の一致集合へ絞る | **伸ばした打鍵だけ**——`norm_query` と `path_query` で正規化が異なるので、単調性は `path_query` の実値の接頭辞で見る。非パス → パスの遷移と、一致が上限（索引の件数の半分・`IncrementalCache::candidate_cap`）を超えた後の打鍵は全件を走査する（#1669） |
 | ビットマスク pre-filter | 1 件を O(1) で棄却する | **スキップ**——パスだけで当たるエントリが name/file_name のマスクで落ちるため |
 
-**ゆえにパスクエリは、区切りを打った打鍵と、ほぼ全件が当たる間（`c:\` など）に「全件 × 全段」を払う唯一の経路であり、しかも単価がフルパス長に乗る。** 額と改善の履歴は `PERFORMANCE.md`「パスクエリ全走査のコスト」。
+**ゆえにパスクエリは、前回の候補を使い回せない打鍵（区切りを打った打鍵・ほぼ全件が当たる `c:\` の後など。条件の正本は `IncrementalCache::can_reuse`）で「全件 × 全段」を払う唯一の経路であり、しかも単価がフルパス長に乗る。** 額と改善の履歴は `PERFORMANCE.md`「パスクエリ全走査のコスト」。
 
 **ビットマスクは文字の存在だけを見る**（順序に依存しない）。どのモードでも、name / file_name の照合で当たる候補を棄却しない（論証の正本は `formal/Snotra/Search/Prefilter.lean`）。そこで全モードに通す。かつては「Prefix/Substring は素の `str` 操作が十分安い」として Fuzzy に限っていたが、測るとこの見立ては外れていた（`PERFORMANCE.md`「採用: ビットマスクの事前フィルタを Substring / Prefix にも通す（#1445）」）。**ただし写すのは `a-z` と `0-9` だけで `\` `:` `.` は落ちる**（`query.rs` の `char_bitmask`）——区切りや拡張子で弾く用途には構造的に使えない。
 

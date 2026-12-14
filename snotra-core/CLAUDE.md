@@ -51,7 +51,7 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 
 ### incremental cache とパスクエリ
 
-パスクエリの再利用は、`norm_query` ではなく `path_query` の実値の接頭辞で決める（`IncrementalCache::can_reuse`）。非パス → パスの遷移は再利用しない。収集は `IncrementalCache::candidate_cap` の上限で止める。正しさは read 側の述語が担い、上限は費用だけを決める（論証は `can_reuse` / `candidate_cap` の doc、計測は `PERFORMANCE.md`「採用: パスクエリでも伸ばしたクエリで前回の候補を使い回す（#1669）」、却下した経路は `PERFORMANCE.md`「採用: パスクエリで再利用されえない候補を集めない」）。
+パスクエリの再利用は、`norm_query` ではなく `path_query` の実値の接頭辞で決める（`IncrementalCache::can_reuse`）。非パス → パスの遷移は再利用しない。収集は `IncrementalCache::candidate_cap` の上限を超えたら、集めた分を全部捨てる（一部だけ残すと次の打鍵が一致を落とす）。正しさは read 側の述語と全部捨てることが担い、上限の値は費用だけを決める（論証は `can_reuse` / `candidate_cap` の doc、計測は `PERFORMANCE.md`「採用: パスクエリでも伸ばしたクエリで前回の候補を使い回す（#1669）」、却下した経路は `PERFORMANCE.md`「採用: パスクエリで再利用されえない候補を集めない」）。
 
 ## データ永続化の注意
 

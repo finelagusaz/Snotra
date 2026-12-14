@@ -165,11 +165,10 @@ fn read_real_config_read_only() -> Option<Config> {
 /// パス区切りクエリを 1 本も持たない（しかもパス長 66.4 B・浅い一様ツリーで、実運用の
 /// 119.3 B・深さ平均 6.05 段とは別物）。
 ///
-/// **同じクエリを続けて叩く。** #1669 から、伸ばしたパスクエリは前回の候補を使い回す
-/// （`IncrementalCache::can_reuse`）。ゆえに一致が上限以下のクエリでは、2 回目からの標本は自分の
-/// 候補を使い回した額であり、#1669 より前の表の値（全件走査の額）とは比べられない。一致が上限を超える
-/// クエリは全件走査のままである。打鍵ごとの額は [`measure_path_query_keystrokes`] が測る
-/// （検索は #1004 から UI スレッドではなく worker で走る）。
+/// **標本ごとに [`RESET_QUERY`] を挟み、前回の候補を切ってから測る**（#1669 から、同じクエリを続けて
+/// 叩くと 2 回目から自分の前回の候補を使い回すため・`IncrementalCache::can_reuse`）。ゆえに各標本は
+/// 全件走査の額であり、#1669 より前の表と比べられる。伸ばした打鍵で前回の候補を使い回す額は
+/// [`measure_path_query_keystrokes`] が測る（検索は #1004 から UI スレッドではなく worker で走る）。
 ///
 /// **撤去条件**: 過去の表との比較が要らなくなったとき（この計測コードの値を引く `PERFORMANCE.md` の節を
 /// 履歴へ落とす変更と同じ PR で）消す。実運用点に追従する側は `measure_path_query_frame_cost_at_operating_point` である。
@@ -205,11 +204,13 @@ fn measure_path_query_frame_cost() {
         // 2 回のウォームアップのあと 20 回。min/p50/max を出す——**平均は出さない**。1 フレームを
         // 落とすかどうかを決めるのは中央値と最悪値であって平均ではない。
         for _ in 0..2 {
+            let _ = engine.search(RESET_QUERY);
             let _ = engine.search(query);
         }
         let mut samples_us = Vec::with_capacity(20);
         let mut results = 0usize;
         for _ in 0..20 {
+            let _ = engine.search(RESET_QUERY);
             let started = Instant::now();
             let out = engine.search(query);
             samples_us.push(started.elapsed().as_micros() as u64);
@@ -492,8 +493,7 @@ fn measure_path_query_cost_across_settings() {
 
 /// パスを 1 文字ずつ打つ列の、打鍵ごとのコストを実運用点で測る（#1669）。
 ///
-/// [`sample_frame_cost`] は同じクエリを続けて叩くので、前回の候補を使い回す版では 2 回目から
-/// 自分の候補を使い回した額になる。ここは 1 巡ごとに接頭辞にならないクエリを挟んで前回の状態を
+/// [`sample_frame_cost`] は標本ごとに前回の候補を切り、全件走査の額を測る。ここは 1 巡ごとに接頭辞にならないクエリを挟んで前回の状態を
 /// 切り、列を頭から打ち直して、打鍵ごとに 1 標本を採る。
 ///
 /// 構成は実 config のとおり（`include_path_env` が真なら PATH を併合し、`normal_mode` もそのまま使う）の 1 つだけである。
@@ -543,11 +543,11 @@ fn measure_path_query_keystrokes() {
         let mut all = config.clone();
         all.search.result_limit = Some(n);
         engine.update_config(all);
-        let _ = engine.search("qqqq-reset");
+        let _ = engine.search(RESET_QUERY);
         let matches: Vec<usize> = prefixes.iter().map(|q| engine.search(q).len()).collect();
         engine.update_config(config.clone());
         for round in 0..WARMUP + SAMPLES {
-            let _ = engine.search("qqqq-reset");
+            let _ = engine.search(RESET_QUERY);
             for (k, q) in prefixes.iter().enumerate() {
                 let started = Instant::now();
                 let out = engine.search(q);
@@ -607,6 +607,8 @@ const PATH_QUERY_ROWS: [&str; 8] = [
     "/bin/",
 ];
 
+/// 前回の候補を切るためのクエリ。どの計測クエリの接頭辞にもならず、一致を持たない。
+const RESET_QUERY: &str = "qqqq-reset";
 /// ウォームアップの回数。
 const WARMUP: usize = 2;
 /// 標本数。**既存ハーネスの 20 では max の帰属に足りない**——#1067 の実測で max が
@@ -627,11 +629,14 @@ struct FrameSamples {
 /// `engine.search(query)` をウォームアップのあと [`SAMPLES`] 回叩き、返した件数と分位点を返す。
 fn sample_frame_cost(engine: &mut Engine, query: &str) -> (usize, FrameSamples) {
     for _ in 0..WARMUP {
+        let _ = engine.search(RESET_QUERY);
         let _ = engine.search(query);
     }
     let mut samples_us = Vec::with_capacity(SAMPLES);
     let mut results = 0usize;
     for _ in 0..SAMPLES {
+        // 同じクエリを続けて叩くと、2 回目から自分の前回の候補を使い回す（#1669）。計時の外で切る。
+        let _ = engine.search(RESET_QUERY);
         let started = Instant::now();
         let out = engine.search(query);
         samples_us.push(started.elapsed().as_micros() as u64);

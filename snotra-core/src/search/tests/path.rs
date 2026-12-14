@@ -100,8 +100,8 @@ fn path_match_incremental_cache_monotonic() {
     assert_eq!(r1.len(), 1);
     assert_eq!(r1[0].name, "app");
 
-    // 2回目: "tool\\ed" に拡張 → パス区切りを含むため incremental は無効化される
-    //（IncrementalCache::can_reuse の !has_path_sep ガード）。fresh scan と一致することを検証。
+    // 2回目: "tool\\ed" に拡張 → 前回もパスクエリで path_query を伸ばしたので、前回の候補を
+    // 使い回す（IncrementalCache::can_reuse の path_monotonic・#1669）。fresh scan と一致することを検証。
     let r2 = engine.search("tool\\ed", 8, &h, SearchMode::Substring);
     assert_eq!(r2.len(), 1);
     assert_eq!(r2[0].name, "app");
@@ -161,11 +161,11 @@ fn path_match_consecutive_spaces_preserved() {
 }
 
 #[test]
-fn path_match_incremental_disabled_avoids_accent_false_negative() {
-    // incremental cache が有効だった場合の false negative を検証する。
+fn path_match_accent_change_does_not_reuse_candidates() {
+    // 前回の候補を使い回した場合の false negative を検証する。
     // entry path に "café" を含み、"cafe\\" (no accent) → "café\\" (with accent)
-    // の遷移で norm_query は両方 "cafe\\" だが、path_query は異なる。
-    // incremental 無効化により、full scan で正しくマッチする。
+    // の遷移で norm_query は両方 "cafe\\" だが、path_query は接頭辞の関係にない。
+    // can_reuse は path_query の接頭辞を見るので（#1669）、full scan で正しくマッチする。
     let entries = vec![
         make_entry("app", "C:\\café\\app.exe"),
         make_entry("other", "C:\\other\\other.exe"),
@@ -1228,7 +1228,8 @@ fn fuzzy_name_match_does_not_depend_on_unrelated_names() {
 
 /// 照合器の needle に区切りが残らないパスクエリでも、前回の候補を再利用しない（`SPEC.md`「4.2.1
 /// インクリメンタル検索の不変条件」）。再利用すると、パスでだけ当たる `tool` が落ちる。
-/// `IncrementalCache::caches_candidates` が `has_path_sep` ではなく needle の区切りを見る取り違えを検出する。
+/// 非パス → パスの遷移を、`IncrementalCache::can_reuse` が `path_query`（`has_path_sep`）ではなく
+/// needle の区切りで判定する取り違えを検出する。
 #[test]
 fn path_query_whose_needle_has_no_separator_does_not_reuse_candidates() {
     let entries = || {

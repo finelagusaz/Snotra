@@ -141,7 +141,7 @@ fn incremental_search_no_dot_to_dot_falls_back_to_full_scan() {
     );
 }
 
-/// パスクエリの収集停止（#1070）を突くための 2 件 fixture。
+/// 非パス → パスの遷移（#1070・#1669）を突くための 2 件 fixture。
 ///
 /// - `Chrome` — クエリ `"c"` に**名前で**マッチする。`target_path` は `D:` 配下ゆえ
 ///   `"c:\"` には**マッチしない**
@@ -164,24 +164,51 @@ fn path_drift_entries() -> Vec<AppEntry> {
     ]
 }
 
+/// パスクエリでも、一致が上限（`IncrementalCache::candidate_cap`）以下なら全一致 index を集める
+/// （#1669）。集めないと、伸ばした打鍵で前回の候補を使い回せない。
 #[test]
-fn path_query_leaves_the_incremental_candidates_empty() {
-    // #1070 の新しい不変条件そのもの: パス区切りを含むクエリでは全一致 index を集めない。
+fn path_query_collects_candidates_up_to_the_cap() {
     let mut engine = SearchEngine::new(path_drift_entries());
     let h = empty_history();
 
     let results = engine.search("c:\\", 8, &h, SearchMode::Fuzzy);
 
-    // マッチ 0 件では「空」が自明に成立して述語反転の変異を検出できない。
-    // 収集が起きたなら非空になる状態であることを先に固定する。
     assert_eq!(
         results.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
         vec!["Zephyr"],
-        "パスクエリは Zephyr にマッチする（収集が起きれば候補は非空になる状態）"
+        "パスクエリは Zephyr にだけマッチする（一致 1 件は 2 件の索引の上限以下）"
+    );
+    assert_eq!(
+        engine.incremental_cache.prev_candidates,
+        vec![1],
+        "一致が上限以下のパスクエリで、全一致 index を集めていない"
+    );
+}
+
+/// 一致が上限（`IncrementalCache::candidate_cap`）を超えたパスクエリでは、全一致 index を集めない
+/// （#1669）。上限を超えても集めると、ほぼ全件が当たる `c:\` で集める費用が乗る。
+#[test]
+fn path_query_leaves_the_incremental_candidates_empty_over_the_cap() {
+    let mut entries = path_drift_entries();
+    entries.push(AppEntry {
+        name: "Yak".to_string(),
+        target_path: "C:\\tools\\yak.lnk".to_string(),
+        is_folder: false,
+    });
+    let mut engine = SearchEngine::new(entries);
+    let h = empty_history();
+
+    let results = engine.search("c:\\", 8, &h, SearchMode::Fuzzy);
+
+    // 一致が上限以下だと、集めて非空になる。上限を超える状態であることを先に固定する。
+    assert_eq!(
+        results.len(),
+        2,
+        "3 件の索引で 2 件が当たる（上限 1 件を超える）前提を固定する"
     );
     assert!(
         engine.incremental_cache.prev_candidates.is_empty(),
-        "パスクエリでは candidate index を収集しない（読み手 can_reuse が !has_path_sep を要求するため）"
+        "一致が上限を超えたパスクエリで、candidate index を集めた"
     );
 }
 
@@ -206,11 +233,11 @@ fn non_path_query_still_populates_the_incremental_candidates() {
 
 #[test]
 fn path_query_results_are_identical_to_a_fresh_engine() {
-    // read 側（can_reuse）だけ述語を落とすドリフトを検出する唯一の形。
+    // read 側（can_reuse）の path_monotonic が非パス → パスの遷移を通してしまうドリフトを検出する。
     // 打鍵列 "c" → "c:\" は can_reuse の他条件（prev_mode 一致 / prev_candidates 非空 /
-    // starts_with / dot 単調性 / kana 単調性）を**全部満たす**ため、has_path_sep だけが
-    // 分岐点になる。既存の path_match_incremental_cache_monotonic は 2 打鍵ともパスクエリで、
-    // 2 回目は自分自身の has_path_sep で必ず落ちるのでこの差を見ない。
+    // starts_with / dot 単調性 / kana 単調性）を**全部満たす**ため、path_monotonic の
+    // (Some, None) だけが分岐点になる。2 打鍵ともパスクエリの列（path_match_incremental_cache_monotonic）
+    // はこの遷移を通らないので、この差を見ない。
     let mut engine = SearchEngine::new(path_drift_entries());
     let h = empty_history();
 
@@ -414,11 +441,11 @@ fn split_search_keeps_candidates_capacity_close_to_length() {
     );
 }
 
-/// 分割が起きる規模のパスクエリで、前回候補を確保しない。
+/// 分割が起きる規模で一致が上限を超えたパスクエリで、前回候補の容量を残さない。
 ///
-/// 回帰テスト: パスクエリは前回候補を集めない（#1070・`IncrementalCache::caches_candidates`）。
-/// 葉の予約（#1280）を収集の条件の外へ出すと、集めないのに葉ごとに確保し、その容量が空の
-/// `prev_candidates` として次の打鍵まで残る。検索結果は変わらず、パスクエリを打つ確保の検知器
+/// 回帰テスト: 一致が上限（`IncrementalCache::candidate_cap`）を超えたパスクエリは前回候補を
+/// 集めない（#1070・#1669）。捨てるときに容量を残すか、葉の予約（#1280）を収集の条件の外へ出すと、
+/// 集めないのに確保し、その容量が空の `prev_candidates` として次の打鍵まで残る。検索結果は変わらず、パスクエリを打つ確保の検知器
 /// （`tests/search_allocations.rs` の `path_query_full_scan_does_not_allocate_per_entry`）も、この誤りを
 /// 入れて緑のままだった（#1280 の変異注入）。ゆえに容量で見る。
 #[test]

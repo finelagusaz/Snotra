@@ -49,9 +49,9 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 
 `char_bitmask` 系のマスクとその派生（`name_char_mask` / `file_char_mask` / `lower_file_name`）は `query.rs` だけが定義する。`search.rs` と `indexer/columns.rs` は import して使い、手書きしない。
 
-### incremental cache とパスクエリの非互換
+### incremental cache とパスクエリ
 
-`has_path_sep` のクエリでは incremental search を使わない。収集と再利用は `IncrementalCache::caches_candidates` の 1 本を通し、read 側の述語が正しさを担う（論証は `can_reuse` / `caches_candidates` の doc、却下した経路は `PERFORMANCE.md`「採用: パスクエリで再利用されえない候補を集めない」）。
+パスクエリの再利用は、`norm_query` ではなく `path_query` の実値の接頭辞で決める（`IncrementalCache::can_reuse`）。非パス → パスの遷移は再利用しない。収集は `IncrementalCache::candidate_cap` の上限で止める。正しさは read 側の述語が担い、上限は費用だけを決める（論証は `can_reuse` / `candidate_cap` の doc、計測は `PERFORMANCE.md`「採用: パスクエリでも伸ばしたクエリで前回の候補を使い回す（#1669）」、却下した経路は `PERFORMANCE.md`「採用: パスクエリで再利用されえない候補を集めない」）。
 
 ## データ永続化の注意
 

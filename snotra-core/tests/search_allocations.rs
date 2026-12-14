@@ -251,9 +251,13 @@ fn fuzzy_full_scan_does_not_allocate_per_candidate() {
 /// パスクエリの全件走査で、エントリ数に比例するバイト数を確保しない。
 ///
 /// 回帰テスト: `search_with_options` は incremental を再利用しない検索のたびに
-/// 全エントリの添字を `Vec<usize>` へ集めてから走査していた。パスクエリは前回候補を
-/// 再利用しないので（`IncrementalCache::caches_candidates`）、打鍵のたびにこの形になる。
+/// 全エントリの添字を `Vec<usize>` へ集めてから走査していた。パスクエリは区切りを打った打鍵で
+/// 前回候補を再利用しないので（`IncrementalCache::can_reuse`）、そのたびにこの形になる。
 /// 確保の**回数**は 1 回のままなので回数では検出されず、バイト数で見る。
+///
+/// **クエリは件数によらず 10 件だけに当てる。** 全件に当てると、次の打鍵のために集める一致
+/// （上限は索引の件数の半分・`IncrementalCache::candidate_cap`）がエントリ数に比例し、この誤りと
+/// 区別できない（#1669）。
 #[test]
 fn path_query_full_scan_does_not_allocate_per_entry() {
     on_single_worker(|| {
@@ -262,8 +266,8 @@ fn path_query_full_scan_does_not_allocate_per_entry() {
         let file_stem: fn(usize) -> String = |i| format!("gamma{i:05}");
         let mut small = engine_where_every_entry_matches(SMALL, name, file_stem);
         let mut large = engine_where_every_entry_matches(LARGE, name, file_stem);
-        let (_, small_bytes) = full_scan_allocations(&mut small, "c:\\apps\\", &history);
-        let (_, large_bytes) = full_scan_allocations(&mut large, "c:\\apps\\", &history);
+        let (_, small_bytes) = full_scan_allocations(&mut small, "c:\\apps\\gamma0000", &history);
+        let (_, large_bytes) = full_scan_allocations(&mut large, "c:\\apps\\gamma0000", &history);
         let grew = large_bytes.saturating_sub(small_bytes);
         let per_entry_index = (LARGE - SMALL) * std::mem::size_of::<usize>();
         assert!(
@@ -280,6 +284,7 @@ fn path_query_full_scan_does_not_allocate_per_entry() {
 /// [`path_query_full_scan_does_not_allocate_per_entry`] の fixture は ASCII だけで、合成の分岐を
 /// 1 度も通らない。ここは全エントリのパスに NFD の成分（`か` + U+3099）を持たせ、全件が合成される
 /// 形で測る。合成先はスレッドローカルのバッファで、ウォームアップ後は容量を使い回す。
+/// クエリを 10 件だけに当てる理由は [`path_query_full_scan_does_not_allocate_per_entry`] の doc。
 #[test]
 fn path_query_composing_nfd_paths_does_not_allocate_per_entry() {
     on_single_worker(|| {
@@ -289,8 +294,10 @@ fn path_query_composing_nfd_paths_does_not_allocate_per_entry() {
         let mut small = engine_where_every_entry_matches(SMALL, name, file_stem);
         let mut large = engine_where_every_entry_matches(LARGE, name, file_stem);
         // NFC のクエリ。合成しなければ 1 件も一致せず、`full_scan_allocations` の前提の assert が落ちる。
-        let (small_allocs, small_bytes) = full_scan_allocations(&mut small, "apps\\が", &history);
-        let (large_allocs, large_bytes) = full_scan_allocations(&mut large, "apps\\が", &history);
+        let (small_allocs, small_bytes) =
+            full_scan_allocations(&mut small, "apps\\がーむ0000", &history);
+        let (large_allocs, large_bytes) =
+            full_scan_allocations(&mut large, "apps\\がーむ0000", &history);
         let grew_allocs = large_allocs.saturating_sub(small_allocs);
         let grew_bytes = large_bytes.saturating_sub(small_bytes);
         assert!(

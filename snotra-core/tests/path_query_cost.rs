@@ -1,7 +1,8 @@
 //! パスクエリ（`has_path_sep`）の走査コスト実測ハーネス。
 //!
 //! パスクエリは Fuzzy ビットマスク pre-filter を**スキップする**（`snotra-core/src/search/query_plan.rs` の `//!`）。ゆえに全エントリの `normalized_key` に対する
-//! 部分文字列検索が毎打鍵で走る、索引規模がそのまま乗る唯一の経路である。
+//! 部分文字列検索が、区切りを打った打鍵（と一致が上限を超えた後の打鍵）で走る。索引規模がそのまま乗る
+//! 唯一の経路である（伸ばした打鍵は前回の候補に絞られる・#1669）。
 //! `search/tests/performance.rs` の `bench_fuzzy_path_query_scaling` もパス区切りのクエリを持つが、
 //! 合成索引の `SearchEngine` 層である。**実 `index.bin` × 製品の層で測るのはここだけ**である。
 //!
@@ -164,13 +165,15 @@ fn read_real_config_read_only() -> Option<Config> {
 /// パス区切りクエリを 1 本も持たない（しかもパス長 66.4 B・浅い一様ツリーで、実運用の
 /// 119.3 B・深さ平均 6.05 段とは別物）。
 ///
-/// **`has_path_sep` は incremental cache を無条件で無効化する**（`IncrementalCache::can_reuse`）。
-/// ゆえにパスを打っている間は毎打鍵が全件走査になり、ここが検索 worker で 1 打鍵ごとに払う額そのものになる
+/// **同じクエリを続けて叩く。** #1669 から、伸ばしたパスクエリは前回の候補を使い回す
+/// （`IncrementalCache::can_reuse`）。ゆえに一致が上限以下のクエリでは、2 回目からの標本は自分の
+/// 候補を使い回した額であり、#1669 より前の表の値（全件走査の額）とは比べられない。一致が上限を超える
+/// クエリは全件走査のままである。打鍵ごとの額は [`measure_path_query_keystrokes`] が測る
 /// （検索は #1004 から UI スレッドではなく worker で走る）。
 ///
 /// **撤去条件**: 過去の表との比較が要らなくなったとき（この計測コードの値を引く `PERFORMANCE.md` の節を
 /// 履歴へ落とす変更と同じ PR で）消す。実運用点に追従する側は `measure_path_query_frame_cost_at_operating_point` である。
-/// クエリは「パスを 1 文字ずつ打っていく」形に並べる——区切りを打った瞬間から全件走査へ
+/// クエリは「パスを 1 文字ずつ打っていく」形に並べる——区切りを打った打鍵で全件走査へ
 /// 切り替わるので、その前後を同じ表で見られるようにする。
 #[test]
 #[ignore = "計測専用。release + --nocapture で手動実行する"]
@@ -193,7 +196,7 @@ fn measure_path_query_frame_cost() {
     println!("  query                  results     min      p50      max");
     for query in [
         "users",       // 区切り無し = bitmask pre-filter が効く（比較の基準）
-        "c:\\",        // 区切りを打った瞬間から全件走査
+        "c:\\",        // 区切りを打った打鍵は全件走査
         "c:\\users",   //
         "c:\\users\\", //
         "\\program files\\",
@@ -495,7 +498,8 @@ fn measure_path_query_cost_across_settings() {
 ///
 /// 構成は PATH マージありと実 config の `normal_mode` の 1 つだけである。
 ///
-/// **撤去条件**: #1669 の判断を終えたとき。製品化するなら残し方をそのとき決める。
+/// **撤去条件を持たない恒久の計測コードである。** パスクエリで前回の候補を使い回す効き（#1669）と、
+/// 集める上限（`IncrementalCache::candidate_cap`）の費用を測り直す入口である。
 #[test]
 #[ignore = "計測専用。release + --nocapture で手動実行する"]
 fn measure_path_query_keystrokes() {
@@ -517,17 +521,15 @@ fn measure_path_query_keystrokes() {
     let mut engine = Engine::from_material(material, HistoryStore::load(), config.clone());
 
     println!(
-        "\n=== パスを 1 文字ずつ打つ列（実運用点・{n} 件・normal_mode = {:?}・migemo = {}・\
-         SNOTRA_PROTO_PATH_CAP_DIV = {:?}）===",
-        config.search.normal_mode,
-        config.search.migemo_enabled,
-        std::env::var("SNOTRA_PROTO_PATH_CAP_DIV").ok(),
+        "\n=== パスを 1 文字ずつ打つ列（実運用点・{n} 件・normal_mode = {:?}・migemo = {}）===",
+        config.search.normal_mode, config.search.migemo_enabled,
     );
     for target in [
         "c:\\users\\",
         "c:\\program files\\",
         "\\windows\\system32\\",
-        // 0 件の全件走査（下限の対照。伸ばした先では前回の候補が空なので使い回さない）。
+        // 0 件の全件走査（下限の対照。0 件の後の打鍵は、前回の候補が空なので使い回さない・
+        // `SPEC.md`「4.2.1 インクリメンタル検索の不変条件」）。
         "\\zzz-no-such-path\\",
     ] {
         let prefixes: Vec<String> = target

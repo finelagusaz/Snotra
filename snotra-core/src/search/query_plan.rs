@@ -7,8 +7,9 @@
 //! `IncrementalCache`（`can_reuse` / `update`・#601）。
 //!
 //! **`has_path_sep` のクエリはビットマスク pre-filter をスキップする**——パスマッチは
-//! 正規化キーへの Substring であり、名前のビットマスクでは候補を絞れない。ゆえに全エントリの
-//! 走査が毎打鍵で走る唯一の経路になる（費用の計測コードは `tests/path_query_cost.rs`）。
+//! 正規化キーへの Substring であり、名前のビットマスクでは候補を絞れない。ゆえに区切りを打った
+//! 打鍵と、一致が上限を超えた後の打鍵は全エントリを走査する。伸ばした打鍵は前回の候補に絞られる
+//! （`IncrementalCache::can_reuse`・#1669。費用の計測コードは `tests/path_query_cost.rs`）。
 
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, Ordering};

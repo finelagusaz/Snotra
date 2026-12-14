@@ -12,7 +12,7 @@ paths:
 
 - 責務・スコア階層・全順序の強制: `search.rs` の `//!`、`SearchEngine` の struct doc、`mod score_tier` の doc（直後にある `const _` の全順序アサーションを含む）
 - incremental の述語と、前回の状態の扱い: `IncrementalCache`（`can_reuse` の read と `update` の write を対で持つ・#601）、`score_one_entry` / `heap_into_results` の doc、`search_with_options` 本体のコメント
-- 横断する不変条件（並列 Vec のレイアウト・ビットマスクの一元化・has_path_sep との非互換）: `snotra-core/CLAUDE.md`「モジュール構成」の `search.rs` 行、`snotra-core/CLAUDE.md`「`char_bitmask` は `query.rs` に一元化済み」、`snotra-core/CLAUDE.md`「incremental cache とパスクエリの非互換」
+- 横断する不変条件（並列 Vec のレイアウト・ビットマスクの一元化・パスクエリの再利用と収集の上限）: `snotra-core/CLAUDE.md`「モジュール構成」の `search.rs` 行、`snotra-core/CLAUDE.md`「`char_bitmask` は `query.rs` に一元化済み」、`snotra-core/CLAUDE.md`「incremental cache とパスクエリ」
 
 ## トリガー → 検査
 

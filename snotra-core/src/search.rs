@@ -44,7 +44,11 @@ const FOLDER_EXPANSION_WEIGHT: i64 = 5;
 /// Below this threshold, thread-splitting overhead exceeds the scoring cost
 /// (typical after several keystrokes when incremental search narrows candidates).
 const MIN_PAR_CANDIDATES: usize = 512;
-/// 収集した件数を葉の間で数え合わせる刻み（#1669 の試作）。
+/// パスクエリで次回のために集める一致の上限を、索引の件数のこの分の 1 にする
+/// （`IncrementalCache::candidate_cap`。値は両機の計測で決めた・#1669）。
+const PATH_CANDIDATE_CAP_DIV: usize = 2;
+/// 集めた件数を、rayon の葉の間で共有の数へ足し合わせる（数え合わせる）刻み（#1669）。
+/// 葉ごとの上限だけでは、上限を超えたと分かるのが根の reduce まで遅れる。
 const COLLECT_TALLY_STEP: usize = 64;
 
 /// 検索エンジン内部で使うマッチ方式のドメイン enum。
@@ -209,8 +213,8 @@ const _: () = {
 /// incremental search（前回候補の再利用）の状態を集約する private 型（#601）。
 /// ホットパスの並列 `Vec` とは別の小さな状態であり、専用型に閉じても cache locality は不変。
 /// 再利用判定（read）と検索完了後の状態更新（write）を対にしてメソッド化し、述語追加時の
-/// 対称更新漏れを型で防ぐ。全 4 フィールドは `Default`（空 query / 空候補 / mode 未設定 /
-/// kana なし）で初期化し、初回検索は必ず full scan になる。
+/// 対称更新漏れを型で防ぐ。全 5 フィールドは `Default`（空 query / 空候補 / mode 未設定 /
+/// kana なし / パスクエリなし）で初期化し、初回検索は必ず full scan になる。
 #[derive(Default)]
 struct IncrementalCache {
     /// 正規化済み前回クエリ。
@@ -229,26 +233,19 @@ struct IncrementalCache {
 }
 
 impl IncrementalCache {
-    /// 次回のために集める全一致 index の上限（#1669）。一致がこれを超えたら集めない
-    /// （`prev_candidates` は空になり、次の打鍵は全件の走査に戻るだけで結果は変わらない）。
+    /// 次回のために集める全一致 index の上限（#1669・`SPEC.md`「4.2.1 インクリメンタル検索の
+    /// 不変条件」）。一致がこれを超えたと分かった時点で、集めた分を捨てる（`prev_candidates` は空に
+    /// なり、次の打鍵は全件の走査に戻るだけで結果は変わらない）。
     ///
-    /// 非パスクエリは上限を置かない（従来どおり）。パスクエリはビットマスクの前段を通らないので、
-    /// 全件近くが当たる `c:\` で集めても次の打鍵は全件の走査と変わらない。上限は索引の件数の
-    /// 割合で置く。
-    ///
-    /// **試作**: 割る数は `SNOTRA_PROTO_PATH_CAP_DIV`（既定 8・0 なら集めない＝従来の形）で振る。
+    /// 非パスクエリは上限を置かない。パスクエリはビットマスクの前段を通らないので、全件近くが当たる
+    /// `c:\` で集めると、集める費用が次の打鍵で得る分を上回る。上限は索引の件数の
+    /// [`PATH_CANDIDATE_CAP_DIV`] 分の 1 である。
     fn candidate_cap(plan: &QueryPlan, entries: usize) -> usize {
-        if !plan.has_path_sep {
-            return usize::MAX;
+        if plan.has_path_sep {
+            entries / PATH_CANDIDATE_CAP_DIV
+        } else {
+            usize::MAX
         }
-        static DIV: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-        let div = *DIV.get_or_init(|| {
-            std::env::var("SNOTRA_PROTO_PATH_CAP_DIV")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(8)
-        });
-        entries.checked_div(div).unwrap_or(0)
     }
 
     /// incremental search（前回候補の再利用）の可否を判定する（read のみ）。
@@ -304,7 +301,8 @@ impl IncrementalCache {
     /// ——ただし一致が [`Self::candidate_cap`] を超えたクエリでは**空である**（#1669）。
     /// `can_reuse` が read する全フィールドをここで対にして書き、対称更新漏れを構造で防ぐ。
     ///
-    /// **残り 3 フィールド（`prev_query` / `prev_mode` / `prev_kana_query`）は条件づけない。**
+    /// **残り 4 フィールド（`prev_query` / `prev_mode` / `prev_kana_query` / `prev_path_query`）は
+    /// 条件づけない。**
     /// 止めると「`can_reuse` が read する全フィールドを `update` が書く」という上の対称
     /// 不変条件のほうが壊れる。候補が空になれば `!is_empty()` で再利用は落ちるので、
     /// 条件づける必要もない。
@@ -374,14 +372,10 @@ impl SearchEngine {
 
         // 次回のために集める全一致 index の上限（IncrementalCache::candidate_cap）。
         let collect_cap = IncrementalCache::candidate_cap(&plan, self.entries.len());
-        // **試作**: 葉をまたいで集めた件数を数え合わせ、上限を超えたら早く止める形
-        // （`SNOTRA_PROTO_PATH_CAP_SHARED=0` で葉ごとの上限だけの形に戻す）。
-        static SHARED_TALLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let shared_tally = *SHARED_TALLY.get_or_init(|| {
-            std::env::var("SNOTRA_PROTO_PATH_CAP_SHARED").map_or(true, |v| v != "0")
-        });
-        // 上限の無いクエリ（非パス）では数え合わせない（共有の読みを一致ごとに乗せない）。
-        let shared_tally = shared_tally && collect_cap != usize::MAX;
+        // 葉をまたいで集めた件数を数え合わせ（COLLECT_TALLY_STEP）、上限を超えたと分かった葉から
+        // 集めるのをやめる。上限の無いクエリ（非パス）では数え合わせない（共有の読みを一致ごとに
+        // 乗せない）。
+        let shared_tally = collect_cap != usize::MAX;
         let collected = AtomicUsize::new(0);
         let collected = &collected;
 
@@ -442,7 +436,7 @@ impl SearchEngine {
                     // name/file_name/kana/path スコア → 履歴ブースト → ScoredEntry 構築）。
                     // Some ⟺ マッチ成立。local_matches.push(i) は top-k 採否とは独立に
                     // 行い、top-k から落ちた一致も incremental cache に残す（縮小を防ぐ）。
-                    // **収集は上限（collect_cap）を超えたら止める**（#1669）——top_k.push は
+                    // **収集は上限（collect_cap）を超えたと分かったら止める**（#1669）——top_k.push は
                     // 影響を受けないので結果は 1 件も変わらない（IncrementalCache::candidate_cap）。
                     if let Some(scored) =
                         self.score_one_entry(i, &plan, mode, kana_available, &history, options)
@@ -452,7 +446,9 @@ impl SearchEngine {
                             local_matches = Vec::new();
                         }
                         // 葉をまたいで集めた件数を、`COLLECT_TALLY_STEP` 件ごとに数え合わせる。
-                        // 数えた件数は一致の件数を超えないので、上限を超えたと見たら本当に超えている。
+                        // 数えた件数は一致の件数を超えない（足す時点で、その葉で刻みの件数ぶん一致している）
+                        // ので、上限を超えたと見たら本当に超えている。逆に、刻みのぶん遅れて気づくので、
+                        // 上限を少し超えて集めてから捨てることはある。
                         // ほかの葉が上限を超えたと数えていれば、この葉も集めない。
                         if !overflowed
                             && shared_tally

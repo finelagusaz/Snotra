@@ -23,11 +23,11 @@
 - `snotra-core/src/search/query_plan.rs`: `//!` の「全エントリの走査が毎打鍵で走る唯一の経路」を、伸ばした後は前回の候補に絞られる旨へ直す
 - テスト
   - `snotra-core/src/search/tests/incremental.rs`: `path_query_reuse_matches_a_fresh_engine_on_every_keystroke`（試作）を残す。`path_query_leaves_the_incremental_candidates_empty` を「一致が上限を超えたら集めない」へ書き直し、上限以下なら集めることを 1 本足す（`path_query_collects_candidates_up_to_the_cap`）。`path_query_leaves_no_candidates_capacity_when_split` の doc を上限の超過へ直す。`path_query_results_are_identical_to_a_fresh_engine` の doc の「has_path_sep だけが分岐点」を path_monotonic へ直す
-  - `snotra-core/src/search/tests/path.rs`: `path_query_whose_needle_has_no_separator_does_not_reuse_candidates` の doc（`caches_candidates` の名指し）を直す。命題（非パス → パスで使い回さない）は残す。冒頭付近のコメント「!has_path_sep ガードで無効化」と、`path_match_incremental_disabled_avoids_accent_false_negative` の doc を、非パス → パスで使い回さない機序へ直す（名前は `path_match_after_a_non_path_query_avoids_accent_false_negative` へ改名し、命題は変えない）
+  - `snotra-core/src/search/tests/path.rs`: `path_query_whose_needle_has_no_separator_does_not_reuse_candidates` の doc（`caches_candidates` の名指し）を直す。命題（非パス → パスで使い回さない）は残す。冒頭付近のコメント「!has_path_sep ガードで無効化」と、`path_match_incremental_disabled_avoids_accent_false_negative` の doc を、非パス → パスで使い回さない機序へ直す（名前は `path_match_accent_change_does_not_reuse_candidates` へ改名し、命題は変えない。実装時の訂正: `cafe\\` → `café\\` は 2 打鍵ともパスクエリなので、機序は非パス → パスではなく `path_query` の接頭辞の不一致である。計画の名前はこの取り違えを含んでいた）
   - `snotra-core/tests/search_allocations.rs`: `path_query_full_scan_does_not_allocate_per_entry` と `path_query_composing_nfd_paths_does_not_allocate_per_entry` のクエリを、件数によらず 10 件だけ当たるパスクエリへ替える（全件が当たるクエリでは、上限 1/2 までの収集が件数に比例して乗るため、上限 1/2 で赤になることを試作で測った）。doc を直す
   - `snotra-core/tests/path_query_cost.rs`: `measure_path_query_keystrokes` を恒久の計測コードとして残す（env の表示を外し、撤去条件を書き直す）。`measure_path_query_frame_cost` の doc の「無条件で無効化する」を直す（同じクエリを続けて叩くと 2 回目から使い回しになる旨を書く）。`//!` の「毎打鍵で走る」、列のコメント「区切りを打った瞬間から全件走査」、`measure_path_query_keystrokes` の「伸ばした先では前回の候補が空なので使い回さない」を直す
 - `snotra-core/CLAUDE.md`「incremental cache とパスクエリの非互換」: 節を書き直す（見出しも変える。`.claude/rules/snotra-core-search.md` の参照を同じ変更で直す）
-- `.claude/rules/snotra-core-search.md`: 上の見出しの参照と、括弧内の「has_path_sep との非互換」の語、`has_path_sep` に触れたら読む行
+- `.claude/rules/snotra-core-search.md`: 上の見出しの参照と、括弧内の「has_path_sep との非互換」の語（`has_path_sep` に触れたら `can_reuse` の doc を読む行は、今も正しいので変えない）
 - `docs/architecture.md`「パスクエリだけが 2 つの絞り込みを同時に失う」: 見出し（「同時に失う」が偽になる）・「両方を無効にする」の文・表の incremental cache の行・「毎打鍵払う唯一の経路」の段落を直す。見出しを変えたら旧名で `git grep` して参照を直す
 - `docs/build-commands.md`: `measure_path_query_keystrokes` の計測コマンドの行を足す
 - `scripts/smoke-egui.ps1`: パスクエリ打鍵のブロックのコメント 3 か所（「`c:\` は has_path_sep が真になり incremental cache が無効化される」と、「全件走査の経路（has_path_sep）」の 2 か所）を、非パス → パスの遷移で全件走査になる旨へ直す（smoke は `c` → `c:` → `c:\` と打つので、全件走査の経路であることは変わらない。セーフティネットのファイルなので、マージは合意してから）
@@ -66,24 +66,24 @@
 
 ### フェーズ 1: 仕様と製品コード
 
-- [ ] `SPEC.md` 4.2.1 の条件 5 と背景、条件 7 の背景を書き直す
-- [ ] `search.rs` の試作の env の切り替え 2 つを外し、`PATH_CANDIDATE_CAP_DIV = 2` にする。数え合わせを上限が有限のときだけ通す
-- [ ] `search.rs`・`scoring.rs`・`footprint.rs`・`query_plan.rs` の doc とコメントを、新しい不変条件へ揃える
+- [x] `SPEC.md` 4.2.1 の条件 5 と背景、条件 7 の背景を書き直す
+- [x] `search.rs` の試作の env の切り替え 2 つを外し、`PATH_CANDIDATE_CAP_DIV = 2` にする。数え合わせを上限が有限のときだけ通す
+- [x] `search.rs`・`scoring.rs`・`footprint.rs`・`query_plan.rs` の doc とコメントを、新しい不変条件へ揃える
 
 ### フェーズ 2: テスト
 
-- [ ] `path_query_collects_candidates_up_to_the_cap` を足し、main の形（パスクエリは集めない）に当てて赤を確かめる
-- [ ] `incremental.rs`・`path.rs` の旧挙動を名指す doc とテストを直す
-- [ ] `search_allocations.rs` の 2 本のクエリを、件数によらず 10 件だけ当たる形へ替える
-- [ ] `path_query_cost.rs` の計測コードを恒久の形へ直す
+- [x] `path_query_collects_candidates_up_to_the_cap` を足し、main の形（パスクエリは集めない）に当てて赤を確かめる
+- [x] `incremental.rs`・`path.rs` の旧挙動を名指す doc とテストを直す
+- [x] `search_allocations.rs` の 2 本のクエリを、件数によらず 10 件だけ当たる形へ替える
+- [x] `path_query_cost.rs` の計測コードを恒久の形へ直す
 
 ### フェーズ 3: 文書
 
-- [ ] `snotra-core/CLAUDE.md` の節と `.claude/rules/snotra-core-search.md` の参照
-- [ ] `docs/architecture.md` の表と段落
-- [ ] `docs/build-commands.md` の計測コマンドの行
-- [ ] `scripts/smoke-egui.ps1` のコメント
-- [ ] `PERFORMANCE.md` に採用の節を足す
+- [x] `snotra-core/CLAUDE.md` の節と `.claude/rules/snotra-core-search.md` の参照
+- [x] `docs/architecture.md` の表と段落
+- [x] `docs/build-commands.md` の計測コマンドの行
+- [x] `scripts/smoke-egui.ps1` のコメント
+- [x] `PERFORMANCE.md` に採用の節を足す
 
 ## 未確定（実装前に潰す）
 

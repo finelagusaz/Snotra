@@ -275,6 +275,7 @@ cargo test --release -p snotra-core --test memory_footprint -- --ignored --nocap
 cargo test --release -p snotra-core --test path_query_cost -- --ignored --nocapture --test-threads=1   # パスクエリ全走査のコスト実測（詳細: PERFORMANCE.md）
 cargo test --release -p snotra-core --test path_query_cost at_operating_point -- --ignored --nocapture --test-threads=1  # path_query_cost のうち実運用点（PATH マージ + 実 config の normal_mode）を 2×2 で測る（#1067）
 cargo test --release -p snotra-core --test path_query_cost across_settings -- --ignored --nocapture --test-threads=1     # 設定の組み合わせ 36 構成で c:\ のコストを掃く（改修の適用範囲を決める・#1067）
+cargo test --release -p snotra-core --test path_query_cost keystrokes -- --ignored --nocapture --test-threads=1          # パスを 1 文字ずつ打つ列の打鍵ごとのコスト（前回の候補の使い回しの効き・#1669）
 cargo test --release -p snotra-core --test match_cost -- --ignored --nocapture --test-threads=1  # 名前の照合の壁時計と結果のダイジェスト（全件走査になる打鍵・実 index.bin と合成・詳細: PERFORMANCE.md）
 cargo test --release -p snotra-core --test search_allocations -- --ignored --nocapture  # 検索 1 回あたりの一時確保（回数・バイト数。計数器込みゆえ µs は壁時計ではない・詳細: PERFORMANCE.md）
 cargo test --release -p snotra-core --lib indexer::cache::tests::rederive_cost::prepare_real_column_files -- --ignored --exact --nocapture  # 派生の列の導き直しの計測の準備（実 config で走査し、一時ディレクトリへ現行版を書く・#1638）

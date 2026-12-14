@@ -6,6 +6,7 @@
 //! （struct 化はベンチ劣化を確認済み——根拠は `SearchEngine` の struct doc を参照）。
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
@@ -43,6 +44,12 @@ const FOLDER_EXPANSION_WEIGHT: i64 = 5;
 /// Below this threshold, thread-splitting overhead exceeds the scoring cost
 /// (typical after several keystrokes when incremental search narrows candidates).
 const MIN_PAR_CANDIDATES: usize = 512;
+/// パスクエリで次回のために集める一致の上限を、索引の件数のこの分の 1 にする
+/// （`IncrementalCache::candidate_cap`。値は両機の計測で決めた・#1669）。
+const PATH_CANDIDATE_CAP_DIV: usize = 2;
+/// 集めた件数を、rayon の葉の間で共有の数へ足し合わせる（数え合わせる）刻み（#1669）。
+/// 葉ごとの上限だけでは、上限を超えたと分かるのが根の reduce まで遅れる。
+const COLLECT_TALLY_STEP: usize = 64;
 
 /// 検索エンジン内部で使うマッチ方式のドメイン enum。
 ///
@@ -206,8 +213,8 @@ const _: () = {
 /// incremental search（前回候補の再利用）の状態を集約する private 型（#601）。
 /// ホットパスの並列 `Vec` とは別の小さな状態であり、専用型に閉じても cache locality は不変。
 /// 再利用判定（read）と検索完了後の状態更新（write）を対にしてメソッド化し、述語追加時の
-/// 対称更新漏れを型で防ぐ。全 4 フィールドは `Default`（空 query / 空候補 / mode 未設定 /
-/// kana なし）で初期化し、初回検索は必ず full scan になる。
+/// 対称更新漏れを型で防ぐ。全 5 フィールドは `Default`（空 query / 空候補 / mode 未設定 /
+/// kana なし / パスクエリなし）で初期化し、初回検索は必ず full scan になる。
 #[derive(Default)]
 struct IncrementalCache {
     /// 正規化済み前回クエリ。
@@ -220,36 +227,25 @@ struct IncrementalCache {
     /// 前回の kana_query 文字列。ローマ字→かな変換は非単調（"kan"→"かん", "kana"→"かな"）
     /// なため bool では不十分で、実値の prefix 比較が要る。
     prev_kana_query: Option<String>,
+    /// 前回の `path_query`（パスクエリでなければ `None`）。`path_query` は `norm_query` と
+    /// 別の正規化（生クエリ・NFC の合成）なので、単調性は実値の接頭辞で見る（#1669）。
+    prev_path_query: Option<String>,
 }
 
 impl IncrementalCache {
-    /// このクエリの全一致 index を `prev_candidates` として扱うか——**収集（write）と
-    /// 再利用（read）の両方が通る唯一の述語**（#1070）。
+    /// 次回のために集める全一致 index の上限（#1669・`SPEC.md`「4.2.1 インクリメンタル検索の
+    /// 不変条件」）。一致がこれを超えたと分かった時点で、集めた分を捨てる（`prev_candidates` は空に
+    /// なり、次の打鍵は全件の走査に戻るだけで結果は変わらない）。
     ///
-    /// **同じ関数が 1 回の検索で 2 つの時制で呼ばれる**: 検索前は「前回集めたものを**今回**
-    /// 再利用してよいか」（[`Self::can_reuse`] 経由）、fold では「**次回**のために今回の
-    /// 一致を集めるか」。片側だけ変わるドリフト（読むのに集めない／集めるのに読まない）は
-    /// 呼び出し点を 1 本の関数へ寄せることでしか防げない
-    /// （`normalize_entry_key_into` / `measure_derived_sharing` と同じ理屈）。
-    ///
-    /// **`plan.has_path_sep` と `plan.needle_has_path_sep` を取り違えない。** 2 つは同じ型の
-    /// 隣接フィールドで、`has_path_sep` が真で `needle_has_path_sep` が偽のクエリがある。そこで
-    /// 後者を見ると、[`Self::can_reuse`] が単調性の無いまま真を返しうる（検知器は `search/tests/path.rs` の
-    /// `path_query_whose_needle_has_no_separator_does_not_reuse_candidates`）。
-    ///
-    /// **収集を止めることの安全性は、正規化の詳細に依存しない**（上の段の「取り違え」とは
-    /// 別の話であり、こちらの適用範囲は述語が**偽になったとき**に限る）。集めなければ
-    /// `prev_candidates` が空になり、[`Self::can_reuse`] の
-    /// `!self.prev_candidates.is_empty()` が落ちて**全件走査にフォールバックするだけ**である。全件走査は
-    /// 候補集合の上位集合ではなく**母集団そのもの**で、`score_one_entry` は呼び出し間状態を
-    /// 読まない純粋な述語ゆえ、結果は 1 件も変わらない。**集めないこと**が `can_reuse` を
-    /// 動かす向きも一方通行である（真 → 偽にしか動かせない）——**述語の本体を取り違えた
-    /// 場合は別で、そちらは偽 → 真へも動く**（上の段）。
-    fn caches_candidates(plan: &QueryPlan) -> bool {
-        // パスクエリは norm_query と path_query で正規化が異なり単調性を保証できないため、
-        // 再利用できない（下の can_reuse の doc）。読み手が居ない候補を集めるのは、
-        // 実運用点で毎打鍵 312,208 件ぶんの push を裾に積むだけである（額は `PERFORMANCE.md`）。
-        !plan.has_path_sep
+    /// 非パスクエリは上限を置かない。パスクエリはビットマスクの前段を通らないので、全件近くが当たる
+    /// `c:\` で集めると、集める費用が次の打鍵で得る分を上回る。上限は索引の件数の
+    /// [`PATH_CANDIDATE_CAP_DIV`] 分の 1 である。
+    fn candidate_cap(plan: &QueryPlan, entries: usize) -> usize {
+        if plan.has_path_sep {
+            entries / PATH_CANDIDATE_CAP_DIV
+        } else {
+            usize::MAX
+        }
     }
 
     /// incremental search（前回候補の再利用）の可否を判定する（read のみ）。
@@ -262,14 +258,11 @@ impl IncrementalCache {
     /// - kana_monotonic: kana_query の単調性。(None,_)→OK / (Some curr, Some prev) は
     ///   `curr.starts_with(prev)` のとき候補が狭まる / (Some,None) は新規出現ゆえ full scan。
     ///   ローマ字→かな変換は非単調（"kan"→"かん", "kana"→"かな"）ゆえ実値比較が必要。
-    /// - [`Self::caches_candidates`]: パスクエリは norm_query と path_query で正規化が異なり
-    ///   単調性を保証できないため無条件で無効化する。**この項は落とせない**——述語は収集
-    ///   （write）側と共有するが、**`prev_candidates` を満たした write は前回の検索の `plan` で
-    ///   評価されている**（1 回の検索の中では read も write も同じ `plan` を見る）。
-    ///   ゆえに「非パス → パス」の遷移では `prev_candidates` が
-    ///   **非空のまま**この項だけが偽になり、下の `!is_empty()` は助けにならない。ここを落とすと
-    ///   `path_query_results_are_identical_to_a_fresh_engine` が落ちる（変異注入で実測）。
-    ///   **正しさを担うのはこの read 側であり、write 側の停止は最適化である。**
+    /// - path_monotonic: `path_query` の単調性（#1669）。kana と同じ形で、(None,_)→OK /
+    ///   (Some curr, Some prev) は `curr.starts_with(prev)` / (Some,None)（非パス → パス）は
+    ///   full scan。パスの一致は `path_query` の部分文字列なので、接頭辞を伸ばせば狭まる。
+    ///   正規化（trim・小文字化・`¥` `/` の統一・NFC の合成）が伸ばした先で前を書き換える
+    ///   場合は、実値の接頭辞が崩れて full scan に落ちる。
     fn can_reuse(&self, plan: &QueryPlan, mode: SearchMode) -> bool {
         // **`..` を書かない。** 状態を足すと、ここで read の要否を決めるまでコンパイルが
         // 通らない——[`Self::update`] の同じ網羅パターンと対で、read / write の片側漏れのガードである。
@@ -278,8 +271,14 @@ impl IncrementalCache {
             prev_candidates,
             prev_mode,
             prev_kana_query,
+            prev_path_query,
         } = self;
         let kana_monotonic = match (&plan.kana_query, prev_kana_query) {
+            (None, _) => true,
+            (Some(curr), Some(prev)) => curr.starts_with(prev.as_str()),
+            (Some(_), None) => false,
+        };
+        let path_monotonic = match (&plan.path_query, prev_path_query) {
             (None, _) => true,
             (Some(curr), Some(prev)) => curr.starts_with(prev.as_str()),
             (Some(_), None) => false,
@@ -289,8 +288,8 @@ impl IncrementalCache {
             && !prev_query.is_empty()
             && plan.norm_query.starts_with(prev_query.as_str())
             && (!plan.has_dot || prev_query.contains('.'))
-            && Self::caches_candidates(plan)
             && kana_monotonic
+            && path_monotonic
     }
 
     /// 再利用時に前回候補の所有権を取り出す（`std::mem::take` で `self` から移す）。
@@ -299,10 +298,11 @@ impl IncrementalCache {
     }
 
     /// 検索完了後に状態を更新する（write）。`candidates` は truncation 前の全一致 index
-    /// ——ただし [`Self::caches_candidates`] が偽のクエリでは**空である**（#1070）。
+    /// ——ただし一致が [`Self::candidate_cap`] を超えたクエリでは**空である**（#1669）。
     /// `can_reuse` が read する全フィールドをここで対にして書き、対称更新漏れを構造で防ぐ。
     ///
-    /// **残り 3 フィールド（`prev_query` / `prev_mode` / `prev_kana_query`）は条件づけない。**
+    /// **残り 4 フィールド（`prev_query` / `prev_mode` / `prev_kana_query` / `prev_path_query`）は
+    /// 条件づけない。**
     /// 止めると「`can_reuse` が read する全フィールドを `update` が書く」という上の対称
     /// 不変条件のほうが壊れる。候補が空になれば `!is_empty()` で再利用は落ちるので、
     /// 条件づける必要もない。
@@ -312,6 +312,7 @@ impl IncrementalCache {
         candidates: Vec<usize>,
         mode: SearchMode,
         kana_query: Option<String>,
+        path_query: Option<String>,
     ) {
         // **`..` を書かない。** 状態を足すと、ここで書くまでコンパイルが通らない
         // ——この網羅パターンが write 側の対称更新漏れのガードである。
@@ -320,11 +321,13 @@ impl IncrementalCache {
             prev_candidates,
             prev_mode,
             prev_kana_query,
+            prev_path_query,
         } = self;
         *prev_query = norm_query;
         *prev_candidates = candidates;
         *prev_mode = Some(mode);
         *prev_kana_query = kana_query;
+        *prev_path_query = path_query;
     }
 }
 
@@ -363,18 +366,21 @@ impl SearchEngine {
 
         // Phase 4: incremental search — クエリが前回クエリの単調拡張でモードが不変の
         // とき、前回のマッチ候補を再利用する。
-        // 述語（no-dot→dot / kana 単調性 / caches_candidates）と前回状態の read は
+        // 述語（no-dot→dot / kana 単調性 / path 単調性）と前回状態の read は
         // IncrementalCache::can_reuse に集約する。
         let use_incremental = self.incremental_cache.can_reuse(&plan, mode);
 
-        // 次回のために全一致 index を集めるか（write 側の時制）。read 側と同じ述語を通す
-        // ——読み手が居ないクエリで集めない根拠は IncrementalCache::caches_candidates の doc。
-        // Copy な bool としてクロージャに move する（kana_available と同じイディオム）。
-        let collect_candidates = IncrementalCache::caches_candidates(&plan);
+        // 次回のために集める全一致 index の上限（IncrementalCache::candidate_cap）。
+        let collect_cap = IncrementalCache::candidate_cap(&plan, self.entries.len());
+        // 葉をまたいで集めた件数を数え合わせ（COLLECT_TALLY_STEP）、上限を超えたと分かった葉から
+        // 集めるのをやめる。上限の無いクエリ（非パス）では数え合わせない（共有の読みを一致ごとに
+        // 乗せない）。
+        let shared_tally = collect_cap != usize::MAX;
+        let collected = AtomicUsize::new(0);
+        let collected = &collected;
 
         // 再利用しない検索は添字を範囲のまま走査する。`Vec<usize>` へ集めると全件ぶんの確保と
-        // 書き込みが全件走査のたびに乗る（パスクエリが再利用しない理由は
-        // `IncrementalCache::caches_candidates`）。
+        // 書き込みが全件走査のたびに乗る。
         //
         // **走査は 1 つの型のまま行う**——再利用時も範囲を回し、`map` の中で前回候補へ読み替える。
         // 再利用と全件で別の並列イテレータ（`rayon::iter::Either`）を組む形は、全規模で
@@ -419,24 +425,45 @@ impl SearchEngine {
         // 葉は `with_min_len` ゆえ、分割されれば候補をこの件数以上持ち、分割されなければ候補の
         // 全件が 1 枚に入る。ゆえに予約は葉の候補数を超えない。
         let leaf_reserve = MIN_PAR_CANDIDATES.min(candidate_count);
-        let (top_k, all_match_indices): (TopK, Vec<usize>) = (0..candidate_count)
+        let (top_k, all_match_indices, _): (TopK, Vec<usize>, bool) = (0..candidate_count)
             .into_par_iter()
             .map(|j| reused.map_or(j, |c| c[j]))
             .with_min_len(MIN_PAR_CANDIDATES)
             .fold(
-                || (TopK::new(max_results), Vec::<usize>::new()),
-                |(mut top_k, mut local_matches), i| {
+                || (TopK::new(max_results), Vec::<usize>::new(), false),
+                |(mut top_k, mut local_matches, mut overflowed), i| {
                     // スコアリング本体は score_one_entry に委譲する（bitmask pre-filter →
                     // name/file_name/kana/path スコア → 履歴ブースト → ScoredEntry 構築）。
                     // Some ⟺ マッチ成立。local_matches.push(i) は top-k 採否とは独立に
                     // 行い、top-k から落ちた一致も incremental cache に残す（縮小を防ぐ）。
-                    // **収集そのものは collect_candidates が条件づける**（#1070）——
-                    // 再利用されえないクエリで集めないだけであり、top_k.push は影響を受けない
-                    // ので結果は 1 件も変わらない（IncrementalCache::caches_candidates の doc）。
+                    // **収集は上限（collect_cap）を超えたと分かったら、集めた分を全部捨てて止める**
+                    // （#1669・IncrementalCache::candidate_cap）。top_k.push は影響を受けないので結果は
+                    // 変わらない。**一部だけ残してはならない**——次の打鍵がそれを使い回し、残りの一致を落とす。
                     if let Some(scored) =
                         self.score_one_entry(i, &plan, mode, kana_available, &history, options)
                     {
-                        if collect_candidates {
+                        if !overflowed && local_matches.len() >= collect_cap {
+                            overflowed = true;
+                            local_matches = Vec::new();
+                        }
+                        // 葉をまたいで集めた件数を、`COLLECT_TALLY_STEP` 件ごとに数え合わせる。
+                        // 数えた件数は一致の件数を超えない（足す時点で、その葉で刻みの件数ぶん一致している）
+                        // ので、上限を超えたと見たら本当に超えている。逆に、刻みのぶん遅れて気づくので、
+                        // 上限を少し超えて集めてから捨てることはある。
+                        // ほかの葉が上限を超えたと数えていれば、この葉も集めない。
+                        if !overflowed
+                            && shared_tally
+                            && (collected.load(Ordering::Relaxed) > collect_cap
+                                || (local_matches.len() % COLLECT_TALLY_STEP
+                                    == COLLECT_TALLY_STEP - 1
+                                    && collected.fetch_add(COLLECT_TALLY_STEP, Ordering::Relaxed)
+                                        + COLLECT_TALLY_STEP
+                                        > collect_cap))
+                        {
+                            overflowed = true;
+                            local_matches = Vec::new();
+                        }
+                        if !overflowed {
                             // 容量 0 から倍々で伸ばすと葉ごとに十数回確保する。一致が少ない
                             // 葉でも、予約は同じ大きさで取る（大きさは `leaf_reserve` の上のコメント）。
                             if local_matches.capacity() == 0 {
@@ -447,24 +474,33 @@ impl SearchEngine {
                         top_k.push(scored);
                     }
 
-                    (top_k, local_matches)
+                    (top_k, local_matches, overflowed)
                 },
             )
             // identity を渡すと、葉ごとに `TopK::new` と、葉の一致を空の `Vec` へ写す確保が乗る。
             // 葉は 1 枚以上できるので `None` は来ないが、来ても空の結果になる。
-            .reduce_with(|(mut a_top, mut a_matches), (b_top, b_matches)| {
-                a_top.merge(b_top);
-                // 左辺に一致が無ければ右辺をそのまま使う——新しく確保して写すと、identity を
-                // 外して消した写しが join の側に戻る。並びは変わらない（左辺は空である）。
-                if a_matches.is_empty() {
-                    a_matches = b_matches;
-                } else {
-                    a_matches.reserve_exact(b_matches.len());
-                    a_matches.extend(b_matches);
-                }
-                (a_top, a_matches)
-            })
-            .unwrap_or_else(|| (TopK::new(max_results), Vec::new()));
+            .reduce_with(
+                |(mut a_top, mut a_matches, a_over), (b_top, b_matches, b_over)| {
+                    a_top.merge(b_top);
+                    if a_over
+                        || b_over
+                        || a_matches.len() + b_matches.len() > collect_cap
+                        || (shared_tally && collected.load(Ordering::Relaxed) > collect_cap)
+                    {
+                        return (a_top, Vec::new(), true);
+                    }
+                    // 左辺に一致が無ければ右辺をそのまま使う——新しく確保して写すと、identity を
+                    // 外して消した写しが join の側に戻る。並びは変わらない（左辺は空である）。
+                    if a_matches.is_empty() {
+                        a_matches = b_matches;
+                    } else {
+                        a_matches.reserve_exact(b_matches.len());
+                        a_matches.extend(b_matches);
+                    }
+                    (a_top, a_matches, false)
+                },
+            )
+            .unwrap_or_else(|| (TopK::new(max_results), Vec::new(), false));
 
         // top_k は self（lower_names / entries）を借用しているため、先に所有 SearchResult へ
         // 変換して借用を終わらせてから incremental cache を write する
@@ -472,13 +508,14 @@ impl SearchEngine {
         let results = top_k.into_results(&self.entries);
 
         // write: can_reuse が read する全状態を IncrementalCache::update で対にして更新する。
-        // all_match_indices は top-k から落ちた一致も含む全件（ただし collect_candidates が
-        // 偽のクエリでは空。#1070）。
+        // all_match_indices は top-k から落ちた一致も含む全件（ただし collect_cap を超えた
+        // クエリでは空。#1669）。
         self.incremental_cache.update(
             plan.norm_query.into_owned(),
             all_match_indices,
             mode,
             plan.kana_query,
+            plan.path_query,
         );
 
         results

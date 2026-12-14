@@ -141,7 +141,7 @@ fn incremental_search_no_dot_to_dot_falls_back_to_full_scan() {
     );
 }
 
-/// パスクエリの収集停止（#1070）を突くための 2 件 fixture。
+/// 非パス → パスの遷移（#1070・#1669）を突くための 2 件 fixture。
 ///
 /// - `Chrome` — クエリ `"c"` に**名前で**マッチする。`target_path` は `D:` 配下ゆえ
 ///   `"c:\"` には**マッチしない**
@@ -164,24 +164,59 @@ fn path_drift_entries() -> Vec<AppEntry> {
     ]
 }
 
+/// パスクエリでも、一致が上限（`IncrementalCache::candidate_cap`）以下なら全一致 index を集める
+/// （#1669）。集めないと、伸ばした打鍵で前回の候補を使い回せない。
 #[test]
-fn path_query_leaves_the_incremental_candidates_empty() {
-    // #1070 の新しい不変条件そのもの: パス区切りを含むクエリでは全一致 index を集めない。
+fn path_query_collects_candidates_up_to_the_cap() {
     let mut engine = SearchEngine::new(path_drift_entries());
     let h = empty_history();
 
     let results = engine.search("c:\\", 8, &h, SearchMode::Fuzzy);
 
-    // マッチ 0 件では「空」が自明に成立して述語反転の変異を検出できない。
-    // 収集が起きたなら非空になる状態であることを先に固定する。
     assert_eq!(
         results.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
         vec!["Zephyr"],
-        "パスクエリは Zephyr にマッチする（収集が起きれば候補は非空になる状態）"
+        "パスクエリは Zephyr にだけマッチする"
+    );
+    let cap = engine.entries.len() / PATH_CANDIDATE_CAP_DIV;
+    assert!(
+        results.len() <= cap,
+        "一致 {} 件が上限 {cap} 件以下である前提を固定する",
+        results.len()
+    );
+    assert_eq!(
+        engine.incremental_cache.prev_candidates,
+        vec![1],
+        "一致が上限以下のパスクエリで、全一致 index を集めていない"
+    );
+}
+
+/// 一致が上限（`IncrementalCache::candidate_cap`）を超えたパスクエリでは、全一致 index を集めない
+/// （#1669）。上限を超えても集めると、ほぼ全件が当たる `c:\` で集める費用が乗る。
+#[test]
+fn path_query_leaves_the_incremental_candidates_empty_over_the_cap() {
+    let mut entries = path_drift_entries();
+    entries.push(AppEntry {
+        name: "Yak".to_string(),
+        target_path: "C:\\tools\\yak.lnk".to_string(),
+        is_folder: false,
+    });
+    let mut engine = SearchEngine::new(entries);
+    let h = empty_history();
+
+    let results = engine.search("c:\\", 8, &h, SearchMode::Fuzzy);
+
+    // 一致が上限以下だと、集めて非空になる。上限を超える状態であることを先に固定する。
+    let cap = engine.entries.len() / PATH_CANDIDATE_CAP_DIV;
+    assert_eq!(results.len(), 2, "Zephyr と Yak の 2 件が当たる");
+    assert!(
+        results.len() > cap,
+        "一致 {} 件が上限 {cap} 件を超える前提を固定する",
+        results.len()
     );
     assert!(
         engine.incremental_cache.prev_candidates.is_empty(),
-        "パスクエリでは candidate index を収集しない（読み手 can_reuse が !has_path_sep を要求するため）"
+        "一致が上限を超えたパスクエリで、candidate index を集めた"
     );
 }
 
@@ -206,11 +241,11 @@ fn non_path_query_still_populates_the_incremental_candidates() {
 
 #[test]
 fn path_query_results_are_identical_to_a_fresh_engine() {
-    // read 側（can_reuse）だけ述語を落とすドリフトを検出する唯一の形。
+    // read 側（can_reuse）の path_monotonic が非パス → パスの遷移を通してしまうドリフトを検出する。
     // 打鍵列 "c" → "c:\" は can_reuse の他条件（prev_mode 一致 / prev_candidates 非空 /
-    // starts_with / dot 単調性 / kana 単調性）を**全部満たす**ため、has_path_sep だけが
-    // 分岐点になる。既存の path_match_incremental_cache_monotonic は 2 打鍵ともパスクエリで、
-    // 2 回目は自分自身の has_path_sep で必ず落ちるのでこの差を見ない。
+    // starts_with / dot 単調性 / kana 単調性）を**全部満たす**ため、path_monotonic の
+    // (Some, None) だけが分岐点になる。2 打鍵ともパスクエリの列（path_match_incremental_cache_monotonic）
+    // はこの遷移を通らないので、この差を見ない。
     let mut engine = SearchEngine::new(path_drift_entries());
     let h = empty_history();
 
@@ -232,6 +267,205 @@ fn path_query_results_are_identical_to_a_fresh_engine() {
     assert_eq!(
         inc, expected,
         "非パス → パスの遷移でも、結果は新品 engine と順序込みで一致する"
+    );
+}
+
+/// パスクエリで前回の候補を使い回す（#1669）試験の索引。区切りの種類・NFC と NFD・連続スペース・
+/// 大文字の Σ・`¥` が読む `\` を混ぜ、rayon の分割（`MIN_PAR_CANDIDATES`）と収集の上限
+/// （`IncrementalCache::candidate_cap`）を跨ぐ件数にする。
+fn path_reuse_entries() -> Vec<AppEntry> {
+    let dirs = [
+        "C:\\Users\\fine\\Docs",
+        "C:\\Users\\fine\\Desktop",
+        "C:\\Program Files\\App",
+        "C:\\My  Tools",
+        "D:\\caf\u{e9}\\x",
+        "D:\\cafe\u{301}\\y",
+        // 結合文字を足す前の `d:\cafe` に当たる対照（無いと前回の候補が空で、使い回しが起きない）。
+        "D:\\cafe\\w",
+        "C:\\\u{3a3}\u{391}\u{3a3}\\s",
+        "C:/Users/fine/slash",
+        "E:\\\u{600}\\z",
+    ];
+    let names = [
+        "chrome",
+        "code",
+        "users",
+        "Docs",
+        "caf\u{e9}",
+        "tool",
+        "\u{600}x",
+    ];
+    (0..3 * MIN_PAR_CANDIDATES)
+        .map(|i| {
+            let dir = dirs[i * dirs.len() / (3 * MIN_PAR_CANDIDATES)];
+            let name = names[i % names.len()];
+            AppEntry {
+                name: format!("{name} {i}"),
+                target_path: format!("{dir}\\f{}\\{name}{i}.lnk", i % 5),
+                is_folder: i % 7 == 0,
+            }
+        })
+        .collect()
+}
+
+/// パスクエリを 1 文字ずつ伸ばし・縮め・モードを替える列で、どの打鍵の結果も前回の状態を
+/// 持たない engine と順序込みで一致する（#1669・`SPEC.md`「4.2.1」）。
+///
+/// 再利用が 1 度も起きなければ空虚に緑になるので、パスクエリで `can_reuse` が真だった打鍵を
+/// 数えて 0 でないことを固定する。
+#[test]
+fn path_query_reuse_matches_a_fresh_engine_on_every_keystroke() {
+    use crate::search::query_plan::prepare_query_plan;
+    let targets = [
+        "c:\\users\\fine\\docs\\f1",
+        "C:/Users/fine/",
+        "c:\u{a5}users\u{a5}fine",
+        "d:\\cafe\u{301}\\y",
+        "d:\\caf\u{e9}\\x\\f2",
+        "c:\\my  tools\\f3",
+        "c:\\my tools",
+        "\\program files\\app\\",
+        "c:\\users\\fine\\ docs",
+        "c:\\\u{3c3}\u{3b1}\u{3c3}\\s",
+        "\u{600}\\z",
+        "chrome\\",
+        "users\\fine/slash\\",
+        "c:\\users\\fine\\docs\\f1.lnk",
+    ];
+    let h = empty_history();
+    let mut reused = 0usize;
+    let pool = pool_of(4);
+    for migemo in [false, true] {
+        let options = SearchOptions {
+            migemo_enabled: migemo,
+            migemo_min_chars: 2,
+            ..SearchOptions::default()
+        };
+        let mut engine = SearchEngine::new_with_migemo(path_reuse_entries(), migemo);
+        let mut fresh = SearchEngine::new_with_migemo(path_reuse_entries(), migemo);
+        for mode in [SearchMode::Prefix, SearchMode::Substring, SearchMode::Fuzzy] {
+            for target in targets {
+                let chars: Vec<char> = target.chars().collect();
+                // 伸ばして、半分まで縮めて、また伸ばす。
+                let lens = (1..=chars.len())
+                    .chain((chars.len() / 2..chars.len()).rev())
+                    .chain(chars.len() / 2 + 1..=chars.len());
+                for len in lens {
+                    let query: String = chars[..len].iter().collect();
+                    if let Some(plan) = prepare_query_plan(&query, mode, &options)
+                        && plan.path_query.is_some()
+                        && engine.incremental_cache.can_reuse(&plan, mode)
+                    {
+                        reused += 1;
+                    }
+                    // 上位だけでなく一致の全体を比べる（使い回しで下位の一致が落ちても見える）。
+                    let all = engine.entries.len();
+                    let got =
+                        pool.install(|| engine.search_with_options(&query, all, &h, mode, options));
+                    fresh.incremental_cache = Default::default();
+                    let want = fresh.search_with_options(&query, all, &h, mode, options);
+                    let pairs = |rs: &[SearchResult]| -> Vec<(String, String)> {
+                        rs.iter()
+                            .map(|r| (r.name.clone(), r.path.clone()))
+                            .collect()
+                    };
+                    assert_eq!(
+                        pairs(&got),
+                        pairs(&want),
+                        "{mode:?} migemo={migemo} {query:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        reused > 0,
+        "パスクエリで前回の候補を 1 度も使い回さなかった"
+    );
+}
+
+/// 上限の超過の判定を 1 か所ずつ外す変異を突く索引（#1669）。`inside(i)` のエントリだけが `C:\aaa` の下に
+/// あり、残りは `D:\` の下にある。`n` は `with_min_len(MIN_PAR_CANDIDATES)` で葉が 2 枚に割れる規模にする。
+fn cap_probe_entries(n: usize, inside: impl Fn(usize) -> bool) -> Vec<AppEntry> {
+    (0..n)
+        .map(|i| AppEntry {
+            name: format!("e{i}"),
+            target_path: if inside(i) {
+                format!("C:\\aaa\\e{i}.lnk")
+            } else {
+                format!("D:\\other\\e{i}.lnk")
+            },
+            is_folder: false,
+        })
+        .collect()
+}
+
+/// 1 枚の葉だけが上限を超えたとき、reduce が超過を根まで伝える（#1669）。
+///
+/// 回帰テスト: 右の葉が上限に達して集めた分を捨てても、reduce が葉の超過の印を落とすと、根は左の葉の
+/// 一致だけを候補に残す。次の打鍵はその一部の候補を使い回し、右の葉の一致を取りこぼす。左の葉の一致は
+/// 少なく、葉の間の数え合わせ（共有の件数）は上限を超えない（右の葉は上限ちょうどで止まる）ので、
+/// 超過を伝えるのは葉の印だけである。
+#[test]
+fn path_query_reduce_propagates_one_leaf_overflow() {
+    let n = 2 * MIN_PAR_CANDIDATES + 1;
+    // 左の葉 [0, MIN_PAR_CANDIDATES) では先頭の 10 件だけ、右の葉では全件が `C:\aaa` の下にある。
+    let entries = || cap_probe_entries(n, |i| !(10..MIN_PAR_CANDIDATES).contains(&i));
+    let cap = n / PATH_CANDIDATE_CAP_DIV;
+    assert!(
+        n - MIN_PAR_CANDIDATES > cap,
+        "右の葉の一致が上限を超える前提を固定する"
+    );
+    let h = empty_history();
+    for threads in [1, 4] {
+        let pool = pool_of(threads);
+        let mut engine = SearchEngine::new(entries());
+        let _ = pool.install(|| engine.search("c:\\", n, &h, SearchMode::Substring));
+        let got = pool.install(|| engine.search("c:\\a", n, &h, SearchMode::Substring));
+        let mut fresh = SearchEngine::new(entries());
+        let want = fresh.search("c:\\a", n, &h, SearchMode::Substring);
+        assert_eq!(
+            want.len(),
+            n - MIN_PAR_CANDIDATES + 10,
+            "fixture の一致件数"
+        );
+        assert_eq!(
+            got.len(),
+            want.len(),
+            "threads={threads}: 葉の超過が根へ伝わらず、一部の候補を使い回した"
+        );
+    }
+}
+
+/// どの葉も上限を超えないが、合わせると超えるとき、reduce が集めた分を捨てる（#1669）。
+///
+/// 回帰テスト: reduce が合計の判定を落とすと、上限を超えた候補を次の打鍵まで持つ（結果は変わらないが、
+/// 集める上限の仕様が破れる）。葉ごとの一致は数え合わせの刻みで切り捨てると合わせて上限ちょうどになり、
+/// 共有の件数では超過が見えない。
+#[test]
+fn path_query_reduce_drops_candidates_when_leaves_sum_over_the_cap() {
+    let n = 2 * MIN_PAR_CANDIDATES;
+    let per_leaf = MIN_PAR_CANDIDATES * 3 / 5;
+    let entries = cap_probe_entries(n, |i| i % MIN_PAR_CANDIDATES < per_leaf);
+    let cap = n / PATH_CANDIDATE_CAP_DIV;
+    assert!(
+        per_leaf <= cap && 2 * per_leaf > cap,
+        "葉ごとは上限以下、合わせると超える前提"
+    );
+    assert!(
+        2 * (per_leaf / COLLECT_TALLY_STEP * COLLECT_TALLY_STEP) <= cap,
+        "数え合わせでは超過が見えない前提"
+    );
+    let h = empty_history();
+    let mut engine = SearchEngine::new(entries);
+    let results = pool_of(1).install(|| engine.search("c:\\", n, &h, SearchMode::Substring));
+    assert_eq!(results.len(), 2 * per_leaf, "fixture の一致件数");
+    assert!(
+        engine.incremental_cache.prev_candidates.is_empty(),
+        "一致 {} 件が上限 {cap} を超えたのに、{} 件の候補を持った",
+        results.len(),
+        engine.incremental_cache.prev_candidates.len()
     );
 }
 
@@ -301,11 +535,11 @@ fn split_search_keeps_candidates_capacity_close_to_length() {
     );
 }
 
-/// 分割が起きる規模のパスクエリで、前回候補を確保しない。
+/// 分割が起きる規模で一致が上限を超えたパスクエリで、前回候補の容量を残さない。
 ///
-/// 回帰テスト: パスクエリは前回候補を集めない（#1070・`IncrementalCache::caches_candidates`）。
-/// 葉の予約（#1280）を収集の条件の外へ出すと、集めないのに葉ごとに確保し、その容量が空の
-/// `prev_candidates` として次の打鍵まで残る。検索結果は変わらず、パスクエリを打つ確保の検知器
+/// 回帰テスト: 一致が上限（`IncrementalCache::candidate_cap`）を超えたパスクエリは前回候補を
+/// 集めない（#1070・#1669）。捨てるときに容量を残すか、葉の予約（#1280）を収集の条件の外へ出すと、
+/// 集めないのに確保し、その容量が空の `prev_candidates` として次の打鍵まで残る。検索結果は変わらず、パスクエリを打つ確保の検知器
 /// （`tests/search_allocations.rs` の `path_query_full_scan_does_not_allocate_per_entry`）も、この誤りを
 /// 入れて緑のままだった（#1280 の変異注入）。ゆえに容量で見る。
 #[test]

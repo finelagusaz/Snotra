@@ -533,7 +533,8 @@ try {
   }
 
   # --- パスクエリ打鍵（#1004）----------------------------------------------
-  # `c:\` は has_path_sep が真になり incremental cache が無効化される＝全件走査の経路。
+  # `c:` → `c:\` は非パス → パスの遷移で、前回の候補を使い回さない＝全件走査の経路（#1669 から、
+  # パスクエリを伸ばした打鍵は前回の候補を使い回す。初めて区切りを打った打鍵は使い回さない）。
   # 打鍵から結果までの区間は egui_input:changed → egui_search:settled で切れるが、
   # その所要を判定する不変条件は無い（SnotraTraceInvariants.psm1 の一覧に載っていない）。
   # 下の Ctrl+H ブロックが「3 文字になった」ことの根拠に読むので、ブロックが走らない経路でも定義しておく。
@@ -544,7 +545,7 @@ try {
   if ($failures.Count -eq 0 -and $resultsChecked) {
     # 先行の 1 文字クエリが入力欄に残っているため、消してから打鍵する（results 検査の再注入前と
     # 同じ Backspace の作法）。送らないと "c" が残ったまま "c:\" ではなく
-    # "cc:\" 相当になり、全件走査の経路（has_path_sep）に正しく入らない。
+    # "cc:\" 相当になり、区切りを打つ打鍵で全件走査の経路に正しく入らない。
     Send-KeyTap -VirtualKey $VK_BACK
     Start-Sleep -Milliseconds 50
 
@@ -556,7 +557,7 @@ try {
     Start-Sleep -Milliseconds 300              # 全件走査 + 採り込みの完了を待つ
 
     # **打鍵が入ったことを観測する。** 固定 sleep だけで済ませると、3 キーのどれかが
-    # 落ちても $failures が増えず沈黙する。とくに `\` が落ちると has_path_sep が偽のまま
+    # 落ちても $failures が増えず沈黙する。とくに `\` が落ちると区切りの無いクエリのまま
     # incremental cache の経路に落ち、**全件走査を一度も叩かずに緑を返す**。既存 3 ブロック
     # （hotkey / 1 文字クエリ / Escape）が例外なく観測を持つのと同じ理由である。
     # `after_chars -eq 3` は 3 キーすべてが入ったことの証拠——Backspace で空にしてから

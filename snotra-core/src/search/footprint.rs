@@ -290,6 +290,7 @@ impl super::IncrementalCache {
             // `Option<SearchMode>` はヒープを持たない。
             prev_mode: _,
             prev_kana_query,
+            prev_path_query,
         } = self;
 
         let mut row = FootprintRow::empty("incremental_cache（前回クエリ・候補）");
@@ -298,6 +299,7 @@ impl super::IncrementalCache {
             prev_query.capacity(),
             prev_candidates.capacity() * std::mem::size_of::<usize>(),
             prev_kana_query.as_ref().map_or(0, String::capacity),
+            prev_path_query.as_ref().map_or(0, String::capacity),
         ] {
             row.bytes += bytes;
             row.blocks += usize::from(bytes > 0);

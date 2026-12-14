@@ -176,7 +176,13 @@ fn path_query_collects_candidates_up_to_the_cap() {
     assert_eq!(
         results.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
         vec!["Zephyr"],
-        "パスクエリは Zephyr にだけマッチする（一致 1 件は 2 件の索引の上限以下）"
+        "パスクエリは Zephyr にだけマッチする"
+    );
+    let cap = engine.entries.len() / PATH_CANDIDATE_CAP_DIV;
+    assert!(
+        results.len() <= cap,
+        "一致 {} 件が上限 {cap} 件以下である前提を固定する",
+        results.len()
     );
     assert_eq!(
         engine.incremental_cache.prev_candidates,
@@ -201,10 +207,12 @@ fn path_query_leaves_the_incremental_candidates_empty_over_the_cap() {
     let results = engine.search("c:\\", 8, &h, SearchMode::Fuzzy);
 
     // 一致が上限以下だと、集めて非空になる。上限を超える状態であることを先に固定する。
-    assert_eq!(
-        results.len(),
-        2,
-        "3 件の索引で 2 件が当たる（上限 1 件を超える）前提を固定する"
+    let cap = engine.entries.len() / PATH_CANDIDATE_CAP_DIV;
+    assert_eq!(results.len(), 2, "Zephyr と Yak の 2 件が当たる");
+    assert!(
+        results.len() > cap,
+        "一致 {} 件が上限 {cap} 件を超える前提を固定する",
+        results.len()
     );
     assert!(
         engine.incremental_cache.prev_candidates.is_empty(),
@@ -351,10 +359,12 @@ fn path_query_reuse_matches_a_fresh_engine_on_every_keystroke() {
                     {
                         reused += 1;
                     }
+                    // 上位だけでなく一致の全体を比べる（使い回しで下位の一致が落ちても見える）。
+                    let all = engine.entries.len();
                     let got =
-                        pool.install(|| engine.search_with_options(&query, 20, &h, mode, options));
+                        pool.install(|| engine.search_with_options(&query, all, &h, mode, options));
                     fresh.incremental_cache = Default::default();
-                    let want = fresh.search_with_options(&query, 20, &h, mode, options);
+                    let want = fresh.search_with_options(&query, all, &h, mode, options);
                     let pairs = |rs: &[SearchResult]| -> Vec<(String, String)> {
                         rs.iter()
                             .map(|r| (r.name.clone(), r.path.clone()))

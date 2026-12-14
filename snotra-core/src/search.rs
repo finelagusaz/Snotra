@@ -450,15 +450,20 @@ impl SearchEngine {
                         // 数えた件数は一致の件数を超えない（足す時点で、その葉で刻みの件数ぶん一致している）
                         // ので、上限を超えたと見たら本当に超えている。逆に、刻みのぶん遅れて気づくので、
                         // 上限を少し超えて集めてから捨てることはある。
-                        // ほかの葉が上限を超えたと数えていれば、この葉も集めない。
+                        // ほかの葉が上限を超えたと数えていれば、この葉も集めない。それを知るのは、
+                        // 刻みで足すとき（`fetch_add` の戻り値がほかの葉の分を含む）と、葉の最初の一致
+                        // （予約の前）だけである。一致ごとには読まない——ほかの葉が刻みで書く共有の
+                        // 件数を、全件が当たるクエリで一致ごとに読むことになる。
                         if !overflowed
                             && shared_tally
-                            && (collected.load(Ordering::Relaxed) > collect_cap
-                                || (local_matches.len() % COLLECT_TALLY_STEP
-                                    == COLLECT_TALLY_STEP - 1
+                            && if local_matches.is_empty() {
+                                collected.load(Ordering::Relaxed) > collect_cap
+                            } else {
+                                local_matches.len() % COLLECT_TALLY_STEP == COLLECT_TALLY_STEP - 1
                                     && collected.fetch_add(COLLECT_TALLY_STEP, Ordering::Relaxed)
                                         + COLLECT_TALLY_STEP
-                                        > collect_cap))
+                                        > collect_cap
+                            }
                         {
                             overflowed = true;
                             local_matches = Vec::new();

@@ -50,6 +50,12 @@ const PATH_CANDIDATE_CAP_DIV: usize = 2;
 /// 集めた件数を、rayon の葉の間で共有の数へ足し合わせる（数え合わせる）刻み（#1669）。
 /// 葉ごとの上限だけでは、上限を超えたと分かるのが根の reduce まで遅れる。
 const COLLECT_TALLY_STEP: usize = 64;
+/// 葉の間で数え合わせる件数。**キャッシュ線を 1 本で占める**（128 B は隣の線を一緒に取る
+/// プリフェッチまで含めた幅）。ほかの値と線を分け合うと、葉が刻みで `fetch_add` するたびに、
+/// その値を読むほかの葉がミスする（額は `PERFORMANCE.md`「採用: 数え合わせの件数を、ほかの値と
+/// 線を分け合わない場所に置く」）。
+#[repr(align(128))]
+struct CollectTally(AtomicUsize);
 
 /// 検索エンジン内部で使うマッチ方式のドメイン enum。
 ///
@@ -376,8 +382,8 @@ impl SearchEngine {
         // 集めるのをやめる。上限の無いクエリ（非パス）では数え合わせない（共有の読みを一致ごとに
         // 乗せない）。
         let shared_tally = collect_cap != usize::MAX;
-        let collected = AtomicUsize::new(0);
-        let collected = &collected;
+        let collected = CollectTally(AtomicUsize::new(0));
+        let collected = &collected.0;
 
         // 再利用しない検索は添字を範囲のまま走査する。`Vec<usize>` へ集めると全件ぶんの確保と
         // 書き込みが全件走査のたびに乗る。
@@ -450,15 +456,20 @@ impl SearchEngine {
                         // 数えた件数は一致の件数を超えない（足す時点で、その葉で刻みの件数ぶん一致している）
                         // ので、上限を超えたと見たら本当に超えている。逆に、刻みのぶん遅れて気づくので、
                         // 上限を少し超えて集めてから捨てることはある。
-                        // ほかの葉が上限を超えたと数えていれば、この葉も集めない。
+                        // ほかの葉が上限を超えたと数えていれば、この葉も集めない。それを知るのは、
+                        // 刻みで足すとき（`fetch_add` の戻り値がほかの葉の分を含む）と、葉の最初の一致
+                        // （予約の前）だけである。一致ごとには読まない——ほかの葉が刻みで書く共有の
+                        // 件数を、全件が当たるクエリで一致ごとに読むことになる。
                         if !overflowed
                             && shared_tally
-                            && (collected.load(Ordering::Relaxed) > collect_cap
-                                || (local_matches.len() % COLLECT_TALLY_STEP
-                                    == COLLECT_TALLY_STEP - 1
+                            && if local_matches.is_empty() {
+                                collected.load(Ordering::Relaxed) > collect_cap
+                            } else {
+                                local_matches.len() % COLLECT_TALLY_STEP == COLLECT_TALLY_STEP - 1
                                     && collected.fetch_add(COLLECT_TALLY_STEP, Ordering::Relaxed)
                                         + COLLECT_TALLY_STEP
-                                        > collect_cap))
+                                        > collect_cap
+                            }
                         {
                             overflowed = true;
                             local_matches = Vec::new();

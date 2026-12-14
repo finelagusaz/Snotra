@@ -123,6 +123,8 @@ fn load_engine(config: &Config) -> Engine {
 struct Tally {
     dispatches: usize,
     blocked: usize,
+    /// 塞がれた要求のうち、塞いだ直前の発行が trailing だったもの。
+    blocked_after_trailing: usize,
     wait_us: Vec<u64>,
     run_us: Vec<u64>,
     coalesced: usize,
@@ -182,7 +184,7 @@ fn run_schedule(
 
     let mut rng = Rng(seed);
     let seq = AtomicU64::new(0);
-    let mut sent: Vec<(u64, Instant)> = Vec::new();
+    let mut sent: Vec<(u64, Instant, bool)> = Vec::new(); // (seq, 送った時刻, trailing か)
     let mut finals: Vec<(u64, Instant)> = Vec::new(); // (その単語の最後の要求の seq, 最後の打鍵の時刻)
     for _ in 0..rounds {
         for word in WORDS {
@@ -203,7 +205,7 @@ fn run_schedule(
                     if deb.poll(deadline - last_key) {
                         let s = seq.fetch_add(1, Ordering::Relaxed) + 1;
                         let q: String = chars[..i].iter().collect();
-                        sent.push((s, Instant::now()));
+                        sent.push((s, Instant::now(), true));
                         req_tx.send(Req { seq: s, query: q }).unwrap();
                         last_seq = s;
                     }
@@ -214,7 +216,7 @@ fn run_schedule(
                 if deb.on_input(since_prev) {
                     let s = seq.fetch_add(1, Ordering::Relaxed) + 1;
                     let q: String = chars[..=i].iter().collect();
-                    sent.push((s, Instant::now()));
+                    sent.push((s, Instant::now(), false));
                     req_tx.send(Req { seq: s, query: q }).unwrap();
                     last_seq = s;
                 }
@@ -224,7 +226,7 @@ fn run_schedule(
             spin_until(deadline);
             if deb.poll(deadline - last_key) {
                 let s = seq.fetch_add(1, Ordering::Relaxed) + 1;
-                sent.push((s, Instant::now()));
+                sent.push((s, Instant::now(), true));
                 req_tx
                     .send(Req {
                         seq: s,
@@ -246,12 +248,17 @@ fn run_schedule(
         dispatches: sent.len(),
         ..Default::default()
     };
-    let sent_at = |s: u64| sent.iter().find(|(x, _)| *x == s).map(|(_, t)| *t).unwrap();
+    let sent_at = |s: u64| sent.iter().find(|(x, _, _)| *x == s).map(|(_, t, _)| *t).unwrap();
+    let was_trailing = |s: u64| sent.iter().any(|(x, _, tr)| *x == s && *tr);
     for d in &done {
         let w = d.started.saturating_duration_since(sent_at(d.seq)).as_micros() as u64;
         tally.wait_us.push(w);
         if w > 100 {
             tally.blocked += 1;
+            // 塞いだのは直前の発行（seq - 1）である。
+            if was_trailing(d.seq - 1) {
+                tally.blocked_after_trailing += 1;
+            }
         }
         tally.run_us.push((d.ended - d.started).as_micros() as u64);
         tally.coalesced += d.coalesced;
@@ -283,7 +290,7 @@ fn measure_overtake_while_typing() {
         base.search.migemo_enabled
     );
     println!(
-        "mode       median  disp  blocked  coal  wait_sum  wait_p95  wait_max  run_p50  run_max  final_p50  final_p95"
+        "mode       median  disp  blocked  b_tr  coal  wait_sum  wait_p95  wait_max  run_p50  run_max  final_p50  final_p95"
     );
     let modes: &[SearchModeConfig] = if fixed_us.is_some() {
         &[SearchModeConfig::Substring]
@@ -298,11 +305,12 @@ fn measure_overtake_while_typing() {
             let mut t = run_schedule(&engine, fixed_us, median, rounds, 0x1670_u64 ^ median as u64);
             let wait_sum: u64 = t.wait_us.iter().sum();
             println!(
-                "{:<10}{:>7}{:>6}{:>9}{:>6}{:>10}{:>10}{:>10}{:>9}{:>9}{:>11}{:>11}",
+                "{:<10}{:>7}{:>6}{:>9}{:>6}{:>6}{:>10}{:>10}{:>10}{:>9}{:>9}{:>11}{:>11}",
                 format!("{mode:?}"),
                 median,
                 t.dispatches,
                 t.blocked,
+                t.blocked_after_trailing,
                 t.coalesced,
                 wait_sum,
                 pct(&mut t.wait_us, 95),
@@ -314,5 +322,5 @@ fn measure_overtake_while_typing() {
             );
         }
     }
-    println!("（µs。blocked = 送ってから始まるまで 100 µs を超えた要求。coal = 畳まれて走らなかった要求）");
+    println!("（µs。blocked = 送ってから始まるまで 100 µs を超えた要求。b_tr = そのうち塞いだ直前の発行が trailing のもの。coal = 畳まれて走らなかった要求）");
 }

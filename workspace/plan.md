@@ -85,6 +85,10 @@
 - [x] `scripts/smoke-egui.ps1` のコメント
 - [x] `PERFORMANCE.md` に採用の節を足す
 
+## 検証とレビューのラウンド
+
+- ラウンド 1（eeaa7bed）: verify:tree green（A・E・F）。3a: /race-check 境界 1（collected）[安全]・/symmetric-check 取り違えの候補 1（update の kana/path 引数）を変異へ回した・/dry-check 重複 0。委譲: 指摘 High 2・Medium 2・Low 3・⚠️ 3、変異 9 本で生存 2（a: reduce の超過の伝播・c: reduce の合計判定）。直した: High-1 と Medium-2（変異 a・c を検知するテスト 2 本を足した）・Low-2（keystrokes の doc と見出しに include_path_env）。直さない（挙動を変えない）: High-2 の訳語「数え合わせ」・Medium-1（根で超過の印を捨てる形。葉が 1 枚なら fold が守り、変異 b は赤）・Low-1（PERFORMANCE.md の過去の節は歴史の記録）・Low-3（変異 h は reused > 0 で赤）。実地: keystrokes のフィルタが 1 本だけを選ぶことを確かめた
+
 ## 未確定（実装前に潰す）
 
 - [x] （裁定）上限の割る数 — 試作で DIV 2・4・8 を両機で測り、結果を示して問うた。問い: 「DIV 2 で製品化してよろしいでしょうか。」 回答: 「ok」（2026-12-14）

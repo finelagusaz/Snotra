@@ -375,6 +375,90 @@ fn path_query_reuse_matches_a_fresh_engine_on_every_keystroke() {
     );
 }
 
+/// 上限の超過の判定を 1 か所ずつ外す変異を突く索引（#1669）。`inside(i)` のエントリだけが `C:\aaa` の下に
+/// あり、残りは `D:\` の下にある。`n` は `with_min_len(MIN_PAR_CANDIDATES)` で葉が 2 枚に割れる規模にする。
+fn cap_probe_entries(n: usize, inside: impl Fn(usize) -> bool) -> Vec<AppEntry> {
+    (0..n)
+        .map(|i| AppEntry {
+            name: format!("e{i}"),
+            target_path: if inside(i) {
+                format!("C:\\aaa\\e{i}.lnk")
+            } else {
+                format!("D:\\other\\e{i}.lnk")
+            },
+            is_folder: false,
+        })
+        .collect()
+}
+
+/// 1 枚の葉だけが上限を超えたとき、reduce が超過を根まで伝える（#1669）。
+///
+/// 回帰テスト: 右の葉が上限に達して集めた分を捨てても、reduce が葉の超過の印を落とすと、根は左の葉の
+/// 一致だけを候補に残す。次の打鍵はその一部の候補を使い回し、右の葉の一致を取りこぼす。左の葉の一致は
+/// 少なく、葉の間の数え合わせ（共有の件数）は上限を超えない（右の葉は上限ちょうどで止まる）ので、
+/// 超過を伝えるのは葉の印だけである。
+#[test]
+fn path_query_reduce_propagates_one_leaf_overflow() {
+    let n = 2 * MIN_PAR_CANDIDATES + 1;
+    // 左の葉 [0, MIN_PAR_CANDIDATES) では先頭の 10 件だけ、右の葉では全件が `C:\aaa` の下にある。
+    let entries = || cap_probe_entries(n, |i| !(10..MIN_PAR_CANDIDATES).contains(&i));
+    let cap = n / PATH_CANDIDATE_CAP_DIV;
+    assert!(
+        n - MIN_PAR_CANDIDATES > cap,
+        "右の葉の一致が上限を超える前提を固定する"
+    );
+    let h = empty_history();
+    for threads in [1, 4] {
+        let pool = pool_of(threads);
+        let mut engine = SearchEngine::new(entries());
+        let _ = pool.install(|| engine.search("c:\\", n, &h, SearchMode::Substring));
+        let got = pool.install(|| engine.search("c:\\a", n, &h, SearchMode::Substring));
+        let mut fresh = SearchEngine::new(entries());
+        let want = fresh.search("c:\\a", n, &h, SearchMode::Substring);
+        assert_eq!(
+            want.len(),
+            n - MIN_PAR_CANDIDATES + 10,
+            "fixture の一致件数"
+        );
+        assert_eq!(
+            got.len(),
+            want.len(),
+            "threads={threads}: 葉の超過が根へ伝わらず、一部の候補を使い回した"
+        );
+    }
+}
+
+/// どの葉も上限を超えないが、合わせると超えるとき、reduce が集めた分を捨てる（#1669）。
+///
+/// 回帰テスト: reduce が合計の判定を落とすと、上限を超えた候補を次の打鍵まで持つ（結果は変わらないが、
+/// 集める上限の仕様が破れる）。葉ごとの一致は数え合わせの刻みで切り捨てると合わせて上限ちょうどになり、
+/// 共有の件数では超過が見えない。
+#[test]
+fn path_query_reduce_drops_candidates_when_leaves_sum_over_the_cap() {
+    let n = 2 * MIN_PAR_CANDIDATES;
+    let per_leaf = MIN_PAR_CANDIDATES * 3 / 5;
+    let entries = cap_probe_entries(n, |i| i % MIN_PAR_CANDIDATES < per_leaf);
+    let cap = n / PATH_CANDIDATE_CAP_DIV;
+    assert!(
+        per_leaf <= cap && 2 * per_leaf > cap,
+        "葉ごとは上限以下、合わせると超える前提"
+    );
+    assert!(
+        2 * (per_leaf / COLLECT_TALLY_STEP * COLLECT_TALLY_STEP) <= cap,
+        "数え合わせでは超過が見えない前提"
+    );
+    let h = empty_history();
+    let mut engine = SearchEngine::new(entries);
+    let results = pool_of(1).install(|| engine.search("c:\\", n, &h, SearchMode::Substring));
+    assert_eq!(results.len(), 2 * per_leaf, "fixture の一致件数");
+    assert!(
+        engine.incremental_cache.prev_candidates.is_empty(),
+        "一致 {} 件が上限 {cap} を超えたのに、{} 件の候補を持った",
+        results.len(),
+        engine.incremental_cache.prev_candidates.len()
+    );
+}
+
 #[test]
 fn incremental_search_empty_prev_candidates_falls_back() {
     let mut engine = SearchEngine::new(make_entries(&["Firefox", "Chrome"]));

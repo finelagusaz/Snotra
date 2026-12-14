@@ -496,7 +496,7 @@ fn measure_path_query_cost_across_settings() {
 /// 自分の候補を使い回した額になる。ここは 1 巡ごとに接頭辞にならないクエリを挟んで前回の状態を
 /// 切り、列を頭から打ち直して、打鍵ごとに 1 標本を採る。
 ///
-/// 構成は PATH マージありと実 config の `normal_mode` の 1 つだけである。
+/// 構成は実 config のとおり（`include_path_env` が真なら PATH を併合し、`normal_mode` もそのまま使う）の 1 つだけである。
 ///
 /// **撤去条件を持たない恒久の計測コードである。** パスクエリで前回の候補を使い回す効き（#1669）と、
 /// 集める上限（`IncrementalCache::candidate_cap`）の費用を測り直す入口である。
@@ -521,8 +521,8 @@ fn measure_path_query_keystrokes() {
     let mut engine = Engine::from_material(material, HistoryStore::load(), config.clone());
 
     println!(
-        "\n=== パスを 1 文字ずつ打つ列（実運用点・{n} 件・normal_mode = {:?}・migemo = {}）===",
-        config.search.normal_mode, config.search.migemo_enabled,
+        "\n=== パスを 1 文字ずつ打つ列（実運用点・{n} 件・normal_mode = {:?}・migemo = {}・include_path_env = {}）===",
+        config.search.normal_mode, config.search.migemo_enabled, config.search.include_path_env,
     );
     for target in [
         "c:\\users\\",

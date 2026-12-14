@@ -50,6 +50,12 @@ const PATH_CANDIDATE_CAP_DIV: usize = 2;
 /// 集めた件数を、rayon の葉の間で共有の数へ足し合わせる（数え合わせる）刻み（#1669）。
 /// 葉ごとの上限だけでは、上限を超えたと分かるのが根の reduce まで遅れる。
 const COLLECT_TALLY_STEP: usize = 64;
+/// 葉の間で数え合わせる件数。**キャッシュ線を 1 本で占める**（128 B は隣の線を一緒に取る
+/// プリフェッチまで含めた幅）。ほかの値と線を分け合うと、葉が刻みで `fetch_add` するたびに、
+/// その値を読むほかの葉がミスする（額は `PERFORMANCE.md`「採用: 数え合わせの件数を、ほかの値と
+/// 線を分け合わない場所に置く」）。
+#[repr(align(128))]
+struct CollectTally(AtomicUsize);
 
 /// 検索エンジン内部で使うマッチ方式のドメイン enum。
 ///
@@ -376,8 +382,8 @@ impl SearchEngine {
         // 集めるのをやめる。上限の無いクエリ（非パス）では数え合わせない（共有の読みを一致ごとに
         // 乗せない）。
         let shared_tally = collect_cap != usize::MAX;
-        let collected = AtomicUsize::new(0);
-        let collected = &collected;
+        let collected = CollectTally(AtomicUsize::new(0));
+        let collected = &collected.0;
 
         // 再利用しない検索は添字を範囲のまま走査する。`Vec<usize>` へ集めると全件ぶんの確保と
         // 書き込みが全件走査のたびに乗る。

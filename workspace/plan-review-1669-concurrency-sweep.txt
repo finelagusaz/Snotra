@@ -1,0 +1,48 @@
+計画レビュー（並行性・網羅性）対象: issue #1669
+対象: workspace/plan.md、試作 snotra-core/src/search.rs（candidate_cap / can_reuse / search_with_options の fold・reduce）
+
+結論: 並行性は、結果（一致集合・順位）を変える経路を見つけなかった。網羅性は、計画の「変更するファイル」に載っていない stale な記述が下に 6 か所ある。
+
+== 要対処 ==
+
+[網羅-1] snotra-core/src/search/tests/path.rs の 2 か所（計画は 1231 付近の 1 本だけを挙げる）
+  - path.rs:103-104「パス区切りを含むため incremental は無効化される（IncrementalCache::can_reuse の !has_path_sep ガード）」。can_reuse に !has_path_sep は無く、tool\ → tool\ed は接頭辞の拡張なので新挙動では再利用される。コメントが偽になる。テストの命題（fresh と一致）は残る。
+  - path.rs:165-168（path_match_incremental_disabled_avoids_accent_false_negative）「incremental 無効化により…」。cafe\ → café\ は path_query の実値が接頭辞にならず path_monotonic で落ちる、という機序へ直す。テスト名の "disabled" も実態と合わなくなる。
+
+[網羅-2] snotra-core/src/search.rs の IncrementalCache の doc（計画は can_reuse と update の doc だけ）
+  - search.rs:210「全 4 フィールドは Default …で初期化」。prev_path_query で 5 になった。数を書かず「全フィールド」へ。
+  - search.rs:306-310（update の doc）「残り 3 フィールド（prev_query / prev_mode / prev_kana_query）は条件づけない」。update は prev_path_query も無条件に書く（search.rs:332）ので列挙が 1 つ足りない。列挙をやめて「候補以外は条件づけない」にする。
+
+[網羅-3] docs/architecture.md の表・段落以外
+  - :297「`has_path_sep` はその両方を無効にする」と、その上の見出し「パスクエリだけが 2 つの絞り込みを同時に失う」が偽になる（incremental は失わない）。計画は :301 の表の行と :304 の段落だけを挙げる。見出しを直したら旧名で git grep する（governance-docs.md）。
+
+[網羅-4] .claude/rules/snotra-core-search.md:15 の括弧「has_path_sep との非互換」、:19 の「`has_dot`/`has_path_sep` に触れたら」。計画は見出しの参照だけを挙げる。:15 の語が偽になる。
+
+[網羅-5] scripts/smoke-egui.ps1 は :536 だけでなく :547 と :559 も「全件走査の経路（has_path_sep）」と書く。smoke は c → c: → c:\ と打つので c:\ への遷移は全件走査のままだが、:547・:559 の書きぶりが「パスクエリは常に全件走査」と読めるなら同じ変更で直す（セーフティネットのファイル。マージは合意してから）。
+
+[網羅-6] snotra-core/tests/path_query_cost.rs
+  - :196 のクエリ列のコメント「区切りを打った瞬間から全件走査」は、c:\ → c:\u 以降は絞られるので、frame_cost 側の列の説明として偽になりうる。
+  - :530「0 件の全件走査（…伸ばした先では前回の候補が空なので使い回さない）」は、0 件の後は空で再利用されないという意味でなら今も真だが、「パスだから使い回さない」と読める。意図を明示する。
+  計画は :4 と :167-173 だけを挙げる。
+
+== 軽微 ==
+
+[軽-1] 並行性の結論と、doc に足すとよい根拠
+  - collected への加算は、葉が自分で push する前に len % 64 == 63 のときだけ 64 を足す（search.rs:460-463）。足した時点で、その葉の 64 件目まで実際に一致しているので、collected は実際の一致数を超えない。ゆえに「collected > cap」は本当の超過で、Relaxed の読みが起こしうるのは超過の見落としだけ（結果は変わらず、捨てる時点が遅れる）。この 1 文を doc に足すとよい。
+  - top_k.push は上限の分岐の外にあり、reduce の a_top.merge(b_top) も早期 return の前にある。上限の判定は top-k に触れない。
+  - prev_candidates が一致集合の真部分集合になる経路は、見つからなかった。一致を落とす場所は fold の 2 か所と reduce の 1 か所で、いずれも空の Vec と overflowed = true を対で作る。reduce は a_over / b_over を必ず伝える。ゆえに根の Vec は、完全か空のどちらか。戻りの 3 つ目の bool は根で使わず捨てるが、空の Vec が「超過」を表すので足りる。分割されない（葉が 1 枚）場合も fold の判定だけで同じ。
+  - 順序: 添字つきの並列イテレータなので、reduce の左右は添字の順。a_matches.is_empty() のとき右辺を採る分岐も並びを変えない。
+  - 非決定性: 総数 > cap なら、どの葉も落とさなければ根の a+b が総数に等しいので、必ず空になる。総数 ≤ cap なら collected ≤ 総数 ≤ cap で数え合わせは発火しない。ゆえに「cap 以下は必ず集める・超えたら必ず空」はタイミングによらず決まり、path_query_collects_candidates_up_to_the_cap などのテストは不安定にならない。数え合わせが変えるのは、捨てる時点（費用）だけ。計画の不変条件の 2 つ目（超えたと分かった時点で捨てる）は正しい。
+
+[軽-2] 端: 上限 0（索引 1 件）では、最初の一致で len >= 0 が成り立ち集めない。結果は変わらない。非パスは usize::MAX で、len >= MAX も reduce の合計 > MAX も起きない。
+
+[軽-3] 計画の「非パスの費用は変えない」: 非パスでも fold の `local_matches.len() >= collect_cap` の比較が一致ごとに 1 回乗る。額は無視できるはずだが、断定するなら「非パスは測り直していない」と注記する。
+
+[軽-4] incremental.rs:184 と :211-213、:419-424 は、計画が直すテストの中にあるので範囲内。:150 の path_drift_entries の doc は c → c:\（path_query が None → Some）で全件走査に落ちる経路の検知器として今も真なので、直し不要。
+
+== 未検証 ==
+
+[未-1] 計画の「変異 3 種が赤になる」の 3 種が書かれていない。少なくとも (a) reduce の a_over || b_over を外す、(b) fold で overflowed 後も push を続ける、(c) reduce の合計判定を外す、を当てたかを確かめたい。(a) は cap を跨ぎ、かつ rayon が実際に分割する規模のテスト（SPLIT_FIXTURE_LEN 相当・pool_of(4)）が要る。incremental.rs:240 付近のテストがそれを満たすかは、実行して確かめていない。
+[未-2] 4 スレッドの実行で、reduce の左右の組み合わせ（a が空・b が超過など）の全部をテストが踏むかは未確認。
+[未-3] PERFORMANCE.md の冒頭などの現在形の要約に「パスクエリは毎打鍵全走査」があるかは、依頼どおり確かめていない（過去の節は対象外）。
+[未-4] 引いた語は caches_candidates・has_path_sep・incremental・毎打鍵・全件走査・無条件・IncrementalCache・can_reuse・prev_candidates・SNOTRA_PROTO。ほかの語で書かれた散文（例: 「再利用しない」「使い回さない」）は、grep の母集団に完全には含まれていない。.github/ には該当が見つからなかった。SNOTRA_PROTO は search.rs と path_query_cost.rs にだけ残っており、計画の撤去の対象に入っている。

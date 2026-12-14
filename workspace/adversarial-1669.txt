@@ -1,0 +1,135 @@
+adversarial-1669: research.md の反証結果（読むだけ。ソースは変更していない）
+対象 HEAD: 5db2d683（claude/project-thread-ctqjnz）。実行したもの: cargo test 数本（DIV を env で振る）・npm run governance:check（緑）。
+
+== 結論の一覧 ==
+壊せた:   所見 5（見落としあり）／research.md「未解決の疑問」2 つ目（search_allocations は上限 1/2 で赤）／所見 3 の周辺（既存テスト 2 本が上限 1/2 で赤）
+壊せなかった: 所見 1・2・3（本体）・4／測定環境（3 点とも一致）
+
+------------------------------------------------------------
+所見 1: パスクエリでも部分集合になる（with_parent_match の飛び飛びの添字を含む）
+判定: 壊せなかった（⚠️ 2 点を添える）
+偽にする手順（試したもの）:
+ a. path_query が前回の接頭辞で、今回の一致キーが前回に一致しない入力を探す。
+    path 成分は「compose(key) が path_query を部分文字列に持つ」だけである（scoring.rs `path_finder.find`）。
+    今回の path_query = 前回 + 追記 なら、部分文字列の推移で偽にならない。比べる対象が変換「後」の文字列なので、
+    NFC の合成が前を書き換える打鍵（`c:\e` → `c:\e`+U+0301）は starts_with が崩れて全件走査へ落ちる。
+    ASCII キーが合成を通らない近道（`key.is_ascii()`）も、find の対象は同じ最終文字列である。
+ b. name / file_name 成分: 前回が名前の照合を飛ばし（skips_name_match = needle_has_path_sep && !any_name_has_path_sep）、
+    今回が飛ばさない組を探した。norm_query は前回の接頭辞を伸ばすだけで、needle の区切りは「最初の区切りの字より後ろへ
+    足す字」では消えない（#1588 の Prepend は区切りの「前」に付く字で、追記では前に付けられない。Extend・ZWJ は区切りの
+    書記素に付くが、書記素の先頭の字＝区切りは残る）。なので skip の真 → 偽の遷移は作れなかった。
+    偽 → 真の遷移（前回は名前を集め、今回は飛ばす）は、飛ばす側が Lean の skip_name_sound により「当たりえない」ものを
+    落とすだけなので、今回 ⊆ 前回のまま。
+ c. no-dot → dot: 既存の条件がそのまま効く。path 前回でも file_name を前回は引かない構造は同じ。
+ d. with_parent_match の飛び飛びの添字: CURSOR のスタックは「載っている祖先まで巻き戻して積み足す」形で、各段の状態は
+    (検索の通し番号, 根からの接頭辞) だけに依存する（parent_match の match_id 判定）。順・逆順・乱順の全件を、
+    既存の path_boundary_shortcut_matches_reference_over_fixture 等が通す。部分列は乱順の特殊形で、新しい遷移を増やさない。
+    検索 1 回ごとの通し番号（NEXT_SEARCH_ID）が新しいので、前回のスレッドローカルの状態を踏むこともない。
+ ⚠️1: 部分集合の根拠は Lean の skip_name_sound / skip_kana_sound（「区切りを含む needle は、区切りを含まない名前に当たらない」）と
+      `any_name_has_path_sep` が構築時の実測であることに乗っている。この実測は PATH の追記と set_kana の「後」で更新される
+      （build.rs の `|=`）が、どちらも SearchEngine の構築内で終わり、検索の最中に呼ばれる経路は git grep で見つからなかった
+      （呼び出し元は indexer の構築と from_material だけ）。ゆえに前回の候補と今回の検索の間で any_name_has_path_sep が
+      false → true に変わる経路は無い。ただし「無い」は grep の範囲であり、保証ではない。
+ ⚠️2: 所見 1 の文面は「既存の 3 条件が立てば」とあるが、実際は 5 つ目の暗黙の前提（モード同一・prev_candidates 非空）も要る。
+      can_reuse は両方を見ているので偽ではない。
+
+------------------------------------------------------------
+所見 2: 非パス → パスだけが全件走査／パス → 非パスは使い回してよい
+判定: 壊せなかった。ただし後半は「使い回してよい」ではなく「その遷移が起きえない」ので、コードは空虚に真である。
+偽にする手順（試したもの）:
+ - (前回 Some, 今回 None) かつ norm_query が前回の接頭辞伸長になる入力を作る。
+   前回の norm_query は区切り（\ / ¥）を含む（fold_char は区切りを消さない）。今回の norm_query がそれを接頭辞に持つなら
+   今回の生クエリにも区切りがあり、path_query は Some になる。normalize_for_match が区切りを生む字
+   （全角 ＼ など）は無い（fold_case・fold_latin・NFC は区切りを作らない。NFKC ではない）。
+   よって「(Some, None) かつ norm 接頭辞」の組は到達不能。(None,_) => true の腕は、前回も非パスのときだけ実際に通る。
+ - 「非パス → パス」: (Some, None) => false で全件走査。`\u{600}` → `\u{600}\` の検知器
+   （path.rs の path_query_whose_needle_has_no_separator_does_not_reuse_candidates）が今も要る。
+   ただしその doc は IncrementalCache::caches_candidates を名指すが、試作でこの関数は消えている（所見 5）。
+
+------------------------------------------------------------
+所見 3: 収集を止めても結果は変わらない／葉の間の数え合わせは「超えた」を誤判定しない
+判定: 壊せなかった（結果の同一性・誤判定なし）。ただし周辺で既存テストが赤になる（下）。
+偽にする手順（試したもの）:
+ - 結果が変わる経路: top_k.push は収集の分岐の「外」にあり、overflowed でも必ず通る。reduce の早期 return も
+   a_top.merge(b_top) の後。空の prev_candidates は can_reuse の !is_empty() で全件走査に戻る。壊せなかった。
+ - 数え合わせの偽陽性: fetch_add は「葉の中の len が 63 mod 64 のとき、いま到着した一致を含めて 64」を足す。
+   足した 64 は、その葉の実在する一致の数（現在の一致を含む）を超えない。ほかの葉が足した分も同様。
+   collected は実際の一致数の下界なので、Relaxed でも「collected > cap ⇒ 実際の一致 > cap」。
+   len >= cap の葉内判定と、reduce の a + b > cap も実数を数えている。偽陽性は作れなかった。
+   逆（超えているのに集める）は起きる: 数え合わせは 64 件ごとに遅れ、葉ごとに最大 63 件ぶんの遅れ＋葉の数の分だけ
+   cap を超えて集められる。正しさは壊れない（空でない prev_candidates が cap を少し超えるだけ）が、
+   「上限を超えたら集めない」という文は下限でしか成り立たない。⚠️3
+ - cap = entries / DIV。DIV=0 は cap=0 で「集めない」。小さい索引（entries < DIV）は cap=0 になり、パスクエリは
+   一切再利用されない（結果は変わらない）。
+ - 実測（DIV を env で振り、既存テストを走らせた）:
+     DIV=8: search_allocations::path_query_full_scan_does_not_allocate_per_entry は緑。
+     DIV=2: 同テストが赤（3,000 件の増加に対して確保が 29,288 バイト増えた。閾値 12,000＝件数×8/2）。
+            search::tests::incremental::path_query_leaves_the_incremental_candidates_empty も赤。
+     DIV=1: 上に加えて path_query_leaves_no_candidates_capacity_when_split も赤。
+   research.md「未解決の疑問」2 つ目への答え: 上限 1/2 では search_allocations は赤。製品化の PR で、fixture（全件が当たる）が
+   上限を超える形に直すか、閾値の意味を書き直す必要がある。research.md は incremental.rs の旧テスト 2 本が
+   「緑のまま」かのように読めるが、報告 1669-report.md の「緑のまま通る」は DIV=8（既定）の話で、DIV=2 では赤。
+
+------------------------------------------------------------
+所見 4: formal/ に論証を置く必要は無い
+判定: 壊せなかった（置かなくてよい、で合っている）。
+偽にする手順（試したもの）: 基準の 3 つ（すべて満たす）を当てた。
+ - 入力に上限が無い: 満たす（クエリ長は無限）。
+ - 破れても黙って結果が変わる: 満たす。
+ - 外部ライブラリの変換をまたぐ／テストで検知器を置けない: 満たさない。
+   比較は変換「後」の最終文字列（path_query の実値）どうしの接頭辞と、同じ文字列の部分文字列の推移だけで、
+   ICU の NFC・nucleo を論証が通らない。検知器は置けている（path_query_reuse_matches_a_fresh_engine_on_every_keystroke が
+   新鮮な engine と全打鍵で照らす差分テスト。報告では変異 3 つで赤になることを確認済み）。
+   「2 つの述語が今は一致してしまう形」に当たる（norm_query の接頭辞と path_query の接頭辞）が、NFC・trim・連続スペースの
+   ケースで両者が食い違う入力がテストに入っているので、検知器は置けていて、基準は満たさない。
+ - 指紋: 試作の差分は `対応:` が名指す関数（skips_name_match など）を変えない。governance:check は全 14 検査が緑。
+ ⚠️4: 数え合わせの論証（collected ≤ 実数）は有限の fixture で測れるので formal は不要だが、「上限を超えていないのに
+      超えたと判定しない」は並行性の論証で、テストが検知器になっていない（メモリ順序を変える変異で赤になるかは、
+      報告の変異 3 つに入っていない）。置き場所の問題というより、検知器が無い穴である。
+
+------------------------------------------------------------
+所見 5: 旧挙動を前提にした散文・doc・テストに見落としは無い
+判定: 壊せた。research.md の一覧にない箇所が少なくとも 3 つある（git grep で確認）:
+ 1. docs/architecture.md の 297 行目「`has_path_sep` はその両方を無効にする」と、301 行目の表
+    「incremental cache（IncrementalCache::can_reuse）… **無条件で無効**——norm_query と path_query で正規化が異なり単調性を保証できない」。
+    research.md が挙げたのは 304 行目の一文だけで、偽になる主張の本体（301・297）は漏れている。
+ 2. scripts/smoke-egui.ps1 の 536 行目のコメント「`c:\` は has_path_sep が真になり incremental cache が無効化される＝全件走査の経路」。
+    AGENTS.md の条件別チェック表（smoke の前提）に当たる。`c:\` は前回が非パス（`c:`）なので今も全件走査になるが、理由の文が偽。
+ 3. 試作でシンボル `IncrementalCache::caches_candidates` が消えたため、これを名指す doc が全部ぶら下がる:
+    scoring.rs（score_one_entry の doc・research 記載）、search/tests/incremental.rs の 419 行目（`path_query_leaves_*` の doc）、
+    search/tests/path.rs の 1231 行目（検知器の doc・research は名前だけ記載）、tests/search_allocations.rs の 255 行目、
+    snotra-core/CLAUDE.md の 54 行目。これらは research.md に載っているが、「どれが偽になるか」の仕分けは書かれていない。
+    cargo doc の intra-doc link 切れは #[cfg(test)] 配下では検出されない（.claude/rules/comments.md）。
+ ⚠️5: docs/ 全体と .claude/ の grep は「再利用」「使い回さ」「incremental」「has_path_sep」で行った。表現が違う箇所
+      （「前回の候補」「全件走査にする」など）は見落としうる。数え上げの完全性は主張しない。
+
+------------------------------------------------------------
+測定環境の反証
+判定: 壊せなかった（計測は変更が触る分岐を通る）。
+ - Engine::search（engine.rs）は config を読んで SearchEngine::search_with_options を呼ぶだけで、incremental cache を
+   捨てない・別の engine を使わない。incremental_cache を触る箇所は build.rs の構築と footprint だけで、
+   Engine から呼ばれる経路には無い。update_config 後の最初の検索は qqqq-reset を挟んで状態を切っている。
+ - SNOTRA_CONFIG_DIR が指す C:/workspace/perfstudy-out/profile-1669/config.toml を読んだ:
+   normal_mode = "substring"、migemo_enabled = true（migemo_min_chars = 2）、include_path_env = true、result_limit = 200。
+   報告の「Substring・migemo 有効・PATH 併合あり」と一致。測定側は Config::load()・HistoryStore::load()・
+   load_or_scan_with_stats がいずれも config_dir（env）を読む形で、profile-1669 の index.bin・history.bin を使う。
+ - 変更の分岐を実際に通ったことの証拠: 1669-final2 の N2/N4/N8 は `c:\pr` 以降で A より明確に速く（A 約 1.1 ms・N2/N4 約 0.5 ms）、
+   N8（DIV=8）は上限を超えるので A と同じ。分岐が効いていなければこの差は出ない。`\windo` だけが A と同じなのは
+   kana が None → Some に変わる既存条件の帰結で、kana の分岐も通っている。
+ - 結果の同一性: 1669-final2 の 01-A 対 02-N2・03-N4・04-N8 で、打鍵ごとのダイジェスト 62 行がすべて一致し、
+   matches 列（66 行）も A と N2 で一致。
+ ⚠️6: ダイジェストは「上位 200 件（name, path）」だけを見る。一致集合の全体の同一性は、測定ではなく
+      incremental.rs の差分テストが守る。測定の同一性だけで「全件走査と結果が一致」を主張してはならない。
+ ⚠️7: 件数は 248,073 件で、issue 本文の HAL9000（248,445 件）と 372 件違う。profile-1669 の索引の写しが別時点のもの。
+      傾向は変わらないが、issue の表と並べて同じ索引と言うのは偽。
+ ⚠️8: GPD WIN Mini の報告（1669-gpd-report.md）は、perfstudy-out にも /mnt/project-files にも無く、読めなかった。
+      GPD の数値（c:\u で +0.8 ms など）は、この調査では未検証。
+ ⚠️9: 受け入れ条件「p50 が 0 件の全件走査を下回る」を、1669-report.md は列ごとに分けて書いている。
+      `c:\users\` は HAL では達しない（索引の 48% が c:\users の下）ことを research.md の「技術的な制約」は書いていない。
+
+------------------------------------------------------------
+その他（争点の外で見つけたもの）
+ - 試作の env（SNOTRA_PROTO_PATH_CAP_DIV・SNOTRA_PROTO_PATH_CAP_SHARED）は static OnceLock で読む。製品化では定数にするので、
+   上の DIV=2 の赤いテストは「env を外して 1/2 を定数にした版」でも同じく赤になる。
+ - measure_path_query_keystrokes の doc に「撤去条件: #1669 の判断を終えたとき」とある（一時的な足場）。
+   AGENTS.md の「一時的な足場は、撤去までを新設の時点で決める」に当たるので、製品化の PR で残すか消すかを決める。

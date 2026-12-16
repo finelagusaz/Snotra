@@ -13,8 +13,8 @@ use crate::str_arena::{LowerFileColumn, LowerNameColumn};
 use super::super::AppEntry;
 
 use super::{
-    INDEX_CACHE_VERSION, INDEX_MAGIC, INDEX_V11, INDEX_V12, IndexCacheV4, IndexCacheV5,
-    IndexCacheV6, cache_bin_file_in,
+    INDEX_CACHE_VERSION, INDEX_MAGIC, IndexCacheV4, IndexCacheV5, IndexCacheV6, cache_bin_file_in,
+    rederive_plan,
 };
 
 /// `index.bin` の 1 項目が占めるオンディスクのバイト数。
@@ -142,7 +142,7 @@ pub fn cache_byte_breakdown_in(dir: &Path) -> Option<CacheByteBreakdown> {
     // **列ファイル（v11 から）は目次から列ごとに数える**（`super::super::colfile`）。旧版の列ファイルは
     // 線上表現が現行版と同じなので、バイトは同じく数えられる（派生の列の意味の違いは数え方に効かない）。
     if let Some(version) =
-        peek_version(&bytes).filter(|&v| matches!(v, INDEX_CACHE_VERSION | INDEX_V12 | INDEX_V11))
+        peek_version(&bytes).filter(|&v| v == INDEX_CACHE_VERSION || rederive_plan(v).is_some())
     {
         let rows = super::super::colfile::byte_rows(&bytes)?;
         let payload_len = file_len.checked_sub(8)?;

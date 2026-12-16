@@ -438,7 +438,7 @@ fn every_rederivable_version_is_accepted_by_the_parser() {
     );
 }
 
-/// **kana の書き戻しは旧版の昇格と同じ扱いである**——migemo が有効で kana の節を持たない v11 を
+/// **kana の書き戻しは旧版の昇格と同じ扱いである**——migemo が有効で kana の節を持たない現行版の列ファイルを
 /// `Write` で読むと kana を足して書き戻し、`Skip` では書かない。
 #[test]
 fn kana_section_is_written_back_only_on_write() {

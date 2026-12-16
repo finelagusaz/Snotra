@@ -339,10 +339,11 @@ fn write_v11_in(
     );
 }
 
-/// `dir` の `index.bin` を v11 として解析する（書き戻しの中身を確かめるテストの治具）。
+/// `dir` の `index.bin` を現行版の列ファイルとして解析する（書き戻しの中身を確かめるテストの治具。名前の
+/// v11 は「列ファイル（v11 から）」の意味で、版 11 のファイルは受け付けない）。
 fn read_v11_in(dir: &Path) -> colfile::Parsed {
     let backing = Backing::owned_from(&fs::read(dir.join("index.bin")).expect("read index.bin"));
-    colfile::parse(Arc::new(backing)).expect("v11 として読める")
+    colfile::parse(Arc::new(backing)).expect("現行版の列ファイルとして読める")
 }
 
 /// v4 形式の `index.bin` を `dir` へ書く（テスト専用の治具）。
@@ -409,7 +410,10 @@ fn save_cache_sorted_in_then_load_cache_in_roundtrip() {
 
     let result =
         load_cache_in(&dir, config_hash, LegacyUpgrade::Skip).expect("load cache written to dir");
-    assert!(result.material.is_prepared(), "v11 は列ファイルとして読む");
+    assert!(
+        result.material.is_prepared(),
+        "現行版は列ファイルとして読む"
+    );
     assert_eq!(result.material.materialize().len(), 2);
     let loaded = SearchEngine::from_material(result.material, false);
     let returned = SearchEngine::from_material(returned, false);

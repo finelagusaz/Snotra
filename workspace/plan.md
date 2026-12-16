@@ -166,3 +166,7 @@ v12 の挙動（kana だけ）は 3 の形のまま変わらない。
 - 要対処 6（偽になる散文の追加分）: 採る。`cache.rs`・`colfile.rs`・`cache/tests.rs` の該当箇所を変更ファイルの各行へ足した。`tests/memory_footprint.rs` の版の判定は `INDEX_CACHE_VERSION` を読むだけで、直す必要はないことを確かめた
 - 要対処 7（チェックリスト 7 の (c) は `load_cache_in` 経由）: 採る
 - 軽微（A と導き直しが同じ積み方を共有する）: 採る。手書きの期待値を 3 件混ぜる。`Skip` の比較は書いて解析した形で行う
+
+## ラウンドの記録
+
+- ラウンド 1（a85e5df）: verify:tree green（GPDWINMini・A/E/F、warnings なし）、PR CI 全 green。委譲レビュー（code-reviewer・クラウド）: Critical 0 / High 1⚠️ / Medium 5 / Low 7。挙動を変えるものとして H1（造語「器」）・M1（`..cols` で新しい派生の列が黙って持ち越される）・M2（`breakdown.rs` の版の列挙）・M3（チェックリスト 3・4 の矛盾）・M4（版上げの既定が fail-open になった → `INDEX_CACHE_VERSION == 13` の assert で宣言の見直しを強いる）・M5（`read_v11_in` 等の「v11」の誤読しやすい doc）・L1・L3（偽の doc）・L5（1 件ごとの名前の確保）を直した。L2・L4・L6・L7 は挙動を変えないので残さず捨てた。変異注入（GPD・`cargo test -p snotra-core --lib indexer::cache::tests`）: a 導き直しを外す・b bit1 を立て直さない・c `any_name_has_path_sep` を持ち越す・d `names` を常に偽、はすべて assert で赤。e（`retired_ok` を版の列挙へ）は緑（列挙と大小が今は一致するため。次の版上げで `every_rederivable_version_is_accepted_by_the_parser` が赤になる形）。生き残った変異 1（e・見込みどおり）。実地の確かめ: 該当なし（手順・コマンドを述べる差分ではない）

@@ -73,11 +73,18 @@ pub(crate) const INDEX_V11: u32 = 11;
 /// **これらの列の導き方（`derive_entry_collapsed` が通る照合用の正規化）を変えて版を上げたら、この値を
 /// 新しい版にする。** 上げ忘れると、直前の版の旧い意味の列がそのまま現行版として書き戻される（機構では
 /// 止められない。下の assert が止めるのは、宣言が現行版を越える誤りだけである）。
-const NAME_RULES_SINCE: u32 = 12;
+const NAME_RULES_SINCE: u32 = INDEX_V12;
 
 /// kana を今の規則で書き始めた版（#1658）。kana の導き方（`entry_kana`）を変えて版を上げたら、この値を
 /// 新しい版にする（上げ忘れたときの帰結は [`NAME_RULES_SINCE`] と同じ）。
 const KANA_RULES_SINCE: u32 = 13;
+
+// **版を上げたら、上の 2 つの宣言を見直してからこの値を直す。** 規則を変えて版を上げたのに宣言を
+// 直し忘れると、直前の版は読んで書き戻される（以前は cache-miss だった）ので、旧い意味の列が残る。
+const _: () = assert!(
+    INDEX_CACHE_VERSION == 13,
+    "INDEX_CACHE_VERSION を上げたら、NAME_RULES_SINCE・KANA_RULES_SINCE を見直してからここを直す"
+);
 
 const _: () = assert!(
     INDEX_V11 <= NAME_RULES_SINCE
@@ -1160,10 +1167,11 @@ fn load_cache_in(dir: &Path, config_hash: u64, upgrade: LegacyUpgrade) -> Option
     load_cache_in_with(dir, config_hash, upgrade, false)
 }
 
-/// [`load_cache_in`] に migemo の設定を渡す形。`migemo_enabled` が効くのは書き戻し（昇格と kana の補完）
-/// だけである——kana を持たない列ファイルを `Write` で読んだら kana を足して書き戻し、旧版の昇格は
-/// kana を入れて書く。**索引の kana を migemo に合わせるのは組み立て（`SearchEngine::from_material`）
-/// の側である**（`Skip` で読んだ材料も同じ形で組み上がる）。
+/// [`load_cache_in`] に migemo の設定を渡す形。`migemo_enabled` が効くのは、書き戻し（昇格と kana の補完）
+/// と、列ファイルの旧版の kana の建て直しである——kana を持たない列ファイルを `Write` で読んだら kana を
+/// 足して書き戻し、旧版の昇格は kana を入れて書く。列ファイルの旧版は `Skip` でも旧い kana を捨てて
+/// migemo に合わせて建てる。**それ以外の索引の kana を migemo に合わせるのは組み立て
+/// （`SearchEngine::from_material`）の側である**（`Skip` で読んだ材料も同じ形で組み上がる）。
 fn load_cache_in_with(
     dir: &Path,
     config_hash: u64,

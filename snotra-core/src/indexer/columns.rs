@@ -137,7 +137,7 @@ pub(crate) fn derive_columns(entries: Vec<AppEntry>) -> DerivedColumns {
     }
 }
 
-/// 派生 4 本を、エントリ 1 件ずつ [`derive_entry_collapsed`] を通して積む器。
+/// 派生 4 本を、エントリ 1 件ずつ [`derive_entry_collapsed`] を通して積む。
 ///
 /// 記録側（[`derive_columns`]）と、旧版の列ファイルからの導き直し（[`rederive_derived_columns`]）が
 /// 共に使う。4 本への積み方をここ 1 つに置き、写しを作らない。
@@ -197,18 +197,20 @@ pub(super) fn rederive_derived_columns(cols: EngineColumns) -> EngineColumns {
     let n = cols.entries.len();
     let mut derived = DerivedColumnsBuilder::with_capacity(n);
     let mut entries = Vec::with_capacity(n);
-    let mut path = String::new();
+    // 表示名とフルパスの確保は使い回す（1 件ごとに確保し直さない）。
+    let mut entry = AppEntry {
+        name: String::new(),
+        target_path: String::new(),
+        is_folder: false,
+    };
     for i in 0..n {
-        raw_path_into(&cols, &mut path, i);
+        raw_path_into(&cols, &mut entry.target_path, i);
+        entry.name.clear();
+        entry.name.push_str(cols.names.get(i));
         let compact = cols.entries[i];
-        let entry = AppEntry {
-            name: cols.names.get(i).to_owned(),
-            target_path: path,
-            is_folder: compact.is_folder(),
-        };
+        entry.is_folder = compact.is_folder();
         let same = derived.push(&entry);
         entries.push(compact.with_file_name_is_lower_name(same));
-        path = entry.target_path;
     }
     let DerivedColumnsBuilder {
         char_masks,
@@ -216,21 +218,33 @@ pub(super) fn rederive_derived_columns(cols: EngineColumns) -> EngineColumns {
         lower_names,
         lower_file_names,
     } = derived;
-    let any_name_has_path_sep = names_have_path_sep(
-        cols.names.blobs(),
-        &lower_names,
-        &lower_file_names,
-        ["", ""],
-    );
+    // **`..` を書かない。** 派生の列を足すと、ここで導き直すかを決めるまでコンパイルが通らない——
+    // 書き忘れた列は旧い意味のまま現行版として書き戻される。
+    let EngineColumns {
+        entries: _,
+        names,
+        table,
+        sorted_prefix_len,
+        lower_names: _,
+        lower_file_names: _,
+        char_masks: _,
+        file_name_char_masks: _,
+        kana: _,
+        any_name_has_path_sep: _,
+    } = cols;
+    let any_name_has_path_sep =
+        names_have_path_sep(names.blobs(), &lower_names, &lower_file_names, ["", ""]);
     EngineColumns {
         entries: SegVec::from_vec(entries),
+        names,
+        table,
+        sorted_prefix_len,
         lower_names,
         lower_file_names,
         char_masks: SegVec::from_vec(char_masks),
         file_name_char_masks: SegVec::from_vec(file_name_char_masks),
         kana: None,
         any_name_has_path_sep,
-        ..cols
     }
 }
 

@@ -80,14 +80,14 @@ UI 非依存の純ロジック lib crate（Win32 を使うモジュールもあ�
 
 1. `colfile.rs` の列の並び（`col`）・書き出し（`write`）・解析と全件検証（`parse`）・内訳（`LABELS`）へ足す
 2. `INDEX_CACHE_VERSION` をバンプ
-3. 直前の版を読む分岐を残す（列ファイルの版なら、その版の `parse` を残す）
-4. `load_cache_in_with` のフォールバックチェーンへ分岐を足し、各分岐で `LoadCacheResult.version` に読めた版を入れる。直前の版は `Write` で現行版へ書き戻す（読んだ形に無い全件の `Vec<AppEntry>` を作り直さない・下の「indexer.rs の索引更新の契機」）
+3. 直前の版を読めるように保つ。列ファイルの版は、導き直して読む版の宣言（`indexer/cache.rs` の `rederive_plan`）と `colfile::parse_version` が受け持つので、分岐を足さない（下の段落）。postcard の版なら、その版を読む型を残す
+4. `load_cache_in_with` のフォールバックチェーンの各分岐で `LoadCacheResult.version` に読めた版を入れる。直前の版は `Write` で現行版へ書き戻す（読んだ形に無い全件の `Vec<AppEntry>` を作り直さない・下の「indexer.rs の索引更新の契機」）
 5. 検証に壊れた入力を与えるテスト（`indexer/colfile/tests.rs`）へ、足した列の壊れ方を 1 件ずつ足す
 6. 走査して建てる経路（`new_with_cached_masks` → `save_columns_in`）で、足した列も伸ばす
 7. **直前の版を受け取る側を数え直す**（版を上げた瞬間、直前の版が全ユーザーの手元の版になる）: (a) `cache_byte_breakdown_in` のチェーン、(b) `load_cache_in_reports_the_version_it_actually_read` の分岐、(c) 直前の版の凍結バイト列を `load_cache_in` 経由で読むテスト（`try_deserialize_with_header` の直呼びでは分岐選択を通らない）。分岐の数を散文に書かない
 8. golden bytes（`indexer/cache/tests/v11.rs` の `v11_on_disk_format_is_stable`。kana の節の有無の 2 つ）を更新する。線上表現を変えない版上げでは、直前の版の凍結バイト列の版の欄だけを差し替えて比べる（`indexer/cache/tests.rs` の `with_version`）
 
-データの意味だけを変えて版を上げるときも、直前の版を受け取る側の数え直しと golden bytes の更新は要る。派生の列の意味を変えたときは、直前の版の派生の列をそのまま書き戻さない（旧い意味のまま現行版になる・`load_cache_in_with` の旧版の分岐のコメント）。列ファイルの旧版は `load_cache_in_with` の旧版の列ファイルの分岐が導き直して読み、`Write` なら書き戻す（#1640）。版上げで当てるのは宣言だけである: 意味を変えた列の「今の規則で書き始めた版」（`indexer/cache.rs` の `NAME_RULES_SINCE`・`KANA_RULES_SINCE`）を新しい版にする。上げ忘れると、直前の版の旧い意味の列がそのまま現行版になる。ツリー・名前・表の線上表現を変えたら、導き直して読む版の下限（`rederive_plan`）を上げる。宣言の正本は `rederive_plan` の doc である。新しい派生の列を足したら、`indexer/columns.rs` の `rederive_derived_columns` でも導き直す。列を廃止するときは、目次の位置を残して長さ 0 で書いてよい（`indexer/colfile.rs` の `col::RETIRED_KANA_MASKS`）。
+データの意味だけを変えて版を上げるときも、直前の版を受け取る側の数え直しと golden bytes の更新は要る。派生の列の意味を変えたときは、直前の版の派生の列をそのまま書き戻さない（旧い意味のまま現行版になる・`load_cache_in_with` の旧版の分岐のコメント）。列ファイルの旧版は `load_cache_in_with` の旧版の列ファイルの分岐が導き直して読み、`Write` なら書き戻す（#1640）。列ファイルの旧版について版上げで当てるのは宣言だけである: 意味を変えた列の「今の規則で書き始めた版」（`indexer/cache.rs` の `NAME_RULES_SINCE`・`KANA_RULES_SINCE`）を新しい版にする。上げ忘れると、直前の版の旧い意味の列がそのまま現行版になる（宣言の隣の `INDEX_CACHE_VERSION` の assert が、版を上げたときに宣言を見直させる）。ツリー・名前・表の線上表現を変えたら、導き直して読む版の下限（`rederive_plan`）を上げる。宣言の正本は `rederive_plan` の doc である。新しい派生の列を足したら、`indexer/columns.rs` の `rederive_derived_columns` でも導き直す。列を廃止するときは、目次の位置を残して長さ 0 で書いてよい（`indexer/colfile.rs` の `col::RETIRED_KANA_MASKS`）。
 
 **postcard の旧版（v2〜v6）を読む型は残す。** 派生文字列 2 列（`str_arena`）の serde の実装は、v6 の線上表現と 1 バイトも違わないことを `*_wire_format_is_identical_to_*` の検知器が守る（適用範囲は `str_arena.rs` の `//!`）。製品は v7〜v10 を読まない。内訳の計測コード（`cache_byte_breakdown_in`）は v7〜v10 を読まない（v11 は列ファイルとして読む・#1597）。
 

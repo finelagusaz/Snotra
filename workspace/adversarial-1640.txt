@@ -1,0 +1,169 @@
+adversarial-1640 (反証の報告) 対象: workspace/research.md / 基準 origin/main 0bf45aa / 実施 2026-12-16
+凡例: 破綻 = 反証できた / 破綻せず = 試したが崩せなかった / ⚠️ = 確信が持てない
+
+================ A. 破綻したもの（research.md の記述が偽、または抜けている） ================
+
+A1. 「クラウドでは snotra-core の cargo test は走る」は偽（この環境では）
+  主張: research.md「技術的な制約」末尾。
+  判定: 破綻。
+  証拠: `cargo check -p snotra-core` が Linux で落ちる。
+    error[E0433]: cannot find `windows` in `os`   snotra-core/src/indexer/scan.rs:12
+    error[E0599]: no method named `file_attributes` ...  snotra-core/src/indexer/scan.rs:434
+    `cargo test -p snotra-core --lib v11_on_disk_format_is_stable` も 9 errors（scan/tests.rs:737 の encode_wide ほか）で lib(test) がビルドできない。
+    `rustup target list --installed` は x86_64-unknown-linux-gnu のみ。`.cargo/config.toml` なし。
+  帰結: この版の snotra-core は lib 本体が Windows 専用 API（scan.rs の is_hidden_or_system）を使うので、Linux では lib ごと通らない。
+        導き直しの製品経路の検証は Windows の CI（rust-check, windows-latest）か手元でしかできない。計画の「Red→Green」はこの環境では回せない。
+  反証する手順: Linux で `cargo check -p snotra-core` を打つ。通れば本件は偽（別の環境・別の cfg があるということ）。
+
+A2. rederive_cost.rs の検算は bit1 を比べていない（検査の盲点）
+  主張: 「S・M が導き直した列は列ファイルと全件一致」（PERFORMANCE.md）を、製品経路の検算の雛形にする（research「関連するファイル」）。
+  判定: 破綻（雛形としては不足）。
+  証拠: rederive_cost.rs:183-202 `mismatches` が比べるのは char_masks / file_name_char_masks / lower_names / lower_file_names の 4 つだけ。
+        entries の flags は比べない。`Rederived`（:136-143）にも bit1 の場所が無い。
+        一方 v11.rs:438-471 `assert_same_columns_except_kana` は `(ea.parent, ea.aux, ea.flags)` を比べる。bit1 付きの比較の雛形はこちら。
+  補足: 4 列の一致は bit1 の正しさを意味しない。bit1 が立ち遅れても（LF_SAME=真・bit1=偽）、`entry_view` は `entries.file_name_is_lower_name()` が偽なら
+        `lower_file_names.text_at(i)`（=None）を読む（scoring.rs:675-679）ので、file name 成分が「無い」ことになり、結果が黙って欠ける。
+  反証する手順: 導き直しの実装後に、LF_SAME=真・bit1=偽の索引で file name にだけ当たるクエリを引き、結果が欠けることを確かめる（欠けなければ本件は偽）。
+
+A3. rederived_columns_match_the_column_file は「同一版・同一コードで書いたファイルとの一致」しか見ない（旧意味の列を導き直せた証拠にならない）
+  判定: 破綻（雛形の限界）。
+  証拠: rederive_cost.rs:279-282 は現行コードの save_cache_sorted_in で書いたファイルを読み、同じコードで導き直して比べる。規則が違うことを検出できない。
+        v11.rs の GOLDEN_V11 / GOLDEN_V11_KANA は全件 ASCII の fixture（v11.rs:290 付近のコメント「golden の fixture は全件 ASCII」）。ASCII は
+        ケースフォールディング（#1593）の前後で派生の列が変わらない。ゆえに GOLDEN_V11 を導き直して「現行の導出と一致」を assert しても、導き直さなくても通る（空虚に緑）。
+  必要なもの: 旧い意味の列（たとえば µTorrent の名前と μTorrent のパス・bit1 が現行と逆）を持つ列ファイルを、現行版で書いたバイト列から派生の列と bit1 を差し替えて作り、
+              導き直しが差し替えを直すことを見る検知器（旧い列のままだと落ちる赤を先に確かめる）。
+  反証する手順: GOLDEN_V11 を (仮の) 導き直しへ通さずに「一致」の assert を走らせる。通れば空虚。
+
+A4. 「検算 rederived_columns_match_the_column_file は CI で走る」は、条件つきで真（Windows の rust-check だけ。Linux は不可）
+  判定: 概ね破綻せず。ただし範囲を限る。
+  証拠: tests.rs:2218-2219 `#[cfg(windows)] mod rederive_cost;`。テスト自体は #[test]（#[ignore] ではない・rederive_cost.rs:276-277）。
+        .github/workflows/ci.yml:116 `runs-on: windows-latest`（rust-check）、:195-197 `cargo test -p snotra-core`。
+        走らない場合: PR の変更がすべて .md のとき（scripts/ci-rust-scope.mjs の needsRustCheck）、または `skip-ci` ラベル（ci.yml:111-113 の if）。
+        main への push では判定せず常に走る（ci-rust-scope.mjs decide）。
+  補足: 撤去（rederive_cost.rs ごと）でこの検算が消える。製品経路の検算を同等の強さで残さないと、「組み直したフルパス = 原文」の CI の保証が無くなる（open question 3 への答え: 残す。ただし A2・A3 を直した形で）。
+
+A5. 計測 S と計画中の製品経路は別物（測っていない費用がある）
+  判定: 破綻（PERFORMANCE.md の数字をそのまま見積もりに使えない）。
+  差分（確かめたもの）:
+   (a) S は bit1 を導き直していない（rederive_cost.rs:147-166）。製品は bit1 を立て直す（クリアも要る。A6）。
+   (b) S は entries の列を所有へ写していない。製品は件数×12B（386,118 件で 4.42 MiB）を写す。研究のこの数字は合っている。
+   (c) 計測は書き出しを含めない（PERFORMANCE.md「列ファイルの書き出しと…検証は 3 方式に共通なので、どれにも含めない」）。製品の Write は
+       `save_columns_in`（cache.rs:771-796）で `colfile::write` が索引ファイルと同じ大きさの所有バッファを 1 本確保し（colfile.rs:135-141 のコメント・「総量ちょうどで確保」）、
+       メタ用に table を `Vec<String>` へ複製し（colfile.rs:158-162 `table.iter().map(|s| s.to_string()).collect()`）、書いた後に再度全件検証つきで parse する。
+       S のピーク（14 MiB / 62 MiB）には載っていない。索引ファイルの大きさは未実測（手元の記録は v7 時代 16.52 MiB 等で古い）。「数十 MiB のオーダー」と見るのは推測。
+   (d) 計測は v12 の（直前に現行コードで書いた）ファイル、温かいキャッシュ。製品の v11 / 旧い v12 は、旧い意味の列を持つ実ファイルで、冷えたページを読む。
+       冷えると S の parse（全件検証）も伸びる（PERFORMANCE.md は F だけ伸びると書き「比は S に有利な向きにしか動かない」とするが、S も同じファイルを冷えて読む）。
+   (e) 計測のピークは migemo 有効で「検算の相手として読んだ 2 本目の索引」を含む（S に不利）と書いてあり、製品には 2 本目は無い。この差は S に有利な向きの過大見積もり（安全側）。
+   (f) 計測の 386,118 件・1 台（GPDWINMini）のみ。HAL9000（約 170 万件・migemo 有効）は未測（PERFORMANCE.md に明記済み）。entries の複製は約 19.5 MiB（1.7M×12B）で research の数字と合う。
+   (g) 計測は `Cols`（ColumnsRef を包んだ TreeNodes）上で raw_path_into を通した。製品は PathStore の TreeNodes 実装（path_store.rs:498-521）。同じ規則だが、型が違い、速度は未測。
+  反証する手順: 製品経路を実装した後、同じコマンド（docs/build-commands.md 281-282）で、(c)(d) を含めて測り直す。
+
+A6. 製品の導き直しは bit1 を「立てる」だけでなく「下ろす」必要がある（extend_with_path_entries は雛形として不十分）
+  主張: research「再利用できる既存のパターン」: extend_with_path_entries のループ本体を全件に当てる形で書ける。
+  判定: 破綻（雛形そのままでは足りない）。
+  証拠: `mark_file_name_is_lower_name` は `flags |= FLAG_FILE_NAME_IS_LOWER_NAME`（path_store.rs:256-258）で OR するだけ。下ろす口は無い。
+        extend_with_path_entries は新しく積んだ末尾（bit1 が 0 の `CompactEntry::new`）にだけ使うので OR で足りる。ファイルから読んだ旧 entries は旧い規則の bit1 を持つ。
+        規則の変更が「同一 → 非同一」の向きに動くと（今回の #1593 は逆の「非同一 → 同一」: µ と μ。しかし将来の変更は任意）、旧い bit1=真が残ると、
+        LF=Text なのに entry_view が lower_name を返し、照合する file name がすり替わる。
+        さらに `SegVec::tail_mut` は本体（マップ）に触れると panic する（columns.rs:304-308 `assert!(i >= base ...)`）。
+  必要なもの: 所有の列へ写すときに bit1 を 0 にしてから（あるいは全件で bit1 = (LF_SAME) として設定し直して）導き直す。
+  反証する手順: 旧い bit1=真・新しい規則で Text になる fixture を作り、導き直した後に bit1 が偽であることを assert する。
+
+A7. any_name_has_path_sep は「parse の値から OR で足す」形だと旧い規則で測った値のまま残る
+  主張: research「1 件の積み方」の any_name_has_path_sep（contains_path_sep の OR）。
+  判定: 破綻（雛形の使い方次第）。
+  証拠: extend_with_path_entries は `*any_name_has_path_sep |= sep`（build.rs:~697-702）。parse は旧い列を舐めて測っている（colfile.rs:`names_have_path_sep(..)`）。
+        旧い値が真なら、導き直した後も真のまま（安全側だが、パスクエリの近道が効かない性能の退行）。cache.rs の v12 の分岐のコメントも「旧い kana を測った値のまま残りうる」と認めている。
+        Write なら save_columns_in が書いた現行版を parse し直して測り直す（なので持続しない）。Skip（load_cached_material_in）は旧値のまま返す。
+  必要なもの: 導き直しを EngineColumns の段（from_columns の前）で行い、`names_have_path_sep`（search.rs:701-713・正本）で測る。per-entry 積み（第 3 の写し）を増やさない。
+  反証する手順: 旧い列が真・新しい列が全部偽の fixture を Skip で読み、`any_name_has_path_sep` が偽になることを確かめる。
+
+A8. 「v11 も通す」には、利用者に届く消費者がいない（スコープの根拠が弱い）
+  主張: 12/16 の方針（一般化して v11 も通す）。
+  判定: ⚠️ 判断の問題だが、事実はこうである。
+  証拠: v0.20.0 は INDEX_CACHE_VERSION=10、v0.21.0 は 12、v0.22.0 は 13（`git show vX:snotra-core/src/indexer/cache.rs`）。v11 はどのタグにも無い。
+        12/10 の裁定コメント（issue #1640）が「いま導き直しの経路を作っても通る利用者はいない」と書いている。
+        v12 は #1658 の kana だけの経路で既に読まれている（cache.rs:1173-1205）。v12 の非 kana の列は現行規則と同じ意味であることを、v0.21.0 と HEAD の query.rs の差分で確かめた
+        （差分の hunk は to_kana の半角濁点対応・lower_composed の追加だけ。normalize_for_match・fold_*・lower_file_name・char_bitmask・name_char_mask は不変）。
+        columns.rs の差分も CachedLower の整理だけで、導出は同じ。
+        ゆえに「v12 もすべての派生の列を導き直す」へ一般化すると、v12 の利用者が 1 回だけ約 240〜312 ms（S の数字・A5 の注意つき）を意味なく払う（open question 2 の後者）。
+        通るのは、手元の v11 の開発用 index.bin と、将来の v14 への版上げだけ。
+  ⚠️: 配布経路にタグ無しの先行ビルドがあれば v11 の利用者が居うる。git のタグでは確かめられない（リリース一覧は未確認）。
+  反証する手順: GitHub の releases / pre-release に v11 を出荷したビルドが無いか確認する。あれば本件は偽（利用者がいる）。
+
+================ B. 試したが崩せなかったもの ================
+
+B1. 命題 1（派生の列の完全な集合）— 破綻せず
+  確かめ方: colfile.rs の col::* 16 列（:46-61）と Meta を全部数えた。
+    names(0,1) / entries(2) / lower(3,4,5) / lf(6,7,8,9) / masks(10) / fn_masks(11) / kana(12,13) / retired(14) / meta(15 = config_hash, table, sorted_prefix_len)。
+    規則に依るのは lower・lf（LF_SAME 含む）・masks・fn_masks・kana・any_name_has_path_sep（ファイル外）・entries.flags bit1 の 7 つで、research と一致。
+    parent / aux / bit0 / names / table は生の名前・生のパスから決まる（index_tree.rs の resolve_one:812-856 が `target_path`・`name` の生の文字列を使う）。
+    sorted_prefix_len は生の target_path の順（indexer/scan.rs:476-483 `sort_entries_canonical` と index_tree.rs build の `<` 比較）。規則に依らない。
+    ファイル外の導出物（PathStore の plain_segments・history_bits・incremental_cache）は from_parts / 起動時に毎回組む（path_store.rs:1058-1075）。ファイルに持たないので古くならない。
+  反証する手順: 規則を変える PR で、`colfile::write` に渡る ColumnsRef の各列が `derive_entry_collapsed` / `entry_kana` / `names_have_path_sep` / flags のどれから出たかを 1 列ずつ辿る。出どころが無い列が見つかれば偽。
+  注意: 将来 ColumnsRef に列が足されたとき、この集合は偽になる（ColumnsRef は `..` 無しで分解してあるので、コンパイルで気づける）。
+
+B2. 命題 2（v11〜v13 のツリー・名前の線上表現が同じ）— 破綻せず（ただし直接の履歴比較はできない）
+  証拠: v11.rs:310-318 `v11_on_disk_format_is_stable` が、現行コードで golden を作り `with_version(GOLDEN_V11, V11→現行)` と一致することを assert する（kana なし）。
+        v11.rs:433-435 `frozen_v12_kana` は GOLDEN_V11_KANA の版バイトだけを 11→12 へ替えた物（kana あり）。つまり v11 と v12 は版バイト以外同じバイト列という前提のテスト。
+        v0.21.0（v12）と HEAD の差分で、colfile.rs / index_tree.rs の CompactEntry・NameArena・table の線上表現は変わっていない（colfile.rs の変更は retired 列と parse_version のみ）。
+  限界: git の履歴は aa370a7（2026-12-06）以前が無く（`git log` 50 件）、v11 → v12 の差分（#1595）を直接は見られない。根拠は INDEX_V11 の doc と上のテストだけ。
+  反証する手順: v11 の実機ファイル（GOLDEN_V11 とは別に、実走査で作った物）を colfile::parse_version(.., 11) 相当で読み、全件検証を通ること、
+              かつ tree を raw_path_into で組み直した結果が原文と一致することを確かめる。
+
+B3. 命題 3（extend_with_path_entries のループ本体が assemble Collapsed + colfile 往復と同じ列の状態を作る）— 破綻せず（A6・A7 の補正つき）
+  証拠: ループ本体 `derive_entry_collapsed` → 4 列 push → `SameAsLowerName` なら bit1 → `contains_path_sep` で any_name_has_path_sep（build.rs:~685-710）。
+        assemble の Collapsed 分岐（build.rs:297-310）は `lower_file_names.get(i) == SameAsLowerName` で bit1 を立てる。LowerFileColumn::push(SameAsLowerName) は
+        strings に None・same_as_lower に true を積む（str_arena.rs:645-660）。ゆえに LF_SAME とメモリ側の bit1 は同じ入力から同時に決まる。
+        names_have_path_sep（search.rs:701）が舐めるのは names / lower / lf / kana の 4 連結列で、per-entry の `name || lower || Text(s) || kana` と、境界またぎの偽陽性を除き一致する
+        （contains_path_sep は 1 文字述語なので、境界またぎの偽の一致は文字が区切りのときだけ。偽の向きは「飛ばさない」で安全）。
+  ただし: 雛形には含まれない前処理がある（A6: bit1 クリア・所有へ写す、A7: any_name_has_path_sep を偽から始める）。また `paths.extend_with_roots(entries)` は新エントリを足す処理で、導き直しでは呼んではならない。
+  反証する手順: 導き直した engine と、同じ entries を `SearchEngine::new_with_cached_masks` で建てて `into_column_file_form` した engine で、`columns_ref()` の全列と any_name_has_path_sep を比べる
+              （Windows）。
+
+B4. 命題 4（raw_path_into でフルパスを組み直すと、derive_entry_collapsed が見る入力が走査時と同じになる）— 破綻せず
+  証拠: 派生の列が使う `target_path` は `lower_file_name(&entry.target_path)`（query.rs:249-254）の末尾の成分だけで、その入力はフルパスの末尾の成分である。
+        親の連鎖の誤り（二重のバックスラッシュなど: resolve_one の `sep` 判定が通っても raw_path_into は push_separator で 1 本にする）があっても、
+        末尾の成分（= name + ext）は table の ext と名前の生の値で決まるので、派生の列の入力は変わらない。
+        根（NO_PARENT）は table にフルパスの生の文字列を持つ（index_tree.rs:578-589）。ドライブ直下（`C:\`）は lower_file_name が None を返し、同じ入力は同じ結果になる。
+        name がファイル名の接頭辞でない・区切りが `\` でない・親が見つからない・深さが CHAIN_CAP を超える物は resolve_one が None を返し、根になりフルパスが丸ごと残る。
+        rederive_cost.rs の synthetic_entries（:242-269）は、根・ドライブ直下 `C:\`・拡張子なし・非 ASCII・NFD・名前とファイル名が違う（Ｆｉｌｅ i と file{i}.TXT）を含み、
+        `rebuilt == originals`（:308）を assert する。
+  ⚠️ 原文とのバイト一致そのもの（親の連鎖の部分）は、二重バックスラッシュのような病的な入力で破れうる（index_tree.rs:824-850 の `par`/`sep` の判定を読んだ限りの推論で、実行して確かめていない。Linux でビルドできない）。
+     ただし派生の列は末尾の成分だけを使うので、影響しない。
+  ⚠️ プラットフォーム: `std::path::Path::file_name` は Linux では `\` を区切りと見ない（実測: Linux で "C:\\Projects\\app.exe" → Some("C:\\Projects\\app.exe")）。
+     ゆえに lower_file_name は Windows でしか意味のある値を返さない。Windows で書いた golden を Linux で導き直す比較は成り立たない。製品は Windows 専用なので問題はないが、
+     導き直しのテストは Windows の CI に依存し、cfg 無しで書いても Linux では動かない（A1）。
+  反証する手順: 実データ（#[ignore] の path_store_raw_matches_target_path_over_real_index）を手元の Windows で走らせ、全件の原文との一致を確かめる。
+
+B5. 命題 5（bit1 を書き換えるには entries をマップから所有へ写す必要がある／parse は bit1 と LF_SAME の食い違いを弾かない）— 破綻せず
+  証拠: SegVec::tail_mut は本体を指すと panic（columns.rs:304-308）。parse の entries 検証は `e.flags & !3 == 0` とツリーの形のみ（colfile.rs:`entries_valid`）。
+        LF_SAME は bits_of が長さ（n.div_ceil(64)）を見るだけ（colfile.rs:`bits_of`）。両者の整合の検査は無い。
+        grep（flags / FLAG_FILE_NAME / file_name_is_lower_name / same_as_lower）でテスト側にも、整合を assert する物は見つからなかった
+        （cache/tests.rs:448 が 1 件の期待値を見るのみ）。
+        代替: 差がある場合だけ写す（遅延の複製）はできるが、colfile::write が索引ファイルと同じ大きさの所有バッファを確保する（A5c）ので、4.4 MiB の節約は誤差。
+  反証する手順: 合成した列ファイルの 1 エントリの bit1 だけを反転して parse に通し、Some が返ることを見る（Windows で可）。None なら本件は偽。
+
+B6. v12 の kana だけの経路が今も正しいこと（research の現状の記述）— 破綻せず
+  証拠: v0.21.0..HEAD の query.rs の hunk は 4 つ（モジュール doc・to_kana の半角の濁点対応・lower_composed の追加・テスト）。照合の正規化は不変。
+        v13 の kana は ASCII に正規化される名前に持たない（build.rs:203-212 entry_kana）。
+
+B7. SPEC.md 88 行目・snotra-core/CLAUDE.md 112 行目・rederive_cost.rs の撤去対象の記述は、現物と一致した（grep で確認）。
+    issue #1640 は open。
+
+================ C. 設計上の指摘（破綻ではないが、直さないと痛い所） ================
+
+C1. 導き直しの置き場所: SearchEngine の中（entries を所有へ写す口を PathStore に足す）より、EngineColumns の段（from_columns の前）で、
+    列ファイル側の TreeNodes（rederive_cost.rs の `Cols` と同じ形）に raw_path_into を通して導く方が、
+    (i) any_name_has_path_sep を names_have_path_sep の正本で測れる（A7）、(ii) PathStore の可変口を増やさずに済む、(iii) 導出の第 3 の写しを増やさずに済む。
+    derive_columns（columns.rs:~130-160）と extend_with_path_entries が既に 4 列の積み方の写しを 2 つ持つ（research も指摘）。AGENTS.md の /dry-check の対象。
+
+C2. Skip 経路（load_cached_material_in）は導き直した所有の列と所有の entries を常駐させたまま返す（save_columns_in によるマップし直しが無い）。
+    research「書き戻した後は save_columns_in がマップし直すので常駐しない」は Write のときだけ成り立つ。Skip の常駐の増分（entries の複製 + 4 列 + kana）は未測。
+
+C3. 宣言（open question 2）: 版ごとに「導き直す列」を持たせる形は、列ファイルの旧版が増えるたびに宣言を見直し忘れる危険（旧い意味の列が現行版になる）を、
+    型で防げる形にしてから採ること。たとえば match を版ごとの網羅（`_ =>` を置かない）にし、現行版以外は必ず「導き直す列の集合」を返す関数を通す。
+
+================ D. 限界 ================
+- Linux ではコンパイルできないため、実行して確かめたのは `Path::file_name` の挙動（単体の rustc）と cargo check の失敗だけ。残りは読解。
+- git の履歴が 2026-12-06 の squash 以前に無く、v11 → v12 の差分（#1595）は見られていない（B2）。

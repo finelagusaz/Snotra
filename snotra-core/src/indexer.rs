@@ -25,7 +25,7 @@ pub use cache::{
     load_cache_with_stats, load_cached_entries, load_cached_material, load_or_scan_with_stats,
     rebuild_and_save, scan_identity_hash,
 };
-pub(crate) use cache::{INDEX_MAGIC, INDEX_V12};
+pub(crate) use cache::{INDEX_MAGIC, INDEX_V11};
 pub use columns::{CachedMasks, LowerFileName};
 pub(crate) use columns::{derive_columns, derive_entry_collapsed};
 pub(crate) use keys::normalize_file_name_key_into;

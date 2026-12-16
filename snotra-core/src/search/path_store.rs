@@ -148,6 +148,18 @@ impl CompactEntry {
     pub(crate) fn file_name_is_lower_name(&self) -> bool {
         self.flags & FLAG_FILE_NAME_IS_LOWER_NAME != 0
     }
+
+    /// [`Self::file_name_is_lower_name`] を `same` にした値を返す（ほかのビットは変えない）。
+    /// 旧版の列ファイルから派生の列を導き直す経路（`crate::indexer` の `rederive_derived_columns`）が、
+    /// 所有へ写した列で立て直すのに使う。立てる向きも落とす向きもある。
+    pub(crate) fn with_file_name_is_lower_name(mut self, same: bool) -> Self {
+        if same {
+            self.flags |= FLAG_FILE_NAME_IS_LOWER_NAME;
+        } else {
+            self.flags &= !FLAG_FILE_NAME_IS_LOWER_NAME;
+        }
+        self
+    }
 }
 
 /// 索引全体のパス表現。`SearchEngine` が `Vec<AppEntry>` の代わりに持つ。

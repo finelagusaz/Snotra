@@ -687,8 +687,8 @@ impl SearchEngine {
 
 /// 照合が読む名前の列のどれかがパス区切りを含むか（`SearchEngine::any_name_has_path_sep` の測り方）。
 ///
-/// **所有で組む経路（`assemble`）と列ファイルを解析する経路（`crate::indexer::colfile::parse`）が
-/// ここを通る**——舐める列を片方だけ変えると、片方の経路でだけ照合を飛ばして結果が黙って欠ける。
+/// **所有で組む経路（`assemble`）と列ファイルを解析する経路（`crate::indexer::colfile::parse`）と、
+/// 旧版の列ファイルから派生の列を導き直す経路（`crate::indexer` の `rederive_derived_columns`）がここを通る**——舐める列を片方だけ変えると、片方の経路でだけ照合を飛ばして結果が黙って欠ける。
 /// 後から列を足す経路（`SearchEngine::set_kana`・`SearchEngine::extend_with_path_entries`）は、
 /// 足した分を同じ `crate::query::contains_path_sep` で測ってフラグへ OR する。
 ///

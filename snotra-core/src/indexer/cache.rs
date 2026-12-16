@@ -7,9 +7,10 @@
 //! **走査は起動の中では走らない**——走るのは背景の構築（初回構築・`/s`・走査対象の変更による
 //! 再構築・`index.bin` を読めなかった起動・#1448）だけで、キャッシュヒットの起動は読むだけで
 //! 終わる（判断の記録は `docs/adr/ADR-rescan-explicit-only.md`）。**ただし「更新の契機」と「`index.bin` を書く契機」は
-//! 同じではない**——旧版を読んだ起動は中身を変えないまま現行版で書き直す。migemo が有効なのに kana の
-//! 節を持たない現行版を読んだ起動も、kana を足して書き直す（#1563）。直前の版（v12）を読んだ起動は、
-//! kana だけを導き直して書き直す（#1658）。
+//! 同じではない**——旧版を読んだ起動は、走査しないまま現行版で書き直す（中身は変えない。旧版のときから
+//! 導く規則が変わった派生の列だけは、今の規則で導き直して書く）。migemo が有効なのに kana の節を持たない
+//! 現行版を読んだ起動も、kana を足して書き直す（#1563）。列ファイルの旧版のうち、どの版を読みどの列を
+//! 導き直すかは [`rederive_plan`] が宣言する（#1640）。
 //!
 //! **現行版は列ファイルである**（[`super::colfile`]・v11 から）。読むときはメモリマップして全件を検証し、
 //! 索引の列はファイルを指す（ヒープへ写さない）。
@@ -33,6 +34,7 @@ use crate::index_tree::IndexTree;
 use crate::search::SearchEngine;
 use crate::str_arena::{LowerFileColumn, LowerNameColumn};
 
+use super::columns::rederive_derived_columns;
 use super::scan::{ScanTarget, scan_all};
 use super::{AppEntry, IndexMaterial, colfile, derive_columns, sort_entries_canonical};
 
@@ -58,12 +60,63 @@ pub(crate) const INDEX_MAGIC: [u8; 4] = *b"INDX";
 pub const INDEX_CACHE_VERSION: u32 = 13;
 
 /// 直前の版。kana の列だけが旧い規則（ASCII の名前にも kana を持つ）で書かれ、廃止した kana のマスクの
-/// 列も持つ。ほかの列は現行版と同じ意味なので、`load_cache_in_with` は kana だけを建て直して読む。
+/// 列も持つ（どの列を導き直すかは [`rederive_plan`]）。
 pub(crate) const INDEX_V12: u32 = 12;
 
 /// 列ファイルで書かれた最初の版。kana の節を持たない形なら線上表現は現行版と同じだが、派生の列はケースフォールディング
-/// （#1593）を通さずに書かれている。製品は読まない（`load_cache_in_with` の旧版の分岐のコメント）。内訳の計測コードは読む。
-const INDEX_V11: u32 = 11;
+/// （#1593）を通さずに書かれている。**ツリーと名前の線上表現が現行版と同じ最古の版**であり、派生の列を導き直して
+/// 読める版の下限である（[`rederive_plan`]）。
+pub(crate) const INDEX_V11: u32 = 11;
+
+/// 照合用の名前 2 本・マスク 2 本・`CompactEntry` の bit1 を今の規則で書き始めた版（#1593）。
+///
+/// **これらの列の導き方（`derive_entry_collapsed` が通る照合用の正規化）を変えて版を上げたら、この値を
+/// 新しい版にする。** 上げ忘れると、直前の版の旧い意味の列がそのまま現行版として書き戻される（機構では
+/// 止められない。下の assert が止めるのは、宣言が現行版を越える誤りだけである）。
+const NAME_RULES_SINCE: u32 = INDEX_V12;
+
+/// kana を今の規則で書き始めた版（#1658）。kana の導き方（`entry_kana`）を変えて版を上げたら、この値を
+/// 新しい版にする（上げ忘れたときの帰結は [`NAME_RULES_SINCE`] と同じ）。
+const KANA_RULES_SINCE: u32 = 13;
+
+// **版を上げたら、上の 2 つの宣言を見直してからこの値を直す。** 規則を変えて版を上げたのに宣言を
+// 直し忘れると、直前の版は読んで書き戻される（以前は cache-miss だった）ので、旧い意味の列が残る。
+const _: () = assert!(
+    INDEX_CACHE_VERSION == 13,
+    "INDEX_CACHE_VERSION を上げたら、NAME_RULES_SINCE・KANA_RULES_SINCE を見直してからここを直す"
+);
+
+const _: () = assert!(
+    INDEX_V11 <= NAME_RULES_SINCE
+        && NAME_RULES_SINCE <= KANA_RULES_SINCE
+        && KANA_RULES_SINCE <= INDEX_CACHE_VERSION
+);
+
+/// 旧版の列ファイルで、今の規則で導き直す列（[`rederive_plan`] の答え）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Rederive {
+    /// 照合用の名前 2 本・マスク 2 本・bit1（`super::columns` の `rederive_derived_columns`）。
+    names: bool,
+    /// kana（捨ててから `SearchEngine::set_kana` で建てる）。
+    kana: bool,
+}
+
+/// 版 `version` の列ファイルを導き直して読めるか、読めるならどの列を導き直すか（#1640）。
+/// **導き直して読む版の宣言の正本はここである。**
+///
+/// 読めるのは、ツリーと名前の線上表現が現行版と同じ旧版（[`INDEX_V11`] 以上で現行版より前）である。
+/// どの列を導き直すかは、列ごとに「今の規則で書き始めた版」（[`NAME_RULES_SINCE`]・[`KANA_RULES_SINCE`]）
+/// より前かで決める。版ごとに導き直す列を並べないので、規則を変えた版より前の版は、宣言を見直さなくても
+/// すべて導き直しの対象に入る。ツリー・名前・表の線上表現を変えて版を上げたら、下限を新しい版へ上げる
+/// （それより前の版は cache-miss になる）。
+fn rederive_plan(version: u32) -> Option<Rederive> {
+    (INDEX_V11..INDEX_CACHE_VERSION)
+        .contains(&version)
+        .then_some(Rederive {
+            names: version < NAME_RULES_SINCE,
+            kana: version < KANA_RULES_SINCE,
+        })
+}
 
 /// 索引の読み込み（`load_cache_with_stats`・`load_or_scan_with_stats`）の各フェーズ所要時間。
 ///
@@ -888,10 +941,10 @@ pub struct RebuildStats {
 
 /// キャッシュ読み込み結果。
 struct LoadCacheResult {
-    /// 索引の材料。**現行版は列ファイルを解析した索引、製品が読む旧版（v2〜v6）は `target_path` から
-    /// 建て直す。**
+    /// 索引の材料。**現行版と列ファイルの旧版は列ファイルを解析した索引（旧版は派生の列を導き直す）、
+    /// postcard の旧版（v2〜v6）は `target_path` から建て直す。**
     ///
-    /// 現行版は [`IndexMaterial::prepared`] を返す。**旧版の構築子は `upgrade`
+    /// 現行版と列ファイルの旧版は [`IndexMaterial::prepared`] を返す。**postcard の旧版の構築子は `upgrade`
     /// （[`LegacyUpgrade`]）で分かれる。** `Write` は現行版を書き戻し（`upgrade_legacy_cache_in`、
     /// kana の補完は `write_back_engine_in`）、書いた索引（`IndexMaterial::prepared`）を返す。`Skip` は
     /// 読んだ `entries` のツリーだけを [`IndexMaterial::from_tree`] で返し、派生の列は組み立てが導き直す
@@ -947,7 +1000,8 @@ enum LegacyUpgrade {
     Skip,
 }
 
-/// 旧版を読んだ分岐の共通処理: **走査結果を既に手に持っているので、その場で現行版へ書き戻す。**
+/// postcard の旧版（`entries` を全件持つ版）を読んだ分岐の共通処理: **走査結果を既に手に持っているので、
+/// その場で現行版へ書き戻す。** 列ファイルの旧版は [`write_back_engine_in`] を通る。
 ///
 /// **返す材料は書き戻しの副産物である**（`save_cache_sorted_in` が返す列ファイルの形をそのまま
 /// 使う）。旧版が持っていたマスクは捨てて derive し直すが、保存まで成功すれば**昇格する起動でだけ
@@ -1013,9 +1067,8 @@ fn upgrade_legacy_cache_in(
     }
 }
 
-/// 読んだ索引を列ファイルとして書き戻す（kana を持たない列ファイルへの
-/// kana の補完・#1563、v12 の kana を導き直した索引の書き戻し・#1658）。**`LegacyUpgrade::Write` の
-/// 分岐からだけ呼ぶ。**
+/// 読んだ索引を列ファイルとして書き戻す（kana を持たない列ファイルへの kana の補完・#1563、列ファイルの
+/// 旧版から派生の列を導き直した索引の書き戻し・#1658・#1640）。**`LegacyUpgrade::Write` の分岐からだけ呼ぶ。**
 ///
 /// ロックの取り方・`built_at` の持ち越し・`upgrade_save` の意味は [`upgrade_legacy_cache_in`] と同じ。
 /// 読んだ列ファイルをマップしたまま置き換える（自プロセスの書き手は tmp → rename で置き換えるので、
@@ -1114,10 +1167,11 @@ fn load_cache_in(dir: &Path, config_hash: u64, upgrade: LegacyUpgrade) -> Option
     load_cache_in_with(dir, config_hash, upgrade, false)
 }
 
-/// [`load_cache_in`] に migemo の設定を渡す形。`migemo_enabled` が効くのは書き戻し（昇格と kana の補完）
-/// だけである——kana を持たない列ファイルを `Write` で読んだら kana を足して書き戻し、旧版の昇格は
-/// kana を入れて書く。**索引の kana を migemo に合わせるのは組み立て（`SearchEngine::from_material`）
-/// の側である**（`Skip` で読んだ材料も同じ形で組み上がる）。
+/// [`load_cache_in`] に migemo の設定を渡す形。`migemo_enabled` が効くのは、書き戻し（昇格と kana の補完）
+/// と、列ファイルの旧版の kana の建て直しである——kana を持たない列ファイルを `Write` で読んだら kana を
+/// 足して書き戻し、旧版の昇格は kana を入れて書く。列ファイルの旧版は `Skip` でも旧い kana を捨てて
+/// migemo に合わせて建てる。**それ以外の索引の kana を migemo に合わせるのは組み立て
+/// （`SearchEngine::from_material`）の側である**（`Skip` で読んだ材料も同じ形で組み上がる）。
 fn load_cache_in_with(
     dir: &Path,
     config_hash: u64,
@@ -1162,23 +1216,31 @@ fn load_cache_in_with(
         });
     }
 
-    // **v12: kana だけを建て直して読む**（#1658）。v12 と現行版で意味が違う派生の列は kana だけである
-    // （v12 は ASCII の名前にも kana を持ち、廃止した kana のマスクの列も持つ）。ほかの列はそのまま使う。
-    // 旧い kana は捨ててから建てる——`set_kana` は kana が揃っていると何もしないので、捨てないと旧い
-    // 規則の kana が現行版として書き戻される。`any_name_has_path_sep` は旧い kana を測った値のまま残り
-    // うるが、真に残る向きは照合を飛ばさないだけで結果は変わらず、書き戻した現行版を次に読むときに
-    // 測り直される。`Write` なら migemo の有無と件数によらず書き戻す（版を上げるため。現行版の kana の
-    // 補完とは条件が違う）。
+    // **旧版の列ファイル: 旧い規則で書かれた派生の列を導き直して読む**（#1640）。どの版を読み、どの列を
+    // 導き直すかは `rederive_plan` が決める（宣言の正本）。照合用の名前・マスク・bit1 は
+    // `rederive_derived_columns` が 1 件ずつ導き直す（kana も捨てる）。kana は旧い列を捨ててから建てる——
+    // `set_kana` は kana が揃っていると何もしないので、捨てないと旧い規則の kana が現行版として書き戻される。
+    // kana だけを建て直す版（v12）では `any_name_has_path_sep` が旧い kana を測った値のまま残りうるが、
+    // 真に残る向きは照合を飛ばさないだけで結果は変わらず、書き戻した現行版を次に読むときに測り直される。
+    // `Write` なら migemo の有無と件数によらず書き戻す（版を上げるため。現行版の kana の補完とは条件が違う）。
     if backing.bytes().get(0..4) == Some(&INDEX_MAGIC[..])
-        && peek_version(backing.bytes()) == Some(INDEX_V12)
+        && let Some(version) = peek_version(backing.bytes())
+        && let Some(plan) = rederive_plan(version)
     {
-        let parsed = colfile::parse_version(Arc::clone(&backing), INDEX_V12)?;
+        let parsed = colfile::parse_version(Arc::clone(&backing), version)?;
         if parsed.config_hash != config_hash {
             return None;
         }
         let built_at = parsed.built_at;
-        let mut engine = SearchEngine::from_columns(parsed.columns);
-        engine.set_kana(false);
+        let columns = if plan.names {
+            rederive_derived_columns(parsed.columns)
+        } else {
+            parsed.columns
+        };
+        let mut engine = SearchEngine::from_columns(columns);
+        if plan.kana {
+            engine.set_kana(false);
+        }
         engine.set_kana(migemo_enabled);
         if upgrade == LegacyUpgrade::Write {
             return Some(write_back_engine_in(
@@ -1186,7 +1248,7 @@ fn load_cache_in_with(
                 &engine,
                 config_hash,
                 read_took,
-                INDEX_V12,
+                version,
                 built_at,
             ));
         }
@@ -1194,19 +1256,17 @@ fn load_cache_in_with(
             material: IndexMaterial::prepared(engine),
             read: read_took,
             upgrade_save: None,
-            version: INDEX_V12,
+            version,
         });
     }
     let bytes = backing.bytes();
 
-    // **v7〜v11 は読まない（cache-miss ＝ 1 回だけの全走査）。** `lower_names` /
+    // **v7〜v10 は読まない（cache-miss ＝ 1 回だけの全走査）。** `lower_names` /
     // `lower_file_names` とマスクは、照合用の正規化が今と違う意味で書かれている
     // （v7 は名前の空白を正規化していない・#1309、v8 は Unicode の合成をしていない・#1285、
-    // v9 はラテン文字を nucleo-matcher 0.3.1 の壊れた表で畳んでいる・#1395、v10 と v11 は
-    // 大文字小文字を畳んでいない・#1593）。v11 は上の現行版の分岐で版が合わずに落ち、v7〜v10 は
-    // どの分岐にも当たらない。v7〜v10 を読む型は残していない。v11 は導き直して書き戻せる
-    // が、どのリリースにも載らなかったので分岐を置いていない。派生の列をそのまま書き戻すと、旧い意味の
-    // まま現行版になる。
+    // v9 はラテン文字を nucleo-matcher 0.3.1 の壊れた表で畳んでいる・#1395、v10 は
+    // 大文字小文字を畳んでいない・#1593）。v7〜v10 はどの分岐にも当たらず、読む型も残していない。
+    // ツリーを postcard の木で持つので、導き直すには全件を実体化することになる（#1640 の範囲外）。
     //
     // v6 フォールバック: `target_path` を全件そのまま持つ形式。**読めるが確保が 312,691 回
     // 余分にかかる**——フルパスの `String` を作り、ツリーへ組み替えた段で即座に捨てる。

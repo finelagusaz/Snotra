@@ -364,24 +364,45 @@ fn rejects_short_columns() {
 }
 
 /// 廃止した列の位置（`col::RETIRED_KANA_MASKS`）に中身がある現行版は、壊れたファイルとして落とす
-/// （#1658）。v12 では同じ位置が kana のマスクの列なので、長さ 8 × 件数を受け付ける。
+/// （#1658）。その列を廃止した版より前（v11・v12）では同じ位置が kana のマスクの列なので、長さ 0 か
+/// 8 × 件数を受け付ける。列ファイルの最初の版より前と、現行版より後の版は受け付けない（#1640）。
 #[test]
-fn rejects_a_current_file_whose_retired_column_is_not_empty() {
-    let mut b = base_bytes();
+fn retired_column_length_is_checked_by_version() {
+    let base = base_bytes();
     let n = engine(true).len();
-    let (off, _) = toc(&b)[col::MASKS];
-    set_toc(&mut b, col::RETIRED_KANA_MASKS, off as u64, (8 * n) as u64);
-    assert_rejected(&b, "廃止した列に中身がある現行版");
-    b[4..8].copy_from_slice(&INDEX_V12.to_le_bytes());
-    assert!(
-        parse_version(Arc::new(Backing::owned_from(&b)), INDEX_V12).is_some(),
-        "v12 は同じ位置に 8 × 件数の列を持ってよい"
+    let (off, _) = toc(&base)[col::MASKS];
+    let with = |version: u32, len: usize| {
+        let mut b = base.clone();
+        b[4..8].copy_from_slice(&version.to_le_bytes());
+        if len > 0 {
+            set_toc(&mut b, col::RETIRED_KANA_MASKS, off as u64, len as u64);
+        }
+        parse_version(Arc::new(Backing::owned_from(&b)), version).is_some()
+    };
+    assert_rejected(
+        &{
+            let mut b = base.clone();
+            set_toc(&mut b, col::RETIRED_KANA_MASKS, off as u64, (8 * n) as u64);
+            b
+        },
+        "廃止した列に中身がある現行版",
     );
-    set_toc(&mut b, col::RETIRED_KANA_MASKS, off as u64, 8);
-    assert!(
-        parse_version(Arc::new(Backing::owned_from(&b)), INDEX_V12).is_none(),
-        "v12 の kana のマスクの列が件数と合わない"
-    );
+    for version in INDEX_V11..=INDEX_CACHE_VERSION {
+        let before = version < RETIRED_KANA_MASKS_SINCE;
+        assert!(with(version, 0), "v{version}: 廃止した列が長さ 0");
+        assert_eq!(
+            with(version, 8 * n),
+            before,
+            "v{version}: 廃止した列が 8 × 件数"
+        );
+        assert!(!with(version, 8), "v{version}: 件数と合わない長さ");
+    }
+    for version in [INDEX_V11 - 1, INDEX_CACHE_VERSION + 1] {
+        assert!(
+            !with(version, 0),
+            "v{version} は列ファイルとして受け付けない"
+        );
+    }
 }
 
 #[test]

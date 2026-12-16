@@ -339,10 +339,11 @@ fn write_v11_in(
     );
 }
 
-/// `dir` の `index.bin` を v11 として解析する（書き戻しの中身を確かめるテストの治具）。
+/// `dir` の `index.bin` を現行版の列ファイルとして解析する（書き戻しの中身を確かめるテストの治具。名前の
+/// v11 は「列ファイル（v11 から）」の意味で、版 11 のファイルは受け付けない）。
 fn read_v11_in(dir: &Path) -> colfile::Parsed {
     let backing = Backing::owned_from(&fs::read(dir.join("index.bin")).expect("read index.bin"));
-    colfile::parse(Arc::new(backing)).expect("v11 として読める")
+    colfile::parse(Arc::new(backing)).expect("現行版の列ファイルとして読める")
 }
 
 /// v4 形式の `index.bin` を `dir` へ書く（テスト専用の治具）。
@@ -409,7 +410,10 @@ fn save_cache_sorted_in_then_load_cache_in_roundtrip() {
 
     let result =
         load_cache_in(&dir, config_hash, LegacyUpgrade::Skip).expect("load cache written to dir");
-    assert!(result.material.is_prepared(), "v11 は列ファイルとして読む");
+    assert!(
+        result.material.is_prepared(),
+        "現行版は列ファイルとして読む"
+    );
     assert_eq!(result.material.materialize().len(), 2);
     let loaded = SearchEngine::from_material(result.material, false);
     let returned = SearchEngine::from_material(returned, false);
@@ -1183,7 +1187,7 @@ fn frozen_v7_is_a_cache_miss_and_is_not_rewritten() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// **内訳の計測コードは、postcard のツリーの版（v7〜v10）を読まない**（#1597）。製品は v7〜v11 を
+/// **内訳の計測コードは、postcard のツリーの版（v7〜v10）を読まない**（#1597）。製品は v7〜v10 を
 /// 読まず、v10 を書いたのは v0.20.0 までである。読む型を消したので、計測コードは `None`（読めない版）を
 /// 返し、計測ハーネスはそれをスキップとして出す。読めない版で panic しないことも、ここで見る。
 #[test]
@@ -1605,17 +1609,25 @@ fn load_cache_in_reports_the_version_it_actually_read() {
     );
     let _ = fs::remove_dir_all(&dir);
 
-    // v11・v10: 読まない（cache-miss・#1593）。v11 は kana の節を持たない形なら線上表現が現行版と
-    // 同じである。版で落とさなければ、旧い意味の派生の列を使い続ける。
-    for (what, bytes) in [("v11", v11::GOLDEN_V11.to_vec()), ("v10", v10_bytes())] {
-        let dir = temp_dir("version_reported_v10_v11");
-        fs::write(dir.join("index.bin"), bytes).expect("write index.bin");
-        assert!(
-            load_cache_in(&dir, 12345, LegacyUpgrade::Skip).is_none(),
-            "{what} は cache-miss でなければならない"
-        );
-        let _ = fs::remove_dir_all(&dir);
-    }
+    // v11: 読む（派生の列を今の規則で導き直す・#1640）。
+    let dir = temp_dir("version_reported_v11");
+    fs::write(dir.join("index.bin"), v11::GOLDEN_V11).expect("write index.bin");
+    assert_eq!(
+        load_cache_in(&dir, 12345, LegacyUpgrade::Skip)
+            .expect("v11 が読めること")
+            .version,
+        INDEX_V11
+    );
+    let _ = fs::remove_dir_all(&dir);
+
+    // v10: 読まない（cache-miss・#1593）。
+    let dir = temp_dir("version_reported_v10");
+    fs::write(dir.join("index.bin"), v10_bytes()).expect("write index.bin");
+    assert!(
+        load_cache_in(&dir, 12345, LegacyUpgrade::Skip).is_none(),
+        "v10 は cache-miss でなければならない"
+    );
+    let _ = fs::remove_dir_all(&dir);
 
     // v9: 線上表現は現行版と同じだが、読まない（cache-miss）。**実運用点が今まさに
     // 置かれている版**であり、現行版の分岐で読めてしまうと旧い意味の派生の列を使い続ける。
@@ -2211,9 +2223,6 @@ fn cached_entries_miss_reports_a_rejected_current_version() {
     );
 }
 
-/// 列ファイル（v11 から）の読み書き・旧版（v10・v11）の cache-miss・kana の書き戻し（#1563・#1593）。
+/// 列ファイル（v11 から）の読み書き・v10 の cache-miss・旧版の列ファイルの導き直し・kana の書き戻し
+/// （#1563・#1593・#1640）。
 mod v11;
-
-/// 列ファイルから派生の列を導き直す費用の計測（#1638）。commit を Win32 で読むので Windows だけ。
-#[cfg(windows)]
-mod rederive_cost;

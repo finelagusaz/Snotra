@@ -1,4 +1,5 @@
-//! 列ファイル（v11 から）の読み書き・旧版（v10・v11）の cache-miss・kana の書き戻し（#1563・#1593）。
+//! 列ファイル（v11 から）の読み書き・v10 の cache-miss・旧版の列ファイルの導き直しと書き戻し・kana の書き戻し
+//! （#1563・#1593・#1640）。
 
 use super::*;
 use crate::history::HistoryStore;
@@ -49,41 +50,395 @@ fn path_entries() -> Vec<AppEntry> {
     ]
 }
 
-/// **v10 と v11 は cache-miss であり、ロードは書き戻さない**（#1593。`snotra-core/CLAUDE.md`
-/// 「IndexCache バージョン変更チェックリスト」の「直前の版を受け取る側を数え直す」(b)(c)）。どちらの派生の列も、大文字小文字を
-/// 畳まずに書かれている。v10 は以前は昇格の書き手を通っていたので、そこへ戻ると旧い意味の列が
-/// 現行版として書き戻される。v11 は線上表現が現行版と同じなので、版で落とさなければ読めてしまう。
+/// **v10 は cache-miss であり、ロードは書き戻さない**（#1593。`snotra-core/CLAUDE.md`
+/// 「IndexCache バージョン変更チェックリスト」の「直前の版を受け取る側を数え直す」(b)(c)）。派生の列は
+/// 大文字小文字を畳まずに書かれており、以前は昇格の書き手を通っていたので、そこへ戻ると旧い意味の列が
+/// 現行版として書き戻される。
 ///
 /// **`Write` と `Skip` の両方を渡す。** 旧版の分岐へ誤って落ちれば、`Write` は書き戻してバイト列を変え、
 /// `Skip` は読めた扱いにする。
 #[test]
-fn frozen_v10_and_v11_are_cache_misses_and_are_not_rewritten() {
+fn frozen_v10_is_a_cache_miss_and_is_not_rewritten() {
     let _guard = INDEX_LOCK_TEST_GUARD
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    for (what, bytes) in [
-        ("v10", v10_bytes()),
-        ("v11", GOLDEN_V11.to_vec()),
-        ("v11（kana あり）", GOLDEN_V11_KANA.to_vec()),
+    let bytes = v10_bytes();
+    for upgrade in [LegacyUpgrade::Write, LegacyUpgrade::Skip] {
+        let dir = temp_dir("frozen_v10_cache_miss");
+        fs::write(dir.join("index.bin"), &bytes).expect("write index.bin");
+        assert!(
+            load_cache_in_with(&dir, 12345, upgrade, true).is_none(),
+            "v10 を読めた扱いにしてはならない（{upgrade:?}）"
+        );
+        assert_eq!(
+            fs::read(dir.join("index.bin")).expect("read back"),
+            bytes,
+            "v10 の cache-miss のロードで index.bin を書き換えてはならない（{upgrade:?}）"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+/// 解析した 2 つの列ファイルの kana が全件一致することを確かめる（持つかどうかも）。
+fn assert_same_kana(a: &colfile::Parsed, b: &colfile::Parsed, what: &str) {
+    match (&a.columns.kana, &b.columns.kana) {
+        (None, None) => {}
+        (Some(ka), Some(kb)) => {
+            assert_eq!(ka.len(), kb.len(), "{what}: kana の件数");
+            for i in 0..ka.len() {
+                assert_eq!(ka.get(i), kb.get(i), "{what}: kana {i}");
+            }
+        }
+        (ka, kb) => panic!(
+            "{what}: kana を持つか（期待 {} / 実際 {}）",
+            ka.is_some(),
+            kb.is_some()
+        ),
+    }
+}
+
+/// 索引を列ファイルへ書いて解析し直す（`Skip` で読んだ索引を、書き戻したファイルと同じ形で比べるため）。
+fn reparse(engine: &SearchEngine) -> colfile::Parsed {
+    let owned = colfile::write(&engine.columns_ref(), 1_700_000_000, 12345);
+    colfile::parse(Arc::new(owned)).expect("書いた列ファイルは検証を通る")
+}
+
+/// **凍結した v11 は全走査せずに読み、今の規則で導き直して現行版へ書き戻す**（#1640。版上げの
+/// チェックリストの (c)）。`Write` なら書き戻し、`built_at` と `config_hash` を持ち越し、もう一度読むと
+/// 現行版で書かない。`Skip` なら書かない。kana は migemo の設定に従う。
+///
+/// **凍結した v11 は全件 ASCII で、派生の列は今の規則で導いても変わらない。** ゆえにこのテストは導き直しを
+/// 外しても緑のままである。旧い意味の列が導き直されることは
+/// `stale_derived_columns_are_rederived_from_an_old_column_file` が確かめる。
+#[test]
+fn frozen_v11_is_rederived_and_written_back() {
+    let _guard = INDEX_LOCK_TEST_GUARD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    for (what, v11) in [("v11", GOLDEN_V11), ("v11（kana あり）", GOLDEN_V11_KANA)] {
+        for migemo in [false, true] {
+            let what = format!("{what}・migemo = {migemo}");
+            let expected = colfile::parse(Arc::new(Backing::owned_from(&golden_bytes(
+                golden_fixture(),
+                migemo,
+            ))))
+            .expect("今の規則で書いた列ファイル");
+
+            // Skip: 書かずに、導き直した索引を返す。1 回は `load_cache_in`（製品の入口）経由で読む。
+            let dir = temp_dir("frozen_v11_skip");
+            fs::write(dir.join("index.bin"), v11).expect("write v11");
+            let skipped = if migemo {
+                load_cache_in_with(&dir, 12345, LegacyUpgrade::Skip, true)
+            } else {
+                load_cache_in(&dir, 12345, LegacyUpgrade::Skip)
+            }
+            .expect("v11 は読める");
+            assert_eq!(skipped.version, INDEX_V11, "{what}: 読めた版を報告する");
+            assert!(skipped.upgrade_save.is_none(), "{what}: Skip は書かない");
+            assert_eq!(
+                fs::read(dir.join("index.bin")).unwrap(),
+                v11,
+                "{what}: Skip は書かない"
+            );
+            let engine = SearchEngine::from_material(skipped.material, migemo);
+            let got = reparse(&engine);
+            assert_same_columns_except_kana(&expected, &got, &what);
+            assert_same_kana(&expected, &got, &what);
+            let _ = fs::remove_dir_all(&dir);
+
+            // Write: 現行版へ書き戻す。
+            let dir = temp_dir("frozen_v11_write");
+            fs::write(dir.join("index.bin"), v11).expect("write v11");
+            let written = load_cache_in_with(&dir, 12345, LegacyUpgrade::Write, migemo)
+                .expect("v11 は読める");
+            assert_eq!(written.version, INDEX_V11, "{what}: 読めた版を報告する");
+            assert!(written.upgrade_save.is_some(), "{what}: Write は書き戻す");
+            let parsed = read_v11_in(&dir);
+            assert_eq!(
+                parsed.built_at, 1_700_000_000,
+                "{what}: built_at を持ち越す"
+            );
+            assert_eq!(parsed.config_hash, 12345, "{what}: config_hash を持ち越す");
+            assert_same_columns_except_kana(&expected, &parsed, &what);
+            assert_same_kana(&expected, &parsed, &what);
+            let again =
+                load_cache_in_with(&dir, 12345, LegacyUpgrade::Write, migemo).expect("読める");
+            assert_eq!(again.version, INDEX_CACHE_VERSION, "{what}");
+            assert!(
+                again.upgrade_save.is_none(),
+                "{what}: 書き戻した後は、もう書かない"
+            );
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    // 壊れた v11・走査対象（config_hash）が違う v11 は cache-miss で、ファイルを書き換えない。
+    let truncated = &GOLDEN_V11_KANA[..GOLDEN_V11_KANA.len() - 16];
+    for (what, bytes, hash) in [
+        ("壊れた v11", truncated, 12345),
+        ("config_hash の違う v11", GOLDEN_V11_KANA, 54321),
     ] {
         for upgrade in [LegacyUpgrade::Write, LegacyUpgrade::Skip] {
-            let dir = temp_dir("frozen_v10_v11_cache_miss");
-            fs::write(dir.join("index.bin"), &bytes).expect("write index.bin");
+            let dir = temp_dir("frozen_v11_miss");
+            fs::write(dir.join("index.bin"), bytes).expect("write v11");
             assert!(
-                load_cache_in_with(&dir, 12345, upgrade, true).is_none(),
-                "{what} を読めた扱いにしてはならない（{upgrade:?}）"
+                load_cache_in_with(&dir, hash, upgrade, true).is_none(),
+                "{what} は cache-miss（{upgrade:?}）"
             );
             assert_eq!(
-                fs::read(dir.join("index.bin")).expect("read back"),
+                fs::read(dir.join("index.bin")).unwrap(),
                 bytes,
-                "{what} の cache-miss のロードで index.bin を書き換えてはならない（{upgrade:?}）"
+                "{what} を書き換えない（{upgrade:?}）"
             );
             let _ = fs::remove_dir_all(&dir);
         }
     }
 }
 
-/// **kana の書き戻しは旧版の昇格と同じ扱いである**——migemo が有効で kana の節を持たない v11 を
+/// 根と非根・ドライブ直下・非 ASCII・NFD・`µ`・全角・大文字の拡張子・名前とファイル名が違うもの・
+/// フォルダ・PATH 風のフルパスの根を混ぜる。
+fn synthetic_entries() -> Vec<AppEntry> {
+    let mut v = Vec::new();
+    let mut push = |name: &str, path: &str, is_folder: bool| {
+        v.push(AppEntry {
+            name: name.to_string(),
+            target_path: path.to_string(),
+            is_folder,
+        });
+    };
+    push("C:", "C:\\", true);
+    push("Projects", "C:\\Projects", true);
+    push("app", "C:\\Projects\\app.exe", false);
+    push("README", "C:\\Projects\\README", false);
+    push("ドキュメント", "C:\\Projects\\ドキュメント", true);
+    push("メモ", "C:\\Projects\\ドキュメント\\メモ.txt", false);
+    push("Cafe\u{301}", "C:\\Projects\\Cafe\u{301}.md", false);
+    push("µTorrent", "C:\\Projects\\µTorrent.lnk", false);
+    push("Firefox", "C:\\apps\\firefox.lnk", false);
+    push("メモ帳", "C:\\apps\\notepad.lnk", false);
+    push("notepad", "C:\\Windows\\System32\\notepad.exe", false);
+    for i in 0..300 {
+        push(
+            &format!("Ｆｉｌｅ {i}"),
+            &format!("C:\\Projects\\many\\file{i}.TXT"),
+            false,
+        );
+    }
+    v
+}
+
+/// 今の規則の索引 A と、旧い規則で書かれた派生の列を持つ v11 のバイト列を返す。
+///
+/// 旧い規則の列は、同じパスで名前だけを変えたエントリ（B）から導いて作る。B の名前は、A で bit1 が立つ件
+/// には区切りを含む接尾辞を付けて落とし、A で bit1 が立たずファイル名を持つ件はファイル名そのものにして
+/// 立てる。ファイルには A の表示名・ツリー・表と、B の派生の列（照合用の名前・マスク・kana）と B の bit1 を
+/// 書き、版の欄を 11 にする。
+fn stale_v11(migemo: bool) -> (colfile::Parsed, Vec<u8>) {
+    let mut entries = synthetic_entries();
+    sort_entries_canonical(&mut entries);
+    let originals = entries.clone();
+    let (tree, masks) = derive_columns(entries).into_cached_masks();
+    let a = SearchEngine::new_with_cached_masks(tree, masks, migemo);
+    let a_cols = a.columns_ref();
+
+    let b_entries: Vec<AppEntry> = originals
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let file = std::path::Path::new(&e.target_path)
+                .file_name()
+                .and_then(|f| f.to_str());
+            let name = match file {
+                Some(f) if !a_cols.entries[i].file_name_is_lower_name() => f.to_string(),
+                _ => format!("{}\u{a5}old", e.name),
+            };
+            AppEntry {
+                name,
+                target_path: e.target_path.clone(),
+                is_folder: e.is_folder,
+            }
+        })
+        .collect();
+    // B を整列しても添字は A と揃う（整列はパスを先に比べ、パスは A と同じ）。
+    let mut sorted = b_entries.clone();
+    sort_entries_canonical(&mut sorted);
+    assert_eq!(
+        sorted.iter().map(|e| &e.target_path).collect::<Vec<_>>(),
+        b_entries.iter().map(|e| &e.target_path).collect::<Vec<_>>(),
+        "前提: B の並びは A と同じ"
+    );
+    let b_derived = derive_columns(b_entries);
+    let b_same: Vec<bool> = (0..originals.len())
+        .map(|i| {
+            matches!(
+                b_derived.lower_file_names.get(i),
+                LowerFileSlot::SameAsLowerName
+            )
+        })
+        .collect();
+    let b_kana = migemo.then(|| {
+        let (tree, masks) = derive_columns(sorted).into_cached_masks();
+        SearchEngine::new_with_cached_masks(tree, masks, true)
+    });
+
+    let a_same: Vec<bool> = (0..originals.len())
+        .map(|i| a_cols.entries[i].file_name_is_lower_name())
+        .collect();
+    assert!(
+        (0..originals.len()).any(|i| a_same[i] && !b_same[i]),
+        "前提: bit1 が A で真・B で偽の件がある"
+    );
+    assert!(
+        (0..originals.len()).any(|i| !a_same[i] && b_same[i]),
+        "前提: bit1 が A で偽・B で真の件がある"
+    );
+    assert!(
+        (0..originals.len()).any(|i| a_cols.lower_names.get(i) != b_derived.lower_names.get(i)),
+        "前提: 照合用の名前が A と B で食い違う件がある"
+    );
+
+    let stale_entries: crate::columns::SegVec<_> = (0..originals.len())
+        .map(|i| a_cols.entries[i].with_file_name_is_lower_name(b_same[i]))
+        .collect();
+    let b_char_masks: crate::columns::SegVec<u64> = b_derived.char_masks.iter().copied().collect();
+    let b_fn_masks: crate::columns::SegVec<u64> =
+        b_derived.file_name_char_masks.iter().copied().collect();
+    let b_kana_cols = b_kana.as_ref().map(SearchEngine::columns_ref);
+    let stale = colfile::ColumnsRef {
+        entries: &stale_entries,
+        names: a_cols.names,
+        table: a_cols.table,
+        sorted_prefix_len: a_cols.sorted_prefix_len,
+        lower_names: &b_derived.lower_names,
+        lower_file_names: &b_derived.lower_file_names,
+        char_masks: &b_char_masks,
+        file_name_char_masks: &b_fn_masks,
+        kana: b_kana_cols.as_ref().and_then(|c| c.kana),
+    };
+    let bytes = colfile::write(&stale, 1_700_000_000, 12345)
+        .bytes()
+        .to_vec();
+    let expected = reparse(&a);
+    (
+        expected,
+        with_version(&bytes, INDEX_CACHE_VERSION, INDEX_V11),
+    )
+}
+
+/// **旧い規則で書かれた派生の列を持つ v11 を読むと、今の規則で導き直した列になる**（#1640）。照合用の
+/// 名前 2 本・マスク 2 本・bit1（立てる向きと落とす向きの両方）・kana を、`Write` で書き戻したファイルと
+/// `Skip` で読んだ索引の両方で、今の規則の索引 A と全件比べる。
+///
+/// A の側も導き直しと同じ `derive_entry_collapsed` を通るので、3 件は手書きの期待値とも比べる。
+#[test]
+fn stale_derived_columns_are_rederived_from_an_old_column_file() {
+    let _guard = INDEX_LOCK_TEST_GUARD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    for migemo in [false, true] {
+        let (expected, v11) = stale_v11(migemo);
+
+        let dir = temp_dir("stale_v11_skip");
+        fs::write(dir.join("index.bin"), &v11).expect("write v11");
+        let skipped = load_cache_in_with(&dir, 12345, LegacyUpgrade::Skip, migemo).expect("読める");
+        let engine = SearchEngine::from_material(skipped.material, migemo);
+        let got = reparse(&engine);
+        assert_same_columns_except_kana(&expected, &got, &format!("Skip・migemo = {migemo}"));
+        assert_same_kana(&expected, &got, &format!("Skip・migemo = {migemo}"));
+        let _ = fs::remove_dir_all(&dir);
+
+        let dir = temp_dir("stale_v11_write");
+        fs::write(dir.join("index.bin"), &v11).expect("write v11");
+        load_cache_in_with(&dir, 12345, LegacyUpgrade::Write, migemo).expect("読める");
+        let written = read_v11_in(&dir);
+        assert_same_columns_except_kana(&expected, &written, &format!("Write・migemo = {migemo}"));
+        assert_same_kana(&expected, &written, &format!("Write・migemo = {migemo}"));
+        let _ = fs::remove_dir_all(&dir);
+
+        // 手書きの期待値（導き直しと A が同じ誤りを共有しても、ここは落ちる）。
+        let cols = &written.columns;
+        let at = |name: &str| {
+            (0..cols.names.len())
+                .find(|&i| cols.names.get(i) == name)
+                .unwrap_or_else(|| panic!("前提: {name} がある"))
+        };
+        assert_eq!(
+            cols.lower_names.get(at("µTorrent")),
+            Some("\u{3bc}torrent"),
+            "µ（U+00B5）は μ（U+03BC）へ畳む（#1593）"
+        );
+        assert_eq!(
+            cols.lower_file_names.get(at("Ｆｉｌｅ 7")),
+            LowerFileSlot::Text("file7.txt"),
+            "大文字の拡張子は小文字になる"
+        );
+        assert!(
+            cols.entries[at("Projects")].file_name_is_lower_name(),
+            "フォルダ Projects はファイル名が照合用の名前と同じ（bit1 が立つ）"
+        );
+    }
+}
+
+/// **導き直した列の `any_name_has_path_sep` は、導き直した列から測る**（#1640）。旧い列が区切りを含めば
+/// `parse` は真と測るが、今の規則の列に区切りが無ければ偽になる（持ち越すと、パスクエリが名前の照合を
+/// 飛ばせなくなる）。
+#[test]
+fn rederived_columns_measure_path_separators_afresh() {
+    let (_, v11) = stale_v11(false);
+    let parsed = colfile::parse_version(Arc::new(Backing::owned_from(&v11)), INDEX_V11)
+        .expect("v11 として解析できる");
+    assert!(
+        parsed.columns.any_name_has_path_sep,
+        "前提: 旧い列は区切りを含む"
+    );
+    let rederived = rederive_derived_columns(parsed.columns);
+    assert!(
+        !rederived.any_name_has_path_sep,
+        "今の規則の列は区切りを含まない"
+    );
+}
+
+/// **導き直して読む版の宣言は、解析が受け付ける版の中にある**（#1640）。食い違うと、宣言した版が解析で
+/// 落ち、静かに cache-miss になる（次の版上げで直前の版がそうならないことを、ここで固定する）。
+#[test]
+fn every_rederivable_version_is_accepted_by_the_parser() {
+    let base = golden_bytes(golden_fixture(), false);
+    let mut seen = 0;
+    for version in 0..=INDEX_CACHE_VERSION + 1 {
+        let Some(_) = rederive_plan(version) else {
+            continue;
+        };
+        seen += 1;
+        let bytes = with_version(&base, INDEX_CACHE_VERSION, version);
+        assert!(
+            colfile::parse_version(Arc::new(Backing::owned_from(&bytes)), version).is_some(),
+            "v{version} は導き直して読む版なのに、解析が受け付けない"
+        );
+    }
+    assert!(seen > 0, "前提: 導き直して読む版がある");
+    assert_eq!(
+        rederive_plan(INDEX_CACHE_VERSION),
+        None,
+        "現行版は導き直さない"
+    );
+    assert_eq!(rederive_plan(INDEX_V11 - 1), None, "v10 は導き直さない");
+    assert_eq!(
+        rederive_plan(INDEX_V11),
+        Some(Rederive {
+            names: true,
+            kana: true
+        })
+    );
+    assert_eq!(
+        rederive_plan(INDEX_V12),
+        Some(Rederive {
+            names: false,
+            kana: true
+        })
+    );
+}
+
+/// **kana の書き戻しは旧版の昇格と同じ扱いである**——migemo が有効で kana の節を持たない現行版の列ファイルを
 /// `Write` で読むと kana を足して書き戻し、`Skip` では書かない。
 #[test]
 fn kana_section_is_written_back_only_on_write() {
@@ -304,8 +659,8 @@ fn golden_kana_fixture() -> Vec<AppEntry> {
 ///
 /// kana の節を持つ版と持たない版の 2 つを固定する——省略できる節の符号化（長さ 0 の列）が動いても、
 /// 片方しか凍結していなければ気づかない。golden は新コードの出力であり、forward-stability しか示さない
-/// ので、旧形式の扱いは `frozen_v10_and_v11_are_cache_misses_and_are_not_rewritten` と
-/// `frozen_v12_is_read_with_its_kana_rebuilt` が別に持つ。
+/// ので、旧形式の扱いは `frozen_v10_is_a_cache_miss_and_is_not_rewritten`・
+/// `frozen_v11_is_rederived_and_written_back`・`frozen_v12_is_read_with_its_kana_rebuilt` が別に持つ。
 #[test]
 fn v11_on_disk_format_is_stable() {
     // kana の節を持たない形は、v11 から線上表現が変わっていない（v12 は派生の列の意味だけを変えた・

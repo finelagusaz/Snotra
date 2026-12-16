@@ -313,7 +313,8 @@ pub(crate) struct OwnedTreeColumns {
 /// ツリーの 1 ノードを読む口。**記憶域の並べ方だけを抽象化する**——規則は [`raw_path_into`] が
 /// 唯一持つ。
 ///
-/// 実装は 2 つある（[`IndexTree`] の並列 Vec と、索引側 `PathStore` の構造体の列）。
+/// 並べ方は 2 通りある（[`IndexTree`] の並列 Vec と、構造体の列）。構造体の列には、索引側の `PathStore` と、
+/// 解析した列ファイル（`crate::indexer::colfile::EngineColumns`・旧版から派生の列を導き直すとき）の実装がある。
 /// ジェネリックゆえ呼び出しごとに単型化され、索引のホットパスでは今までどおり
 /// 構造体のフィールドを直接読む形にコンパイルされる。
 pub(crate) trait TreeNodes {

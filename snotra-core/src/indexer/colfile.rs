@@ -18,7 +18,7 @@
 //! 持たないときは 2 列とも長さ 0。
 //!
 //! **廃止した列の位置は目次に残し、長さ 0 で書く**（[`col::RETIRED_KANA_MASKS`]・v13 から）。目次の形を
-//! v12 と同じに保つので、v12 の解析は版の欄を除いて同じ道を通る（[`parse_version`]）。
+//! v11・v12 と同じに保つので、旧版の解析は版の欄と廃止した列の長さを除いて同じ道を通る（[`parse_version`]）。
 //!
 //! # 検証
 //!
@@ -36,9 +36,9 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{INDEX_CACHE_VERSION, INDEX_MAGIC, INDEX_V12};
+use super::{INDEX_CACHE_VERSION, INDEX_MAGIC, INDEX_V11};
 use crate::columns::{Backing, Col, ColStr, Pod, SegVec};
-use crate::index_tree::{NameArena, tree_shape_valid};
+use crate::index_tree::{NameArena, TreeNodes, tree_shape_valid};
 use crate::search::CompactEntry;
 use crate::str_arena::{Bits, LowerFileColumn, LowerNameColumn, OptionalStrArena};
 
@@ -65,6 +65,10 @@ mod col {
     pub(super) const COUNT: usize = 16;
 }
 
+/// kana のマスクの列（[`col::RETIRED_KANA_MASKS`]）を廃止した版（#1658）。これより前の版はその列を
+/// 長さ 0 か 8 × 件数で持つ。
+const RETIRED_KANA_MASKS_SINCE: u32 = 13;
+
 /// 並列検証の塊の大きさ（要素数）。テストはこの定数を跨ぐ fixture を使う。
 pub(crate) const VALIDATE_CHUNK: usize = 4096;
 
@@ -90,6 +94,27 @@ pub(crate) struct EngineColumns {
     pub(crate) kana: Option<NameArena>,
     /// 検証のついでに測った値（ファイルには持たない）。
     pub(crate) any_name_has_path_sep: bool,
+}
+
+/// 解析した列を [`crate::index_tree::raw_path_into`] へ差し出す（旧版から派生の列を導き直すとき・
+/// `super::columns` の `rederive_derived_columns`）。辿る規則は `raw_path_into` の 1 つだけで、ここは列を
+/// 読むだけである。添字と `aux` の範囲は [`parse`] の全件検証が確かめてある。
+impl TreeNodes for EngineColumns {
+    fn parent_of(&self, i: usize) -> u32 {
+        self.entries[i].parent
+    }
+    fn aux_of(&self, i: usize) -> u32 {
+        self.entries[i].aux
+    }
+    fn name_of(&self, i: usize) -> &str {
+        self.names.get(i)
+    }
+    fn table_str(&self, id: u32) -> &str {
+        &self.table[id as usize]
+    }
+    fn node_count(&self) -> usize {
+        self.entries.len()
+    }
 }
 
 /// 書き出す列を借りる形（`SearchEngine::columns_ref` が組む）。
@@ -396,9 +421,12 @@ pub(crate) fn parse(backing: Arc<Backing>) -> Option<Parsed> {
 
 /// 版 `version` の列ファイルを解析し、全件を検証する。落ちたら `None`（版の欄が `version` と違うときも）。
 ///
-/// 受け付けるのは現行版と v12 だけである（v12 は目次の形が現行と同じ）。違いは廃止した列の扱いだけで、
-/// 現行版はその位置が長さ 0 でなければ壊れたファイルとし、v12 は長さ（0 か 8 × 件数）だけを確かめる。
-/// v12 の kana は旧い規則で書かれているので、呼び出し側が捨てて建て直す（`load_cache_in_with` の v12 の分岐）。
+/// 受け付けるのは、列ファイルの最初の版（v11）から現行版までである（目次の形はどれも同じ）。版で違うのは
+/// 廃止した列の扱いだけで、その列を廃止した版（[`RETIRED_KANA_MASKS_SINCE`]）以後はその位置が長さ 0 で
+/// なければ壊れたファイルとし、それより前は長さ（0 か 8 × 件数）だけを確かめる。**版を列挙しない**——
+/// 列挙すると、版を上げたときに直前の版がここだけで落ち、導き直して読む宣言（`indexer/cache.rs` の
+/// `rederive_plan`）があっても静かに cache-miss になる。旧版の派生の列は旧い規則で書かれているので、
+/// 呼び出し側が導き直す（`load_cache_in_with` の旧版の列ファイルの分岐）。
 pub(crate) fn parse_version(backing: Arc<Backing>, version: u32) -> Option<Parsed> {
     let bytes = backing.bytes();
     if bytes.get(0..4)? != INDEX_MAGIC
@@ -409,9 +437,9 @@ pub(crate) fn parse_version(backing: Arc<Backing>, version: u32) -> Option<Parse
     let (toc, n) = header_layout(bytes)?;
     let retired = toc[col::RETIRED_KANA_MASKS].1;
     let retired_ok = match version {
-        INDEX_CACHE_VERSION => retired == 0,
-        INDEX_V12 => retired == 0 || Some(retired) == n.checked_mul(8),
-        _ => false,
+        v if !(INDEX_V11..=INDEX_CACHE_VERSION).contains(&v) => false,
+        v if v >= RETIRED_KANA_MASKS_SINCE => retired == 0,
+        _ => retired == 0 || Some(retired) == n.checked_mul(8),
     };
     if !retired_ok {
         return None;

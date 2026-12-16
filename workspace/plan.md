@@ -115,14 +115,14 @@ v12 の挙動（kana だけ）は 3 の形のまま変わらない。
 
 ## 作業項目
 
-- [ ] `DerivedColumnsBuilder` を足し、`derive_columns` を移す
-- [ ] `CompactEntry::with_file_name_is_lower_name`・`impl TreeNodes for EngineColumns`・`rederive_derived_columns`
-- [ ] 新テスト 2 本・既存テストの v11 の期待の変更・`colfile/tests.rs` の v11
-- [ ] 宣言（`NAME_RULES_SINCE`・`KANA_RULES_SINCE`・`rederive_plan`）と `load_cache_in_with` の分岐・`parse_version` の v11
-- [ ] `cache.rs`・`colfile.rs` の doc
-- [ ] 足場の撤去（`rederive_cost.rs`・`mod rederive_cost;`・`Cargo.toml` の dev-dependency・`snotra-core/CLAUDE.md` のモジュール構成・`docs/build-commands.md` の 2 行）
-- [ ] `snotra-core/CLAUDE.md` のチェックリストの段落と postcard の段落、`PERFORMANCE.md` の追記
-- [ ] クラウドで回せる検証（fmt・Windows ターゲットの check/clippy・doc・governance:check）
+- [x] `DerivedColumnsBuilder` を足し、`derive_columns` を移す
+- [x] `CompactEntry::with_file_name_is_lower_name`・`impl TreeNodes for EngineColumns`・`rederive_derived_columns`
+- [x] 新テスト 2 本・既存テストの v11 の期待の変更・`colfile/tests.rs` の v11
+- [x] 宣言（`NAME_RULES_SINCE`・`KANA_RULES_SINCE`・`rederive_plan`）と `load_cache_in_with` の分岐・`parse_version` の v11
+- [x] `cache.rs`・`colfile.rs` の doc
+- [x] 足場の撤去（`rederive_cost.rs`・`mod rederive_cost;`・`Cargo.toml` の dev-dependency・`snotra-core/CLAUDE.md` のモジュール構成・`docs/build-commands.md` の 2 行）
+- [x] `snotra-core/CLAUDE.md` のチェックリストの段落と postcard の段落、`PERFORMANCE.md` の追記
+- [x] クラウドで回せる検証（fmt・Windows ターゲットの check/clippy・doc・governance:check）
 
 ## 未確定（実装前に潰す）
 
@@ -133,7 +133,7 @@ v12 の挙動（kana だけ）は 3 の形のまま変わらない。
 
 ## 承認
 
-- [ ] 承認待ち
+- [x] 承認済み — 2026-12-16 / 問い: "フィーネ、計画の承認をお願いいたします。plan.md に注釈を書くか、「承認」とお返事くださいませ。" / 回答: "承認、実装に入ってください"
 
 ## セルフレビュー
 

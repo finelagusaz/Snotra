@@ -43,11 +43,13 @@ Windows 11 Settings インスパイア（WinUI / Fluent Design）。サイドバ
 | `STATUS_SUCCESS` | (16,124,16) | 成功メッセージ |
 | `STATUS_WARNING` | (196,120,28) | 警告（legacy 移行 ⚠ 等） |
 | `BANNER_CAUTION_BG` / `BANNER_CAUTION_FG` | (255,244,206) / (140,90,0) | 注意バナー（read 失敗時） |
+| `CHIP_BG` / `CHIP_FG` | (236,236,236) / (58,58,58) | 値のチップ（`ChipKind::Value`。例: 拡張子 `.exe`） |
+| `CHIP_FLAG_BG` / `CHIP_FLAG_FG` | (227,238,249) / (0,88,168) | 条件のチップ（`ChipKind::Condition`。例: 「フォルダも登録」） |
 
 意味色はこのトークンを使う。
 
 ### フィールド幅
-`FIELD_NUMERIC` = 60.0（DragValue / プレフィックス）、`FIELD_HEX` = 80.0（hex 入力）。
+`FIELD_NUMERIC` = 60.0（DragValue / プレフィックス）、`FIELD_HEX` = 80.0（hex 入力）、`FIELD_FILTER` = 200.0（一覧の絞り込み欄）。
 
 ## レイアウト規約
 
@@ -58,7 +60,9 @@ Windows 11 Settings インスパイア（WinUI / Fluent Design）。サイドバ
 - **副次テキスト**（説明文・メタ・ヒント・空状態「該当なし」）は `style::hint(ui, text)`。
 - **リスト行**（編集可能な一覧）は `style::list_item(ui, body, actions)`: アクションを右寄せで先に置き、本文は残りの幅で折り返す。末尾に separator。
   - **並び替えボタン**は actions 内で `style::reorder_controls(ui, can_up, can_down)`（▲▼・通常サイズ・右クラスタ）。`right_to_left` 前提で ▼→▲ の add 順により視覚的に ▲▼ に揃う。
-  - **プリセット等の二次的な行**は、本文が短く固定なら素の `ui.horizontal` でよい。本文が長くなりうる行（よく使う除外）は `list_item` を使う——素の `horizontal` は本文の後ろの残りへボタンを置くので、長い本文がボタンに重なる。
+  - **プリセット等の二次的な行**は、本文が短く固定なら素の `ui.horizontal` でよい。本文が長くなりうる行（インデックスタブ「候補から追加」メニューの行）は `list_item` を使う——素の `horizontal` は本文の後ろの残りへボタンを置くので、長い本文がボタンに重なる。
+  - **行に付く条件**（既定値でないものだけ）は、本文の下に `style::chip` を `horizontal_wrapped` で並べる。値は `ChipKind::Value`、オン/オフの条件は `ChipKind::Condition`。条件を 1 本の長い文字列に連ねない（種類が増えると読めなくなる）。
+- **行が数十〜数百になりうる一覧**（インデックスタブの対象・除外）は、一覧ごとにサブタブへ分ける（`style::sub_tabs`。ラベルに総件数を添える）。各サブタブの先頭にツールバーを置く: 左に `style::filter_field`（大文字小文字を区別しない部分一致）と「N 件中 M 件」の `hint`、右に追加ボタン。絞り込み中の編集・削除は元の並びの添字で行う。一覧の高さは制限せず、タブ全体の `tab_scroll_area` でスクロールする（入れ子のスクロールを作らない）。
 - **モーダル**は `modal_header(ui, 題)` → フィールド → `ui.add_space(SPACE_GROUP); ui.separator();` → アクション行。アクション行は `[danger_button(削除)?] [modal_buttons(Cancel/Save)]`。削除と保存の Vec 変更ロジックは各タブに残す（共通化しない）。
 
 ## 共有ヘルパー（`src/style.rs`）
@@ -76,6 +80,9 @@ Windows 11 Settings インスパイア（WinUI / Fluent Design）。サイドバ
 | `list_item(ui, body, actions) -> R` | リスト行スキャフォールド（アクション右・本文は残りの幅・末尾 separator） |
 | `reorder_controls(ui, can_up, can_down) -> Option<ReorderDir>` | 並び替え ▲▼ の正規形 |
 | `modal_buttons(ui, tr) -> ModalButtons` | Cancel/Save 対（`{ cancel, save }`） |
+| `chip(ui, t, kind) -> Response` | 行に付く条件のチップ（`ChipKind::Value` / `ChipKind::Condition`） |
+| `sub_tabs(ui, &mut current, &[(value, label)])` | タブ内のサブタブ切り替え（`selectable_value` の横並び） |
+| `filter_field(ui, id_salt, &mut text, hint) -> Response` | 一覧の絞り込み欄（幅 `FIELD_FILTER`、ヒント付き） |
 
 ## ヘルパー化しない（YAGNI / egui 制約）
 

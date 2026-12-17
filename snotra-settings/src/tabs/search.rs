@@ -1,4 +1,5 @@
-//! 検索設定タブ（検索モード・履歴・隠しファイル）。
+//! 検索設定タブ（検索モード・履歴）。隠し/システム項目と PATH の実行ファイルは索引の条件なので、
+//! インデックスタブの「オプション」が持つ。
 
 use snotra_core::config::{Config, SearchHistoryNormalizationConfig, SearchModeConfig};
 
@@ -19,24 +20,6 @@ pub fn ui(ui: &mut egui::Ui, config: &mut Config, tr: &Tr) {
             search_mode_combo(ui, "folder_mode", &mut config.search.folder_mode, tr);
             ui.end_row();
         });
-
-        style::section_gap(ui);
-
-        // -- Visibility --
-        style::section_heading(ui, tr.t(TrKey::HeadingVisibility));
-        ui.checkbox(
-            &mut config.search.show_hidden_system,
-            tr.t(TrKey::CbShowHiddenSystem),
-        );
-
-        style::section_gap(ui);
-
-        // -- PATH executables --
-        style::section_heading(ui, tr.t(TrKey::HeadingPathEnv));
-        ui.checkbox(
-            &mut config.search.include_path_env,
-            tr.t(TrKey::CbIncludePathEnv),
-        );
 
         style::section_gap(ui);
 

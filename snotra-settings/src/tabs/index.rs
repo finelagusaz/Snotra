@@ -1,6 +1,7 @@
-//! インデックス設定タブ（スキャンパスと除外の追加/削除/管理・よく使う除外の候補）。
+//! インデックス設定タブ（サブタブ「対象／除外／オプション」。対象と除外の絞り込み・追加/編集/削除、
+//! よく使う除外の候補のメニュー、`search` のうち索引の条件である項目の編集）。
 
-use snotra_core::config::{Config, ExcludeKind, ExcludeRule, ScanPath};
+use snotra_core::config::{Config, ExcludeKind, ExcludeRule, ScanPath, SearchConfig};
 use snotra_core::exclude::{
     ExcludePreset, ExcludePresetId, ExcludeRuleError, contains_rule, exclude_presets,
     missing_preset_rules,
@@ -25,6 +26,12 @@ pub struct IndexTabState {
     /// リアルタイム追従ではない）。
     built_at: Option<u64>,
     exclude_modal: ModalState<ExcludeFields>,
+    /// 開いているサブタブ。UI だけの状態で、`Config` に入れない（保存しない）。
+    pub(crate) sub_tab: IndexSubTab,
+    /// 対象の一覧の絞り込み文字列（UI だけの状態）。
+    scan_filter: String,
+    /// 除外の一覧の絞り込み文字列（UI だけの状態）。
+    exclude_filter: String,
 }
 
 impl IndexTabState {
@@ -35,8 +42,20 @@ impl IndexTabState {
             exclude_modal: ModalState::default(),
             built_at: Config::config_dir()
                 .and_then(|dir| snotra_core::indexer::index_built_at_in(&dir)),
+            // 初回起動はインデックスタブで開き、対象を確かめさせる（SPEC.md §3.3）。既定を「対象」に置く。
+            sub_tab: IndexSubTab::Targets,
+            scan_filter: String::new(),
+            exclude_filter: String::new(),
         }
     }
+}
+
+/// インデックスタブの中の切り替え。
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum IndexSubTab {
+    Targets,
+    Exclusions,
+    Options,
 }
 
 /// スキャンパスモーダルのタブ固有編集フィールド。
@@ -186,6 +205,53 @@ fn parse_extensions(raw: &str) -> Vec<String> {
         .collect()
 }
 
+/// `items` のうち、`key` が `query` を含むものの元の添字を、元の順で返す。
+///
+/// 大文字小文字を区別しない部分一致で、`query` の前後の空白は無視する。空なら全件。
+/// 一覧を探す補助であって除外の照合ではないので、`snotra_core::query::lower_composed` の NFC の扱いは要らない
+/// （同関数は `snotra-core` の外へ出していない）。**返すのは元の添字である**——行の編集・削除は
+/// この添字で `config.paths.*` を引く。絞り込んだ一覧の位置を使うと、別の行を変える。
+pub(crate) fn filtered_indices<T>(
+    items: &[T],
+    query: &str,
+    key: impl Fn(&T) -> &str,
+) -> Vec<usize> {
+    let query = query.trim().to_lowercase();
+    items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| query.is_empty() || key(item).to_lowercase().contains(&query))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// `search` のうち、インデックスタブの「オプション」で編集するフィールドを `src` から `dst` へ写す。
+///
+/// **インデックスタブが持つ `search` のフィールドの一覧の正本**である。ダーティ点の 2 関数
+/// （[`index_owned_search_differs`]・[`search_differs_outside_index`]）はどちらもこれを通すので、
+/// 一覧を変えるのはここだけでよい。
+fn adopt_index_owned_search(dst: &mut SearchConfig, src: &SearchConfig) {
+    dst.show_hidden_system = src.show_hidden_system;
+    dst.include_path_env = src.include_path_env;
+}
+
+/// インデックスタブが編集する `search` のフィールドに差があるか（インデックスタブのダーティ点）。
+pub(crate) fn index_owned_search_differs(draft: &Config, saved: &Config) -> bool {
+    let mut only_owned = saved.search.clone();
+    adopt_index_owned_search(&mut only_owned, &draft.search);
+    only_owned != saved.search
+}
+
+/// インデックスタブが編集するフィールドを除いた `search` に差があるか（検索タブのダーティ点）。
+///
+/// 複製のそのフィールドを `saved` に揃えてから比べる。フィールドを並べて比べると、`search` に
+/// 足したフィールドが黙ってどのタブの点からも落ちる。
+pub(crate) fn search_differs_outside_index(draft: &Config, saved: &Config) -> bool {
+    let mut without_owned = draft.search.clone();
+    adopt_index_owned_search(&mut without_owned, &saved.search);
+    without_owned != saved.search
+}
+
 pub fn ui(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -193,77 +259,53 @@ pub fn ui(
     state: &mut IndexTabState,
     tr: &Tr,
 ) {
-    // Poll picker result
+    // サブタブにかかわらず毎フレーム受け取る（フォルダ選択の結果はモーダルのパス欄へ入る）。
     if let Some(Some(path)) = state.picker.poll() {
         state.modal.fields.path = path.display().to_string();
     }
 
-    style::tab_scroll_area(ui, |ui| {
+    ui.horizontal_wrapped(|ui| {
+        let targets = config.paths.scan.len().to_string();
+        let exclusions = config.paths.exclude.len().to_string();
+        style::sub_tabs(
+            ui,
+            &mut state.sub_tab,
+            &[
+                (
+                    IndexSubTab::Targets,
+                    tr.t_params(TrKey::SubTabTargets, &[("n", &targets)]),
+                ),
+                (
+                    IndexSubTab::Exclusions,
+                    tr.t_params(TrKey::SubTabExclusions, &[("n", &exclusions)]),
+                ),
+                (IndexSubTab::Options, tr.t(TrKey::SubTabOptions).to_string()),
+            ],
+        );
         // **索引がいつのものかを示すだけである。** 再構築のボタンは置かない——
         // 設定アプリは別プロセスで、本体との通信路は config.toml と config_watcher
         // しかない（ボタンは通信路の新設を要する・ADR-rescan-explicit-only）。
         // `built_at` は毎フレーム取得しない（`IndexTabState::new` のドキュメント参照）。
-        style::hint(
-            ui,
-            &format!(
-                "{} {}",
-                tr.t(TrKey::LabelIndexLastBuilt),
-                built_at_text(state.built_at, tr)
-            ),
-        );
-
-        style::section_heading(ui, tr.t(TrKey::HeadingScanTargets));
-
-        if config.paths.scan.is_empty() {
-            style::hint(ui, tr.t(TrKey::LabelNoScanPaths));
-        }
-
-        // List scan paths
-        let mut action: Option<ListAction> = None;
-        for (i, scan) in config.paths.scan.iter().enumerate() {
-            style::list_item(
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            style::hint(
                 ui,
-                |ui| {
-                    ui.label(&scan.path);
-                    let meta = if scan.include_folders {
-                        tr.t_params(
-                            TrKey::IndexScanExtensionsWithFolders,
-                            &[("extensions", &scan.extensions.join(", "))],
-                        )
-                    } else {
-                        scan.extensions.join(", ")
-                    };
-                    style::hint(ui, &meta);
-                },
-                |ui| {
-                    if ui.button(tr.t(TrKey::BtnEdit)).clicked() {
-                        action = Some(ListAction::Edit(i));
-                    }
-                },
+                &format!(
+                    "{} {}",
+                    tr.t(TrKey::LabelIndexLastBuilt),
+                    built_at_text(state.built_at, tr)
+                ),
             );
-        }
+        });
+    });
+    ui.add_space(style::SPACE_GROUP);
 
-        if ui.button(tr.t(TrKey::BtnAdd)).clicked() {
-            action = Some(ListAction::OpenCreate);
-        }
-
-        // Apply action after iteration
-        match action {
-            Some(ListAction::OpenCreate) => state.modal.open_create(),
-            Some(ListAction::Edit(i)) => {
-                let fields = ScanPathFields::from_scan(&config.paths.scan[i]);
-                state.modal.open_edit(i, fields);
-            }
-            None => {}
-        }
-
-        style::section_gap(ui);
-        exclusions_section(ui, config, state, tr);
-        style::section_gap(ui);
-        exclude_presets_section(ui, config, tr);
+    // サブタブごとに id を分け、スクロール位置を分け合わない。
+    ui.push_id(state.sub_tab, |ui| match state.sub_tab {
+        IndexSubTab::Targets => targets_view(ui, config, state, tr),
+        IndexSubTab::Exclusions => exclusions_view(ui, config, state, tr),
+        IndexSubTab::Options => options_view(ui, config, tr),
     });
 
-    // Modal
     if state.modal.open {
         show_modal(ctx, config, state, tr);
     }
@@ -272,41 +314,160 @@ pub fn ui(
     }
 }
 
-fn exclusions_section(ui: &mut egui::Ui, config: &Config, state: &mut IndexTabState, tr: &Tr) {
-    style::section_heading(ui, tr.t(TrKey::HeadingExclusions));
+/// 一覧の上の並び: 絞り込み欄・件数・右寄せの操作。
+fn list_toolbar(
+    ui: &mut egui::Ui,
+    filter_id: &str,
+    filter: &mut String,
+    shown: usize,
+    total: usize,
+    tr: &Tr,
+    actions: impl FnOnce(&mut egui::Ui),
+) {
+    ui.horizontal(|ui| {
+        style::filter_field(ui, filter_id, filter, tr.t(TrKey::HintFilter));
+        style::hint(
+            ui,
+            &tr.t_params(
+                TrKey::LabelFilterCount,
+                &[("shown", &shown.to_string()), ("total", &total.to_string())],
+            ),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
+    });
+    ui.add_space(style::SPACE_HINT);
+}
+
+/// 0 件のときの文言。そもそも無いのと、絞り込みで 0 件になったのとを分ける。
+fn empty_hint(ui: &mut egui::Ui, total: usize, none_key: TrKey, tr: &Tr) {
+    let key = if total == 0 {
+        none_key
+    } else {
+        TrKey::LabelNoFilterMatch
+    };
+    style::hint(ui, tr.t(key));
+}
+
+fn targets_view(ui: &mut egui::Ui, config: &Config, state: &mut IndexTabState, tr: &Tr) {
+    let scan = &config.paths.scan;
+    let indices = filtered_indices(scan, &state.scan_filter, |s| s.path.as_str());
+    let mut action: Option<ListAction> = None;
+    list_toolbar(
+        ui,
+        "index_scan_filter",
+        &mut state.scan_filter,
+        indices.len(),
+        scan.len(),
+        tr,
+        |ui| {
+            if ui.button(tr.t(TrKey::BtnAdd)).clicked() {
+                action = Some(ListAction::OpenCreate);
+            }
+        },
+    );
+
+    style::tab_scroll_area(ui, |ui| {
+        if indices.is_empty() {
+            empty_hint(ui, scan.len(), TrKey::LabelNoScanPaths, tr);
+        }
+        for &i in &indices {
+            let target = &scan[i];
+            // 行ごとに元の添字で id を分ける（どの行も同じラベルの「編集」ボタンを持つ）。
+            ui.push_id(("scan_row", i), |ui| {
+                style::list_item(
+                    ui,
+                    |ui| {
+                        ui.label(&target.path);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = style::SPACE_HINT;
+                            for extension in &target.extensions {
+                                style::chip(ui, extension, style::ChipKind::Value);
+                            }
+                            if target.include_folders {
+                                style::chip(
+                                    ui,
+                                    tr.t(TrKey::ChipIncludeFolders),
+                                    style::ChipKind::Condition,
+                                );
+                            }
+                        });
+                    },
+                    |ui| {
+                        if ui.button(tr.t(TrKey::BtnEdit)).clicked() {
+                            action = Some(ListAction::Edit(i));
+                        }
+                    },
+                );
+            });
+        }
+    });
+
+    match action {
+        Some(ListAction::OpenCreate) => state.modal.open_create(),
+        Some(ListAction::Edit(i)) => {
+            let fields = ScanPathFields::from_scan(&scan[i]);
+            state.modal.open_edit(i, fields);
+        }
+        None => {}
+    }
+}
+
+fn exclusions_view(ui: &mut egui::Ui, config: &mut Config, state: &mut IndexTabState, tr: &Tr) {
+    let indices = filtered_indices(
+        config.paths.exclude.as_slice(),
+        &state.exclude_filter,
+        |r| r.value(),
+    );
+    let total = config.paths.exclude.len();
+    let mut action: Option<ListAction> = None;
+    let mut to_add: Vec<ExcludeRule> = Vec::new();
+    list_toolbar(
+        ui,
+        "index_exclude_filter",
+        &mut state.exclude_filter,
+        indices.len(),
+        total,
+        tr,
+        |ui| {
+            // right_to_left なので、先に置いたものが右端に来る。
+            if ui.button(tr.t(TrKey::BtnAdd)).clicked() {
+                action = Some(ListAction::OpenCreate);
+            }
+            exclude_presets_menu(ui, &config.paths.exclude, &mut to_add, tr);
+        },
+    );
     style::hint(ui, tr.t(TrKey::ExclusionDescription));
     ui.add_space(style::SPACE_HINT);
 
-    if config.paths.exclude.is_empty() {
-        style::hint(ui, tr.t(TrKey::LabelNoExclusions));
-    }
+    style::tab_scroll_area(ui, |ui| {
+        if indices.is_empty() {
+            empty_hint(ui, total, TrKey::LabelNoExclusions, tr);
+        }
+        for &i in &indices {
+            let rule = &config.paths.exclude[i];
+            // 行ごとに元の添字で id を分ける（どの行も同じラベルの「編集」ボタンを持つ）。
+            ui.push_id(("exclude_row", i), |ui| {
+                style::list_item(
+                    ui,
+                    |ui| {
+                        ui.label(rule.value());
+                        style::hint(ui, tr.t(exclude_kind_label(rule.kind())));
+                    },
+                    |ui| {
+                        if ui.button(tr.t(TrKey::BtnEdit)).clicked() {
+                            action = Some(ListAction::Edit(i));
+                        }
+                    },
+                );
+            });
+        }
+    });
 
-    let mut action: Option<ListAction> = None;
-    for (i, rule) in config.paths.exclude.iter().enumerate() {
-        // 行ごとに id を分ける（どの行も同じラベルの「編集」ボタンを持つ）。
-        ui.push_id(("exclude_row", i), |ui| {
-            style::list_item(
-                ui,
-                |ui| {
-                    ui.label(rule.value());
-                    style::hint(ui, tr.t(exclude_kind_label(rule.kind())));
-                },
-                |ui| {
-                    if ui.button(tr.t(TrKey::BtnEdit)).clicked() {
-                        action = Some(ListAction::Edit(i));
-                    }
-                },
-            );
-        });
+    if !to_add.is_empty() {
+        config.paths.exclude.extend(to_add);
+        // 足した除外が絞り込みで隠れて「足せていない」と見えないように。
+        state.exclude_filter.clear();
     }
-
-    if ui
-        .push_id("exclude_add", |ui| ui.button(tr.t(TrKey::BtnAdd)).clicked())
-        .inner
-    {
-        action = Some(ListAction::OpenCreate);
-    }
-
     match action {
         Some(ListAction::OpenCreate) => state.exclude_modal.open_create(),
         Some(ListAction::Edit(i)) => {
@@ -315,6 +476,62 @@ fn exclusions_section(ui: &mut egui::Ui, config: &Config, state: &mut IndexTabSt
         }
         None => {}
     }
+}
+
+/// よく使う除外の候補のメニュー。押すと未登録の分だけを `to_add` へ入れる。全部が登録済みなら押せない。
+/// 押しても閉じない（続けて足せる）。外を押すと閉じる。
+fn exclude_presets_menu(
+    ui: &mut egui::Ui,
+    current: &[ExcludeRule],
+    to_add: &mut Vec<ExcludeRule>,
+    tr: &Tr,
+) {
+    use egui::containers::menu::{MenuButton, MenuConfig};
+    MenuButton::new(format!("{} ▾", tr.t(TrKey::BtnAddFromPresets)))
+        .config(MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
+        .ui(ui, |ui| {
+            for preset in exclude_presets() {
+                let missing = missing_preset_rules(preset, current);
+                ui.push_id(("exclude_preset", preset.id as u8), |ui| {
+                    style::list_item(
+                        ui,
+                        |ui| {
+                            ui.label(tr.t(exclude_preset_label(preset.id)));
+                            style::hint(ui, &exclude_preset_summary(preset, tr))
+                                .on_hover_text(preset.rules.join("\n"));
+                        },
+                        |ui| {
+                            if missing.is_empty() {
+                                ui.add_enabled(
+                                    false,
+                                    egui::Button::new(tr.t(TrKey::LabelAlreadyAdded)),
+                                );
+                            } else if ui.button(tr.t(TrKey::BtnAddPreset)).clicked() {
+                                *to_add = missing;
+                            }
+                        },
+                    );
+                });
+            }
+        });
+}
+
+/// 隠し/システム項目と PATH の実行ファイル。どちらも索引の条件（SPEC.md §7.5）なので、
+/// `search` に属するがインデックスタブで編集する（一覧の正本は [`adopt_index_owned_search`]）。
+fn options_view(ui: &mut egui::Ui, config: &mut Config, tr: &Tr) {
+    style::tab_scroll_area(ui, |ui| {
+        style::section_heading(ui, tr.t(TrKey::HeadingVisibility));
+        ui.checkbox(
+            &mut config.search.show_hidden_system,
+            tr.t(TrKey::CbShowHiddenSystem),
+        );
+        style::section_gap(ui);
+        style::section_heading(ui, tr.t(TrKey::HeadingPathEnv));
+        ui.checkbox(
+            &mut config.search.include_path_env,
+            tr.t(TrKey::CbIncludePathEnv),
+        );
+    });
 }
 
 /// 候補が足す除外の件数を、種類ごとに言う（例「フォルダ名 3 件」）。中身はツールチップで見せる。
@@ -334,35 +551,6 @@ fn exclude_preset_summary(preset: &ExcludePreset, tr: &Tr) -> String {
 }
 
 /// よく使う除外の候補。押すと未登録の分だけを足す。全部が登録済みなら押せない。
-fn exclude_presets_section(ui: &mut egui::Ui, config: &mut Config, tr: &Tr) {
-    style::section_heading(ui, tr.t(TrKey::HeadingExcludePresets));
-    style::hint(ui, tr.t(TrKey::ExcludePresetDescription));
-    ui.add_space(style::SPACE_HINT);
-
-    let mut to_add: Vec<ExcludeRule> = Vec::new();
-    for preset in exclude_presets() {
-        let missing = missing_preset_rules(preset, &config.paths.exclude);
-        ui.push_id(("exclude_preset", preset.id as u8), |ui| {
-            style::list_item(
-                ui,
-                |ui| {
-                    ui.label(tr.t(exclude_preset_label(preset.id)));
-                    style::hint(ui, &exclude_preset_summary(preset, tr))
-                        .on_hover_text(preset.rules.join("\n"));
-                },
-                |ui| {
-                    if missing.is_empty() {
-                        ui.add_enabled(false, egui::Button::new(tr.t(TrKey::LabelAlreadyAdded)));
-                    } else if ui.button(tr.t(TrKey::BtnAddPreset)).clicked() {
-                        to_add = missing;
-                    }
-                },
-            );
-        });
-    }
-    config.paths.exclude.extend(to_add);
-}
-
 fn show_exclude_modal(
     ctx: &egui::Context,
     config: &mut Config,
@@ -428,6 +616,10 @@ fn show_exclude_modal(
                 let modal = &mut state.exclude_modal;
                 match exclude_from_fields(&config.paths.exclude, modal.editing, &modal.fields) {
                     Ok(rule) => {
+                        // 足した行が絞り込みで隠れて「足せていない」と見えないように（編集では保つ）。
+                        if modal.editing.is_none() {
+                            state.exclude_filter.clear();
+                        }
                         common::save_entry(&mut config.paths.exclude, modal.editing, rule);
                         modal.close();
                     }
@@ -506,6 +698,10 @@ fn show_modal(ctx: &egui::Context, config: &mut Config, state: &mut IndexTabStat
             }
             if buttons.save {
                 save_scan_path(config, &state.modal);
+                // 足した行が絞り込みで隠れて「足せていない」と見えないように（編集では保つ）。
+                if !state.modal.is_edit() {
+                    state.scan_filter.clear();
+                }
                 state.modal.close();
             }
         });
@@ -530,6 +726,50 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
     use snotra_core::config::Language;
+
+    // 不変条件: 絞り込みは空なら全件、大文字小文字と前後の空白を無視した部分一致で、元の添字を返す。
+    #[test]
+    fn an_empty_filter_keeps_every_index() {
+        assert_eq!(filtered_indices(&["a", "b", "c"], "", |s| s), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn filtering_ignores_case_and_returns_original_indices() {
+        let items = ["node_modules", "Code Cache", ".git", "GPUCache"];
+        assert_eq!(filtered_indices(&items, "cache", |s| s), vec![1, 3]);
+        assert_eq!(filtered_indices(&items, "CACHE", |s| s), vec![1, 3]);
+    }
+
+    #[test]
+    fn a_filter_without_matches_is_empty() {
+        assert!(filtered_indices(&["a"], "zz", |s| s).is_empty());
+    }
+
+    #[test]
+    fn spaces_around_the_filter_are_ignored() {
+        assert_eq!(
+            filtered_indices(&["Code Cache", "x"], "  cache ", |s| s),
+            vec![0]
+        );
+    }
+
+    // 不変条件: ダーティ点の 2 関数は、インデックスタブが持つ `search` のフィールドで互いに補い合う。
+    #[test]
+    fn index_owned_search_fields_split_the_dirty_check() {
+        let saved = Config::normalized_default();
+        let mut draft = saved.clone();
+        draft.search.include_path_env = !draft.search.include_path_env;
+        assert!(index_owned_search_differs(&draft, &saved));
+        assert!(!search_differs_outside_index(&draft, &saved));
+
+        let mut draft = saved.clone();
+        draft.search.migemo_enabled = !draft.search.migemo_enabled;
+        assert!(!index_owned_search_differs(&draft, &saved));
+        assert!(search_differs_outside_index(&draft, &saved));
+
+        assert!(!index_owned_search_differs(&saved, &saved));
+        assert!(!search_differs_outside_index(&saved, &saved));
+    }
 
     // 不変条件: 候補の要約は、種類ごとの件数を言い、件数の無い種類は言わない。
     #[test]

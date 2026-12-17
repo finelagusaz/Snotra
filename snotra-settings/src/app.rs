@@ -109,7 +109,8 @@ impl TabId {
     }
 }
 
-/// Config セクション → TabId の対応表（SSOT）。
+/// Config セクション → TabId の対応表（SSOT）。`search` だけはセクションの一部をインデックスタブが
+/// 持つので、その分けかたは `tabs::index` の 2 関数に置く。
 ///
 /// タブ別ダーティ点（[`TabId::has_changes`]）はここから導出される。全体判定
 /// （[`SettingsApp::has_changes`]）は構造体全体の `PartialEq`（`draft != saved`）を使うため
@@ -125,8 +126,11 @@ type SectionDiff = fn(&Config, &Config) -> bool;
 const SECTION_TABLE: &[(TabId, SectionDiff)] = &[
     (TabId::General, |d, s| d.hotkey != s.hotkey),
     (TabId::General, |d, s| d.general != s.general),
-    (TabId::Search, |d, s| d.search != s.search),
+    // `search` の一部（隠し/システム項目・PATH）はインデックスタブで編集する。その一覧の正本は
+    // `tabs::index` の `adopt_index_owned_search`。
+    (TabId::Search, tabs::index::search_differs_outside_index),
     (TabId::Index, |d, s| d.paths != s.paths),
+    (TabId::Index, tabs::index::index_owned_search_differs),
     (TabId::Visual, |d, s| d.visual != s.visual),
     (TabId::Visual, |d, s| d.appearance != s.appearance),
     (TabId::Opener, |d, s| d.openers != s.openers),
@@ -701,6 +705,7 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tabs::index::IndexSubTab;
     use snotra_core::config::{
         InstantAction, InstantCommand, Language, OpenerRule, OpenerTool, ScanPath,
     };
@@ -745,8 +750,12 @@ mod tests {
                     include_folders: false,
                 });
             }),
+            // `search` はインデックスタブとも分け合うので、両方の側を 1 つずつ変える。
             ("search", |c: &mut Config| {
                 c.search.show_hidden_system = !c.search.show_hidden_system;
+            }),
+            ("search (search tab)", |c: &mut Config| {
+                c.search.migemo_enabled = !c.search.migemo_enabled;
             }),
             ("openers", |c: &mut Config| {
                 c.openers.push(OpenerRule {
@@ -792,6 +801,27 @@ mod tests {
     }
 
     // 不変条件: draft == saved のとき、どのタブ点も点灯しない（偽陽性なし）。
+    // 不変条件: `search` のうちインデックスタブで編集する 2 項目の変更はインデックスタブにだけ点を付け、
+    // 検索タブで編集する項目の変更は検索タブにだけ付ける。
+    #[test]
+    fn index_owned_search_fields_light_only_the_index_tab() {
+        let saved = Config::normalized_default();
+        let owned: [fn(&mut Config); 2] = [
+            |c| c.search.show_hidden_system = !c.search.show_hidden_system,
+            |c| c.search.include_path_env = !c.search.include_path_env,
+        ];
+        for mutate in owned {
+            let mut draft = saved.clone();
+            mutate(&mut draft);
+            assert!(TabId::Index.has_changes(&draft, &saved));
+            assert!(!TabId::Search.has_changes(&draft, &saved));
+        }
+        let mut draft = saved.clone();
+        draft.search.migemo_enabled = !draft.search.migemo_enabled;
+        assert!(TabId::Search.has_changes(&draft, &saved));
+        assert!(!TabId::Index.has_changes(&draft, &saved));
+    }
+
     #[test]
     fn section_table_no_false_positive_when_unchanged() {
         let saved = Config::normalized_default();
@@ -917,6 +947,14 @@ mod tests {
             .unwrap()
     }
 
+    /// モーダルの 1 行入力（背後の絞り込み欄より木の後ろに来る）。
+    fn modal_text_input<'a>(harness: &'a Harness<'static, SettingsApp>) -> egui_kittest::Node<'a> {
+        harness
+            .get_all_by_role(egui::accesskit::Role::TextInput)
+            .last()
+            .unwrap()
+    }
+
     fn index_harness() -> Harness<'static, SettingsApp> {
         let mut harness = en_harness(en_config());
         harness.state_mut().active_tab = TabId::Index;
@@ -924,13 +962,44 @@ mod tests {
         harness
     }
 
-    // 不変条件: よく使う除外の候補を押すと、その除外が draft に足され、押した候補は「追加済み」に
-    // なって 2 回目は押せない（同じ除外を重ねて足さない）。
+    /// インデックスタブのサブタブを、見出しのボタンを押して選ぶ。
+    fn open_sub_tab(harness: &mut Harness<'static, SettingsApp>, sub_tab: IndexSubTab) {
+        let tr = Tr(Language::En);
+        let n = |len: usize| len.to_string();
+        let label = match sub_tab {
+            IndexSubTab::Targets => tr.t_params(
+                TrKey::SubTabTargets,
+                &[("n", &n(harness.state().draft.paths.scan.len()))],
+            ),
+            IndexSubTab::Exclusions => tr.t_params(
+                TrKey::SubTabExclusions,
+                &[("n", &n(harness.state().draft.paths.exclude.len()))],
+            ),
+            IndexSubTab::Options => tr.t(TrKey::SubTabOptions).to_string(),
+        };
+        harness.get_by_label(&label).click();
+        settle(harness);
+        assert_eq!(harness.state().index_state.sub_tab, sub_tab);
+    }
+
+    fn open_presets_menu(harness: &mut Harness<'static, SettingsApp>) {
+        let tr = Tr(Language::En);
+        harness
+            .get_by_label(&format!("{} ▾", tr.t(TrKey::BtnAddFromPresets)))
+            .click();
+        settle(harness);
+    }
+
+    // 不変条件: よく使う除外の候補（除外サブタブの「候補から追加」メニュー）を押すと、その除外が
+    // draft に足され、押した候補は「追加済み」になって 2 回目は押せない（同じ除外を重ねて足さない）。
+    // メニューは候補を押しても閉じない。
     #[test]
     fn kittest_exclude_preset_adds_rules_once() {
         use egui_kittest::kittest::NodeT;
         let tr = Tr(Language::En);
         let mut harness = index_harness();
+        open_sub_tab(&mut harness, IndexSubTab::Exclusions);
+        open_presets_menu(&mut harness);
         let presets = snotra_core::exclude::exclude_presets().len();
         assert!(harness.state().draft.paths.exclude.is_empty());
         assert_eq!(
@@ -961,6 +1030,133 @@ mod tests {
         );
     }
 
+    fn exclusion_config(names: &[&str]) -> Config {
+        let mut config = en_config();
+        config.paths.scan = vec![ScanPath {
+            path: "C:\\Tools".to_string(),
+            extensions: vec![".exe".to_string()],
+            include_folders: false,
+        }];
+        config.paths.exclude = names
+            .iter()
+            .map(|n| snotra_core::config::ExcludeRule::Name((*n).to_string()))
+            .collect::<Vec<_>>()
+            .into();
+        config
+    }
+
+    // 不変条件: サブタブを押すと、そのサブタブの一覧だけが出る。既定は「対象」。
+    #[test]
+    fn kittest_index_sub_tabs_switch_lists() {
+        let mut harness = en_harness(exclusion_config(&["node_modules"]));
+        harness.state_mut().active_tab = TabId::Index;
+        settle(&mut harness);
+        assert_eq!(harness.state().index_state.sub_tab, IndexSubTab::Targets);
+        harness.get_by_label("C:\\Tools");
+        assert!(harness.query_by_label("node_modules").is_none());
+
+        open_sub_tab(&mut harness, IndexSubTab::Exclusions);
+        harness.get_by_label("node_modules");
+        assert!(harness.query_by_label("C:\\Tools").is_none());
+    }
+
+    // 不変条件: 絞り込みは大文字小文字を区別せずに行を減らし、件数を「M of N」で示す。
+    // 絞り込んだ一覧の行を操作すると、元の一覧の同じ行が変わる（表示位置で引かない）。
+    #[test]
+    fn kittest_filter_narrows_rows_and_acts_on_the_right_row() {
+        let tr = Tr(Language::En);
+        let names = ["node_modules", "Code Cache", ".git", "GPUCache"];
+        let mut harness = en_harness(exclusion_config(&names));
+        harness.state_mut().active_tab = TabId::Index;
+        settle(&mut harness);
+        open_sub_tab(&mut harness, IndexSubTab::Exclusions);
+
+        let filter = harness.get_by_role(egui::accesskit::Role::TextInput);
+        filter.focus();
+        filter.type_text("CACHE");
+        settle(&mut harness);
+        harness
+            .get_by_label(&tr.t_params(TrKey::LabelFilterCount, &[("shown", "2"), ("total", "4")]));
+        assert!(harness.query_by_label("node_modules").is_none());
+        harness.get_by_label("GPUCache");
+
+        // 2 行目（GPUCache。元の一覧では 4 件目）を編集から消す。
+        harness
+            .get_all_by_label(tr.t(TrKey::BtnEdit))
+            .nth(1)
+            .unwrap()
+            .click();
+        settle(&mut harness);
+        harness.get_by_label(tr.t(TrKey::BtnDelete)).click();
+        settle(&mut harness);
+
+        let left: Vec<String> = harness
+            .state()
+            .draft
+            .paths
+            .exclude
+            .iter()
+            .map(|r| r.value().to_string())
+            .collect();
+        assert_eq!(left, ["node_modules", "Code Cache", ".git"]);
+    }
+
+    // 不変条件: 隠し/システム項目と PATH のチェックはインデックスタブの「オプション」にあり、検索タブには無い。
+    #[test]
+    fn kittest_index_options_hold_the_index_owned_search_fields() {
+        let tr = Tr(Language::En);
+        let mut harness = index_harness();
+        open_sub_tab(&mut harness, IndexSubTab::Options);
+        let before = harness.state().draft.search.show_hidden_system;
+        harness
+            .get_by_label(tr.t(TrKey::CbShowHiddenSystem))
+            .click();
+        settle(&mut harness);
+        assert_ne!(harness.state().draft.search.show_hidden_system, before);
+        harness.get_by_label(tr.t(TrKey::CbIncludePathEnv));
+
+        harness.state_mut().active_tab = TabId::Search;
+        settle(&mut harness);
+        assert!(
+            harness
+                .query_by_label(tr.t(TrKey::CbShowHiddenSystem))
+                .is_none()
+        );
+        assert!(
+            harness
+                .query_by_label(tr.t(TrKey::CbIncludePathEnv))
+                .is_none()
+        );
+    }
+
+    // 不変条件: 対象の行も、長いパスとチップが折り返し、右側のボタンに重ならない（`style::list_item`）。
+    #[test]
+    fn kittest_long_target_row_does_not_overlap_its_button() {
+        let tr = Tr(Language::En);
+        let long = format!("C:\\{}", ["averyverylongfoldername"; 30].join("\\"));
+        let mut config = en_config();
+        config.paths.scan = vec![ScanPath {
+            path: long.clone(),
+            extensions: (0..30).map(|i| format!(".ext{i}")).collect(),
+            include_folders: true,
+        }];
+        let mut harness = en_harness(config);
+        harness.state_mut().active_tab = TabId::Index;
+        settle(&mut harness);
+
+        let body = harness.get_by_label(&long).rect();
+        let chip = harness.get_by_label(".ext29").rect();
+        for button in harness.get_all_by_label(tr.t(TrKey::BtnEdit)) {
+            for (what, rect) in [("本文", body), ("チップ", chip)] {
+                assert!(
+                    !rect.intersects(button.rect()),
+                    "{what} {rect:?} がボタン {:?} に重なる",
+                    button.rect()
+                );
+            }
+        }
+    }
+
     // 不変条件: 一覧の行の本文は、長くても右側のボタンに重ならない（`style::list_item`）。
     // 行の高さだけは見ていない——本文が何行に折り返されるかは確かめない。
     #[test]
@@ -973,6 +1169,7 @@ mod tests {
         let mut harness = en_harness(config);
         harness.state_mut().active_tab = TabId::Index;
         settle(&mut harness);
+        open_sub_tab(&mut harness, IndexSubTab::Exclusions);
 
         let body = harness.get_by_label(&long).rect();
         for button in harness.get_all_by_label(tr.t(TrKey::BtnEdit)) {
@@ -989,17 +1186,14 @@ mod tests {
     fn kittest_exclude_modal_rejects_an_invalid_value() {
         let tr = Tr(Language::En);
         let mut harness = index_harness();
+        open_sub_tab(&mut harness, IndexSubTab::Exclusions);
 
-        // 「追加…」はスキャン対象と除外の 2 つある。除外の節は後ろに置いてある。
-        harness
-            .get_all_by_label(tr.t(TrKey::BtnAdd))
-            .last()
-            .unwrap()
-            .click();
+        harness.get_by_label(tr.t(TrKey::BtnAdd)).click();
         settle(&mut harness);
         harness.get_by_label(tr.t(TrKey::ModalAddExclusion));
 
-        let input = harness.get_by_role(egui::accesskit::Role::TextInput);
+        // 背後の絞り込み欄も TextInput で、木に残る。モーダルの欄は木の後ろに来る。
+        let input = modal_text_input(&harness);
         input.focus();
         input.type_text("a/b");
         settle(&mut harness);
@@ -1011,7 +1205,7 @@ mod tests {
         harness.get_by_label(tr.t(TrKey::ErrExcludeNameSeparator));
 
         // 名前から区切りを消して保存し直す。
-        let input = harness.get_by_role(egui::accesskit::Role::TextInput);
+        let input = modal_text_input(&harness);
         input.focus();
         harness.key_press(egui::Key::Backspace);
         harness.key_press(egui::Key::Backspace);

@@ -91,11 +91,17 @@ pub(crate) enum TrKey {
     NormalizationFuzzyRelativeCap,
     LabelFuzzyCapRatio,
     // Index tab
-    HeadingScanTargets,
     LabelNoScanPaths,
+    SubTabTargets,
+    SubTabExclusions,
+    SubTabOptions,
+    HintFilter,
+    LabelFilterCount,
+    LabelNoFilterMatch,
+    BtnAddFromPresets,
+    ChipIncludeFolders,
     LabelIndexLastBuilt,
     LabelIndexNotBuilt,
-    IndexScanExtensionsWithFolders,
     BtnEdit,
     BtnAdd,
     ModalEditScanPath,
@@ -107,7 +113,6 @@ pub(crate) enum TrKey {
     BtnDelete,
     BtnCancel,
     DialogSelectFolder,
-    HeadingExclusions,
     ExclusionDescription,
     LabelNoExclusions,
     ExcludeKindName,
@@ -130,8 +135,6 @@ pub(crate) enum TrKey {
     ErrExcludePathDotSegment,
     ErrExcludeNameIsDot,
     ErrExcludeDuplicate,
-    HeadingExcludePresets,
-    ExcludePresetDescription,
     ExcludePresetVersionControl,
     ExcludePresetNodeModules,
     ExcludePresetPythonCache,
@@ -331,15 +334,21 @@ fn ja(key: TrKey) -> &'static str {
         TrKey::NormalizationFuzzyRelativeCap => "Fuzzy 相対キャップ",
         TrKey::LabelFuzzyCapRatio => "Fuzzy 履歴キャップ比率:",
         // Index tab
-        TrKey::HeadingScanTargets => "スキャン対象",
-        TrKey::LabelNoScanPaths => "スキャンパスが設定されていません。",
+        TrKey::LabelNoScanPaths => "対象が設定されていません。",
+        TrKey::SubTabTargets => "対象 {n}",
+        TrKey::SubTabExclusions => "除外 {n}",
+        TrKey::SubTabOptions => "オプション",
+        TrKey::HintFilter => "絞り込み",
+        TrKey::LabelFilterCount => "{total} 件中 {shown} 件",
+        TrKey::LabelNoFilterMatch => "当てはまる行はありません。",
+        TrKey::BtnAddFromPresets => "候補から追加",
+        TrKey::ChipIncludeFolders => "フォルダも登録",
         TrKey::LabelIndexLastBuilt => "最終構築:",
         TrKey::LabelIndexNotBuilt => "未構築",
-        TrKey::IndexScanExtensionsWithFolders => "{extensions} (フォルダ含む)",
         TrKey::BtnEdit => "編集",
         TrKey::BtnAdd => "追加…",
-        TrKey::ModalEditScanPath => "スキャンパスを編集",
-        TrKey::ModalAddScanPath => "スキャンパスを追加",
+        TrKey::ModalEditScanPath => "対象を編集",
+        TrKey::ModalAddScanPath => "対象を追加",
         TrKey::LabelPath => "パス:",
         TrKey::BtnBrowse => "参照…",
         TrKey::LabelExtensions => "拡張子 (カンマ区切り):",
@@ -347,9 +356,8 @@ fn ja(key: TrKey) -> &'static str {
         TrKey::BtnDelete => "削除",
         TrKey::BtnCancel => "キャンセル",
         TrKey::DialogSelectFolder => "フォルダを選択",
-        TrKey::HeadingExclusions => "除外",
         TrKey::ExclusionDescription => {
-            "インデックスに入れないフォルダを指定します。スキャン対象に登録したフォルダは、除外したフォルダの中にあってもスキャンされます。"
+            "インデックスに入れないフォルダを指定します。対象に登録したフォルダは、除外したフォルダの中にあってもスキャンされます。"
         }
         TrKey::LabelNoExclusions => "除外が設定されていません。",
         TrKey::ExcludeKindName => "名前",
@@ -382,10 +390,6 @@ fn ja(key: TrKey) -> &'static str {
             "絶対パスを入力してください（例: C:\\work、\\\\server\\share、%TEMP%）。フォルダ名で除外するときは、種類を「名前」にしてください。"
         }
         TrKey::ErrExcludeDuplicate => "同じ除外が既に登録されています。",
-        TrKey::HeadingExcludePresets => "よく使う除外",
-        TrKey::ExcludePresetDescription => {
-            "通常はインデックスに要らないフォルダの除外を、ワンクリックで追加できます。"
-        }
         TrKey::ExcludePresetVersionControl => "バージョン管理のフォルダ",
         TrKey::ExcludePresetNodeModules => "Node.js のパッケージ",
         TrKey::ExcludePresetPythonCache => "Python のキャッシュ",
@@ -601,15 +605,21 @@ fn en(key: TrKey) -> &'static str {
         TrKey::NormalizationFuzzyRelativeCap => "Fuzzy relative cap",
         TrKey::LabelFuzzyCapRatio => "Fuzzy history cap ratio:",
         // Index tab
-        TrKey::HeadingScanTargets => "Scan targets",
-        TrKey::LabelNoScanPaths => "No scan paths configured.",
+        TrKey::LabelNoScanPaths => "No targets configured.",
+        TrKey::SubTabTargets => "Targets {n}",
+        TrKey::SubTabExclusions => "Exclusions {n}",
+        TrKey::SubTabOptions => "Options",
+        TrKey::HintFilter => "Filter",
+        TrKey::LabelFilterCount => "{shown} of {total}",
+        TrKey::LabelNoFilterMatch => "No matching items.",
+        TrKey::BtnAddFromPresets => "Add common",
+        TrKey::ChipIncludeFolders => "Folders too",
         TrKey::LabelIndexLastBuilt => "Last built:",
         TrKey::LabelIndexNotBuilt => "Not built",
-        TrKey::IndexScanExtensionsWithFolders => "{extensions} (incl. folders)",
         TrKey::BtnEdit => "Edit",
         TrKey::BtnAdd => "Add…",
-        TrKey::ModalEditScanPath => "Edit scan path",
-        TrKey::ModalAddScanPath => "Add scan path",
+        TrKey::ModalEditScanPath => "Edit target",
+        TrKey::ModalAddScanPath => "Add target",
         TrKey::LabelPath => "Path:",
         TrKey::BtnBrowse => "Browse…",
         TrKey::LabelExtensions => "Extensions (comma-separated):",
@@ -617,9 +627,8 @@ fn en(key: TrKey) -> &'static str {
         TrKey::BtnDelete => "Delete",
         TrKey::BtnCancel => "Cancel",
         TrKey::DialogSelectFolder => "Select folder",
-        TrKey::HeadingExclusions => "Exclusions",
         TrKey::ExclusionDescription => {
-            "Folders to keep out of the index. A folder registered as a scan target is still scanned, even inside an excluded folder."
+            "Folders to keep out of the index. A folder registered as a target is still scanned, even inside an excluded folder."
         }
         TrKey::LabelNoExclusions => "No exclusions configured.",
         TrKey::ExcludeKindName => "Name",
@@ -652,10 +661,6 @@ fn en(key: TrKey) -> &'static str {
             "Enter an absolute path (e.g. C:\\work, \\\\server\\share, %TEMP%). To exclude by folder name, set the type to Name."
         }
         TrKey::ErrExcludeDuplicate => "This exclusion already exists.",
-        TrKey::HeadingExcludePresets => "Common exclusions",
-        TrKey::ExcludePresetDescription => {
-            "Add exclusions for folders usually not needed in the index with one click."
-        }
         TrKey::ExcludePresetVersionControl => "Version control folders",
         TrKey::ExcludePresetNodeModules => "Node.js packages",
         TrKey::ExcludePresetPythonCache => "Python cache",

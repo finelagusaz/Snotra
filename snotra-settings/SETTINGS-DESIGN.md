@@ -44,7 +44,7 @@ Windows 11 Settings インスパイア（WinUI / Fluent Design）。サイドバ
 | `STATUS_WARNING` | (196,120,28) | 警告（legacy 移行 ⚠ 等） |
 | `BANNER_CAUTION_BG` / `BANNER_CAUTION_FG` | (255,244,206) / (140,90,0) | 注意バナー（read 失敗時） |
 | `CHIP_BG` / `CHIP_FG` | (236,236,236) / (58,58,58) | 値のチップ（`ChipKind::Value`。例: 拡張子 `.exe`） |
-| `CHIP_FLAG_BG` / `CHIP_FLAG_FG` | (227,238,249) / (0,88,168) | 条件のチップ（`ChipKind::Condition`。例: 「フォルダも登録」） |
+| `CHIP_FLAG_BG` / `CHIP_FLAG_FG` | (227,238,249) / (0,88,168) | 条件のチップ（`ChipKind::Condition`。例: フォルダも登録するときの「フォルダ」） |
 
 意味色はこのトークンを使う。
 

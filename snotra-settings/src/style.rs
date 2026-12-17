@@ -76,7 +76,7 @@ pub const BANNER_CAUTION_FG: Color32 = Color32::from_rgb(140, 90, 0);
 pub const CHIP_BG: Color32 = Color32::from_rgb(236, 236, 236);
 /// 値のチップの文字。
 pub const CHIP_FG: Color32 = Color32::from_rgb(58, 58, 58);
-/// 条件のチップ（「フォルダも登録」など）の背景。
+/// 条件のチップ（「フォルダ」など）の背景。
 pub const CHIP_FLAG_BG: Color32 = Color32::from_rgb(227, 238, 249);
 /// 条件のチップの文字。
 pub const CHIP_FLAG_FG: Color32 = Color32::from_rgb(0, 88, 168);
@@ -232,7 +232,7 @@ pub fn modal_buttons(ui: &mut egui::Ui, tr: &Tr) -> ModalButtons {
     .inner
 }
 
-/// チップの種類。値（拡張子など）と、既定から外れた条件（「フォルダも登録」など）を色で分ける。
+/// チップの種類。値（拡張子など）と、既定から外れた条件（「フォルダ」など）を色で分ける。
 #[derive(Clone, Copy)]
 pub enum ChipKind {
     Value,

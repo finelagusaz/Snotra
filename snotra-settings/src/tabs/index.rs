@@ -381,14 +381,10 @@ fn targets_view(ui: &mut egui::Ui, config: &Config, state: &mut IndexTabState, t
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = style::SPACE_HINT;
                             for extension in &target.extensions {
-                                style::chip(ui, extension, style::ChipKind::Value);
+                                style::chip(ui, extension);
                             }
                             if target.include_folders {
-                                style::chip(
-                                    ui,
-                                    tr.t(TrKey::ChipIncludeFolders),
-                                    style::ChipKind::Condition,
-                                );
+                                style::chip(ui, tr.t(TrKey::ChipIncludeFolders));
                             }
                         });
                     },

@@ -72,14 +72,10 @@ pub const BANNER_CAUTION_BG: Color32 = Color32::from_rgb(255, 244, 206);
 pub const BANNER_CAUTION_FG: Color32 = Color32::from_rgb(140, 90, 0);
 
 // ---- チップ（[`chip`]）----
-/// 値のチップ（拡張子など）の背景。
+/// チップ（拡張子・「フォルダ」など）の背景。
 pub const CHIP_BG: Color32 = Color32::from_rgb(236, 236, 236);
-/// 値のチップの文字。
+/// チップの文字。
 pub const CHIP_FG: Color32 = Color32::from_rgb(58, 58, 58);
-/// 条件のチップ（「フォルダ」など）の背景。
-pub const CHIP_FLAG_BG: Color32 = Color32::from_rgb(227, 238, 249);
-/// 条件のチップの文字。
-pub const CHIP_FLAG_FG: Color32 = Color32::from_rgb(0, 88, 168);
 
 /// カスタム TextStyle ランプ（Fluent 準拠）を `ctx` に登録する。
 ///
@@ -232,25 +228,15 @@ pub fn modal_buttons(ui: &mut egui::Ui, tr: &Tr) -> ModalButtons {
     .inner
 }
 
-/// チップの種類。値（拡張子など）と、既定から外れた条件（「フォルダ」など）を色で分ける。
-#[derive(Clone, Copy)]
-pub enum ChipKind {
-    Value,
-    Condition,
-}
-
 /// 一覧の行に条件を並べる小さな札。並べる側が `ui.horizontal_wrapped` で包み、折り返させる。
-pub fn chip(ui: &mut egui::Ui, text: &str, kind: ChipKind) -> egui::Response {
-    let (bg, fg) = match kind {
-        ChipKind::Value => (CHIP_BG, CHIP_FG),
-        ChipKind::Condition => (CHIP_FLAG_BG, CHIP_FLAG_FG),
-    };
+/// 値（拡張子）も条件（「フォルダ」）も同じ色で、1 つの並びとして見せる。
+pub fn chip(ui: &mut egui::Ui, text: &str) -> egui::Response {
     egui::Frame::NONE
-        .fill(bg)
+        .fill(CHIP_BG)
         .corner_radius(4)
         .inner_margin(egui::Margin::symmetric(6, 1))
         .show(ui, |ui| {
-            ui.label(egui::RichText::new(text).small().color(fg))
+            ui.label(egui::RichText::new(text).small().color(CHIP_FG))
         })
         .inner
 }

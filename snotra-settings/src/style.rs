@@ -39,6 +39,8 @@ pub const SPACE_SECTION: f32 = 12.0;
 pub const FIELD_NUMERIC: f32 = 60.0;
 /// hex カラー入力。
 pub const FIELD_HEX: f32 = 80.0;
+/// 一覧の絞り込み欄（[`filter_field`]）。
+pub const FIELD_FILTER: f32 = 200.0;
 
 // ---- 色パレット（Windows 11 Settings インスパイア。app.rs から移設した SSOT）----
 /// WinUI NavigationView pane。
@@ -68,6 +70,12 @@ pub const STATUS_WARNING: Color32 = Color32::from_rgb(196, 120, 28);
 pub const BANNER_CAUTION_BG: Color32 = Color32::from_rgb(255, 244, 206);
 /// 注意バナーの文字。
 pub const BANNER_CAUTION_FG: Color32 = Color32::from_rgb(140, 90, 0);
+
+// ---- チップ（[`chip`]）----
+/// チップ（拡張子・「フォルダ」など）の背景。
+pub const CHIP_BG: Color32 = Color32::from_rgb(236, 236, 236);
+/// チップの文字。
+pub const CHIP_FG: Color32 = Color32::from_rgb(58, 58, 58);
 
 /// カスタム TextStyle ランプ（Fluent 準拠）を `ctx` に登録する。
 ///
@@ -218,4 +226,42 @@ pub fn modal_buttons(ui: &mut egui::Ui, tr: &Tr) -> ModalButtons {
         ModalButtons { cancel, save }
     })
     .inner
+}
+
+/// 一覧の行に条件を並べる小さな札。並べる側が `ui.horizontal_wrapped` で包み、折り返させる。
+/// 値（拡張子）も条件（「フォルダ」）も同じ色で、1 つの並びとして見せる。
+pub fn chip(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    egui::Frame::NONE
+        .fill(CHIP_BG)
+        .corner_radius(4)
+        .inner_margin(egui::Margin::symmetric(6, 1))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new(text).small().color(CHIP_FG))
+        })
+        .inner
+}
+
+/// タブの中の切り替え（サブタブ）。選んだ値を `selected` へ書く。
+pub fn sub_tabs<T: PartialEq + Copy>(ui: &mut egui::Ui, selected: &mut T, items: &[(T, String)]) {
+    ui.horizontal(|ui| {
+        for (value, label) in items {
+            ui.selectable_value(selected, *value, label.as_str());
+        }
+    });
+}
+
+/// 一覧の絞り込み欄。`id_salt` で欄ごとに明示 id を持たせる——前置きのウィジェットが出入りしても
+/// 入力中のフォーカスを失わず、別の一覧の欄と状態を分け合わない。
+pub fn filter_field(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    text: &mut String,
+    hint_text: &str,
+) -> egui::Response {
+    ui.add(
+        egui::TextEdit::singleline(text)
+            .id_salt(id_salt)
+            .hint_text(hint_text)
+            .desired_width(FIELD_FILTER),
+    )
 }

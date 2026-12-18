@@ -364,22 +364,23 @@ prefix 判定は任意のクエリに対して真になり、前回の候補集�
 
 - 通常時検索方式
 - フォルダ展開時検索方式
-- 隠し/システム項目表示
-- PATH の実行ファイルを検索対象に含める（`include_path_env`、デフォルト無効）
 - ローマ字検索（`migemo_enabled`、デフォルト無効）・最小文字数（`migemo_min_chars`、デフォルト 2）
 - 履歴保存の上位N件指定
 - 最大履歴表示件数（`recent_limit`）
 - 履歴スコア正規化（`history_normalization`）
 - Fuzzy 履歴キャップ比率（`fuzzy_history_cap_ratio`、デフォルト 0.30）
 
-`[インデックス]` タブ:
+`[インデックス]` タブ（サブタブ「対象 N」「除外 N」「オプション」に分ける。N は総件数。開いたときは「対象」）:
 
-- インデックス条件一覧（パス + 拡張子）
+- 「対象」と「除外」の先頭に、絞り込み欄（大文字小文字を区別しない部分一致）と「N 件中 M 件」を置く。絞り込み中も、編集・削除は選んだ行に対して行う
+- 対象: インデックス条件一覧（パス + 拡張子）
   - 追加/編集/削除
-- 除外の一覧（種類 + 値、§3.1）
+  - 各行に、既定値でない条件（拡張子と、フォルダも登録するときの「フォルダ」）をチップで示す
+- 除外: 除外の一覧（種類 + 値、§3.1）
   - 追加/編集/削除。読めない値・既にある除外と同じ値では保存せず、理由を示す
-- よく使う除外（候補を押すと足す。未登録の分だけを足し、全部が登録済みの候補は押せない）
-  - バージョン管理（`name:.git`・`name:.svn`・`name:.hg`）、`name:node_modules`、`name:__pycache__`、ブラウザ・Electron アプリのキャッシュ（`name:Cache`・`name:Code Cache`・`name:GPUCache`・`name:CacheStorage`・`name:IndexedDB`・`name:Service Worker`）、`path:%TEMP%`、`path:%WINDIR%\WinSxS\Temp`
+  - 「候補から追加」メニュー（よく使う除外。候補を押すと足す。未登録の分だけを足し、全部が登録済みの候補は押せない。押してもメニューは閉じない）
+    - バージョン管理（`name:.git`・`name:.svn`・`name:.hg`）、`name:node_modules`、`name:__pycache__`、ブラウザ・Electron アプリのキャッシュ（`name:Cache`・`name:Code Cache`・`name:GPUCache`・`name:CacheStorage`・`name:IndexedDB`・`name:Service Worker`）、`path:%TEMP%`、`path:%WINDIR%\WinSxS\Temp`
+- オプション: 隠し/システム項目表示、PATH の実行ファイルを検索対象に含める（`include_path_env`、デフォルト無効）。どちらも索引の条件なのでここに置く（保存先は `[search]` のまま）
 
 `[ビジュアル]` タブ:
 

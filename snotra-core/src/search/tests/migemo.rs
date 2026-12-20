@@ -601,7 +601,7 @@ fn entries_with_kana_have_all_bits_in_the_latin_mask() {
 }
 
 /// 回帰テスト: 合成できない半角の濁点・半濁点を名前に持つエントリでも、migemo 有効の索引の構築が
-/// 戻る（#1637）。`to_kana` の回避を外すと、debug でパニックする。
+/// 戻る（#1637）。wana_kana 5.0.0 へ戻すと、debug でパニックする。
 #[test]
 fn migemo_build_returns_on_halfwidth_marks_that_cannot_combine() {
     let cases = [("ｱﾞ", "あﾞ"), ("ﾞ", "ﾞ"), ("aﾞ", "aﾞ"), ("ｶﾞﾞ", "がﾞ")];

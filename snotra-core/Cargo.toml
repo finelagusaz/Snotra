@@ -18,7 +18,8 @@ rustc-hash = "2.1.2"
 memchr = "2"
 sys-locale = "0.3"
 percent-encoding = "2"
-wana_kana = "5.0"
+# 5.0.0 の `to_hiragana` は、合成できない半角の濁点・半濁点で戻らない（#1637）。
+wana_kana = "5.0.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 uuid = { version = "1", features = ["v4"] }
 

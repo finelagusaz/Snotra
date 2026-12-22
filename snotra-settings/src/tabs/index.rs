@@ -1,5 +1,5 @@
 //! インデックス設定タブ（サブタブ「対象／除外／オプション」。対象と除外の絞り込み・追加/編集/削除、
-//! よく使う除外の候補のメニュー、`search` のうち索引の条件である項目の編集）。
+//! 読めない除外の表示、よく使う除外の候補のメニュー、`search` のうち索引の条件である項目の編集）。
 
 use snotra_core::config::{Config, ExcludeKind, ExcludeRule, ScanPath, SearchConfig};
 use snotra_core::exclude::{
@@ -131,6 +131,22 @@ fn exclude_error_label(error: ExcludeRuleError, kind: ExcludeKind) -> TrKey {
         ExcludeRuleError::PathDotSegment => TrKey::ErrExcludePathDotSegment,
         ExcludeRuleError::NameIsDot => TrKey::ErrExcludeNameIsDot,
     }
+}
+
+/// 読めない除外の理由。読める文字列なら `None`。
+///
+/// 直せるのは `config.toml` だけなので、入力や選び直しを促すモーダルの文（[`exclude_error_label`]）は使わない。
+fn unreadable_reason(raw: &str) -> Option<TrKey> {
+    let key = match ExcludeRule::parse(raw).err()? {
+        ExcludeRuleError::UnknownKind => TrKey::ErrExcludeUnknownKind,
+        ExcludeRuleError::Empty => TrKey::UnreadableExcludeEmpty,
+        ExcludeRuleError::NameHasSeparator => TrKey::UnreadableExcludeNameSeparator,
+        ExcludeRuleError::NameIsDot => TrKey::UnreadableExcludeNameIsDot,
+        ExcludeRuleError::PathVerbatim => TrKey::UnreadableExcludePathVerbatim,
+        ExcludeRuleError::PathNotAbsolute => TrKey::UnreadableExcludePathNotAbsolute,
+        ExcludeRuleError::PathDotSegment => TrKey::ErrExcludePathDotSegment,
+    };
+    Some(key)
 }
 
 fn exclude_preset_label(id: ExcludePresetId) -> TrKey {
@@ -436,7 +452,11 @@ fn exclusions_view(ui: &mut egui::Ui, config: &mut Config, state: &mut IndexTabS
     ui.add_space(style::SPACE_HINT);
 
     style::tab_scroll_area(ui, |ui| {
-        if indices.is_empty() {
+        let unreadable = config.paths.exclude.unreadable();
+        // 末尾に置くと、除外が多いときに気づけない。
+        unreadable_exclusions(ui, unreadable, tr);
+        // 読めない除外だけがあるときに「除外が設定されていません。」と並べない。
+        if indices.is_empty() && (total > 0 || unreadable.is_empty()) {
             empty_hint(ui, total, TrKey::LabelNoExclusions, tr);
         }
         for &i in &indices {
@@ -474,6 +494,37 @@ fn exclusions_view(ui: &mut egui::Ui, config: &mut Config, state: &mut IndexTabS
     }
 }
 
+/// 読めない除外を読み取り専用で並べる。絞り込みの対象にしない。
+///
+/// 新しい版が書いた除外かもしれないので、エラーの色を使わず、消す操作も置かない。
+fn unreadable_exclusions(ui: &mut egui::Ui, unreadable: &[String], tr: &Tr) {
+    if unreadable.is_empty() {
+        return;
+    }
+    style::hint(
+        ui,
+        &tr.t_params(
+            TrKey::UnreadableExclusionsDescription,
+            &[("n", &unreadable.len().to_string())],
+        ),
+    );
+    ui.add_space(style::SPACE_HINT);
+    for raw in unreadable {
+        style::list_item(
+            ui,
+            |ui| {
+                // 空の要素や前後の空白も見えるように囲む。
+                ui.label(format!("\"{raw}\""));
+                if let Some(reason) = unreadable_reason(raw) {
+                    style::hint(ui, tr.t(reason));
+                }
+            },
+            |_| {},
+        );
+    }
+    ui.add_space(style::SPACE_GROUP);
+}
+
 /// よく使う除外の候補のメニュー。押すと未登録の分だけを `to_add` へ入れる。全部が登録済みなら押せない。
 /// 押しても閉じない（続けて足せる）。外を押すと閉じる。
 fn exclude_presets_menu(
@@ -483,7 +534,8 @@ fn exclude_presets_menu(
     tr: &Tr,
 ) {
     use egui::containers::menu::{MenuButton, MenuConfig};
-    MenuButton::new(format!("{} ▾", tr.t(TrKey::BtnAddFromPresets)))
+    // 「▾」は同梱フォントのプロポーショナルにも游ゴシックにも無く、豆腐になる。`style::reorder_controls` と同じ字を使う。
+    MenuButton::new(format!("{} ▼", tr.t(TrKey::BtnAddFromPresets)))
         .config(MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
         .ui(ui, |ui| {
             for preset in exclude_presets() {
@@ -860,5 +912,23 @@ mod tests {
             exclude_from_fields(&current, None, &fields(ExcludeKind::Path, "")),
             Err(TrKey::ErrExcludeEmptyPath)
         );
+    }
+
+    #[test]
+    fn unreadable_reason_names_why_each_element_was_not_read() {
+        for (raw, reason) in [
+            ("regex:.*", TrKey::ErrExcludeUnknownKind),
+            ("", TrKey::ErrExcludeUnknownKind),
+            ("name: ", TrKey::UnreadableExcludeEmpty),
+            ("path:", TrKey::UnreadableExcludeEmpty),
+            ("name:a/b", TrKey::UnreadableExcludeNameSeparator),
+            ("name:..", TrKey::UnreadableExcludeNameIsDot),
+            ("path:\\\\?\\C:\\a", TrKey::UnreadableExcludePathVerbatim),
+            ("path:a", TrKey::UnreadableExcludePathNotAbsolute),
+            ("path:C:\\a\\..\\b", TrKey::ErrExcludePathDotSegment),
+        ] {
+            assert_eq!(unreadable_reason(raw), Some(reason), "{raw:?}");
+        }
+        assert_eq!(unreadable_reason("name:.git"), None);
     }
 }

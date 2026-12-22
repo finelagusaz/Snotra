@@ -985,7 +985,7 @@ mod tests {
     fn open_presets_menu(harness: &mut Harness<'static, SettingsApp>) {
         let tr = Tr(Language::En);
         harness
-            .get_by_label(&format!("{} ▾", tr.t(TrKey::BtnAddFromPresets)))
+            .get_by_label(&format!("{} ▼", tr.t(TrKey::BtnAddFromPresets)))
             .click();
         settle(harness);
     }
@@ -1043,6 +1043,78 @@ mod tests {
             .collect::<Vec<_>>()
             .into();
         config
+    }
+
+    /// 除外サブタブを開いた状態。読めない除外は読み込みでしか作れないので、TOML から作る。
+    fn exclusions_harness(exclude: &str) -> Harness<'static, SettingsApp> {
+        let mut config = en_config();
+        config.paths.exclude = Config::from_toml_str(&format!("[paths]\nexclude = {exclude}"))
+            .unwrap()
+            .paths
+            .exclude;
+        let mut harness = en_harness(config);
+        harness.state_mut().active_tab = TabId::Index;
+        settle(&mut harness);
+        open_sub_tab(&mut harness, IndexSubTab::Exclusions);
+        harness
+    }
+
+    fn unreadable_description(n: usize) -> String {
+        Tr(Language::En).t_params(
+            TrKey::UnreadableExclusionsDescription,
+            &[("n", &n.to_string())],
+        )
+    }
+
+    // 不変条件: 読めない除外は、件数・書かれたままの値・理由を示すだけで、編集のボタンを持たない。
+    // 絞り込みにも隠れない。
+    #[test]
+    fn kittest_unreadable_exclusions_are_listed_read_only() {
+        let tr = Tr(Language::En);
+        let mut harness = exclusions_harness("['name:.git', 'regex:.*', 'name:a/b']");
+        let assert_listed = |harness: &Harness<'static, SettingsApp>| {
+            harness.get_by_label(&unreadable_description(2));
+            harness.get_by_label("\"regex:.*\"");
+            harness.get_by_label(tr.t(TrKey::ErrExcludeUnknownKind));
+            harness.get_by_label("\"name:a/b\"");
+            harness.get_by_label(tr.t(TrKey::UnreadableExcludeNameSeparator));
+        };
+        assert_listed(&harness);
+        assert_eq!(
+            harness.query_all_by_label(tr.t(TrKey::BtnEdit)).count(),
+            1,
+            "編集できるのは読めた除外だけ"
+        );
+
+        let filter = harness.get_by_role(egui::accesskit::Role::TextInput);
+        filter.focus();
+        filter.type_text("zz");
+        settle(&mut harness);
+        assert!(harness.query_by_label(".git").is_none());
+        assert_listed(&harness);
+        // 件数は読めた除外だけを数える。
+        harness
+            .get_by_label(&tr.t_params(TrKey::LabelFilterCount, &[("shown", "0"), ("total", "1")]));
+    }
+
+    // 不変条件: 読めない除外だけがあるとき、「除外が設定されていません。」と言わない。
+    #[test]
+    fn kittest_only_unreadable_exclusions_are_not_reported_as_none() {
+        let tr = Tr(Language::En);
+        let harness = exclusions_harness("['regex:.*']");
+        harness.get_by_label(&unreadable_description(1));
+        assert!(
+            harness
+                .query_by_label(tr.t(TrKey::LabelNoExclusions))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn kittest_unreadable_section_is_absent_when_every_exclusion_is_read() {
+        let harness = exclusions_harness("[]");
+        harness.get_by_label(Tr(Language::En).t(TrKey::LabelNoExclusions));
+        assert!(harness.query_by_label(&unreadable_description(0)).is_none());
     }
 
     // 不変条件: サブタブを押すと、そのサブタブの一覧だけが出る。既定は「対象」。

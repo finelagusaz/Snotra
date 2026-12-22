@@ -135,6 +135,12 @@ pub(crate) enum TrKey {
     ErrExcludePathDotSegment,
     ErrExcludeNameIsDot,
     ErrExcludeDuplicate,
+    UnreadableExclusionsDescription,
+    UnreadableExcludeEmpty,
+    UnreadableExcludeNameSeparator,
+    UnreadableExcludeNameIsDot,
+    UnreadableExcludePathVerbatim,
+    UnreadableExcludePathNotAbsolute,
     ExcludePresetVersionControl,
     ExcludePresetNodeModules,
     ExcludePresetPythonCache,
@@ -373,7 +379,9 @@ fn ja(key: TrKey) -> &'static str {
             "どの階層でも当たるフォルダ名。* と ? が使え、大文字小文字は区別しません（例: node_modules, *cache）。"
         }
         TrKey::HintExcludePath => "フォルダの絶対パス。%TEMP% などの環境変数が使えます。",
-        TrKey::ErrExcludeUnknownKind => "種類が分かりません。",
+        TrKey::ErrExcludeUnknownKind => {
+            "小文字の name: か path: で始まっていません。書き間違いか、新しい版の Snotra が書いた種類です。"
+        }
         TrKey::ErrExcludeEmptyName => "フォルダ名を入力してください。",
         TrKey::ErrExcludeEmptyPath => "パスを入力してください。",
         TrKey::ErrExcludeNameSeparator => {
@@ -390,6 +398,14 @@ fn ja(key: TrKey) -> &'static str {
             "絶対パスを入力してください（例: C:\\work、\\\\server\\share、%TEMP%）。フォルダ名で除外するときは、種類を「名前」にしてください。"
         }
         TrKey::ErrExcludeDuplicate => "同じ除外が既に登録されています。",
+        TrKey::UnreadableExclusionsDescription => {
+            "次の {n} 件は、この版の Snotra では読めないため使っていません。直すか消すには、設定を閉じてから config.toml を編集してください。"
+        }
+        TrKey::UnreadableExcludeEmpty => "値が空です。",
+        TrKey::UnreadableExcludeNameSeparator => "名前に \\ や / は使えません。",
+        TrKey::UnreadableExcludeNameIsDot => "「.」と「..」は名前に使えません。",
+        TrKey::UnreadableExcludePathVerbatim => "\\\\?\\ で始まるパスは使えません。",
+        TrKey::UnreadableExcludePathNotAbsolute => "絶対パスではありません。",
         TrKey::ExcludePresetVersionControl => "バージョン管理のフォルダ",
         TrKey::ExcludePresetNodeModules => "Node.js のパッケージ",
         TrKey::ExcludePresetPythonCache => "Python のキャッシュ",
@@ -646,7 +662,9 @@ fn en(key: TrKey) -> &'static str {
         TrKey::HintExcludePath => {
             "Absolute folder path. Environment variables such as %TEMP% are allowed."
         }
-        TrKey::ErrExcludeUnknownKind => "Unknown type.",
+        TrKey::ErrExcludeUnknownKind => {
+            "Does not start with lowercase name: or path:. It is either a typo or a type written by a newer version of Snotra."
+        }
         TrKey::ErrExcludeEmptyName => "Enter a folder name.",
         TrKey::ErrExcludeEmptyPath => "Enter a path.",
         TrKey::ErrExcludeNameSeparator => {
@@ -661,6 +679,14 @@ fn en(key: TrKey) -> &'static str {
             "Enter an absolute path (e.g. C:\\work, \\\\server\\share, %TEMP%). To exclude by folder name, set the type to Name."
         }
         TrKey::ErrExcludeDuplicate => "This exclusion already exists.",
+        TrKey::UnreadableExclusionsDescription => {
+            "Exclusions not in use because this version of Snotra cannot read them: {n}. To fix or remove them, close Settings and edit config.toml."
+        }
+        TrKey::UnreadableExcludeEmpty => "The value is empty.",
+        TrKey::UnreadableExcludeNameSeparator => "A name cannot contain \\ or /.",
+        TrKey::UnreadableExcludeNameIsDot => ". and .. cannot be used as a name.",
+        TrKey::UnreadableExcludePathVerbatim => "Paths starting with \\\\?\\ are not supported.",
+        TrKey::UnreadableExcludePathNotAbsolute => "Not an absolute path.",
         TrKey::ExcludePresetVersionControl => "Version control folders",
         TrKey::ExcludePresetNodeModules => "Node.js packages",
         TrKey::ExcludePresetPythonCache => "Python cache",

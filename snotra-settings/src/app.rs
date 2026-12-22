@@ -985,7 +985,7 @@ mod tests {
     fn open_presets_menu(harness: &mut Harness<'static, SettingsApp>) {
         let tr = Tr(Language::En);
         harness
-            .get_by_label(&format!("{} ▾", tr.t(TrKey::BtnAddFromPresets)))
+            .get_by_label(&format!("{} ▼", tr.t(TrKey::BtnAddFromPresets)))
             .click();
         settle(harness);
     }

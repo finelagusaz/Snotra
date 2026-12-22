@@ -534,7 +534,8 @@ fn exclude_presets_menu(
     tr: &Tr,
 ) {
     use egui::containers::menu::{MenuButton, MenuConfig};
-    MenuButton::new(format!("{} ▾", tr.t(TrKey::BtnAddFromPresets)))
+    // 「▾」は同梱フォントのプロポーショナルにも游ゴシックにも無く、豆腐になる。`style::reorder_controls` と同じ字を使う。
+    MenuButton::new(format!("{} ▼", tr.t(TrKey::BtnAddFromPresets)))
         .config(MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
         .ui(ui, |ui| {
             for preset in exclude_presets() {

@@ -361,6 +361,18 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 - **ビルド済みのバイナリで手動 smoke をするときは、変更が含まれているかを確かめる。** `cargo` は `target/debug/deps/<crate>-<hash>.exe` を `target/debug/<crate>.exe` へ hardlink し直す。そのため、ソースを変えた後でも（fingerprint の上で「最新」と判断されて再リンクされず）、`<crate>.exe` のタイムスタンプが更新されないことがある。タイムスタンプを信用せず、変更に固有の文字列でバイナリを grep し、目的の変更が入っているかを確かめる（例: `[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)).Contains('<変更固有の文字列>')`）（#343）
 - **debug ビルドのネイティブ GUI では、`Process.MainWindowHandle` を画面の証拠に使わない。** console subsystem の debug バイナリは、親の Windows Terminal の HWND を返すことがある。対象 PID のトップレベルウィンドウを列挙し、PID と期待するタイトルの両方でネイティブウィンドウを特定してから、可視性とスクリーンショットを検証する
 
+## 配布版のダンプを読む
+
+固まった・壊れた配布版のプロセスは、ダンプを取り、そのリリースの PDB で全スレッドのスタックを読む（#1262）。PDB は、リリースに添えた `Snotra-v<version>-symbols.zip` にある。`cdb` は Windows SDK の Debugging Tools for Windows に、`procdump` は Sysinternals に入っている。
+
+```powershell
+procdump -ma <pid> snotra.dmp
+cdb -z snotra.dmp -y "<PDB を展開したディレクトリ>;srv*C:\symbols*https://msdl.microsoft.com/download/symbols" -c ".lines -e;~*k;q"
+```
+
+- PDB は、ダンプを取った版と同じリリースのものを使う。手元で建て直した PDB は、ビルド ID が合わない
+- `Snotra-v<version>-symbols.zip` が無いリリースのダンプは、`snotra.exe` のフレームを関数名で読めない
+
 ## CI/CD メモ
 
 ### 検証コマンド ↔ GitHub Actions workflow の対応

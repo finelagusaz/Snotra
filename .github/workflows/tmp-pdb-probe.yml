@@ -1,4 +1,4 @@
-# 一時的な測定用（#1262）。測り終えたらこのブランチから消す。main へは入れない。
+# 一時的な測定用（#1262）。PR の前に消す。
 name: tmp-pdb-probe
 on:
   push:
@@ -9,41 +9,20 @@ permissions:
 jobs:
   probe:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: shipped, mutate: 'no' }
-          - { name: mutant, mutate: 'yes' }
+        debug: ['line-tables-only', 'false']
     env:
-      TAG_NAME: v0.99.0
-      TAURI_SIGNING_PRIVATE_KEY: PROBE-SECRET-MARKER-1262
-      BUILD_DATE: '202612220000'
+      CARGO_PROFILE_RELEASE_DEBUG: ${{ matrix.debug }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
-        with: { node-version: 22, cache: npm }
       - uses: dtolnay/rust-toolchain@stable
-      - run: npm ci
-      - name: Drop debug from the profile (mutant only)
-        if: matrix.mutate == 'yes'
+      - run: cargo build --release -p snotra-settings
+      - name: Check reasons one by one
         run: |
-          (Get-Content Cargo.toml) | Where-Object { $_ -notmatch '^debug = ' } | Set-Content Cargo.toml -Encoding utf8
-          git diff --stat
-      - run: ./scripts/inject-version.ps1 -Version 0.99.0
-      - name: Build settings
-        run: cargo build --release -p snotra-settings
-      - run: |
-          New-Item -ItemType Directory -Force -Path src-tauri/binaries
-          Copy-Item target/release/snotra-settings.exe src-tauri/binaries/snotra-settings-x86_64-pc-windows-msvc.exe -Force
-          '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content noupd.json -Encoding utf8
-      - name: Build bundle
-        run: npx tauri build --bundles nsis --config noupd.json
-      - name: Release check
-        id: chk
-        continue-on-error: true
-        run: |
+          @'
           $pdbs = [ordered]@{ "snotra.pdb" = "src-tauri"; "snotra_settings.pdb" = "snotra-settings" }
           foreach ($name in $pdbs.Keys) {
             $path = "target/release/$name"
@@ -51,36 +30,28 @@ jobs:
             $text = [System.Text.Encoding]::Latin1.GetString([System.IO.File]::ReadAllBytes((Resolve-Path $path).Path))
             if ($text -notmatch "$($pdbs[$name])\\src\\\w+\.rs") { Write-Error "$path has no line tables"; exit 1 }
           }
-      - name: Release packaging
-        if: always()
+          '@ | Set-Content chk.ps1 -Encoding utf8
+          $good = 'x\src-tauri\src\main.rs'
+          # settings は実物の PDB、本体は合格する代用品
+          Set-Content target/release/snotra.pdb $good
+          pwsh -NoProfile -File chk.ps1 *>&1 | Out-String | Write-Host; "RESULT real-settings debug=${{ matrix.debug }} exit=$LASTEXITCODE"
+          Remove-Item target/release/snotra.pdb
+          pwsh -NoProfile -File chk.ps1 *>&1 | Out-String | Write-Host; "RESULT main-missing exit=$LASTEXITCODE"
+          Set-Content target/release/snotra.pdb $good
+          Rename-Item target/release/snotra_settings.pdb s.bak
+          pwsh -NoProfile -File chk.ps1 *>&1 | Out-String | Write-Host; "RESULT settings-missing exit=$LASTEXITCODE"
+          Rename-Item target/release/s.bak snotra_settings.pdb
+          exit 0
+      - name: Follow the documented commands
+        if: matrix.debug != 'false'
         run: |
-          Compress-Archive -Path "target/release/snotra.pdb","target/release/snotra_settings.pdb" -DestinationPath "Snotra-${{ env.TAG_NAME }}-symbols.zip"
-          Get-ChildItem *-symbols.zip,target/release/snotra*.exe,target/release/snotra*.pdb,target/release/bundle/nsis/*.exe | ForEach-Object { "SIZE $($_.Name) $($_.Length)" }
-          foreach ($n in 'snotra.pdb','snotra_settings.pdb') {
-            $t = [System.Text.Encoding]::Latin1.GetString([System.IO.File]::ReadAllBytes((Resolve-Path "target/release/$n").Path))
-            "MARKER $n $($t.Contains('PROBE-SECRET-MARKER-1262'))"
-          }
-          "CHECK outcome=${{ steps.chk.outcome }} mutate=${{ matrix.mutate }}"
-      - name: Dump and read stacks
-        if: always()
-        run: |
-          Import-Module ./scripts/lib/SnotraSmoke.psm1 -Force
-          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
-          "cdb: $(Test-Path $cdb)"
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/snotra.exe,target/release/snotra-settings.exe dist
-          $p = New-SnotraVerificationProfile -ProfileDir target/pdb-probe/profile
-          $proc = Start-SnotraProcess -ConfigDir $p.FullPath -Trace -FilePath (Resolve-Path dist/snotra.exe).Path -StandardErrorPath e.txt -StandardOutputPath o.txt
-          Start-Sleep 8
-          "exited: $($proc.HasExited)"
-          & $cdb -pv -p $proc.Id -c ".dump /ma $PWD\snotra.dmp;q" | Select-Object -Last 4
-          Stop-Process -Id $proc.Id -Force
-          New-Item -ItemType Directory -Force pdb,empty | Out-Null
-          Expand-Archive Snotra-v0.99.0-symbols.zip pdb
-          "######## WITHOUT PDB"
-          & $cdb -z snotra.dmp -y "$PWD\empty" -c '~*k;q' | Select-String 'snotra' | Select-Object -First 15
-          "######## WITH PDB"
-          & $cdb -z snotra.dmp -y "$PWD\pdb" -c '.lines -e;lmv m snotra;~*k;q'
-      - name: Startup smoke
-        if: always()
-        run: pwsh -NoProfile -File scripts/smoke-startup.ps1 -ExePath target/release/snotra.exe
+          Invoke-WebRequest https://download.sysinternals.com/files/Procdump.zip -OutFile pd.zip
+          Expand-Archive pd.zip pd
+          $env:SNOTRA_CONFIG_DIR = "$PWD\cfg"; New-Item -ItemType Directory cfg | Out-Null
+          $p = Start-Process target/release/snotra-settings.exe -PassThru
+          Start-Sleep 6; "exited: $($p.HasExited)"
+          ./pd/procdump64.exe -accepteula -ma $p.Id snotra.dmp | Select-Object -Last 4
+          New-Item -ItemType Directory sym | Out-Null; Copy-Item target/release/snotra_settings.pdb sym
+          & "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe" -z snotra.dmp -y "$PWD\sym;srv*C:\symbols*https://msdl.microsoft.com/download/symbols" -c ".lines -e;~*k;q"
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          exit 0

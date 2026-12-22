@@ -1,0 +1,76 @@
+#1662 research.md の反証結果
+
+== 壊れた主張 ==
+
+[1] 争点2「読めない要素が画面へ届くのは config.toml を読んだときだけ」— 偽
+ バックアップのインポートが別経路。backup.rs handle_import_result は、利用者が選んだ TOML を Config::from_toml_str で読む
+ (ExcludeList の Deserialize が unreadable を保持)。prepare_import_config は exclude に触れない(migrate/validate に exclude は無い)。
+ config.save() の後、そのメモリ上の Config が app.rs:637-638 で draft と saved に直接入る(config.toml を読み直さない)。
+ 帰結: 起動中に読めない行が出現・消滅する。テストも「起動時の Config」だけでは足りない。インポートは config.toml を即時に
+ 置き換えるので「破棄」では戻らない。
+ 偽にする手順: インポート後に画面が config.toml を読み直している箇所を示す。または `name:a/b` を含む TOML を取り込み、
+ draft.paths.exclude.unreadable() が空になることを示す。(コード読みで確認。Windows 上の実行はしていない)
+
+[2] 「再利用するもの: exclude_error_label」はそのままでは使えない
+ 署名は exclude_error_label(error, kind)。parse は Err に種類を返さず、UnknownKind には種類が無い。Empty の文言は kind で
+ 分岐するので、呼び出し側が前置を自分で剥がす必要がある(ExcludeKind::prefix は core の非 pub)。
+ 文言が合わないのも「入力してください」だけではない: NameHasSeparator「種類を「パス」にしてください」、PathVerbatim
+ 「除いて入力してください」、NameIsDot、PathNotAbsolute「種類を「名前」にしてください」が、編集できない行に操作を指示する。
+ (plan.md は Empty と UnknownKind の文言だけ手当てしていて、他の 3〜4 文言は残る)
+ 偽にする手順: i18n.rs 376-391 / 649-662 を読み、読み取り専用の行で実行できない指示が無いことを示す。
+
+[3] 研究の抜け(plan.md にも無い): 「除外が設定されていません。」が読めない行と並ぶ
+ exclusions_view は indices(読めた分)が空なら ScrollArea 内で empty_hint(total, LabelNoExclusions) を出す。読めない要素
+ だけの設定では total=0 で、読めない行の直下(か直上)に「除外が設定されていません。」が出る。「0 件中 0 件」も出る。
+ 絞り込みで 0 件のときの「当てはまる行はありません。」も、読めない行が見えている状態と矛盾する。
+ plan.md の受け入れ条件 4 と kittest 案(読めた 1 件あり)はこのケースを通らない。
+ 偽にする手順: exclude=["x:y"] だけの Config で除外サブタブを描き、LabelNoExclusions のラベルが無いことを示す。
+
+[4] 研究の抜け: 目的「気づけない」が、読めた除外 0 件だと解けにくい
+ 開いた直後のサブタブは「対象」、見出しは「除外 0」のまま(N は Deref で読めた分だけ。研究は事実として書くだけで帰結を
+ 扱わない)。利用者が「除外 0」を開かなければ気づかない。SPEC 373「N は総件数」との関係も決める必要がある。
+ plan は「今のまま」と決めているので、受容するなら明記。
+ 偽にする手順: 除外サブタブを開かずに読めない除外の存在が分かる表示を示す。
+
+[5] 「未解決の疑問: なし」は過大
+ - issue #1662 の検討事項「新しい版の種類を誤りのように見せないか」が research.md に無い(plan には色の指定あり)。
+   UnknownKind は将来の種類だけでなく `.git`(前置忘れ)・`Name:.git`・先頭に空白がある ` name:x` も含むので、
+   「新しい版かも」だけの文言だと手書きの誤りに気づきにくい。
+ - 絞り込みを読めない行に効かせるか(plan は「隠さない」)。
+ - 要素が "" や空白だけの場合、そのまま label に出すと見えない行になる(plan は引用符で対応)。改行を含む要素も書ける。
+ - 直し方が config.toml の手編集しか無いのに、設定アプリは外部の変更を読み直さない。開いたまま手で直して「保存」すると、
+   古い unreadable が書き戻される(save は draft 全体を書く)。説明文で config.toml の編集へ誘導するなら「閉じてから」。(⚠️ 挙動は既存)
+
+== 争点5: 前半は成立、後半(id)は不正確 ==
+
+ actions を |_| {} にした list_item は読み取り専用の行になる(実行して panic・重複なし)。
+ しかし「push_id で分ければ後続の行の id は安定」は偽。egui 0.37.0 ui.rs の IdSource::Child は
+ unique_id = scope_id.with(親の next_auto_id_salt)。push_id した子の中の auto-id は、前に置いた行の数で変わる。
+ 実測(egui/egui_kittest 0.37.0、Linux、list_item を写した最小再現 /tmp/idprobe-1662.rs):
+ 前置行 0→2/1/3 で後続行の Edit ボタン id と label id は全て変化(0 に戻すと一致)。赤枠は 0 件。
+ 測定の罠: 赤枠が出ないのは id が安定だからではない。warn_if_rect_changes_id は、同じ矩形で親 id も全部変わった場合を
+ 「連鎖的なずれ」として警告から外す(context.rs 4912 付近)。「赤枠 0」の kittest はこの不安定を検出できない。
+ 実害: 件数が変わるのは「既定値に戻す」「破棄」(インポートは別タブ表示中)で、そのとき後続行にフォーカス等は無いので、
+ 利用上の影響は見当たらない。安定が要るなら snotra-settings/CLAUDE.md の言う scope_id(push_id では直らない)。
+ (⚠️ scope_id 版は測っていない。実アプリの描画ではなく最小再現)
+ 偽にする手順: 同じ再現で前置行の有無によらず後続行の response.id が同一になることを示す。
+
+== 測定環境の注意(実装・テストへ) ==
+ - unreadable は非公開で、From<Vec> は空にする。kittest の Config は from_toml_str 等の Deserialize で作らないと
+   読めない行の分岐を通らない。
+ - app.rs の既存の書き方 `*draft.paths.exclude` の比較は Deref で rules しか見ない。「破棄で戻る」「保存で残る」を
+   この形で検査すると、unreadable が消えても緑。unreadable() か ExcludeList 全体を比べる。
+ - `config.paths.exclude = vec.into()` を書くと unreadable が黙って落ちる(現状の製品コードの経路には見当たらない)。
+ - snotra-settings の kittest は Windows でしか回らない。クラウドの green は画面を見ていない。
+
+== 壊せなかった主張 ==
+ - 争点1: parse の再適用は読み込み時と同じエラー。unreadable へ入るのは Deserialize の Err 腕だけで、push するのは元の s。
+   parse/new/is_absolute_path は cfg も環境も読まない純粋関数。migrate/normalize/validate は exclude を書き換えない。
+   偽にする手順: unreadable() の要素で parse が Ok または別の Err になる入力を示す。(コード読み。core は実行せず)
+ - 争点3: ExcludeRule::new に UnknownKind を返す経路は無い。exclude_error_label の呼び出しは exclude_from_fields だけで、
+   fields.error を書くのもモーダルだけ。偽にする手順: ErrExcludeUnknownKind を描く別の呼び出しを grep で示す。
+ - 争点4: reset_to_default は draft のみ置換、破棄は draft=saved.clone()、saved は unreadable を含む。ExcludeList の
+   PartialEq は unreadable も比べるので、読めない要素だけでも dirty になる。成立(条件: 保存前で、間にインポートしていない)。
+   偽にする手順: reset→discard で unreadable() が戻らないことを示す。なお reset→保存で消えるので、SPEC 13.1 の
+   「保存するときは書かれたまま書き戻す」には「既定値に戻した場合を除く」が要る。
+ - 「モーダルと候補は ExcludeRule しか足さない」、画面の並び順、N が読めた分だけ、SPEC 13.1 の引用。

@@ -1092,6 +1092,9 @@ mod tests {
         settle(&mut harness);
         assert!(harness.query_by_label(".git").is_none());
         assert_listed(&harness);
+        // 件数は読めた除外だけを数える。
+        harness
+            .get_by_label(&tr.t_params(TrKey::LabelFilterCount, &[("shown", "0"), ("total", "1")]));
     }
 
     // 不変条件: 読めない除外だけがあるとき、「除外が設定されていません。」と言わない。

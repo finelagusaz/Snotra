@@ -57,7 +57,7 @@ Windows 11 Settings インスパイア（WinUI / Fluent Design）。サイドバ
 - **水平 `separator`** は (1) モーダル境界（`modal_header` のヘッダ下、アクション行の上）と (2) 結果メッセージ領域の境界（backup のインライン message）にのみ使う。**セクション間の区切りには使わない**（見出し + 余白で区切る）。
 - **2カラム設定**（ラベル/値）は `style::settings_grid("id").show(ui, |ui| { ... ui.end_row(); })`。
 - **副次テキスト**（説明文・メタ・ヒント・空状態「該当なし」）は `style::hint(ui, text)`。
-- **リスト行**（編集可能な一覧）は `style::list_item(ui, body, actions)`: アクションを右寄せで先に置き、本文は残りの幅で折り返す。末尾に separator。
+- **リスト行**（編集可能な一覧）は `style::list_item(ui, body, actions)`: アクションを右寄せで先に置き、本文は残りの幅で折り返す。末尾に separator。読み取り専用の行（読めない除外）は `actions` を空にする。
   - **並び替えボタン**は actions 内で `style::reorder_controls(ui, can_up, can_down)`（▲▼・通常サイズ・右クラスタ）。`right_to_left` 前提で ▼→▲ の add 順により視覚的に ▲▼ に揃う。
   - **プリセット等の二次的な行**は、本文が短く固定なら素の `ui.horizontal` でよい。本文が長くなりうる行（インデックスタブ「候補から追加」メニューの行）は `list_item` を使う——素の `horizontal` は本文の後ろの残りへボタンを置くので、長い本文がボタンに重なる。
   - **行に付く条件**（既定値でないものだけ）は、本文の下に `style::chip` を `horizontal_wrapped` で並べる。値もオン/オフの条件も同じ色にし、1 つの並びとして読ませる。条件を 1 本の長い文字列に連ねない（種類が増えると読めなくなる）。

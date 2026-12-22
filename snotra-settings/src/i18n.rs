@@ -380,7 +380,7 @@ fn ja(key: TrKey) -> &'static str {
         }
         TrKey::HintExcludePath => "フォルダの絶対パス。%TEMP% などの環境変数が使えます。",
         TrKey::ErrExcludeUnknownKind => {
-            "name: でも path: でも始まっていません。新しい版の Snotra が書いた種類かもしれません。"
+            "小文字の name: か path: で始まっていません。書き間違いか、新しい版の Snotra が書いた種類です。"
         }
         TrKey::ErrExcludeEmptyName => "フォルダ名を入力してください。",
         TrKey::ErrExcludeEmptyPath => "パスを入力してください。",
@@ -663,7 +663,7 @@ fn en(key: TrKey) -> &'static str {
             "Absolute folder path. Environment variables such as %TEMP% are allowed."
         }
         TrKey::ErrExcludeUnknownKind => {
-            "Starts with neither name: nor path:. A newer version of Snotra may have written it."
+            "Does not start with lowercase name: or path:. It is either a typo or a type written by a newer version of Snotra."
         }
         TrKey::ErrExcludeEmptyName => "Enter a folder name.",
         TrKey::ErrExcludeEmptyPath => "Enter a path.",
@@ -680,7 +680,7 @@ fn en(key: TrKey) -> &'static str {
         }
         TrKey::ErrExcludeDuplicate => "This exclusion already exists.",
         TrKey::UnreadableExclusionsDescription => {
-            "Not in use because this version of Snotra cannot read them: {n}. To fix or remove them, close Settings and edit config.toml."
+            "Exclusions not in use because this version of Snotra cannot read them: {n}. To fix or remove them, close Settings and edit config.toml."
         }
         TrKey::UnreadableExcludeEmpty => "The value is empty.",
         TrKey::UnreadableExcludeNameSeparator => "A name cannot contain \\ or /.",

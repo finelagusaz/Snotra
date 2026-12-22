@@ -13,7 +13,7 @@
 - `snotra-settings/src/tabs/index.rs`: `unreadable_exclusions`（描画）と `unreadable_reason`（文字列 → `TrKey`）を足し、`exclusions_view` の ScrollArea の先頭から呼ぶ
 - `snotra-settings/src/i18n.rs`: `UnreadableExclusionsDescription` と、読み取り専用の行の理由（`UnreadableExclude*`）を足す。`ErrExcludeUnknownKind` の文言を、この行に出す言い方へ直す
 - `snotra-settings/src/app.rs`: kittest を足す
-- `SPEC.md`: 「11.1」の除外の項と「13.1 設定データ」の `paths.exclude` の項
+- `SPEC.md`: 「7.2 タブ構成と設定項目」の除外の項と「13.1 設定データ」の `paths.exclude` の項
 
 ## 不変条件と異常系
 
@@ -35,7 +35,8 @@
 - [x] 実装と文言
 - [x] `SPEC.md` を直す
 - [x] fmt・Windows ターゲットの clippy / doc、governance:check を通す
-- [ ] 検証とレビューの結果を反映する
+- [x] 検証とレビューの結果を反映する
+  - ラウンド 1（975e2c47）: レビューは Critical 0・High 0・Medium 1・Low 5・⚠️ 3。文言・SPEC の N・件数のテスト・doc を直した。変異 9 件すべて検知（生き残り 0）
 
 ## テスト
 

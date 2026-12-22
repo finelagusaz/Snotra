@@ -1,5 +1,5 @@
 //! インデックス設定タブ（サブタブ「対象／除外／オプション」。対象と除外の絞り込み・追加/編集/削除、
-//! よく使う除外の候補のメニュー、`search` のうち索引の条件である項目の編集）。
+//! 読めない除外の表示、よく使う除外の候補のメニュー、`search` のうち索引の条件である項目の編集）。
 
 use snotra_core::config::{Config, ExcludeKind, ExcludeRule, ScanPath, SearchConfig};
 use snotra_core::exclude::{

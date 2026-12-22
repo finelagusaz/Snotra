@@ -163,7 +163,7 @@ impl Serialize for ExcludeRule {
 ///
 /// **読めない要素は走査に使わないが、書き出すときにそのまま書き戻す**（`//!`）。捨てたまま保存すると、
 /// 将来の版が書いた除外を古い版の設定画面が保存しただけで消してしまう。読めた除外へは
-/// `Vec<ExcludeRule>` として触る（`Deref`）。読めない要素は設定画面からは触れない。
+/// `Vec<ExcludeRule>` として触る（`Deref`）。読めない要素は、設定画面では見せるだけで、編集も削除もできない。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExcludeList {
     rules: Vec<ExcludeRule>,

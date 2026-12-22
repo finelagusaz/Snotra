@@ -263,9 +263,6 @@ impl LauncherController {
             self.run_search(); // folder は同期フィルタ（debounce 不要・I/O 無し）
         } else {
             self.state.set_query(buf);
-            // `SPEC.md`「4.9 入力と選択」の実体（folder 側の対は `set_folder_filter` 内の
-            // `selected = 0`）。
-            self.state.reset_selection(); // SolidJS parity: 毎打鍵 selected=0（#532）
             // prefix はこの changed エッジで 1 回だけ取得し run_search_with へ渡す
             //（interp と合わせ config の毎打鍵多重読みを避ける・finding 9）。
             let prefix = self.instant_prefix();

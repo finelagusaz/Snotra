@@ -181,7 +181,7 @@ pub struct SearchState {
     /// [`SearchState::put_rows`] の doc が正本である（ここには写しを置かない）。
     ///
     /// 進めるのは**行の差し替え**だけであって選択の移動ではない。`move_selection` /
-    /// `reset_selection` で進めると、消費側（#699 のクリック照合）が全クリックを捨てる。
+    /// `set_query` で進めると、消費側（#699 のクリック照合）が全クリックを捨てる。
     /// さらに #714 以降、世代交代フレームは results ウィンドウのスクロールがアニメーションなし
     /// （瞬時）になる——選択移動で進めると ↑↓ のアニメーション維持という要件も壊れる。
     rows_generation: u64,
@@ -242,8 +242,14 @@ impl SearchState {
         &self.query
     }
 
+    /// query を差し替え、選択を 1 行目へ戻す（`SPEC.md`「4.9 入力と選択」。folder 側の対は
+    /// [`Self::set_folder_filter`]）。
+    ///
+    /// **選択のリセットを別のメソッドへ分けない**——分けると driver が呼び忘れてもテストは
+    /// 落ちない（driver は `AppHandle` を要し、単体テストで測れない・#926）。
     pub fn set_query(&mut self, q: String) {
         self.query = q;
+        self.selected = 0;
     }
 
     pub fn results(&self) -> &[SearchResult] {
@@ -292,12 +298,6 @@ impl SearchState {
 
     pub fn selected(&self) -> usize {
         self.selected
-    }
-
-    /// 選択を先頭へ戻す。driver が打鍵（changed エッジ）ごとに呼ぶ（SolidJS の毎打鍵
-    /// setSelected(0) parity・#532）。
-    pub fn reset_selection(&mut self) {
-        self.selected = 0;
     }
 
     /// 軸1: モーダルビュー頂点の射影（§18.5 優先度 tool > folder > results と一対一）。
@@ -972,7 +972,7 @@ mod tests {
         s.set_results(vec![res("a"), res("b"), res("c")]);
         let g = s.rows_generation();
         s.move_selection(2);
-        s.reset_selection();
+        s.set_query("b".into());
         assert_eq!(s.rows_generation(), g, "選択の移動では進まないこと");
     }
 
@@ -1718,15 +1718,14 @@ mod tests {
     }
 
     #[test]
-    fn reset_selection_returns_to_top() {
-        // SolidJS parity: 毎打鍵 setSelected(0)（handlePlainQueryInput / instant fetch / slash とも）。
-        // 回帰テスト: set_results の clamp だけでは、打鍵後も前の selected が残る（#532）。
+    fn query_typing_resets_selection_to_first_row() {
+        // 回帰テスト: set_results の clamp だけでは、打鍵後も前の selected が残る（#532・#926）。
         let mut s = SearchState::new();
         s.set_results(vec![res("a"), res("b"), res("c")]);
         s.move_selection(2);
-        assert_eq!(s.selected(), 2);
-        s.reset_selection();
-        assert_eq!(s.selected(), 0);
+        assert_eq!(s.selected(), 2, "前提: 打鍵の前に選択は非ゼロである");
+        s.set_query("b".into());
+        assert_eq!(s.selected(), 0, "打鍵で選択は 1 行目へ戻る");
     }
 
     fn make_tools() -> Vec<OpenerTool> {

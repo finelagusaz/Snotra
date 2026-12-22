@@ -1300,6 +1300,7 @@ Tauri の `tauri-plugin-updater` を用いて GitHub Releases 経由で自動更
 - ポータブル ZIP: `snotra.exe` + `snotra-settings.exe`
 - NSIS インストーラー: `Snotra_VERSION_x64-setup.exe`（署名付き）
 - 更新エンドポイント: `https://github.com/finelagusaz/Snotra/releases/latest/download/latest.json`
+- シンボル: `Snotra-vVERSION-symbols.zip`（PDB。配布版のダンプを解析するためのもので、利用者には要らない）
 
 ### 20.6 設定画面
 

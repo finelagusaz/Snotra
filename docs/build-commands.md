@@ -363,14 +363,14 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 
 ## 配布版のダンプを読む
 
-固まった・壊れた配布版のプロセスは、ダンプを取り、そのリリースの PDB で全スレッドのスタックを読む（#1262）。PDB は、リリースに添えた `Snotra-v<version>-symbols.zip` にある。`cdb` は Windows SDK の Debugging Tools for Windows に、`procdump` は Sysinternals に入っている。
+固まった・壊れた配布版のプロセスは、ダンプを取り、そのリリースの PDB で全スレッドのスタックを読む（#1262）。PDB は、リリースに添えた `Snotra-v<version>-symbols.zip` にある。`cdb` は Windows SDK の Debugging Tools for Windows に入っていて、PATH には載らない。`procdump` は Sysinternals から取る。
 
 ```powershell
 procdump -ma <pid> snotra.dmp
-cdb -z snotra.dmp -y "<PDB を展開したディレクトリ>;srv*C:\symbols*https://msdl.microsoft.com/download/symbols" -c ".lines -e;~*k;q"
+& "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe" -z snotra.dmp -y "<PDB を展開したディレクトリ>;srv*C:\symbols*https://msdl.microsoft.com/download/symbols" -c ".lines -e;~*k;q"
 ```
 
-- PDB は、ダンプを取った版と同じリリースのものを使う。手元で建て直した PDB は、ビルド ID が合わない
+- PDB は、ダンプを取った版と同じリリースのものを使う。手元でビルドし直した PDB は、ビルド ID が合わない
 - `Snotra-v<version>-symbols.zip` が無いリリースのダンプは、`snotra.exe` のフレームを関数名で読めない
 
 ## CI/CD メモ
@@ -395,7 +395,7 @@ cdb -z snotra.dmp -y "<PDB を展開したディレクトリ>;srv*C:\symbols*htt
 | `npm run bench:startup`（起動内訳の観測・`continue-on-error: true`・`scripts/bench-startup.ps1` を直接実行） | `smoke.yml`（smoke-egui job） | 対象 paths を含む PR（自動）/ main への push（**全マージ**）/ 手動 dispatch |
 | `npm run smoke:startup`（**配布前の起動ゲート**） | `release.yml`（build-and-release job） | `create-release.yml` の手動 dispatch からの `workflow_call` |
 
-（注）CI では、smoke-egui job がビルドした release バイナリを共有する。そのため、`npm run smoke:startup` / `npm run smoke:egui`（既定の ExePath は debug）ではなく、`pwsh -NoProfile -File scripts/<name>.ps1 -ExePath target/release/snotra.exe` を直接実行する（npm を経由しない理由は、`smoke.yml` の smoke-egui job のコメント）。検証する起動経路は同じである（release バイナリが trace を出し、seed 済みの検証用プロファイルで非 first-run 起動すること）。これは smoke 用ビルドの起動の健全性の検証であり、配布バンドル（`tauri build`）の検証ではない。その帰結として、この job のバイナリだけは、`[profile.release]` の `lto` / `codegen-units` を env で緩めてビルドする（根拠は `smoke.yml` の "Build release binary" ステップのコメント。`Cargo.toml` は変えないので、`release.yml` がビルドする配布物は fat LTO のまま）。`panic = "abort"` と `opt-level` は共有するので、検証対象である起動時の挙動は、配布バンドルと同じ経路を通る。
+（注）CI では、smoke-egui job がビルドした release バイナリを共有する。そのため、`npm run smoke:startup` / `npm run smoke:egui`（既定の ExePath は debug）ではなく、`pwsh -NoProfile -File scripts/<name>.ps1 -ExePath target/release/snotra.exe` を直接実行する（npm を経由しない理由は、`smoke.yml` の smoke-egui job のコメント）。検証する起動経路は同じである（release バイナリが trace を出し、seed 済みの検証用プロファイルで非 first-run 起動すること）。これは smoke 用ビルドの起動の健全性の検証であり、配布バンドル（`tauri build`）の検証ではない。その帰結として、この job のバイナリだけは、`[profile.release]` の `lto` / `codegen-units` / `debug` を env で緩めてビルドする（根拠は `smoke.yml` の "Build release binary" ステップのコメント。`Cargo.toml` は変えないので、`release.yml` がビルドする配布物は fat LTO のまま）。`panic = "abort"` と `opt-level` は共有するので、検証対象である起動時の挙動は、配布バンドルと同じ経路を通る。
 
 （注2）`release.yml` での同じスクリプトの実行は、配布前のゲートである。成果物の存在の検証だけでは起動できるかを保証しないので、build 済みの `target/release/snotra.exe`（NSIS インストーラーではない）へ同じ起動スモークを当て、アップロードの前に起動の失敗を検知する（理由の正本は当該ステップのコメント）。表の 2 行が同じコマンドを指すのは、走る局面が別だからである。
 

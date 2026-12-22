@@ -75,8 +75,8 @@ jobs:
           if (!$nsis) { Write-Error "NSIS installer not found"; exit 1 }
           if (!(Test-Path "$($nsis.FullName).sig")) { Write-Error "NSIS .sig not found"; exit 1 }
 
-      # `[profile.release]` の `debug` が落ちても PDB は生成され、ダンプは誤った関数名で読めてしまう
-      # （#1262）。存在だけでなく、自分の crate のソースパス（行番号の情報の一部）が載っていることを確かめる。
+      # `debug` の設定が落ちたことは、PDB の有無では分からない（理由はルート `Cargo.toml` の
+      # `[profile.release]`）。自分の crate のソースパスが載っていることで確かめる。
       - name: Verify PDBs carry line tables
         run: |
           $pdbs = [ordered]@{ "snotra.pdb" = "src-tauri"; "snotra_settings.pdb" = "snotra-settings" }
@@ -98,7 +98,7 @@ jobs:
         run: |
           Compress-Archive -Path "target/release/snotra.exe","target/release/snotra-settings.exe" -DestinationPath "Snotra-${{ env.TAG_NAME }}.zip"
 
-      # PDB は exe とビルド ID で対になる。後から建て直しても一致しないので、リリースごとに残す（#1262）。
+      # PDB は exe とビルド ID で対になる。後からビルドし直しても一致しないので、リリースごとに残す（#1262）。
       - name: Package symbols as ZIP
         run: |
           Compress-Archive -Path "target/release/snotra.pdb","target/release/snotra_settings.pdb" -DestinationPath "Snotra-${{ env.TAG_NAME }}-symbols.zip"

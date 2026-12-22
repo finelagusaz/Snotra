@@ -44,7 +44,7 @@ lto = true
 strip = true
 # 配布 exe のダンプを、リリースに添える PDB で読むために要る（#1262）。外しても PDB は出て、
 # cdb は関数名を表示するが、その名前が誤る（LTO 後の関数が、離れた公開シンボルの名前で出る。
-# 2026-12-22 に CI で実測）。exe に載るのは PDB への参照だけである。
+# 2026-12-22 に CI で実測）。
 debug = "line-tables-only"
 codegen-units = 1
 panic = "abort"

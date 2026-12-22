@@ -1,0 +1,51 @@
+#1661 research.md 反証（静的読解のみ。コンパイル・実行なし）
+略号: C=snotra-core/src
+
+== 測定環境 ==
+- / 全体を find: index.bin は無し。config.toml は /etc/containerd/config.toml（無関係）だけ。実データ依存の前提（件数分布・候補の並び・所要・実際の根の綴り・ボリューム種別）は未確認。
+- snotra-core は Windows 専用 API を使う。cargo は在るが走らせていない。Windows 挙動（rename・Path::join・属性）は実測でなく知識。
+- research.md 自体に新規測定は無い。11 の数値は PERFORMANCE.md:398-426（2026-08-07、除外導入前・旧形式の索引）の引き写し。
+- 「測る分岐≠変える分岐」の形（計画側）: IndexMaterial は Tree と Prepared の 2 形（C/indexer.rs:60-75）。製品の load は Prepared（C/indexer/cache.rs:1172-1193）、from_tree で組んだテストや旧版 Skip は Tree（cache.rs:1121-1138）。新設 for_each_entry のテストは save→load を通さないと製品の分岐を測らない。Wine では map_shared が非マップ側へ落ちうる（font_file.rs:100-112、未確認）。
+
+== 壊せた（限定が要る） ==
+B1 [6] 「保存の直後、再走査が済むまで None」は常には真でない。走査対象を変えない保存（cache.rs:312-342 に入らない欄）や、再走査前に元の除外へ戻す保存では Some。逆に本体が止まっている/保存失敗なら再走査「後」という時点が来ず None が続く（cache.rs:813-818）。
+  偽にする手順: 本体を止め、言語だけ保存して load → Some。
+B2 [7] 「読んでいる間も rename で置換できる」は非マップ経路では保証されない。置換できないボリューム/非固定ドライブでは std::fs::read に落ちる（C/columns.rs:58-68, font_file.rs:100-112,202-213）。読み取り中はハンドルが開いていて、POSIX rename の無いボリューム（FAT/exFAT、SMB）では置換が ACCESS_DENIED になりうる（窓は読み取り時間だけ）。影響: 保存失敗 → cache_in_sync=false、次回起動で走査。NTFS 固定ドライブ（通常）は壊せず。⚠️ Windows 実測なし。
+  偽にする手順（この所見を）: FAT ドライブに SNOTRA_CONFIG_DIR を置き、std::fs::read 中に tmp→rename が成功すれば偽。
+B3 [8] 「include_folders が偽の根では、フォルダは項目に現れない」は「その根の走査からは」に限る。重なる別の根が include_folders 真なら同じフォルダが現れる（C/indexer/scan.rs:364-372, 298）。
+B4 [9] 「long_path（ファイルシステムへの問い合わせ）を通る」は `~` を含むときだけ FS を触る（C/env_expand.rs:46-49）。「UI スレッドで呼ばない」は `~` 付き・到達不能 UNC に対しては妥当。
+B5 [再利用] 「走査と同じ関数を通す」は現状そのままは不可能。当否の述語は scan_directory 内にインライン（scan.rs:376-387）で関数でない。RootExclusions/ExcludeNode は scan モジュール private（scan.rs:166,175）、build_extension_list/matches_extension も private（440,452）。兄弟モジュールから使うには抽出と可視性変更が要る（plan は step 抽出を書いているので計画上は対処済み）。
+B6 [10] 補足の欠落: 「毎フレーム ui()」は再描画要求があるときのフレーム。host は ControlFlow::Wait（snotra-settings/src/host.rs:310-313）で、ワーカー完了時に request_repaint しないと結果が入力まで出ない（tabs/common.rs:174-186 は呼ぶ）。plan.md の PreviewState に request_repaint の記述が無い。
+
+== 壊せなかった ==
+1 [事実1] 除外に当たったフォルダは descend=None（scan.rs:388-389）。中の項目は、内側の別根が列挙する分（=除外で外れない分）以外 index.bin に無い。PATH 分も保存されない。よって反映済み除外が「外した件数」は索引から出せない。
+2 [事実2] folder は excluded 判定の前に作る（scan.rs:364-389）。SPEC.md:58。ただし include_folders 偽の根では項目自体が無い。
+3 [事実3] scan.rs:221-227（key==root_key と非子孫を捨てる）。name: は根自身に当てない（read_dir の子だけ）。
+4 [事実4 の同値] 反例を作れず。
+  - 項目の文字列の接頭辞になる根は 1 本の祖先鎖なので、最深の根より下の「間」は浅い根の「間」に含まれる。name: も path: も単調。
+  - 拡張子/include_folders 違い: 「列挙する」根だけを母集団にしているので成立（最深根が列挙しないなら次の根。その根からは最深根のフォルダ名にも除外が当たり、走査と一致）。
+  - 根の重複: apply_migrations が dedup（config/migrate.rs:74, paths.rs:81-113）。
+  - 8.3/長い綴りの混在: root_roles は long_path しない（scan.rs:80-83）ので dedup されず別項目 2 件になる。各項目は自分の根の接頭辞しか持たず、path: は両根とも long_path 後のキーで当たる（scan.rs:219-227）ので個別に数えて一致。
+  - 隠し/システム: 浅い根が中間の隠しフォルダで届かなくても、最深根の列挙が残るので同値は保たれる（隠し判定は間のフォルダだけ。根は判定しない）。reparse point（根がジャンクション）も同様。
+  ただし実装条件（research に無い。破ると件数がずれる）:
+  C1 重複排除の勝者は先の根の綴り（scan.rs:298、keys.rs）。項目の文字列は後の深い根の綴り（大小文字・`/`）と一致しないことがある → 根の帰属は素の starts_with でなく正規化した区切り境界の一致で。
+  C2 正規化(to_lowercase)後のバイト長で元の文字列を切らない（'İ' 等で長さが変わる）。成分数か元文字列の走査で切る。
+5 [事実5] 保存は extend より前: load_or_scan は保存後に返す（cache.rs:535-552）、rebuild_and_save（cache.rs:886-906）、本体は読込後にマージ（src-tauri/src/main.rs:261-300, indexing.rs:129-139）。kana 書き戻しも PATH マージ前の engine（cache.rs:1184-1192）。旧版の古い製品が PATH を書いていなかったかは履歴を追っていない。
+   付記: 「件数=索引の減少」と「検索結果の減少」は別。除外で索引から消えた PATH 上の exe は PATH エントリとして戻る（indexer.rs reject_path_candidates）。
+6 [事実6 の本体] load_cached_material は Skip で、書き込み・削除・.bak 退避なし（cache.rs:865-873, 1155-1200）。破損は None。別プロセスからの読みは tmp→rename（binfmt.rs:125-175）なので途中状態を見ない。
+   争点5（config_hash 一致）も壊せず: 本体 load_reporting→apply_migrations と、設定の save（app.rs:231-233 normalize_scan_paths/openers）で、ハッシュ入力（根の path/extensions/include_folders・除外の文字列と順・show_hidden_system）は同じになる。dedup_scan_paths は冪等。additional は skip_serializing。ExcludeRule は new() が trim 済みで往復が安定、読めない要素はハッシュに入らない。IndexInputs は exclude を写す（engine.rs:113-120）。import も apply_migrations を通る（tabs/backup.rs:255-268）。本体側に追加の scan 加工は grep で見当たらず。
+   食い違いうる状況（いずれも None 側＝安全側か軽微）: 設定画面起動後の config.toml 手編集（設定側は監視せず saved が古い）、ReadFailed（saved=既定値）、更新直後で本体が旧版。
+   ハッシュ一致は「内容が現 engine と同じ」を意味しない（保存失敗で古い走査が残る。cache.rs:860-863）。
+7 [事実7 の NTFS 固定ドライブ部分] FILE_SHARE_READ|DELETE + POSIX rename 対応時だけマップ（font_file.rs:106, columns.rs:58-68）。index.bin を書き込みで開く経路は tmp 側のみ。
+8 [事実8 後半] 中間成分はパスから得られる（join は `\`、`C:\`・UNC とも）。条件: 根の接頭辞を除いた残りを分割する（全体を分割すると server/share や根の成分に name: を当てる）。
+9/10/11 [結論部] UI スレッド回避・別スレッド化・31 万件/フォルダ 81.9%（PERFORMANCE.md:426）は記録と一致。
+再利用 [contains_rule / missing_preset_rules] pub で在る（exclude.rs 末尾）。
+制約 [UI 文言を持たない] snotra-core/CLAUDE.md:26。[形式を変えない] 計画の範囲では矛盾なし。
+
+== ⚠️ 確信が持てない/端の事例 ==
+W1 不対サロゲートを含むフォルダ名: 走査は名前を "" として照合（scan.rs:365,380）、索引は U+FFFD の lossy 文字列。`name:*` や `name:x?` で走査と数え直しが食い違う。
+W2 根が "C:"（区切りなし。validate は空だけ弾く）: join が "C:foo" になり（Windows の PathBuf::push の既知挙動）、`\` 分割で成分が取れない。偽にする手順: Path::new("C:").join("a") が "C:\a" なら偽。
+W3 根に `/` が混じると target_path は区切り混在（"C:/x\y"）。分割は両区切りで。
+W4 %VAR% は設定プロセスの環境で展開される。本体の起動後に環境変数が変わっていると件数と実走査がずれうる。
+W5 plan の受け入れ条件7（事前件数=再走査後の減少）は、draft が同時に除外の削除・根・隠し表示の変更を含むと成り立たない。また前回走査後のファイル変化は条件で除外されている。research の主張ではないが「要約」の前提。
+W6 大文字小文字を区別するディレクトリ下の "A"/"a" が重なる根で dedup される場合の件数（端の事例）。

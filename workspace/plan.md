@@ -31,10 +31,10 @@
 
 ## 作業項目
 
-- [ ] `unreadable_reason` のユニットテストと kittest を書き、実装前の形で落ちることを確かめる
-- [ ] 実装と文言
-- [ ] `SPEC.md` を直す
-- [ ] fmt・Windows ターゲットの clippy / doc、governance:check を通す
+- [x] `unreadable_reason` のユニットテストと kittest を書き、実装前の形で落ちることを確かめる
+- [x] 実装と文言
+- [x] `SPEC.md` を直す
+- [x] fmt・Windows ターゲットの clippy / doc、governance:check を通す
 - [ ] 検証とレビューの結果を反映する
 
 ## テスト

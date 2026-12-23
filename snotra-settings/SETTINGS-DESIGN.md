@@ -48,7 +48,7 @@ Windows 11 Settings インスパイア（WinUI / Fluent Design）。サイドバ
 意味色はこのトークンを使う。
 
 ### フィールド幅
-`FIELD_NUMERIC` = 60.0（DragValue / プレフィックス）、`FIELD_HEX` = 80.0（hex 入力）、`FIELD_FILTER` = 200.0（一覧の絞り込み欄）。一覧を持つモーダルは `MODAL_LIST_SIZE`（幅と、一覧の高さの上限）と `MODAL_LIST_MARGIN`（小さなウィンドウで外に残す幅）。
+`FIELD_NUMERIC` = 60.0（DragValue / プレフィックス）、`FIELD_HEX` = 80.0（hex 入力）、`FIELD_FILTER` = 200.0（一覧の絞り込み欄）。一覧を持つモーダルは `MODAL_LIST_SIZE`（幅と、一覧の高さの上限）と `MODAL_LIST_MARGIN`（小さなウィンドウで外に残す幅）、`MODAL_LIST_BUTTON_WIDTH`（行のボタンの幅。押した後に文言が変わっても隣を動かさない）。
 
 ## レイアウト規約
 

@@ -700,8 +700,12 @@ fn show_heavy_modal(ctx: &egui::Context, config: &mut Config, state: &mut IndexT
             }
         }
         ui.add_space(style::SPACE_GROUP);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            close = ui.button(tr.t(TrKey::BtnClose)).clicked();
+        // `horizontal` で高さを 1 行分に絞る。縦の親で直に `right_to_left` を開くと、前に開いたときの高さを
+        // 取り続け、ウィンドウを縮めてもモーダルが縮まない。
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close = ui.button(tr.t(TrKey::BtnClose)).clicked();
+            });
         });
     });
     if let Some(rule) = to_add {
@@ -741,9 +745,14 @@ fn heavy_row(
                 (&folder.name, TrKey::BtnAddByName),
                 (&folder.path, TrKey::BtnAddByPath),
             ] {
+                // 幅をそろえる。「追加済み」に変わって縮むと、左のボタンがずれて押し間違える。
+                let button = |text| {
+                    egui::Button::new(text)
+                        .min_size(egui::vec2(style::MODAL_LIST_BUTTON_WIDTH, 0.0))
+                };
                 if contains_rule(current, rule) {
-                    ui.add_enabled(false, egui::Button::new(tr.t(TrKey::LabelAlreadyAdded)));
-                } else if ui.button(tr.t(key)).clicked() {
+                    ui.add_enabled(false, button(tr.t(TrKey::LabelAlreadyAdded)));
+                } else if ui.add(button(tr.t(key))).clicked() {
                     *to_add = Some(rule.clone());
                 }
             }

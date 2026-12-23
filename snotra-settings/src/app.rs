@@ -1149,6 +1149,28 @@ mod tests {
         ));
     }
 
+    // 不変条件: 件数の多いフォルダのモーダルは、開いた後に縮めたウィンドウにも収まる。
+    #[test]
+    fn kittest_heavy_folders_fit_a_window_shrunk_after_opening() {
+        let tr = Tr(Language::En);
+        let mut harness = counted_harness(&[], &[]);
+        harness.set_size(egui::vec2(760.0, 560.0));
+        settle(&mut harness);
+        open_presets_menu(&mut harness);
+        harness
+            .get_by_label(tr.t(TrKey::BtnOpenHeavyFolders))
+            .click();
+        settle(&mut harness);
+        let window = egui::vec2(520.0, 360.0);
+        harness.set_size(window);
+        settle(&mut harness);
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, window);
+        for label in [TrKey::ModalHeavyFolders, TrKey::BtnClose] {
+            let rect = harness.get_by_label(tr.t(label)).rect();
+            assert!(window.contains_rect(rect), "{rect:?}");
+        }
+    }
+
     // 不変条件: 届いた結果は、それを受け取ったフレームで描く（次のフレームは入力まで来ない）。
     #[test]
     fn kittest_counts_are_drawn_in_the_frame_that_receives_them() {
@@ -1261,6 +1283,24 @@ mod tests {
         harness.get_by_label(tr.t(TrKey::BtnClose)).click();
         settle(&mut harness);
         assert!(harness.query_by_label(tr.t(TrKey::BtnClose)).is_none());
+    }
+
+    // 不変条件: 名前で足しても、隣の「パスで追加」は動かない（続けて押すと、足すつもりの無いほうに当たる）。
+    #[test]
+    fn kittest_adding_by_name_does_not_move_the_other_button() {
+        let tr = Tr(Language::En);
+        let mut harness = counted_harness(&[], &[]);
+        open_presets_menu(&mut harness);
+        harness
+            .get_by_label(tr.t(TrKey::BtnOpenHeavyFolders))
+            .click();
+        settle(&mut harness);
+        let before = harness.get_by_label(tr.t(TrKey::BtnAddByPath)).rect();
+        harness.get_by_label(tr.t(TrKey::BtnAddByName)).click();
+        settle(&mut harness);
+        assert!(harness.query_by_label(tr.t(TrKey::BtnAddByName)).is_none());
+        let after = harness.get_by_label(tr.t(TrKey::BtnAddByPath)).rect();
+        assert_eq!(after, before);
     }
 
     // 不変条件: 読めない除外だけがあるとき、「除外が設定されていません。」と言わない。

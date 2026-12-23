@@ -22,8 +22,6 @@ const HEAVY_SHARE_DIVISOR: usize = 100;
 const HEAVY_MIN_ENTRIES: usize = 100;
 /// 出ている祖先の件数に対する割合の逆数。これに満たない子孫は出さない。
 const HEAVY_NESTED_DIVISOR: usize = 10;
-/// 出す行数の上限。
-const HEAVY_MAX_FOLDERS: usize = 20;
 
 /// 木の上端（フォルダではない）。ドライブや UNC のサーバー名がこの子になる。
 const TOP: u32 = 0;
@@ -157,62 +155,48 @@ impl ExcludePreview {
     /// 件数の多いフォルダを、`path:` で外れる件数の多い順に返す。
     ///
     /// 件数だけで並べると上位は `C:\Users` のような祖先で埋まる。選んだ子孫の分を引いた残りが、総件数の
-    /// 一定の割合以上で、かつ自分の件数の半分以上のフォルダだけを選ぶ。
+    /// 一定の割合以上で、かつ自分の件数の半分以上のフォルダだけを選ぶ。残りは互いに重ならないので、
+    /// 行数は [`HEAVY_SHARE_DIVISOR`] を超えない。
     ///
     /// それでも、大きなフォルダと、その細かい中身の両方が残りうる。祖先に対して小さい子孫は落とす。
     ///
     /// [`Self::count`] を候補の数だけ呼ぶので、UI のスレッドで呼ばない。
     pub fn heavy_folders(&self) -> Vec<HeavyFolder> {
-        let threshold = (self.total / HEAVY_SHARE_DIVISOR).max(HEAVY_MIN_ENTRIES);
-        let mut measured: HashMap<u32, Option<HeavyFolder>> = HashMap::new();
-        // 出さないと決めたフォルダ。親の残りから引いたままにすると、出ない子が親を隠すので、
-        // 増えるたびに選び直す。
-        let mut rejected = vec![false; self.folders.len()];
-        loop {
-            let mut heavy: Vec<(u32, HeavyFolder)> = Vec::new();
-            let mut settled = true;
-            for folder in self.heavy_candidates(threshold, &rejected) {
-                let row = measured
-                    .entry(folder)
-                    .or_insert_with(|| self.heavy_folder(folder));
-                // 内側に別の根があるフォルダは、その根の分が外れずに下限を割りうる。
-                match row {
-                    Some(row) if row.by_path >= threshold => heavy.push((folder, row.clone())),
-                    _ => {
-                        rejected[folder as usize] = true;
-                        settled = false;
-                    }
-                }
-            }
-            // 祖先を足せば済むものを並べない。名前で足すと祖先の外でも多く外れるものは残す。
-            let shown: HashMap<u32, usize> = heavy.iter().map(|(f, r)| (*f, r.by_path)).collect();
-            for (folder, row) in &heavy {
-                let drops = row.by_path.max(row.by_name);
-                let minor = self.ancestors(*folder).any(|a| {
-                    shown
-                        .get(&a)
-                        .is_some_and(|&n| drops.saturating_mul(HEAVY_NESTED_DIVISOR) < n)
-                });
-                if minor {
-                    rejected[*folder as usize] = true;
-                    settled = false;
-                }
-            }
-            if !settled {
-                continue;
-            }
-            heavy.sort_by(|(_, a), (_, b)| {
-                b.by_path
-                    .cmp(&a.by_path)
-                    .then_with(|| a.path.value().cmp(b.path.value()))
-            });
-            if heavy.len() <= HEAVY_MAX_FOLDERS {
-                return heavy.into_iter().map(|(_, row)| row).collect();
-            }
-            for (folder, _) in &heavy[HEAVY_MAX_FOLDERS..] {
-                rejected[*folder as usize] = true;
-            }
+        let is_root = self.root_flags();
+        let heavy: Vec<(u32, HeavyFolder)> = self
+            .heavy_candidates(&is_root)
+            .into_iter()
+            .filter_map(|folder| Some((folder, self.heavy_folder(folder)?)))
+            .collect();
+        let shown: HashMap<u32, usize> = heavy.iter().map(|(f, r)| (*f, r.by_path)).collect();
+        // 祖先を足せば済むものを並べない。名前で足すと祖先の外でも多く外れるものは残す。
+        let is_minor = |folder: u32, row: &HeavyFolder| {
+            let drops = row.by_path.max(row.by_name);
+            // 根より上のフォルダを `path:` で足しても、その根の分は外れない。
+            self.ancestors(folder)
+                .take_while(|&a| !is_root[a as usize])
+                .filter_map(|a| shown.get(&a))
+                .any(|&n| drops.saturating_mul(HEAVY_NESTED_DIVISOR) < n)
+        };
+        let mut rows: Vec<HeavyFolder> = heavy
+            .iter()
+            .filter(|(folder, row)| !is_minor(*folder, row))
+            .map(|(_, row)| row.clone())
+            .collect();
+        rows.sort_by(|a, b| {
+            b.by_path
+                .cmp(&a.by_path)
+                .then_with(|| a.path.value().cmp(b.path.value()))
+        });
+        rows
+    }
+
+    fn root_flags(&self) -> Vec<bool> {
+        let mut is_root = vec![false; self.folders.len()];
+        for root in &self.roots {
+            is_root[root.folder as usize] = true;
         }
+        is_root
     }
 
     fn ancestors(&self, folder: u32) -> impl Iterator<Item = u32> + '_ {
@@ -232,36 +216,31 @@ impl ExcludePreview {
         })
     }
 
-    fn heavy_candidates(&self, threshold: usize, rejected: &[bool]) -> Vec<u32> {
+    fn heavy_candidates(&self, is_root: &[bool]) -> Vec<u32> {
+        let threshold = (self.total / HEAVY_SHARE_DIVISOR).max(HEAVY_MIN_ENTRIES);
         let n = self.folders.len();
-        let mut is_root = vec![false; n];
-        for root in &self.roots {
-            is_root[root.folder as usize] = true;
+        // 根のフォルダごとの、そこを指す根で数える件数。すべてその根の下にある。
+        let mut listed_at = vec![0usize; n];
+        for pile in &self.piles {
+            listed_at[self.roots[pile.root as usize].folder as usize] += pile.count as usize;
         }
-        // 親は子より前にあるので、前から見れば親の値が決まっている。
-        let mut under_root = vec![false; n];
-        for i in 1..n {
-            let parent = self.folders[i].parent as usize;
-            under_root[i] = under_root[parent] || is_root[parent];
-        }
-        let mut subtree: Vec<usize> = (0..n as u32)
+        // `path:` で外れる件数。根の分は、その根と上のフォルダを足しても外れないので、根で引く。
+        let mut drops: Vec<usize> = (0..n as u32)
             .map(|i| self.piles(i).iter().map(|p| p.count as usize).sum())
             .collect();
         let mut chosen_below = vec![0usize; n];
         let mut chosen = Vec::new();
+        // 親は子より前にあるので、後ろから見れば子の値が決まっている。
         for i in (1..n).rev() {
-            let own = subtree[i] - chosen_below[i];
-            let choose = under_root[i]
-                && !is_root[i]
-                && !rejected[i]
-                && own >= threshold
-                && own * 2 >= subtree[i];
-            if choose {
+            drops[i] -= listed_at[i];
+            chosen_below[i] = chosen_below[i].min(drops[i]);
+            let own = drops[i] - chosen_below[i];
+            if !is_root[i] && own >= threshold && own * 2 >= drops[i] {
                 chosen.push(i as u32);
-                chosen_below[i] = subtree[i];
+                chosen_below[i] = drops[i];
             }
             let parent = self.folders[i].parent as usize;
-            subtree[parent] += subtree[i];
+            drops[parent] += drops[i];
             chosen_below[parent] += chosen_below[i];
         }
         chosen

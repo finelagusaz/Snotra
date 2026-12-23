@@ -428,11 +428,9 @@ fn ja(key: TrKey) -> &'static str {
         TrKey::ExcludePresetWindowsUpdateTemp => "Windows Update の一時フォルダ",
         TrKey::ExcludeCountDrops => "インデックスの {n} 件が外れます",
         TrKey::ExcludeCountPending => "件数を計算中…",
-        TrKey::ExcludeCountUnavailable => {
-            "外れる件数は、保存した設定でインデックスが作られてから表示します。"
-        }
+        TrKey::ExcludeCountUnavailable => "件数は、保存した設定でスキャンした後に表示します。",
         TrKey::ExcludeUnsavedTotal => {
-            "まだ保存していない除外で、インデックスの {total} 件のうち {n} 件が外れます（前回のスキャンの時点）。"
+            "未保存の除外で {n} 件が外れます（{total} 件中、前回のスキャンの時点）。"
         }
         TrKey::ExcludeIndexTotal => "インデックスは {total} 件です（前回のスキャンの時点）。",
         TrKey::BtnOpenHeavyFolders => "件数の多いフォルダから選ぶ…",
@@ -729,11 +727,9 @@ fn en(key: TrKey) -> &'static str {
         TrKey::ExcludePresetWindowsUpdateTemp => "Windows Update temporary folder",
         TrKey::ExcludeCountDrops => "Removes {n} index entries",
         TrKey::ExcludeCountPending => "Counting…",
-        TrKey::ExcludeCountUnavailable => {
-            "Counts appear once the index has been built with the saved settings."
-        }
+        TrKey::ExcludeCountUnavailable => "Counts appear after a scan with the saved settings.",
         TrKey::ExcludeUnsavedTotal => {
-            "Unsaved exclusions remove {n} of {total} index entries (as of the last scan)."
+            "Unsaved exclusions remove {n} of {total} entries (as of the last scan)."
         }
         TrKey::ExcludeIndexTotal => "The index holds {total} entries (as of the last scan).",
         TrKey::BtnOpenHeavyFolders => "Choose from the largest folders…",

@@ -992,8 +992,8 @@ struct LoadCacheResult {
 /// **`Skip` が要るのは、製品の起動経路以外にも `load_cache_in` を通る入口があるからである。**
 /// `load_cached_entries` は corpus テストの入口（`search/tests/common.rs`）であり、
 /// 開発者の実 `%APPDATA%\Snotra\index.bin` を読む。ここで書き戻すと、テストを走らせる
-/// だけで実データを書き換える（#1013 と同型）。もう 1 つは、起動の後に走る走査しない再構築
-/// （[`load_cached_material`]・#1456）である。起動の後に `index.bin` を書くのを走査だけに保つため、
+/// だけで実データを書き換える（#1013 と同型）。もう 1 つは、走査せずに材料を読む
+/// [`load_cached_material`]（起動の後の再構築・#1456 と、設定アプリの件数の表示・#1661）である。起動の後に `index.bin` を書くのを走査だけに保つため、
 /// 旧版を読んでも書き戻さない。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LegacyUpgrade {

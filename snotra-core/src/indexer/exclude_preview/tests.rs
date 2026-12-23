@@ -214,46 +214,6 @@ fn heavy_folders_keep_a_unc_path_usable_as_an_exclusion() {
 }
 
 #[test]
-fn heavy_folders_are_capped_and_ordered_by_count() {
-    let roots = [scan_path(Path::new("C:\\"), &[".exe"], false)];
-    let mut entries = Vec::new();
-    for i in 0..HEAVY_MAX_FOLDERS + 5 {
-        entries.extend(files(
-            &format!("C:\\d{i}"),
-            "exe",
-            HEAVY_MIN_ENTRIES * 2 + i,
-        ));
-    }
-    let preview =
-        ExcludePreview::from_entries(ScanTarget::without_exclusions(&roots, true), &entries);
-    let counts: Vec<usize> = heavy_paths(&preview)
-        .into_iter()
-        .map(|(_, n, _)| n)
-        .collect();
-    let largest = HEAVY_MIN_ENTRIES * 2 + HEAVY_MAX_FOLDERS + 4;
-    let expected: Vec<usize> = (0..HEAVY_MAX_FOLDERS).map(|i| largest - i).collect();
-    assert_eq!(counts, expected);
-}
-
-#[test]
-fn heavy_folders_show_the_parent_of_children_that_did_not_fit() {
-    let roots = [scan_path(Path::new("C:\\"), &[".exe"], false)];
-    let mut entries = Vec::new();
-    for i in 0..HEAVY_MAX_FOLDERS * 3 {
-        entries.extend(files(
-            &format!("C:\\Store\\d{i}"),
-            "exe",
-            HEAVY_MIN_ENTRIES * 2,
-        ));
-    }
-    let preview =
-        ExcludePreview::from_entries(ScanTarget::without_exclusions(&roots, true), &entries);
-    // 親が出れば、その 1 割に満たない子は要らない。
-    let all = entries.len();
-    assert_eq!(heavy_paths(&preview), [("C:\\Store".to_string(), all, all)]);
-}
-
-#[test]
 fn heavy_folders_are_measured_by_what_the_exclusion_drops_around_an_inner_root() {
     let roots = [
         scan_path(Path::new("C:\\"), &[".exe"], false),
@@ -324,6 +284,26 @@ fn heavy_folders_leave_out_small_parts_of_a_shown_folder() {
             ("C:\\Temp\\large".to_string(), m * 4, m * 4),
             ("C:\\Elsewhere\\target".to_string(), m * 3, m * 5),
             ("C:\\Temp\\target".to_string(), m * 2, m * 5),
+        ]
+    );
+}
+
+#[test]
+fn heavy_folders_keep_the_parts_of_an_inner_root_that_the_outer_folder_does_not_drop() {
+    let roots = [
+        scan_path(Path::new("C:\\"), &[".exe"], false),
+        scan_path(Path::new("C:\\A\\R"), &[".exe"], false),
+    ];
+    let m = HEAVY_MIN_ENTRIES;
+    let mut entries = files("C:\\A", "exe", m * 50);
+    entries.extend(files("C:\\A\\R\\D", "exe", m * 3));
+    let preview =
+        ExcludePreview::from_entries(ScanTarget::without_exclusions(&roots, true), &entries);
+    assert_eq!(
+        heavy_paths(&preview),
+        [
+            ("C:\\A".to_string(), m * 50, m * 50),
+            ("C:\\A\\R\\D".to_string(), m * 3, m * 3),
         ]
     );
 }

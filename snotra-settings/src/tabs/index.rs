@@ -1,15 +1,19 @@
 //! インデックス設定タブ（サブタブ「対象／除外／オプション」。対象と除外の絞り込み・追加/編集/削除、
-//! 読めない除外の表示、よく使う除外の候補のメニュー、`search` のうち索引の条件である項目の編集）。
+//! 読めない除外の表示、よく使う除外の候補のメニュー、件数の多いフォルダのモーダル、`search` のうち索引の条件である項目の編集）。
 
 use snotra_core::config::{Config, ExcludeKind, ExcludeRule, ScanPath, SearchConfig};
 use snotra_core::exclude::{
     ExcludePreset, ExcludePresetId, ExcludeRuleError, contains_rule, exclude_presets,
     missing_preset_rules,
 };
+use snotra_core::indexer::HeavyFolder;
 
 use crate::i18n::{Tr, TrKey};
 use crate::style;
 use crate::tabs::common::{self, ModalState, PickerState};
+use crate::tabs::exclude_preview::{
+    Count, PreviewState, countable_preset, group_digits, unsaved_rules,
+};
 
 pub struct IndexTabState {
     pub picker: PickerState,
@@ -32,6 +36,9 @@ pub struct IndexTabState {
     scan_filter: String,
     /// 除外の一覧の絞り込み文字列（UI だけの状態）。
     exclude_filter: String,
+    /// 除外が外す件数。
+    pub(crate) preview: PreviewState,
+    heavy_open: bool,
 }
 
 impl IndexTabState {
@@ -46,6 +53,8 @@ impl IndexTabState {
             sub_tab: IndexSubTab::Targets,
             scan_filter: String::new(),
             exclude_filter: String::new(),
+            preview: PreviewState::default(),
+            heavy_open: false,
         }
     }
 }
@@ -272,9 +281,13 @@ pub fn ui(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     config: &mut Config,
+    saved: &Config,
     state: &mut IndexTabState,
     tr: &Tr,
 ) {
+    if state.sub_tab == IndexSubTab::Exclusions {
+        state.preview.poll(ctx, &config.paths.exclude, saved);
+    }
     // サブタブにかかわらず毎フレーム受け取る（フォルダ選択の結果はモーダルのパス欄へ入る）。
     if let Some(Some(path)) = state.picker.poll() {
         state.modal.fields.path = path.display().to_string();
@@ -318,7 +331,7 @@ pub fn ui(
     // サブタブごとに id を分け、スクロール位置を分け合わない。
     ui.push_id(state.sub_tab, |ui| match state.sub_tab {
         IndexSubTab::Targets => targets_view(ui, config, state, tr),
-        IndexSubTab::Exclusions => exclusions_view(ui, config, state, tr),
+        IndexSubTab::Exclusions => exclusions_view(ui, config, saved, state, tr),
         IndexSubTab::Options => options_view(ui, config, tr),
     });
 
@@ -327,6 +340,9 @@ pub fn ui(
     }
     if state.exclude_modal.open {
         show_exclude_modal(ctx, config, state, tr);
+    }
+    if state.heavy_open {
+        show_heavy_modal(ctx, config, state, tr);
     }
 }
 
@@ -424,7 +440,13 @@ fn targets_view(ui: &mut egui::Ui, config: &Config, state: &mut IndexTabState, t
     }
 }
 
-fn exclusions_view(ui: &mut egui::Ui, config: &mut Config, state: &mut IndexTabState, tr: &Tr) {
+fn exclusions_view(
+    ui: &mut egui::Ui,
+    config: &mut Config,
+    saved: &Config,
+    state: &mut IndexTabState,
+    tr: &Tr,
+) {
     let indices = filtered_indices(
         config.paths.exclude.as_slice(),
         &state.exclude_filter,
@@ -445,10 +467,21 @@ fn exclusions_view(ui: &mut egui::Ui, config: &mut Config, state: &mut IndexTabS
             if ui.button(tr.t(TrKey::BtnAdd)).clicked() {
                 action = Some(ListAction::OpenCreate);
             }
-            exclude_presets_menu(ui, &config.paths.exclude, &mut to_add, tr);
+            if exclude_presets_menu(
+                ui,
+                &config.paths.exclude,
+                saved,
+                &state.preview,
+                &mut to_add,
+                tr,
+            ) {
+                state.heavy_open = true;
+            }
         },
     );
     style::hint(ui, tr.t(TrKey::ExclusionDescription));
+    let unsaved = unsaved_rules(&config.paths.exclude, &saved.paths.exclude);
+    preview_summary(ui, &state.preview, &unsaved, tr);
     ui.add_space(style::SPACE_HINT);
 
     style::tab_scroll_area(ui, |ui| {
@@ -467,7 +500,18 @@ fn exclusions_view(ui: &mut egui::Ui, config: &mut Config, state: &mut IndexTabS
                     ui,
                     |ui| {
                         ui.label(rule.value());
-                        style::hint(ui, tr.t(exclude_kind_label(rule.kind())));
+                        let kind = tr.t(exclude_kind_label(rule.kind()));
+                        // 保存済みの除外は索引に反映されていて、外れた件数を数えられない。
+                        let count = unsaved
+                            .contains(rule)
+                            .then(|| {
+                                count_text(state.preview.count(std::slice::from_ref(rule)), tr)
+                            })
+                            .flatten();
+                        match count {
+                            Some(count) => style::hint(ui, &format!("{kind}  {count}")),
+                            None => style::hint(ui, kind),
+                        };
                     },
                     |ui| {
                         if ui.button(tr.t(TrKey::BtnEdit)).clicked() {
@@ -526,18 +570,26 @@ fn unreadable_exclusions(ui: &mut egui::Ui, unreadable: &[String], tr: &Tr) {
 }
 
 /// よく使う除外の候補のメニュー。押すと未登録の分だけを `to_add` へ入れる。全部が登録済みなら押せない。
-/// 押しても閉じない（続けて足せる）。外を押すと閉じる。
+/// 押しても閉じない（続けて足せる）。外を押すと閉じる。件数の多いフォルダから選ぶ項目が押されたら真を返す。
 fn exclude_presets_menu(
     ui: &mut egui::Ui,
     current: &[ExcludeRule],
+    saved: &Config,
+    preview: &PreviewState,
     to_add: &mut Vec<ExcludeRule>,
     tr: &Tr,
-) {
+) -> bool {
+    let mut open_heavy = false;
     use egui::containers::menu::{MenuButton, MenuConfig};
     // 「▾」は同梱フォントのプロポーショナルにも游ゴシックにも無く、豆腐になる。`style::reorder_controls` と同じ字を使う。
     MenuButton::new(format!("{} ▼", tr.t(TrKey::BtnAddFromPresets)))
         .config(MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
         .ui(ui, |ui| {
+            if ui.button(tr.t(TrKey::BtnOpenHeavyFolders)).clicked() {
+                open_heavy = true;
+                ui.close();
+            }
+            ui.separator();
             for preset in exclude_presets() {
                 let missing = missing_preset_rules(preset, current);
                 ui.push_id(("exclude_preset", preset.id as u8), |ui| {
@@ -545,8 +597,14 @@ fn exclude_presets_menu(
                         ui,
                         |ui| {
                             ui.label(tr.t(exclude_preset_label(preset.id)));
-                            style::hint(ui, &exclude_preset_summary(preset, tr))
-                                .on_hover_text(preset.rules.join("\n"));
+                            let mut summary = exclude_preset_summary(preset, tr);
+                            if let Some(rules) =
+                                countable_preset(preset, current, &saved.paths.exclude)
+                                && let Some(count) = count_text(preview.count(&rules), tr)
+                            {
+                                summary = format!("{summary}  {count}");
+                            }
+                            style::hint(ui, &summary).on_hover_text(preset.rules.join("\n"));
                         },
                         |ui| {
                             if missing.is_empty() {
@@ -562,6 +620,123 @@ fn exclude_presets_menu(
                 });
             }
         });
+    open_heavy
+}
+
+/// 件数の文言。数えられないときは `None`（理由は [`preview_summary`] が 1 度だけ言う）。
+fn count_text(count: Count, tr: &Tr) -> Option<String> {
+    match count {
+        Count::Ready(n) => Some(tr.t_params(TrKey::ExcludeCountDrops, &[("n", &group_digits(n))])),
+        Count::Pending => Some(tr.t(TrKey::ExcludeCountPending).to_string()),
+        Count::Unavailable => None,
+    }
+}
+
+/// 未保存の除外をまとめて当てたときの件数。数えられないときは理由を出す。
+fn preview_summary(ui: &mut egui::Ui, preview: &PreviewState, unsaved: &[ExcludeRule], tr: &Tr) {
+    if preview.unavailable() {
+        style::hint(ui, tr.t(TrKey::ExcludeCountUnavailable));
+    } else if !unsaved.is_empty() {
+        let text = match (preview.count(unsaved), preview.total()) {
+            (Count::Ready(n), Some(total)) => tr.t_params(
+                TrKey::ExcludeUnsavedTotal,
+                &[("n", &group_digits(n)), ("total", &group_digits(total))],
+            ),
+            _ => tr.t(TrKey::ExcludeCountPending).to_string(),
+        };
+        style::hint(ui, &text);
+    }
+}
+
+/// 件数の多いフォルダを、パスか名前で除外に足すモーダル。足しても閉じない（続けて足せる）。
+fn show_heavy_modal(ctx: &egui::Context, config: &mut Config, state: &mut IndexTabState, tr: &Tr) {
+    let mut to_add: Option<ExcludeRule> = None;
+    let mut close = false;
+    let resp = egui::Modal::new(egui::Id::unique("index_heavy_modal")).show(ctx, |ui| {
+        let window = ctx.content_rect().size();
+        ui.set_width(
+            style::MODAL_LIST_SIZE
+                .x
+                .min(window.x - style::MODAL_LIST_MARGIN),
+        );
+        style::modal_header(ui, tr.t(TrKey::ModalHeavyFolders));
+        match state.preview.heavy_folders() {
+            None if state.preview.unavailable() => {
+                style::hint(ui, tr.t(TrKey::ExcludeCountUnavailable));
+            }
+            None => {
+                style::hint(ui, tr.t(TrKey::ExcludeCountPending));
+            }
+            Some([]) => {
+                style::hint(ui, tr.t(TrKey::LabelNoHeavyFolders));
+            }
+            Some(heavy) => {
+                style::hint(ui, tr.t(TrKey::HeavyFoldersDescription));
+                ui.add_space(style::SPACE_GROUP);
+                let height = style::MODAL_LIST_SIZE
+                    .y
+                    .min(window.y - style::MODAL_LIST_MARGIN * 2.0);
+                ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
+                    style::tab_scroll_area(ui, |ui| {
+                        for (i, folder) in heavy.iter().enumerate() {
+                            ui.push_id(i, |ui| {
+                                heavy_row(ui, folder, &config.paths.exclude, &mut to_add, tr);
+                            });
+                        }
+                    });
+                });
+            }
+        }
+        ui.add_space(style::SPACE_GROUP);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            close = ui.button(tr.t(TrKey::BtnClose)).clicked();
+        });
+    });
+    if let Some(rule) = to_add {
+        config.paths.exclude.push(rule);
+        // 足した行が絞り込みで隠れて「足せていない」と見えないように。
+        state.exclude_filter.clear();
+    }
+    if close || resp.should_close() {
+        state.heavy_open = false;
+    }
+}
+
+fn heavy_row(
+    ui: &mut egui::Ui,
+    folder: &HeavyFolder,
+    current: &[ExcludeRule],
+    to_add: &mut Option<ExcludeRule>,
+    tr: &Tr,
+) {
+    style::list_item(
+        ui,
+        |ui| {
+            ui.label(folder.path.value());
+            let count = |key, n| tr.t_params(key, &[("n", &group_digits(n))]);
+            style::hint(
+                ui,
+                &format!(
+                    "{}  {}",
+                    count(TrKey::HeavyFolderByPath, folder.by_path),
+                    count(TrKey::HeavyFolderByName, folder.by_name)
+                ),
+            );
+        },
+        |ui| {
+            // right_to_left なので、先に置いたものが右端に来る。
+            for (rule, key) in [
+                (&folder.name, TrKey::BtnAddByName),
+                (&folder.path, TrKey::BtnAddByPath),
+            ] {
+                if contains_rule(current, rule) {
+                    ui.add_enabled(false, egui::Button::new(tr.t(TrKey::LabelAlreadyAdded)));
+                } else if ui.button(tr.t(key)).clicked() {
+                    *to_add = Some(rule.clone());
+                }
+            }
+        },
+    );
 }
 
 /// 隠し/システム項目と PATH の実行ファイル。どちらも索引の条件（SPEC.md §7.5）なので、

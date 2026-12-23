@@ -45,7 +45,7 @@
 - 行: 「名前 ・ 12,345 件外れます」
 - 一覧の上: 「未保存の除外で 12,345 件外れます（索引 312,180 件中、前回の走査の時点）」
 - 「候補から追加」の各候補: 要約の後に件数
-- 「件数の多いフォルダ…」ボタン → モーダル。行ごとにパス、「パスで追加（12,345 件）」「名前で追加（23,456 件）」。追加済みは押せない。開いたまま続けて足せる
+- 「候補から追加」メニューの先頭に「件数の多いフォルダから選ぶ…」 → モーダル（ツールバーに置くと、小さなウィンドウで溢れる）。行ごとにパス、「パスで追加（12,345 件）」「名前で追加（23,456 件）」。追加済みは押せない。開いたまま続けて足せる
 
 ## 変更するファイル
 
@@ -56,7 +56,7 @@
 - `snotra-core/CLAUDE.md`（モジュール構成）
 - `snotra-settings/src/tabs/index.rs`・`tabs/exclude_preview.rs`（新規）・`tabs/mod.rs`
 - `snotra-settings/src/app.rs`（`index::ui` へ `saved` を渡す）
-- `snotra-settings/src/i18n.rs`
+- `snotra-settings/src/i18n.rs`・`style.rs`（一覧を持つモーダルの大きさ）・`SETTINGS-DESIGN.md`
 - `snotra-settings/CLAUDE.md`（モジュール構成・タブ別ステート）
 - `snotra-core/src/index_tree.rs`・`snotra-core/src/search/build.rs`（`for_each_entry` が読む口）
 
@@ -85,9 +85,10 @@
 
 ## 作業項目
 
-- [ ] core: `step` の抽出、`for_each_entry`、`ExcludePreview`、テスト
-- [ ] settings: `PreviewState`、行・候補・合計の件数、モーダル、文言、テスト
-- [ ] `SPEC.md`・`CLAUDE.md` 2 つ
+- [x] core: `step` の抽出、`for_each_entry`、`ExcludePreview`、テスト
+- [x] settings: `PreviewState`、行・候補・合計の件数、モーダル、文言、テスト
+- [x] `SPEC.md`・`CLAUDE.md` 2 つ
+- [x] check スキル（race: 境界 1 つ〔索引を読むワーカー〕、結果は `Basis` で照合・release は panic=abort・起こすのは `request_repaint`。state・symmetric・dry: 直す点なし。3 桁区切りは `src-tauri` の `strings.rs` にもあるが、core は表示の整形を持たない決まりなので写しのまま）
 - [ ] カテゴリ A の検証と、Wine での画面の確認
 - [ ] 実索引で候補の並びと所要を確かめ、1% と 20 件を見直す
 

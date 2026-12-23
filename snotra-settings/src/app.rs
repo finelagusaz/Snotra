@@ -620,9 +620,14 @@ impl SettingsApp {
                     &self.tr,
                 ),
                 TabId::Search => tabs::search::ui(ui, &mut self.draft, &self.tr),
-                TabId::Index => {
-                    tabs::index::ui(ui, &ctx, &mut self.draft, &mut self.index_state, &self.tr)
-                }
+                TabId::Index => tabs::index::ui(
+                    ui,
+                    &ctx,
+                    &mut self.draft,
+                    &self.saved,
+                    &mut self.index_state,
+                    &self.tr,
+                ),
                 TabId::Visual => tabs::visual::ui(ui, &mut self.draft, &self.font_list, &self.tr),
                 TabId::Opener => {
                     tabs::opener::ui(ui, &ctx, &mut self.draft, &mut self.opener_state, &self.tr)
@@ -1095,6 +1100,102 @@ mod tests {
         // 件数は読めた除外だけを数える。
         harness
             .get_by_label(&tr.t_params(TrKey::LabelFilterCount, &[("shown", "0"), ("total", "1")]));
+    }
+
+    /// 索引を読めることにして除外サブタブを開き、数え終わるまで進める。
+    fn counted_harness(saved: &[&str], draft: &[&str]) -> Harness<'static, SettingsApp> {
+        use tabs::exclude_preview::{PreviewState, tests as preview};
+        let rules = |names: &[&str]| names.iter().map(|n| preview::name(n)).collect::<Vec<_>>();
+        let mut config = preview::config(&rules(saved));
+        config.general.language = Language::En;
+        let mut harness = en_harness(config);
+        let app = harness.state_mut();
+        app.index_state.preview = PreviewState::with_source(preview::readable_source());
+        app.draft.paths.exclude = rules(draft).into();
+        app.active_tab = TabId::Index;
+        settle(&mut harness);
+        open_sub_tab(&mut harness, IndexSubTab::Exclusions);
+        settle_counts(&mut harness);
+        harness
+    }
+
+    /// ワーカーの結果が画面に出るまで進める。
+    fn settle_counts(harness: &mut Harness<'static, SettingsApp>) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while harness.state().index_state.preview.is_counting() {
+            assert!(std::time::Instant::now() < deadline, "数え終わらない");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            harness.step();
+        }
+        settle(harness);
+    }
+
+    // 不変条件: 件数が出るのは未保存の除外の行だけで、合計は重なりを二重に数えない。
+    #[test]
+    fn kittest_only_unsaved_exclusions_show_how_many_entries_they_remove() {
+        let tr = Tr(Language::En);
+        let harness = counted_harness(&[".git"], &[".git", "cache", "a"]);
+        let row = |n: &str| {
+            let count = tr.t_params(TrKey::ExcludeCountDrops, &[("n", n)]);
+            format!("{}  {count}", tr.t(TrKey::ExcludeKindName))
+        };
+        harness.get_by_label(&row("200"));
+        harness.get_by_label(&row("203"));
+        // 保存済みの `.git` の行は種類だけを示す。
+        harness.get_by_label(tr.t(TrKey::ExcludeKindName));
+        harness.get_by_label(&tr.t_params(
+            TrKey::ExcludeUnsavedTotal,
+            &[("n", "203"), ("total", "204")],
+        ));
+    }
+
+    // 不変条件: 索引を読めないときは理由を示し、除外の追加は今までどおりできる。
+    #[test]
+    fn kittest_an_unreadable_index_is_explained_and_does_not_block_adding() {
+        let tr = Tr(Language::En);
+        let mut harness = index_harness();
+        open_sub_tab(&mut harness, IndexSubTab::Exclusions);
+        settle_counts(&mut harness);
+        harness.get_by_label(tr.t(TrKey::ExcludeCountUnavailable));
+        open_presets_menu(&mut harness);
+        harness
+            .get_all_by_label(tr.t(TrKey::BtnAddPreset))
+            .next()
+            .unwrap()
+            .click();
+        settle(&mut harness);
+        assert!(!harness.state().draft.paths.exclude.is_empty());
+    }
+
+    // 不変条件: 件数の多いフォルダは、パスでも名前でも足せて、足したほうだけが押せなくなる。
+    #[test]
+    fn kittest_heavy_folders_are_added_by_path_or_by_name() {
+        let tr = Tr(Language::En);
+        let mut harness = counted_harness(&[], &[]);
+        open_presets_menu(&mut harness);
+        harness
+            .get_by_label(tr.t(TrKey::BtnOpenHeavyFolders))
+            .click();
+        settle(&mut harness);
+        harness.get_by_label("C:\\a\\cache");
+
+        harness.get_by_label(tr.t(TrKey::BtnAddByPath)).click();
+        settle(&mut harness);
+        let path = snotra_core::config::ExcludeRule::Path("C:\\a\\cache".to_string());
+        assert_eq!(
+            *harness.state().draft.paths.exclude,
+            std::slice::from_ref(&path)
+        );
+        assert!(harness.query_by_label(tr.t(TrKey::BtnAddByPath)).is_none());
+
+        harness.get_by_label(tr.t(TrKey::BtnAddByName)).click();
+        settle(&mut harness);
+        let name = tabs::exclude_preview::tests::name("cache");
+        assert_eq!(*harness.state().draft.paths.exclude, [path, name]);
+
+        harness.get_by_label(tr.t(TrKey::BtnClose)).click();
+        settle(&mut harness);
+        assert!(harness.query_by_label(tr.t(TrKey::BtnClose)).is_none());
     }
 
     // 不変条件: 読めない除外だけがあるとき、「除外が設定されていません。」と言わない。

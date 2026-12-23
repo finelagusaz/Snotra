@@ -22,7 +22,7 @@ egui ベースの設定・about バイナリ crate。本体（`src-tauri`）と�
 - `hotkey_input.rs`
 - `i18n.rs`
 - `style.rs`
-- `tabs/` — 7タブの UI 実装（`mod.rs` + `common.rs` / `general.rs` / `search.rs` / `index.rs` / `visual.rs` / `opener.rs` / `instant.rs` / `backup.rs`。各タブの責務は `//!`）
+- `tabs/` — 7タブの UI 実装（`mod.rs` + `common.rs` / `exclude_preview.rs`（インデックスタブの、除外が外す件数の取得） / `general.rs` / `search.rs` / `index.rs` / `visual.rs` / `opener.rs` / `instant.rs` / `backup.rs`。各タブの責務は `//!`）
 
 ## スタイルシステム
 
@@ -85,7 +85,7 @@ Save クリック → draft.clone() → normalize_scan_paths() → normalize_ope
 
 | タブ | ステート | 特記 |
 |------|---------|------|
-| index | `IndexTabState` | `common::PickerState`（フォルダ選択）+ `common::ModalState<ScanPathFields>` + 除外の `common::ModalState<ExcludeFields>`（読めない値では閉じない）+ サブタブ `IndexSubTab` と、対象・除外それぞれの絞り込み文字列 |
+| index | `IndexTabState` | `common::PickerState`（フォルダ選択）+ `common::ModalState<ScanPathFields>` + 除外の `common::ModalState<ExcludeFields>`（読めない値では閉じない）+ サブタブ `IndexSubTab` と、対象・除外それぞれの絞り込み文字列 + 除外が外す件数 `exclude_preview::PreviewState`（ワーカーが索引を読む。結果は、数えたときの保存済みの走査対象と組で扱い、保存で変わったら捨てる）+ 件数の多いフォルダのモーダルの開閉 |
 | opener | `OpenerTabState` | `common::PickerState`（exe 選択）+ `common::ModalState<OpenerFields, (usize, usize)>`（ネストした rule/tool インデックス） |
 | instant | `InstantTabState` | `common::ModalState<InstantFields>` + exe 用 `common::PickerState` |
 

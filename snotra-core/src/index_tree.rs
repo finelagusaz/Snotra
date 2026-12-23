@@ -552,6 +552,10 @@ impl IndexTree {
         self.names.get(i)
     }
 
+    pub(crate) fn is_folder_at(&self, i: usize) -> bool {
+        self.is_folder[i]
+    }
+
     pub fn len(&self) -> usize {
         self.names.len()
     }

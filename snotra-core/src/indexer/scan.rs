@@ -163,7 +163,7 @@ impl<'a> ScanTarget<'a> {
 }
 
 /// 根 1 つに当てる除外（[`RootExclusions::for_root`] が根ごとに 1 回作る）。
-struct RootExclusions {
+pub(super) struct RootExclusions {
     /// `name:` の照合キー（[`PreparedName::matches`] に渡す）。
     names: Vec<String>,
     /// `path:` を根からの相対の成分に割って積んだ木。根より深い `path:` が無ければ `None`。
@@ -172,7 +172,7 @@ struct RootExclusions {
 
 /// `path:` の除外を根からの相対の成分で積んだ木の節。成分は名前の照合キー（[`PreparedName::key`]）。
 #[derive(Default)]
-struct ExcludeNode {
+pub(super) struct ExcludeNode {
     children: Vec<(String, ExcludeNode)>,
     /// この節のフォルダそのものが除外に当たる。
     terminal: bool,
@@ -206,7 +206,7 @@ impl RootExclusions {
     /// **登録された根そのものと、根より上を指す `path:` は当てない**（別の根の内側には及ばない・
     /// `SPEC.md`「3.1 インデックス対象」）。根のキーは `path:` と同じ関数列で作る——別の規則で作ると、
     /// 綴りの違う根（短縮名・大文字小文字）で、根より深い除外が黙って捨てられる。
-    fn for_root(root: &str, exclude: &[ExcludeRule]) -> Self {
+    pub(super) fn for_root(root: &str, exclude: &[ExcludeRule]) -> Self {
         let mut names = Vec::new();
         let mut tree: Option<ExcludeNode> = None;
         let mut root_key: Option<String> = None;
@@ -231,6 +231,32 @@ impl RootExclusions {
             }
         }
         Self { names, tree }
+    }
+
+    /// 根そのものに対応する `path:` の木の節（[`Self::step`] に渡す最初の節）。
+    pub(super) fn root_node(&self) -> Option<&ExcludeNode> {
+        self.tree.as_ref()
+    }
+
+    /// `name` のフォルダへ降りるときの判定。返すのは、除外に当たるかと、その子で使う `path:` の木の節。
+    /// `node` は親に対応する節である。
+    ///
+    /// 走査と、再走査の前に件数を数える側（`super::exclude_preview`）が同じここを通る。別に書くと、
+    /// 見せた件数と実際に外れる件数が黙ってずれる。
+    pub(super) fn step<'t>(
+        &self,
+        name: &str,
+        node: Option<&'t ExcludeNode>,
+    ) -> (bool, Option<&'t ExcludeNode>) {
+        // 走査は全ディレクトリでここを通るので、当てる除外が無ければ名前を用意しない（確保も照合も払わない）。
+        if self.names.is_empty() && node.is_none() {
+            return (false, None);
+        }
+        let prepared = PreparedName::new(name);
+        let child = node.and_then(|n| n.child(&prepared.key()));
+        let excluded =
+            child.is_some_and(|n| n.terminal) || self.names.iter().any(|k| prepared.matches(k));
+        (excluded, child)
     }
 }
 
@@ -293,10 +319,10 @@ fn scan_all_with_threads(
             extensions: &ext_set,
             include_folders: sp.include_folders,
             show_hidden_system: target.show_hidden_system,
-            names: &exclusions.names,
+            exclusions: &exclusions,
             dirs,
         };
-        let run = || scan_directory(Path::new(&sp.path), exclusions.tree.as_ref(), &walk);
+        let run = || scan_directory(Path::new(&sp.path), exclusions.root_node(), &walk);
         let found = match &pool {
             Some(pool) => pool.install(run),
             None => run(),
@@ -312,8 +338,7 @@ struct Walk<'a> {
     extensions: &'a [String],
     include_folders: bool,
     show_hidden_system: bool,
-    /// `name:` の照合キー。空なら名前の判定をしない。
-    names: &'a [String],
+    exclusions: &'a RootExclusions,
     dirs: &'a AtomicUsize,
 }
 
@@ -343,7 +368,7 @@ fn scan_directory(dir: &Path, node: Option<&ExcludeNode>, walk: &Walk<'_>) -> Ve
         extensions,
         include_folders,
         show_hidden_system,
-        names,
+        exclusions,
         dirs,
     } = *walk;
     let Ok(read_dir) = std::fs::read_dir(dir) else {
@@ -373,17 +398,7 @@ fn scan_directory(dir: &Path, node: Option<&ExcludeNode>, walk: &Walk<'_>) -> Ve
             } else {
                 None
             };
-            // 除外が無い根では名前を用意しない（確保も照合も払わない）。
-            let (by_name, child_node) = if names.is_empty() && node.is_none() {
-                (false, None)
-            } else {
-                let prepared = PreparedName::new(name);
-                (
-                    names.iter().any(|k| prepared.matches(k)),
-                    node.and_then(|n| n.child(&prepared.key())),
-                )
-            };
-            let excluded = by_name || child_node.is_some_and(|n| n.terminal);
+            let (excluded, child_node) = exclusions.step(name, node);
             let descend = (!excluded).then_some((path, child_node));
             items.push(Item::Dir { folder, descend });
         } else {
@@ -437,7 +452,7 @@ pub(crate) fn is_hidden_or_system(meta: &Metadata) -> bool {
     hidden || system
 }
 
-fn build_extension_list(extensions: &[String]) -> Vec<String> {
+pub(super) fn build_extension_list(extensions: &[String]) -> Vec<String> {
     let mut normalized: Vec<String> = extensions
         .iter()
         .map(|ext| ext.trim_start_matches('.'))
@@ -449,7 +464,7 @@ fn build_extension_list(extensions: &[String]) -> Vec<String> {
     normalized
 }
 
-fn matches_extension(extensions: &[String], ext: &str) -> bool {
+pub(super) fn matches_extension(extensions: &[String], ext: &str) -> bool {
     extensions
         .binary_search_by(|candidate| compare_ascii_lower(candidate.as_str(), ext))
         .is_ok()

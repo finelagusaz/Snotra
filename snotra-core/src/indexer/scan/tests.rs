@@ -17,7 +17,7 @@ fn scan_dir_plain(
         extensions,
         include_folders,
         show_hidden_system,
-        names: &[],
+        exclusions: &RootExclusions::for_root("", &[]),
         dirs: &dirs,
     };
     scan_directory(dir, None, &walk)

@@ -732,6 +732,14 @@ impl SearchEngine {
             .collect()
     }
 
+    /// 全エントリのフルパスとフォルダかどうかを順に `f` へ渡す（`IndexMaterial::for_each_entry` の列ファイル側）。
+    pub(crate) fn for_each_entry(&self, path: &mut String, f: &mut impl FnMut(&str, bool)) {
+        for i in 0..self.entries.len() {
+            self.entries.raw_into(path, i);
+            f(path, self.entries.get(i).is_folder());
+        }
+    }
+
     /// 所有で組んだ索引を、列ファイルのバイト列へ書き出して解析し直した索引に替える。
     ///
     /// **所有の経路も列ファイルを通す**——所有とマップで表現を分けず、検索の読み口が本体だけを

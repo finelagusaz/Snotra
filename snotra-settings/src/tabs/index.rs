@@ -11,9 +11,7 @@ use snotra_core::indexer::HeavyFolder;
 use crate::i18n::{Tr, TrKey};
 use crate::style;
 use crate::tabs::common::{self, ModalState, PickerState};
-use crate::tabs::exclude_preview::{
-    Count, PreviewState, countable_preset, group_digits, unsaved_rules,
-};
+use crate::tabs::exclude_preview::{Count, PreviewState, countable_preset, group_digits};
 
 pub struct IndexTabState {
     pub picker: PickerState,
@@ -480,8 +478,7 @@ fn exclusions_view(
         },
     );
     style::hint(ui, tr.t(TrKey::ExclusionDescription));
-    let unsaved = unsaved_rules(&config.paths.exclude, &saved.paths.exclude);
-    preview_summary(ui, &state.preview, &unsaved, tr);
+    preview_summary(ui, &state.preview, tr);
     ui.add_space(style::SPACE_HINT);
 
     style::tab_scroll_area(ui, |ui| {
@@ -502,7 +499,9 @@ fn exclusions_view(
                         ui.label(rule.value());
                         let kind = tr.t(exclude_kind_label(rule.kind()));
                         // 保存済みの除外は索引に反映されていて、外れた件数を数えられない。
-                        let count = unsaved
+                        let count = state
+                            .preview
+                            .unsaved()
                             .contains(rule)
                             .then(|| {
                                 count_text(state.preview.count(std::slice::from_ref(rule)), tr)
@@ -633,7 +632,8 @@ fn count_text(count: Count, tr: &Tr) -> Option<String> {
 }
 
 /// 未保存の除外をまとめて当てたときの件数。数えられないときは理由を出す。
-fn preview_summary(ui: &mut egui::Ui, preview: &PreviewState, unsaved: &[ExcludeRule], tr: &Tr) {
+fn preview_summary(ui: &mut egui::Ui, preview: &PreviewState, tr: &Tr) {
+    let unsaved = preview.unsaved();
     if preview.unavailable() {
         style::hint(ui, tr.t(TrKey::ExcludeCountUnavailable));
     } else if !unsaved.is_empty() {

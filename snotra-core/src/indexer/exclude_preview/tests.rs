@@ -234,3 +234,74 @@ fn heavy_folders_are_capped_and_ordered_by_count() {
     let expected: Vec<usize> = (0..HEAVY_MAX_FOLDERS).map(|i| largest - i).collect();
     assert_eq!(counts, expected);
 }
+
+#[test]
+fn heavy_folders_show_the_parent_of_children_that_did_not_fit() {
+    let roots = [scan_path(Path::new("C:\\"), &[".exe"], false)];
+    let mut entries = Vec::new();
+    for i in 0..HEAVY_MAX_FOLDERS * 3 {
+        entries.extend(files(
+            &format!("C:\\Store\\d{i}"),
+            "exe",
+            HEAVY_MIN_ENTRIES * 2,
+        ));
+    }
+    let preview =
+        ExcludePreview::from_entries(ScanTarget::without_exclusions(&roots, true), &entries);
+    let heavy = heavy_paths(&preview);
+    assert_eq!(heavy.len(), HEAVY_MAX_FOLDERS);
+    assert_eq!(heavy[0].0, "C:\\Store");
+    assert_eq!(heavy[0].1, entries.len());
+}
+
+#[test]
+fn heavy_folders_are_measured_by_what_the_exclusion_drops_around_an_inner_root() {
+    let roots = [
+        scan_path(Path::new("C:\\"), &[".exe"], false),
+        scan_path(Path::new("C:\\P\\F\\R"), &[".exe"], false),
+    ];
+    let heavy = |around: &[(&str, usize)]| {
+        let mut entries = files("C:\\P\\F\\R", "exe", HEAVY_MIN_ENTRIES * 10);
+        for &(dir, n) in around {
+            entries.extend(files(dir, "exe", n));
+        }
+        let target = ScanTarget::without_exclusions(&roots, true);
+        heavy_paths(&ExcludePreview::from_entries(target, &entries))
+    };
+    let below = HEAVY_MIN_ENTRIES - 10;
+    // 内側の根の分は外れないので、下限に届かない。
+    assert_eq!(heavy(&[("C:\\P\\F", below)]), []);
+    // 出なかった子が、親を隠さない。
+    assert_eq!(
+        heavy(&[("C:\\P\\F", below), ("C:\\P\\G", below)]),
+        [("C:\\P".to_string(), below * 2, below * 2)]
+    );
+}
+
+#[test]
+fn heavy_folders_show_a_folder_whose_larger_part_is_an_inner_root() {
+    let roots = [
+        scan_path(Path::new("C:\\"), &[".exe"], false),
+        scan_path(Path::new("C:\\P\\R"), &[".exe"], false),
+    ];
+    let m = HEAVY_MIN_ENTRIES;
+    let mut entries = files("C:\\P\\R", "exe", m * 10);
+    entries.extend(files("C:\\P", "exe", m * 4));
+    let preview =
+        ExcludePreview::from_entries(ScanTarget::without_exclusions(&roots, true), &entries);
+    assert_eq!(heavy_paths(&preview), [("C:\\P".to_string(), m * 4, m * 4)]);
+}
+
+#[test]
+fn heavy_folders_leave_out_a_root_even_when_an_outer_root_lists_its_entries() {
+    let roots = [
+        scan_path(Path::new("C:\\"), &[".exe"], false),
+        scan_path(Path::new("C:\\R"), &[".txt"], false),
+    ];
+    let entries = files("C:\\R", "exe", HEAVY_MIN_ENTRIES);
+    let preview =
+        ExcludePreview::from_entries(ScanTarget::without_exclusions(&roots, true), &entries);
+    // 外側の根の分は `path:C:\R` で外れる。それでも、対象に登録したフォルダは候補にしない。
+    assert_eq!(preview.count(&[path(Path::new("C:\\R"))]), entries.len());
+    assert_eq!(heavy_paths(&preview), []);
+}

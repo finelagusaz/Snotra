@@ -1139,13 +1139,33 @@ mod tests {
             let count = tr.t_params(TrKey::ExcludeCountDrops, &[("n", n)]);
             format!("{}  {count}", tr.t(TrKey::ExcludeKindName))
         };
-        harness.get_by_label(&row("200"));
+        harness.get_by_label(&row("201"));
         harness.get_by_label(&row("203"));
         // 保存済みの `.git` の行は種類だけを示す。
         harness.get_by_label(tr.t(TrKey::ExcludeKindName));
         harness.get_by_label(&tr.t_params(
             TrKey::ExcludeUnsavedTotal,
             &[("n", "203"), ("total", "204")],
+        ));
+    }
+
+    // 不変条件: 届いた結果は、それを受け取ったフレームで描く（次のフレームは入力まで来ない）。
+    #[test]
+    fn kittest_counts_are_drawn_in_the_frame_that_receives_them() {
+        let tr = Tr(Language::En);
+        let mut harness = counted_harness(&[], &[]);
+        let rule = tabs::exclude_preview::tests::name("cache");
+        harness.state_mut().draft.paths.exclude = vec![rule].into();
+        harness.step();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !harness.state().index_state.preview.has_waiting_result() {
+            assert!(std::time::Instant::now() < deadline, "数え終わらない");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        harness.step();
+        harness.get_by_label(&tr.t_params(
+            TrKey::ExcludeUnsavedTotal,
+            &[("n", "201"), ("total", "204")],
         ));
     }
 
@@ -1178,6 +1198,12 @@ mod tests {
             .click();
         settle(&mut harness);
         harness.get_by_label("C:\\a\\cache");
+        let by = |key, n| tr.t_params(key, &[("n", n)]);
+        harness.get_by_label(&format!(
+            "{}  {}",
+            by(TrKey::HeavyFolderByPath, "200"),
+            by(TrKey::HeavyFolderByName, "201")
+        ));
 
         harness.get_by_label(tr.t(TrKey::BtnAddByPath)).click();
         settle(&mut harness);

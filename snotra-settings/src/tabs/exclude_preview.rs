@@ -101,6 +101,11 @@ pub(crate) enum Count {
 pub(crate) struct PreviewState {
     source: Source,
     basis: Option<Basis>,
+    /// `unsaved` と `wanted` を導いた `draft` の除外。照合キーの比較は除外の数の 2 乗で掛かるので、
+    /// 変わったときだけ導き直す。
+    draft: Vec<ExcludeRule>,
+    unsaved: Vec<ExcludeRule>,
+    wanted: Vec<Vec<ExcludeRule>>,
     loaded: Option<Arc<Loaded>>,
     counts: Vec<Counted>,
     failure: Option<Failure>,
@@ -116,6 +121,13 @@ impl PreviewState {
         }
     }
 
+    /// 結果が届いていて、まだ受け取っていない。
+    #[cfg(test)]
+    pub(crate) fn has_waiting_result(&self) -> bool {
+        let worker = self.worker.as_ref();
+        worker.is_some_and(|slot| slot.lock().unwrap().is_some())
+    }
+
     #[cfg(test)]
     pub(crate) fn is_counting(&self) -> bool {
         self.worker.is_some()
@@ -125,7 +137,13 @@ impl PreviewState {
     /// ホストが待機に入る）。
     pub(crate) fn poll(&mut self, ctx: &egui::Context, draft: &[ExcludeRule], saved: &Config) {
         let basis = Basis::of(saved);
-        if self.basis.as_ref() != Some(&basis) {
+        let basis_changed = self.basis.as_ref() != Some(&basis);
+        if basis_changed || self.draft != draft {
+            self.draft = draft.to_vec();
+            self.unsaved = unsaved_rules(draft, &basis.exclude);
+            self.wanted = wanted_sets(&self.unsaved, draft, &basis.exclude);
+        }
+        if basis_changed {
             self.basis = Some(basis.clone());
             self.loaded = None;
             self.counts.clear();
@@ -135,9 +153,11 @@ impl PreviewState {
         if self.worker.is_some() || !self.may_load(ctx) {
             return;
         }
-        let wanted: Vec<Vec<ExcludeRule>> = wanted_sets(draft, &basis.exclude)
-            .into_iter()
+        let wanted: Vec<Vec<ExcludeRule>> = self
+            .wanted
+            .iter()
             .filter(|set| self.find(set).is_none())
+            .cloned()
             .collect();
         if self.loaded.is_none() || !wanted.is_empty() {
             self.spawn(ctx, basis, wanted);
@@ -236,6 +256,11 @@ impl PreviewState {
         }
     }
 
+    /// まだ保存していない除外。
+    pub(crate) fn unsaved(&self) -> &[ExcludeRule] {
+        &self.unsaved
+    }
+
     pub(crate) fn unavailable(&self) -> bool {
         self.failure.is_some()
     }
@@ -252,7 +277,7 @@ impl PreviewState {
 }
 
 /// まだ保存していない除外。保存済みの除外は索引に反映されていて、外れる件数を数えられない。
-pub(crate) fn unsaved_rules(draft: &[ExcludeRule], saved: &[ExcludeRule]) -> Vec<ExcludeRule> {
+fn unsaved_rules(draft: &[ExcludeRule], saved: &[ExcludeRule]) -> Vec<ExcludeRule> {
     draft
         .iter()
         .filter(|rule| !contains_rule(saved, rule))
@@ -275,11 +300,14 @@ pub(crate) fn countable_preset(
 }
 
 /// 画面に件数を出す組: 未保存の除外の 1 件ずつと全部、よく使う除外の候補。
-fn wanted_sets(draft: &[ExcludeRule], saved: &[ExcludeRule]) -> Vec<Vec<ExcludeRule>> {
-    let unsaved = unsaved_rules(draft, saved);
+fn wanted_sets(
+    unsaved: &[ExcludeRule],
+    draft: &[ExcludeRule],
+    saved: &[ExcludeRule],
+) -> Vec<Vec<ExcludeRule>> {
     let mut sets: Vec<Vec<ExcludeRule>> = unsaved.iter().map(|r| vec![r.clone()]).collect();
     if !unsaved.is_empty() {
-        sets.push(unsaved);
+        sets.push(unsaved.to_vec());
     }
     sets.extend(
         exclude_presets()
@@ -323,7 +351,7 @@ pub(crate) mod tests {
         config
     }
 
-    /// `cache` に 200 件・`other` に 3 件・直下に 1 件ある索引。
+    /// `a\cache` に 200 件・`a\other` に 2 件・`a\other\cache` に 1 件・直下に 1 件ある索引。
     pub(crate) fn preview(basis: &Basis) -> ExcludePreview {
         let entry = |target_path: String| AppEntry {
             name: "x".to_string(),
@@ -333,7 +361,8 @@ pub(crate) mod tests {
         let mut entries: Vec<AppEntry> = (0..200)
             .map(|i| entry(format!("C:\\a\\cache\\{i}.exe")))
             .collect();
-        entries.extend((0..3).map(|i| entry(format!("C:\\a\\other\\{i}.exe"))));
+        entries.extend((0..2).map(|i| entry(format!("C:\\a\\other\\{i}.exe"))));
+        entries.push(entry("C:\\a\\other\\cache\\x.exe".to_string()));
         entries.push(entry("C:\\top.exe".to_string()));
         ExcludePreview::from_entries(basis.target(), &entries)
     }
@@ -371,7 +400,7 @@ pub(crate) mod tests {
         let draft = [name("done"), name("cache"), name("a")];
         let mut state = PreviewState::with_source(readable_source());
         run(&mut state, &draft, &saved);
-        assert_eq!(state.count(&[name("cache")]), Count::Ready(200));
+        assert_eq!(state.count(&[name("cache")]), Count::Ready(201));
         assert_eq!(state.count(&[name("a")]), Count::Ready(203));
         // 重なりは二重に数えない。
         assert_eq!(state.count(&draft[1..]), Count::Ready(203));
@@ -398,7 +427,7 @@ pub(crate) mod tests {
         state.poll(&ctx, &draft, &saved);
         assert_eq!(state.count(&draft), Count::Pending);
         run(&mut state, &draft, &saved);
-        assert_eq!(state.count(&draft), Count::Ready(200));
+        assert_eq!(state.count(&draft), Count::Ready(201));
         assert_eq!(loads.load(Ordering::Relaxed), 1);
     }
 
@@ -415,7 +444,7 @@ pub(crate) mod tests {
         let draft = [name("cache")];
 
         run(&mut state, &draft, &before);
-        assert_eq!(state.count(&draft), Count::Ready(200));
+        assert_eq!(state.count(&draft), Count::Ready(201));
         run(&mut state, &draft, &after);
         assert_eq!(state.count(&draft), Count::Unavailable);
         assert!(state.heavy_folders().is_none());
@@ -459,7 +488,7 @@ pub(crate) mod tests {
         assert_eq!(loads.load(Ordering::Relaxed), 1);
         state.failure.as_mut().unwrap().next_check = Instant::now();
         run(&mut state, &draft, &saved);
-        assert_eq!(state.count(&draft), Count::Ready(200));
+        assert_eq!(state.count(&draft), Count::Ready(201));
     }
 
     #[test]
@@ -478,6 +507,62 @@ pub(crate) mod tests {
             None
         );
         assert_eq!(countable_preset(preset, &[], &[]), Some(vec![rule]));
+    }
+
+    /// `ctx` への再描画の要求の、待ち時間を集める。
+    fn repaint_delays(ctx: &egui::Context) -> Arc<Mutex<Vec<Duration>>> {
+        let delays = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&delays);
+        ctx.set_request_repaint_callback(move |info| sink.lock().unwrap().push(info.delay));
+        delays
+    }
+
+    #[test]
+    fn a_finished_worker_and_a_pending_recheck_both_ask_for_a_frame() {
+        let mut state = PreviewState::with_source(Source {
+            load: Arc::new(|_| None),
+            built_at: Arc::new(|| Some(1)),
+        });
+        let saved = config(&[]);
+        let ctx = egui::Context::default();
+        let delays = repaint_delays(&ctx);
+        state.poll(&ctx, &[], &saved);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !delays.lock().unwrap().contains(&Duration::ZERO) {
+            assert!(Instant::now() < deadline, "結果が届いても描き直さない");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        let ctx = egui::Context::default();
+        let delays = repaint_delays(&ctx);
+        state.poll(&ctx, &[], &saved);
+        assert!(state.unavailable());
+        let delays = delays.lock().unwrap();
+        assert!(!delays.is_empty() && delays.iter().all(|d| *d <= RETRY_INTERVAL));
+    }
+
+    #[test]
+    fn an_index_rebuilt_while_being_read_is_read_again() {
+        let built_at = Arc::new(AtomicU64::new(1));
+        let mut state = PreviewState::with_source(Source {
+            load: {
+                let built_at = Arc::clone(&built_at);
+                // 1 回目は、古い索引を読んでいる間に作り直される。
+                Arc::new(move |basis| {
+                    (built_at.swap(2, Ordering::Relaxed) == 2).then(|| preview(basis))
+                })
+            },
+            built_at: {
+                let built_at = Arc::clone(&built_at);
+                Arc::new(move || Some(built_at.load(Ordering::Relaxed)))
+            },
+        });
+        let saved = config(&[]);
+        run(&mut state, &[], &saved);
+        assert!(state.unavailable());
+        state.failure.as_mut().unwrap().next_check = Instant::now();
+        run(&mut state, &[], &saved);
+        assert_eq!(state.total(), Some(204));
     }
 
     #[test]

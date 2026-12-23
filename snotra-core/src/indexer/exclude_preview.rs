@@ -160,34 +160,56 @@ impl ExcludePreview {
     /// [`Self::count`] を候補の数だけ呼ぶので、UI のスレッドで呼ばない。
     pub fn heavy_folders(&self) -> Vec<HeavyFolder> {
         let threshold = (self.total / HEAVY_SHARE_DIVISOR).max(HEAVY_MIN_ENTRIES);
-        let mut heavy: Vec<HeavyFolder> = self
-            .heavy_candidates(threshold)
-            .into_iter()
-            .filter_map(|folder| {
-                let path = ExcludeRule::new(ExcludeKind::Path, &self.display_path(folder)?).ok()?;
-                let name = &self.folders[folder as usize].name;
-                let name = ExcludeRule::new(ExcludeKind::Name, name).ok()?;
-                let by_path = self.count(std::slice::from_ref(&path));
-                let by_name = self.count(std::slice::from_ref(&name));
+        let mut measured: HashMap<u32, Option<HeavyFolder>> = HashMap::new();
+        // 出さないと決めたフォルダ。親の残りから引いたままにすると、出ない子が親を隠すので、
+        // 増えるたびに選び直す。
+        let mut rejected = vec![false; self.folders.len()];
+        loop {
+            let mut heavy: Vec<(u32, HeavyFolder)> = Vec::new();
+            let mut settled = true;
+            for folder in self.heavy_candidates(threshold, &rejected) {
+                let row = measured
+                    .entry(folder)
+                    .or_insert_with(|| self.heavy_folder(folder));
                 // 内側に別の根があるフォルダは、その根の分が外れずに下限を割りうる。
-                (by_path >= threshold).then_some(HeavyFolder {
-                    path,
-                    by_path,
-                    name,
-                    by_name,
-                })
-            })
-            .collect();
-        heavy.sort_by(|a, b| {
-            b.by_path
-                .cmp(&a.by_path)
-                .then_with(|| a.path.value().cmp(b.path.value()))
-        });
-        heavy.truncate(HEAVY_MAX_FOLDERS);
-        heavy
+                match row {
+                    Some(row) if row.by_path >= threshold => heavy.push((folder, row.clone())),
+                    _ => {
+                        rejected[folder as usize] = true;
+                        settled = false;
+                    }
+                }
+            }
+            if !settled {
+                continue;
+            }
+            heavy.sort_by(|(_, a), (_, b)| {
+                b.by_path
+                    .cmp(&a.by_path)
+                    .then_with(|| a.path.value().cmp(b.path.value()))
+            });
+            if heavy.len() <= HEAVY_MAX_FOLDERS {
+                return heavy.into_iter().map(|(_, row)| row).collect();
+            }
+            for (folder, _) in &heavy[HEAVY_MAX_FOLDERS..] {
+                rejected[*folder as usize] = true;
+            }
+        }
     }
 
-    fn heavy_candidates(&self, threshold: usize) -> Vec<u32> {
+    fn heavy_folder(&self, folder: u32) -> Option<HeavyFolder> {
+        let path = ExcludeRule::new(ExcludeKind::Path, &self.display_path(folder)?).ok()?;
+        let name = &self.folders[folder as usize].name;
+        let name = ExcludeRule::new(ExcludeKind::Name, name).ok()?;
+        Some(HeavyFolder {
+            by_path: self.count(std::slice::from_ref(&path)),
+            by_name: self.count(std::slice::from_ref(&name)),
+            path,
+            name,
+        })
+    }
+
+    fn heavy_candidates(&self, threshold: usize, rejected: &[bool]) -> Vec<u32> {
         let n = self.folders.len();
         let mut is_root = vec![false; n];
         for root in &self.roots {
@@ -206,7 +228,11 @@ impl ExcludePreview {
         let mut chosen = Vec::new();
         for i in (1..n).rev() {
             let own = subtree[i] - chosen_below[i];
-            let choose = under_root[i] && !is_root[i] && own >= threshold && own * 2 >= subtree[i];
+            let choose = under_root[i]
+                && !is_root[i]
+                && !rejected[i]
+                && own >= threshold
+                && own * 2 >= subtree[i];
             if choose {
                 chosen.push(i as u32);
                 chosen_below[i] = subtree[i];

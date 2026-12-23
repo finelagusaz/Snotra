@@ -151,6 +151,7 @@ pub(crate) enum TrKey {
     ExcludeCountPending,
     ExcludeCountUnavailable,
     ExcludeUnsavedTotal,
+    ExcludeIndexTotal,
     BtnOpenHeavyFolders,
     ModalHeavyFolders,
     HeavyFoldersDescription,
@@ -433,6 +434,7 @@ fn ja(key: TrKey) -> &'static str {
         TrKey::ExcludeUnsavedTotal => {
             "まだ保存していない除外で、インデックスの {total} 件のうち {n} 件が外れます（前回のスキャンの時点）。"
         }
+        TrKey::ExcludeIndexTotal => "インデックスは {total} 件です（前回のスキャンの時点）。",
         TrKey::BtnOpenHeavyFolders => "件数の多いフォルダから選ぶ…",
         TrKey::ModalHeavyFolders => "件数の多いフォルダ",
         TrKey::HeavyFoldersDescription => {
@@ -733,6 +735,7 @@ fn en(key: TrKey) -> &'static str {
         TrKey::ExcludeUnsavedTotal => {
             "Unsaved exclusions remove {n} of {total} index entries (as of the last scan)."
         }
+        TrKey::ExcludeIndexTotal => "The index holds {total} entries (as of the last scan).",
         TrKey::BtnOpenHeavyFolders => "Choose from the largest folders…",
         TrKey::ModalHeavyFolders => "Largest folders",
         TrKey::HeavyFoldersDescription => {

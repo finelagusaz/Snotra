@@ -1169,6 +1169,45 @@ mod tests {
         ));
     }
 
+    // 不変条件: 数え終わっても、一覧のボタンは動かない（押す直前にずれると、隣を押す）。
+    // 日本語の文は最小のウィンドウで折り返しうる。英語の文でも折り返すよう、それより狭くして測る。
+    #[test]
+    fn kittest_the_list_does_not_move_when_counting_ends() {
+        use tabs::exclude_preview::{PreviewState, Source, tests as preview};
+        let tr = Tr(Language::En);
+        for readable in [true, false] {
+            let (release, gate) = std::sync::mpsc::channel::<()>();
+            let gate = std::sync::Mutex::new(gate);
+            let mut config = preview::config(&[preview::name("other")]);
+            config.general.language = Language::En;
+            let mut harness = en_harness(config);
+            harness.set_size(egui::vec2(400.0, 360.0));
+            let app = harness.state_mut();
+            app.index_state.preview = PreviewState::with_source(Source {
+                load: std::sync::Arc::new(move |basis| {
+                    gate.lock().unwrap().recv().ok()?;
+                    readable.then(|| preview::preview(basis))
+                }),
+                ..preview::readable_source()
+            });
+            app.draft.paths.exclude.push(preview::name("cache"));
+            app.active_tab = TabId::Index;
+            settle(&mut harness);
+            open_sub_tab(&mut harness, IndexSubTab::Exclusions);
+            let edit = |h: &Harness<'static, SettingsApp>| {
+                h.get_all_by_label(tr.t(TrKey::BtnEdit))
+                    .next()
+                    .unwrap()
+                    .rect()
+            };
+            assert!(harness.state().index_state.preview.is_counting());
+            let before = edit(&harness);
+            release.send(()).unwrap();
+            settle_counts(&mut harness);
+            assert_eq!(edit(&harness), before, "readable: {readable}");
+        }
+    }
+
     // 不変条件: 索引を読めないときは理由を示し、除外の追加は今までどおりできる。
     #[test]
     fn kittest_an_unreadable_index_is_explained_and_does_not_block_adding() {

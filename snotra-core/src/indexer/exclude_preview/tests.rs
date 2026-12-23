@@ -248,10 +248,9 @@ fn heavy_folders_show_the_parent_of_children_that_did_not_fit() {
     }
     let preview =
         ExcludePreview::from_entries(ScanTarget::without_exclusions(&roots, true), &entries);
-    let heavy = heavy_paths(&preview);
-    assert_eq!(heavy.len(), HEAVY_MAX_FOLDERS);
-    assert_eq!(heavy[0].0, "C:\\Store");
-    assert_eq!(heavy[0].1, entries.len());
+    // 親が出れば、その 1 割に満たない子は要らない。
+    let all = entries.len();
+    assert_eq!(heavy_paths(&preview), [("C:\\Store".to_string(), all, all)]);
 }
 
 #[test]
@@ -304,4 +303,27 @@ fn heavy_folders_leave_out_a_root_even_when_an_outer_root_lists_its_entries() {
     // 外側の根の分は `path:C:\R` で外れる。それでも、対象に登録したフォルダは候補にしない。
     assert_eq!(preview.count(&[path(Path::new("C:\\R"))]), entries.len());
     assert_eq!(heavy_paths(&preview), []);
+}
+
+#[test]
+fn heavy_folders_leave_out_small_parts_of_a_shown_folder() {
+    let roots = [scan_path(Path::new("C:\\"), &[".exe"], false)];
+    let m = HEAVY_MIN_ENTRIES;
+    let mut entries = files("C:\\Temp", "exe", m * 20);
+    entries.extend(files("C:\\Temp\\small", "exe", m * 2));
+    entries.extend(files("C:\\Temp\\large", "exe", m * 4));
+    entries.extend(files("C:\\Temp\\target", "exe", m * 2));
+    entries.extend(files("C:\\Elsewhere\\target", "exe", m * 3));
+    let preview =
+        ExcludePreview::from_entries(ScanTarget::without_exclusions(&roots, true), &entries);
+    // `target` は `Temp` の 1 割に満たないが、名前で足すと 1 割を超える。
+    assert_eq!(
+        heavy_paths(&preview),
+        [
+            ("C:\\Temp".to_string(), m * 28, m * 28),
+            ("C:\\Temp\\large".to_string(), m * 4, m * 4),
+            ("C:\\Elsewhere\\target".to_string(), m * 3, m * 5),
+            ("C:\\Temp\\target".to_string(), m * 2, m * 5),
+        ]
+    );
 }

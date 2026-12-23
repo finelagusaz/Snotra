@@ -20,6 +20,8 @@ mod tests;
 const HEAVY_SHARE_DIVISOR: usize = 100;
 /// 小さな索引で、数件のフォルダを並べないための下限。
 const HEAVY_MIN_ENTRIES: usize = 100;
+/// 出ている祖先の件数に対する割合の逆数。これに満たない子孫は出さない。
+const HEAVY_NESTED_DIVISOR: usize = 10;
 /// 出す行数の上限。
 const HEAVY_MAX_FOLDERS: usize = 20;
 
@@ -157,6 +159,8 @@ impl ExcludePreview {
     /// 件数だけで並べると上位は `C:\Users` のような祖先で埋まる。選んだ子孫の分を引いた残りが、総件数の
     /// 一定の割合以上で、かつ自分の件数の半分以上のフォルダだけを選ぶ。
     ///
+    /// それでも、大きなフォルダと、その細かい中身の両方が残りうる。祖先に対して小さい子孫は落とす。
+    ///
     /// [`Self::count`] を候補の数だけ呼ぶので、UI のスレッドで呼ばない。
     pub fn heavy_folders(&self) -> Vec<HeavyFolder> {
         let threshold = (self.total / HEAVY_SHARE_DIVISOR).max(HEAVY_MIN_ENTRIES);
@@ -180,6 +184,20 @@ impl ExcludePreview {
                     }
                 }
             }
+            // 祖先を足せば済むものを並べない。名前で足すと祖先の外でも多く外れるものは残す。
+            let shown: HashMap<u32, usize> = heavy.iter().map(|(f, r)| (*f, r.by_path)).collect();
+            for (folder, row) in &heavy {
+                let drops = row.by_path.max(row.by_name);
+                let minor = self.ancestors(*folder).any(|a| {
+                    shown
+                        .get(&a)
+                        .is_some_and(|&n| drops.saturating_mul(HEAVY_NESTED_DIVISOR) < n)
+                });
+                if minor {
+                    rejected[*folder as usize] = true;
+                    settled = false;
+                }
+            }
             if !settled {
                 continue;
             }
@@ -195,6 +213,11 @@ impl ExcludePreview {
                 rejected[*folder as usize] = true;
             }
         }
+    }
+
+    fn ancestors(&self, folder: u32) -> impl Iterator<Item = u32> + '_ {
+        let parent = |i: u32| (i != TOP).then(|| self.folders[i as usize].parent);
+        std::iter::successors(parent(folder), move |&i| parent(i))
     }
 
     fn heavy_folder(&self, folder: u32) -> Option<HeavyFolder> {

@@ -631,21 +631,31 @@ fn count_text(count: Count, tr: &Tr) -> Option<String> {
     }
 }
 
-/// 未保存の除外をまとめて当てたときの件数。数えられないときは理由を出す。
+/// 索引の総件数と、未保存の除外をまとめて当てたときの件数。数えられないときは理由を出す。
+///
+/// 結果が届く前から、いつも 1 行を占める。行が後から現れたり折り返したりすると、下の一覧のボタンが
+/// 押す直前にずれる。
 fn preview_summary(ui: &mut egui::Ui, preview: &PreviewState, tr: &Tr) {
     let unsaved = preview.unsaved();
-    if preview.unavailable() {
-        style::hint(ui, tr.t(TrKey::ExcludeCountUnavailable));
-    } else if !unsaved.is_empty() {
-        let text = match (preview.count(unsaved), preview.total()) {
-            (Count::Ready(n), Some(total)) => tr.t_params(
+    let text = if preview.unavailable() {
+        tr.t(TrKey::ExcludeCountUnavailable).to_string()
+    } else if let Some(total) = preview.total() {
+        let total = group_digits(total);
+        match preview.count(unsaved) {
+            _ if unsaved.is_empty() => tr.t_params(TrKey::ExcludeIndexTotal, &[("total", &total)]),
+            Count::Ready(n) => tr.t_params(
                 TrKey::ExcludeUnsavedTotal,
-                &[("n", &group_digits(n)), ("total", &group_digits(total))],
+                &[("n", &group_digits(n)), ("total", &total)],
             ),
             _ => tr.t(TrKey::ExcludeCountPending).to_string(),
-        };
+        }
+    } else {
+        tr.t(TrKey::ExcludeCountPending).to_string()
+    };
+    ui.scope(|ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
         style::hint(ui, &text);
-    }
+    });
 }
 
 /// 件数の多いフォルダを、パスか名前で除外に足すモーダル。足しても閉じない（続けて足せる）。
@@ -678,6 +688,8 @@ fn show_heavy_modal(ctx: &egui::Context, config: &mut Config, state: &mut IndexT
                     .min(window.y - style::MODAL_LIST_MARGIN * 2.0);
                 ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
                     style::tab_scroll_area(ui, |ui| {
+                        // スクロールバーは中身に重なるので、右端のボタンを避ける。
+                        ui.set_max_width(ui.available_width() - style::SPACE_SECTION);
                         for (i, folder) in heavy.iter().enumerate() {
                             ui.push_id(i, |ui| {
                                 heavy_row(ui, folder, &config.paths.exclude, &mut to_add, tr);

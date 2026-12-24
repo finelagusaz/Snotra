@@ -110,6 +110,8 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          # 配布物の PDB のための設定で、smoke は使わない。切って rust-cache を太らせない（#1262）。
+          CARGO_PROFILE_RELEASE_DEBUG: "false"
         run: cargo build --release -p snotra
 
       # **順序は自由である**（#804）: 両 smoke が SNOTRA_CONFIG_DIR で自分の検証用プロファイルを

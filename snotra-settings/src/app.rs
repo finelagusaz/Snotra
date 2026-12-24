@@ -620,9 +620,14 @@ impl SettingsApp {
                     &self.tr,
                 ),
                 TabId::Search => tabs::search::ui(ui, &mut self.draft, &self.tr),
-                TabId::Index => {
-                    tabs::index::ui(ui, &ctx, &mut self.draft, &mut self.index_state, &self.tr)
-                }
+                TabId::Index => tabs::index::ui(
+                    ui,
+                    &ctx,
+                    &mut self.draft,
+                    &self.saved,
+                    &mut self.index_state,
+                    &self.tr,
+                ),
                 TabId::Visual => tabs::visual::ui(ui, &mut self.draft, &self.font_list, &self.tr),
                 TabId::Opener => {
                     tabs::opener::ui(ui, &ctx, &mut self.draft, &mut self.opener_state, &self.tr)
@@ -1095,6 +1100,207 @@ mod tests {
         // 件数は読めた除外だけを数える。
         harness
             .get_by_label(&tr.t_params(TrKey::LabelFilterCount, &[("shown", "0"), ("total", "1")]));
+    }
+
+    /// 索引を読めることにして除外サブタブを開き、数え終わるまで進める。
+    fn counted_harness(saved: &[&str], draft: &[&str]) -> Harness<'static, SettingsApp> {
+        use tabs::exclude_preview::{PreviewState, tests as preview};
+        let rules = |names: &[&str]| names.iter().map(|n| preview::name(n)).collect::<Vec<_>>();
+        let mut config = preview::config(&rules(saved));
+        config.general.language = Language::En;
+        let mut harness = en_harness(config);
+        let app = harness.state_mut();
+        app.index_state.preview = PreviewState::with_source(preview::readable_source());
+        app.draft.paths.exclude = rules(draft).into();
+        app.active_tab = TabId::Index;
+        settle(&mut harness);
+        open_sub_tab(&mut harness, IndexSubTab::Exclusions);
+        settle_counts(&mut harness);
+        harness
+    }
+
+    /// ワーカーの結果が画面に出るまで進める。
+    fn settle_counts(harness: &mut Harness<'static, SettingsApp>) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while harness.state().index_state.preview.is_counting() {
+            assert!(std::time::Instant::now() < deadline, "数え終わらない");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            harness.step();
+        }
+        settle(harness);
+    }
+
+    // 不変条件: 件数が出るのは未保存の除外の行だけで、合計は重なりを二重に数えない。
+    #[test]
+    fn kittest_only_unsaved_exclusions_show_how_many_entries_they_remove() {
+        let tr = Tr(Language::En);
+        let harness = counted_harness(&[".git"], &[".git", "cache", "a"]);
+        let row = |n: &str| {
+            let count = tr.t_params(TrKey::ExcludeCountDrops, &[("n", n)]);
+            format!("{}  {count}", tr.t(TrKey::ExcludeKindName))
+        };
+        harness.get_by_label(&row("201"));
+        harness.get_by_label(&row("203"));
+        // 保存済みの `.git` の行は種類だけを示す。
+        harness.get_by_label(tr.t(TrKey::ExcludeKindName));
+        harness.get_by_label(&tr.t_params(
+            TrKey::ExcludeUnsavedTotal,
+            &[("n", "203"), ("total", "204")],
+        ));
+    }
+
+    // 不変条件: 件数の多いフォルダのモーダルは、開いた後に縮めたウィンドウにも収まる。
+    #[test]
+    fn kittest_heavy_folders_fit_a_window_shrunk_after_opening() {
+        let tr = Tr(Language::En);
+        let mut harness = counted_harness(&[], &[]);
+        harness.set_size(egui::vec2(760.0, 560.0));
+        settle(&mut harness);
+        open_presets_menu(&mut harness);
+        harness
+            .get_by_label(tr.t(TrKey::BtnOpenHeavyFolders))
+            .click();
+        settle(&mut harness);
+        let window = egui::vec2(520.0, 360.0);
+        harness.set_size(window);
+        settle(&mut harness);
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, window);
+        for label in [TrKey::ModalHeavyFolders, TrKey::BtnClose] {
+            let rect = harness.get_by_label(tr.t(label)).rect();
+            assert!(window.contains_rect(rect), "{rect:?}");
+        }
+    }
+
+    // 不変条件: 届いた結果は、それを受け取ったフレームで描く（次のフレームは入力まで来ない）。
+    #[test]
+    fn kittest_counts_are_drawn_in_the_frame_that_receives_them() {
+        let tr = Tr(Language::En);
+        let mut harness = counted_harness(&[], &[]);
+        let rule = tabs::exclude_preview::tests::name("cache");
+        harness.state_mut().draft.paths.exclude = vec![rule].into();
+        harness.step();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !harness.state().index_state.preview.has_waiting_result() {
+            assert!(std::time::Instant::now() < deadline, "数え終わらない");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        harness.step();
+        harness.get_by_label(&tr.t_params(
+            TrKey::ExcludeUnsavedTotal,
+            &[("n", "201"), ("total", "204")],
+        ));
+    }
+
+    // 不変条件: 数え終わっても、一覧のボタンは動かない（押す直前にずれると、隣を押す）。
+    // 日本語の文は最小のウィンドウで折り返しうる。英語の文でも折り返すよう、それより狭くして測る。
+    #[test]
+    fn kittest_the_list_does_not_move_when_counting_ends() {
+        use tabs::exclude_preview::{PreviewState, Source, tests as preview};
+        let tr = Tr(Language::En);
+        for readable in [true, false] {
+            let (release, gate) = std::sync::mpsc::channel::<()>();
+            let gate = std::sync::Mutex::new(gate);
+            let mut config = preview::config(&[preview::name("other")]);
+            config.general.language = Language::En;
+            let mut harness = en_harness(config);
+            harness.set_size(egui::vec2(400.0, 360.0));
+            let app = harness.state_mut();
+            app.index_state.preview = PreviewState::with_source(Source {
+                load: std::sync::Arc::new(move |basis| {
+                    gate.lock().unwrap().recv().ok()?;
+                    readable.then(|| preview::preview(basis))
+                }),
+                ..preview::readable_source()
+            });
+            app.draft.paths.exclude.push(preview::name("cache"));
+            app.active_tab = TabId::Index;
+            settle(&mut harness);
+            open_sub_tab(&mut harness, IndexSubTab::Exclusions);
+            let edit = |h: &Harness<'static, SettingsApp>| {
+                h.get_all_by_label(tr.t(TrKey::BtnEdit))
+                    .next()
+                    .unwrap()
+                    .rect()
+            };
+            assert!(harness.state().index_state.preview.is_counting());
+            let before = edit(&harness);
+            release.send(()).unwrap();
+            settle_counts(&mut harness);
+            assert_eq!(edit(&harness), before, "readable: {readable}");
+        }
+    }
+
+    // 不変条件: 索引を読めないときは理由を示し、除外の追加は今までどおりできる。
+    #[test]
+    fn kittest_an_unreadable_index_is_explained_and_does_not_block_adding() {
+        let tr = Tr(Language::En);
+        let mut harness = index_harness();
+        open_sub_tab(&mut harness, IndexSubTab::Exclusions);
+        settle_counts(&mut harness);
+        harness.get_by_label(tr.t(TrKey::ExcludeCountUnavailable));
+        open_presets_menu(&mut harness);
+        harness
+            .get_all_by_label(tr.t(TrKey::BtnAddPreset))
+            .next()
+            .unwrap()
+            .click();
+        settle(&mut harness);
+        assert!(!harness.state().draft.paths.exclude.is_empty());
+    }
+
+    // 不変条件: 件数の多いフォルダは、パスでも名前でも足せて、足したほうだけが押せなくなる。
+    #[test]
+    fn kittest_heavy_folders_are_added_by_path_or_by_name() {
+        let tr = Tr(Language::En);
+        let mut harness = counted_harness(&[], &[]);
+        open_presets_menu(&mut harness);
+        harness
+            .get_by_label(tr.t(TrKey::BtnOpenHeavyFolders))
+            .click();
+        settle(&mut harness);
+        harness.get_by_label("C:\\a\\cache");
+        let by = |key, n| tr.t_params(key, &[("n", n)]);
+        harness.get_by_label(&format!(
+            "{}  {}",
+            by(TrKey::HeavyFolderByPath, "200"),
+            by(TrKey::HeavyFolderByName, "201")
+        ));
+
+        harness.get_by_label(tr.t(TrKey::BtnAddByPath)).click();
+        settle(&mut harness);
+        let path = snotra_core::config::ExcludeRule::Path("C:\\a\\cache".to_string());
+        assert_eq!(
+            *harness.state().draft.paths.exclude,
+            std::slice::from_ref(&path)
+        );
+        assert!(harness.query_by_label(tr.t(TrKey::BtnAddByPath)).is_none());
+
+        harness.get_by_label(tr.t(TrKey::BtnAddByName)).click();
+        settle(&mut harness);
+        let name = tabs::exclude_preview::tests::name("cache");
+        assert_eq!(*harness.state().draft.paths.exclude, [path, name]);
+
+        harness.get_by_label(tr.t(TrKey::BtnClose)).click();
+        settle(&mut harness);
+        assert!(harness.query_by_label(tr.t(TrKey::BtnClose)).is_none());
+    }
+
+    // 不変条件: 名前で足しても、隣の「パスで追加」は動かない（続けて押すと、足すつもりの無いほうに当たる）。
+    #[test]
+    fn kittest_adding_by_name_does_not_move_the_other_button() {
+        let tr = Tr(Language::En);
+        let mut harness = counted_harness(&[], &[]);
+        open_presets_menu(&mut harness);
+        harness
+            .get_by_label(tr.t(TrKey::BtnOpenHeavyFolders))
+            .click();
+        settle(&mut harness);
+        let before = harness.get_by_label(tr.t(TrKey::BtnAddByPath)).rect();
+        harness.get_by_label(tr.t(TrKey::BtnAddByName)).click();
+        settle(&mut harness);
+        assert!(harness.query_by_label(tr.t(TrKey::BtnAddByName)).is_none());
+        let after = harness.get_by_label(tr.t(TrKey::BtnAddByPath)).rect();
+        assert_eq!(after, before);
     }
 
     // 不変条件: 読めない除外だけがあるとき、「除外が設定されていません。」と言わない。

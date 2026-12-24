@@ -147,6 +147,20 @@ pub(crate) enum TrKey {
     ExcludePresetChromiumCache,
     ExcludePresetTemp,
     ExcludePresetWindowsUpdateTemp,
+    ExcludeCountDrops,
+    ExcludeCountPending,
+    ExcludeCountUnavailable,
+    ExcludeUnsavedTotal,
+    ExcludeIndexTotal,
+    BtnOpenHeavyFolders,
+    ModalHeavyFolders,
+    HeavyFoldersDescription,
+    HeavyFolderByPath,
+    HeavyFolderByName,
+    LabelNoHeavyFolders,
+    BtnAddByPath,
+    BtnAddByName,
+    BtnClose,
     // Visual tab
     HeadingTheme,
     BtnSaveCustomTheme,
@@ -412,6 +426,24 @@ fn ja(key: TrKey) -> &'static str {
         TrKey::ExcludePresetChromiumCache => "ブラウザ・Electron アプリのキャッシュ",
         TrKey::ExcludePresetTemp => "一時フォルダ",
         TrKey::ExcludePresetWindowsUpdateTemp => "Windows Update の一時フォルダ",
+        TrKey::ExcludeCountDrops => "インデックスの {n} 件が外れます",
+        TrKey::ExcludeCountPending => "件数を計算中…",
+        TrKey::ExcludeCountUnavailable => "件数は、保存した設定でスキャンした後に表示します。",
+        TrKey::ExcludeUnsavedTotal => {
+            "未保存の除外で {n} 件が外れます（{total} 件中、前回のスキャンの時点）。"
+        }
+        TrKey::ExcludeIndexTotal => "インデックスは {total} 件です（前回のスキャンの時点）。",
+        TrKey::BtnOpenHeavyFolders => "件数の多いフォルダから選ぶ…",
+        TrKey::ModalHeavyFolders => "件数の多いフォルダ",
+        TrKey::HeavyFoldersDescription => {
+            "インデックスに多くの項目が入っているフォルダです。「名前で追加」は、同じ名前のフォルダすべてを除外します。"
+        }
+        TrKey::HeavyFolderByPath => "このフォルダ {n} 件",
+        TrKey::HeavyFolderByName => "同じ名前すべて {n} 件",
+        TrKey::LabelNoHeavyFolders => "件数の多いフォルダはありません。",
+        TrKey::BtnAddByPath => "パスで追加",
+        TrKey::BtnAddByName => "名前で追加",
+        TrKey::BtnClose => "閉じる",
         // Visual tab
         TrKey::HeadingTheme => "テーマ",
         TrKey::BtnSaveCustomTheme => "カスタムテーマとして保存",
@@ -693,6 +725,24 @@ fn en(key: TrKey) -> &'static str {
         TrKey::ExcludePresetChromiumCache => "Browser and Electron app caches",
         TrKey::ExcludePresetTemp => "Temporary folder",
         TrKey::ExcludePresetWindowsUpdateTemp => "Windows Update temporary folder",
+        TrKey::ExcludeCountDrops => "Removes {n} index entries",
+        TrKey::ExcludeCountPending => "Counting…",
+        TrKey::ExcludeCountUnavailable => "Counts appear after a scan with the saved settings.",
+        TrKey::ExcludeUnsavedTotal => {
+            "Unsaved exclusions remove {n} of {total} entries (as of the last scan)."
+        }
+        TrKey::ExcludeIndexTotal => "The index holds {total} entries (as of the last scan).",
+        TrKey::BtnOpenHeavyFolders => "Choose from the largest folders…",
+        TrKey::ModalHeavyFolders => "Largest folders",
+        TrKey::HeavyFoldersDescription => {
+            "Folders that hold many index entries. \"Add by name\" excludes every folder with the same name."
+        }
+        TrKey::HeavyFolderByPath => "This folder: {n}",
+        TrKey::HeavyFolderByName => "All with this name: {n}",
+        TrKey::LabelNoHeavyFolders => "No folder holds many entries.",
+        TrKey::BtnAddByPath => "Add by path",
+        TrKey::BtnAddByName => "Add by name",
+        TrKey::BtnClose => "Close",
         // Visual tab
         TrKey::HeadingTheme => "Theme",
         TrKey::BtnSaveCustomTheme => "Save as custom theme",

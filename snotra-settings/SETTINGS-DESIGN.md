@@ -48,7 +48,7 @@ Windows 11 Settings インスパイア（WinUI / Fluent Design）。サイドバ
 意味色はこのトークンを使う。
 
 ### フィールド幅
-`FIELD_NUMERIC` = 60.0（DragValue / プレフィックス）、`FIELD_HEX` = 80.0（hex 入力）、`FIELD_FILTER` = 200.0（一覧の絞り込み欄）。
+`FIELD_NUMERIC` = 60.0（DragValue / プレフィックス）、`FIELD_HEX` = 80.0（hex 入力）、`FIELD_FILTER` = 200.0（一覧の絞り込み欄）。一覧を持つモーダルは `MODAL_LIST_SIZE`（幅と、一覧の高さの上限）と `MODAL_LIST_MARGIN`（小さなウィンドウで外に残す幅）、`MODAL_LIST_BUTTON_WIDTH`（行のボタンの幅。押した後に文言が変わっても隣を動かさない）。
 
 ## レイアウト規約
 
@@ -63,6 +63,7 @@ Windows 11 Settings インスパイア（WinUI / Fluent Design）。サイドバ
   - **行に付く条件**（既定値でないものだけ）は、本文の下に `style::chip` を `horizontal_wrapped` で並べる。値もオン/オフの条件も同じ色にし、1 つの並びとして読ませる。条件を 1 本の長い文字列に連ねない（種類が増えると読めなくなる）。
 - **行が数十〜数百になりうる一覧**（インデックスタブの対象・除外）は、一覧ごとにサブタブへ分ける（`style::sub_tabs`。ラベルに総件数を添える）。各サブタブの先頭にツールバーを置く: 左に `style::filter_field`（大文字小文字を区別しない部分一致）と「N 件中 M 件」の `hint`、右に追加ボタン。絞り込み中の編集・削除は元の並びの添字で行う。一覧の高さは制限せず、タブ全体の `tab_scroll_area` でスクロールする（入れ子のスクロールを作らない）。
 - **モーダル**は `modal_header(ui, 題)` → フィールド → `ui.add_space(SPACE_GROUP); ui.separator();` → アクション行。アクション行は `[danger_button(削除)?] [modal_buttons(Cancel/Save)]`。削除と保存の Vec 変更ロジックは各タブに残す（共通化しない）。
+  - **選んで足す一覧のモーダル**（件数の多いフォルダ）は、高さを決めた枠の中に `tab_scroll_area` で `list_item` を並べ、右下に「閉じる」だけを置く。押すとすぐ `draft` に入り、モーダルは閉じない。
 
 ## 共有ヘルパー（`src/style.rs`）
 

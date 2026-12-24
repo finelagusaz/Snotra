@@ -164,7 +164,7 @@ pub struct LoadOrScanStats {
     /// **「昇格が走ったか」を表しているのは依然として variant のほうである**）。
     ///
     /// **この struct の生成元（`load_cache_with_stats`・`load_or_scan_with_stats`）は常に `LegacyUpgrade::Write` で
-    /// 呼ぶ**——`LegacyUpgrade::Skip` は corpus テストの入口（`load_cached_entries`）と走査しない再構築の入口（`load_cached_material`）専用で、
+    /// 呼ぶ**——`LegacyUpgrade::Skip` は corpus テストの入口（`load_cached_entries`）と走査せずに材料を読む入口（`load_cached_material`）専用で、
     /// `LoadOrScanStats` を生成しない。ゆえにここでは `Skip` は考慮しなくてよい
     /// （`LoadCacheResult::upgrade_save` の doc は `Skip` 経由の `None` も併記しているが、
     /// それは `LoadCacheResult` 自体が両方の呼び出し元を持つため）。
@@ -861,7 +861,8 @@ fn save_columns_in(
 ///
 /// **読んだものが engine の索引と同じ走査の結果かは、ここでは分からない。** 走査対象のハッシュが
 /// 合っても、前の走査で保存に失敗していれば、さらに前の走査の結果が残っている。それを見張るのは
-/// 呼び出し側（engine の ledger の `cache_in_sync`）である。
+/// 呼び出し側である。再構築は engine の ledger の `cache_in_sync` で見張り、設定アプリの件数の表示
+/// （`ExcludePreview::load`）は `index.bin` の件数を示すだけなので見張らない。
 pub fn load_cached_material(target: ScanTarget<'_>) -> Option<IndexMaterial> {
     let dir = Config::config_dir()?;
     load_cached_material_in(&dir, compute_config_hash(target))
@@ -991,8 +992,8 @@ struct LoadCacheResult {
 /// **`Skip` が要るのは、製品の起動経路以外にも `load_cache_in` を通る入口があるからである。**
 /// `load_cached_entries` は corpus テストの入口（`search/tests/common.rs`）であり、
 /// 開発者の実 `%APPDATA%\Snotra\index.bin` を読む。ここで書き戻すと、テストを走らせる
-/// だけで実データを書き換える（#1013 と同型）。もう 1 つは、起動の後に走る走査しない再構築
-/// （[`load_cached_material`]・#1456）である。起動の後に `index.bin` を書くのを走査だけに保つため、
+/// だけで実データを書き換える（#1013 と同型）。もう 1 つは、走査せずに材料を読む
+/// [`load_cached_material`]（起動の後の再構築・#1456 と、設定アプリの件数の表示・#1661）である。起動の後に `index.bin` を書くのを走査だけに保つため、
 /// 旧版を読んでも書き戻さない。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LegacyUpgrade {

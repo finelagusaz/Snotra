@@ -15,6 +15,7 @@ use crate::index_tree::IndexTree;
 mod cache;
 pub(crate) mod colfile;
 mod columns;
+mod exclude_preview;
 mod keys;
 mod path_env;
 mod scan;
@@ -28,6 +29,7 @@ pub use cache::{
 pub(crate) use cache::{INDEX_MAGIC, INDEX_V11};
 pub use columns::{CachedMasks, LowerFileName};
 pub(crate) use columns::{derive_columns, derive_entry_collapsed};
+pub use exclude_preview::{ExcludePreview, HeavyFolder};
 pub(crate) use keys::normalize_file_name_key_into;
 pub use keys::{normalize_entry_key, normalize_entry_key_into};
 pub(crate) use path_env::reject_path_candidates_over;
@@ -146,6 +148,29 @@ impl IndexMaterial {
                 let mut out = engine.materialize();
                 out.extend(path_entries.iter().cloned());
                 out
+            }
+        }
+    }
+
+    /// 全エントリのフルパスとフォルダかどうかを、索引の順に `f` へ渡す。パスは 1 本のバッファに組み直す
+    /// （[`Self::materialize`] のように全件ぶんの文字列を確保しない）。
+    pub(crate) fn for_each_entry(&self, mut f: impl FnMut(&str, bool)) {
+        let mut path = String::new();
+        match &self.inner {
+            Material::Tree { tree } => {
+                for i in 0..tree.len() {
+                    tree.path_into(&mut path, i);
+                    f(&path, tree.is_folder_at(i));
+                }
+            }
+            Material::Prepared {
+                engine,
+                path_entries,
+            } => {
+                engine.for_each_entry(&mut path, &mut f);
+                for entry in path_entries {
+                    f(&entry.target_path, entry.is_folder);
+                }
             }
         }
     }

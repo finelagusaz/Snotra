@@ -107,6 +107,13 @@ pub fn apply_type_ramp(ctx: &egui::Context, heading_semibold: bool) {
     });
 }
 
+/// 一覧を持つモーダルの大きさの上限（幅と、一覧の高さ）。
+pub const MODAL_LIST_SIZE: egui::Vec2 = egui::vec2(600.0, 320.0);
+/// 小さなウィンドウで、一覧を持つモーダルの外に残す幅。
+pub const MODAL_LIST_MARGIN: f32 = 80.0;
+/// 一覧を持つモーダルの、行のボタンの幅（どの文言も収まる幅）。
+pub const MODAL_LIST_BUTTON_WIDTH: f32 = 96.0;
+
 /// タブ本体を包む標準スクロール領域。`interact_size.y` を [`ROW_HEIGHT`] に設定する。
 ///
 /// 全タブで完全同一だった `ScrollArea::vertical().auto_shrink([false,false]).scroll_source(drag:false)` ボイラープレートを 1 箇所に集約する。

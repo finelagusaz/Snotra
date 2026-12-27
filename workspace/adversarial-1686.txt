@@ -1,0 +1,130 @@
+反証報告 #1686
+対象: C:\workspace\Snotra\workspace\research.md（23:37 版） / HEAD a1c0a67d / ブランチ fix/reset-default-two-step
+
+== 測り方と、その限界 ==
+- `git archive HEAD` を scratchpad へ展開し、二段階押しの「仮実装」と probe テストを足して実 SettingsApp を egui_kittest で動かした。
+  仮実装: reset_until: Option<f64>。フッターより前で now>=d なら解除、残れば request_repaint_after(d-now)。クリックで now+3.0。
+  本体リポジトリの追跡ファイルは変更していない（書いたのは本ファイルだけ）。
+  足場: C:\Users\Eoh\AppData\Local\Temp\claude\s\300221344942\scratchpad\{probe, patch.py, patch2.py, run2.sh}
+- kittest は host.rs を通らない（step() は予約の有無に関係なくフレームを回す）。host.rs 側は読みだけ。実機・実ウィンドウは未操作。
+- ハーネスは configure_fonts / apply_win11_theme / apply_type_ramp を呼ばない（app.rs の run() にしかない）。日本語グリフも無い
+  （allow_missing_glyphs）。幅の数値は製品の幅ではない。とくに日本語の幅は測れていない。
+- 実環境の関与（確認した結果）:
+  * index.bin: テストビルドの Source::default は built_at/load とも None を返す（tabs/exclude_preview.rs:55-61）ので、テストは実 index.bin を読まない。
+    poll も「除外」サブタブのときだけ（tabs/index.rs:286。既定は Targets :51）。mtime は 12-20 23:47 で今回の実行前のまま。
+  * config.toml / window.bin: 読みは main.rs:26 と app.rs:691（run()）だけで、ハーネスは通らない。mtime は今回より前のまま。
+  * OS の表示言語: 関与する（この機は ja-JP。下の B5）。
+  * env SNOTRA_CONFIG_DIR（snotra-core/src/config/location.rs:27）: この機では未設定。
+  * SettingsApp::new は実 OS のフォント列挙と PATH 走査をする（app.rs の new の doc）。今回の結果には効かない。
+- 以下の実測はすべて「仮実装を足した木」でのもの。HEAD そのものではない。
+
+== 壊せた（前提の修正が要る） ==
+
+B1. 「3 秒 = 12 ステップ」は、数え方を限定しないと偽（C1・命題1）
+  - step() はキューのイベント 1 個につき 1 フレーム（egui_kittest-0.37.0/src/lib.rs:371-381）。click() は hover+press+release の 3 個（node.rs:61-79）。
+    実測: build 後 t=0.283、click 後の step() 1 回で t=1.033（+0.75 秒）。
+  - 1 フレーム = 0.25 秒でもない。2 パスのフレームは 0.5 秒進む（実測: TabId::ALL の 2・4・6 番目の初回 step が 0.5 で num_completed_passes=2、他は 0.25 で 1）。
+  - クリック後、step() を 8 回 → 2 回目の click() は実行される。9 回 → 失効して初回扱い（2 回目の click 自体が 3 フレーム=0.75 秒使う）。
+  - 期限ちょうど: クリック成立フレームから 12 フレーム後に t == d（0.25 は 2 進で正確）。`>=` なら 12、`>` なら 13。
+  - 生き残る形: 「クリック成立フレームから、multipass が無ければ、12 フレームで 3 秒」。
+  - 偽にする手順: probe::p1 / p2 / q3 / p8。
+  - 確認の文言は、クリックが成立したフレームの次のフレームで初めて木に出る（ボタンのラベルは clicked() の判定より前に決まる。
+    実測 p4: 直後は確認ラベルが引けない）。click(); step(); の直後に確認ラベルを get_by_label すると panic する。
+  - テストは固定ステップ数より input().time の差で表明するほうが壊れにくい。
+
+B2. 「12 ステップ進めて表示が戻る」テストは、予約を一切しない実装でも緑（命題2 の検査手段）
+  - 実測: request_repaint_after を外して (PROBE_NO_REQUEST=1) p2 を回しても、同じく 12 ステップで失効する。
+  - 受け入れ条件「操作が無くても表示が戻る」を固定するには、確認中の
+    output().viewport_output[ROOT].repaint_delay が残り時間であること（MAX でないこと）を表明する必要がある。
+    実測: クリック直後の 2 フレームは 0ns、その次から 2.5s, 2.25s, …。失効後は Duration::MAX。
+  - 偽にする手順: 予約の行を消して、書いたテストが赤になるかを見る。
+
+B3. id 警告の「起きない」を測る道具が空転している（命題3 の測定。research に無い）
+  - warn_if_rect_changes_id は egui 0.37.0 では debug でも既定 false（style.rs:1514。実測 false / debug_assertions=true）。
+    有効化する箇所はリポジトリにも egui_kittest にも見当たらなかった（grep）。
+  - 既存の kittest_discard_no_rect_id_instability_warning（app.rs:1646〜）は、守る対象の `.scope_id(...)` を削っても緑（実測）。
+    フラグを true にすると、scope_id 無しでは赤（遷移フレーム4）、有りでは緑。
+  - snotra-settings/CLAUDE.md「ウィジェット id のフレーム間安定性」の「debug 限定の警告を出す」「回帰テストで固定する」も現状に合わない
+    （ID 重複の check_for_id_clash の検出は別）。いつから false かは未確認。
+  - 偽にする手順: `.scope_id(...)` の行を消して同テストを回し、次にフラグを true にして回す（run2.sh の後半）。
+  - #1686 の範囲外だが、この検査に寄りかかって「安全」と言ってはいけない。別 issue 候補。
+  - 命題そのもの（文言が変わっても警告なし）は、フラグを true にして測っても赤枠 0 件だった → 下の S3。
+
+B4. 「クリックが 2 回要る」は、キー長押しで素通りする（命題4。research の「未解決の疑問」に無い経路）
+  - 経路: egui-winit は OS のリピートも pressed:true で積む（egui-winit-0.37.0/src/lib.rs:1101 で repeat を捨て、:1155-1161 で push。egui が input_state/mod.rs:403-411 で埋める）
+    → key_pressed はリピートを含む（input_state/mod.rs:767-785）→ フォーカス中の Enter/Space は疑似クリック（context.rs:1758-1764）。
+  - 実測（kittest。pressed=true を release なしで 2 回）: Enter も Space も、1 回目で確認、2 回目で reset 実行。
+  - フォーカスは Tab で届く（General タブ起点で 11 回・実測）。マウスクリックではフォーカスが付かないので、
+    「クリックしてから Enter」は実行されない（実測）。
+  - ⚠️ 実機の長押し（Windows のリピート開始は通常 0.25〜1 秒で 3 秒の内側）は未操作。
+  - 偽にする手順: probe::p4。実機なら Tab でボタンへ移り Enter を押し続ける。
+  - 塞ぐなら repeat:true のキーイベントを確認の確定に数えない、等。SPEC「再クリック」の解釈として判断が要る。
+
+B5. テストを書くときの罠: 実行後は表示言語が OS の言語に変わる（research に無い）
+  - reset_to_default は tr = Tr(既定の言語)（app.rs:262-263、既定は sys_locale: snotra-core/src/config/schema.rs:36-46）。
+  - 実測: En ハーネスでも実行後は tr=Ja になり、英語ラベルは見つからない。この機は ja-JP、CI が en 系なら挙動が分かれる
+    （CI のロケールは未確認）。「実行後、次のクリックはまた初回」をラベルで引くテストは、環境依存になりうる。
+  - 言語が変わるので、実行の直後は保存・破棄の幅と位置も変わる。
+  - 偽にする手順: probe::p7。
+
+== 壊せた（軽微・言い方） ==
+- ダブルクリック「そのまま実行される」: 2 クリックが別フレームなら真（実測 reset 実行）。同じ 1 フレームに 2 組入ると clicked() は 1 回で、
+  確認のまま（実測）。UI が固まった直後だけの端の話。
+- C6: 記述は真（app.rs の `if self.active_tab != TabId::Backup`）。ただし期限を時刻で持つなら、判定をボタン描画内に置いても
+  戻った最初の描画で失効するので、Backup 中に走らないことの実害は見つからない（ガードは app.rs:535）。実害がありうるのは逆で、
+  確認が 3 秒間タブ切り替え・保存・破棄・インポートを越えて残ること（下の ⚠️4）。
+- 「再利用できるパターン」: exclude_preview.rs:186-205 の期限は Instant。そのまま写すと step_dt で期限が来ない。
+  egui 時刻にするなら、残りが負のとき Duration::from_secs_f64 が panic する点に注意（仮実装は先に解除して避けた）。
+
+  （偽にする手順: ダブルクリック= probe::p5。C6= 判定をボタン描画内へ置き Backup へ 3 秒以上移って戻る。
+   再利用パターン= Instant の期限のまま kittest で step して失効するかを見る。いずれも後ろ 2 つは未実行。）
+
+== 壊せなかった ==
+S1. issue・SPEC との一致: SPEC.md:415-420（§7.3）、issue #1686 の本文、app.rs:576-578 の 1 クリック呼び出し、
+    i18n.rs は BtnResetDefault のみ（:26, :284, :585）、snotra-settings/CLAUDE.md の Reset の項は二段階に触れない。
+    kittest_reset_to_default_makes_dirty は 1 クリック前提（仮実装を入れるとこの 1 本だけ赤、他 98 本は緑）。
+    status_timer が毎フレーム request_repaint（app.rs:421-428）。reset_to_default が戻すフィールドの列挙（app.rs:259-268）。
+    偽にする手順: 各行を開いて照合し、仮実装を入れて `cargo test -p snotra-settings` を回す。
+S2. 命題2（host.rs、読み + egui 単体の実測）: repaint_delay は d のまま出る（切り詰めなし。context.rs:133-175）。
+    host.rs は callback の UserEvent（:330-333, :275）と frame 末尾の schedule（:249-251）の 2 経路で予約し、WaitUntil（:311）で起きる。
+    frame 冒頭で next_repaint=None（:164。最小化は :159）。
+    注意: Instant::now()（:162）は egui の時刻（:167 の take_egui_input）より先に取るので、起床フレームの time が期限に
+    わずかに届かないことがありうる（読みの推論・未測定）。毎フレーム再予約していれば次フレームで解けるが、
+    「クリック時に 1 回だけ予約する」実装は取り残されうる。
+    例外の補足: (a) outstanding>0 のフレームでは d は記録されず 0 になる（context.rs:113-118, :167）。直後に次フレームが来るので
+    毎フレーム再要求していれば失われない。(b) 提示失敗は backoff を足すが、より早い期限を残すので消さない。
+    偽にする手順: 実機で確認状態にして手を触れず 3 秒待つ（予約 1 回だけの変異と比べる）。
+S3. 命題3: id は文言変更の前後で同一（760/520、En/Ja の 4 通りで実測）。フラグを true にしても赤枠 0 件。
+    保存・破棄の x 範囲は不変、リセットの右端も固定で左へ伸びる（例 760 En: 489.2..606.5 → 400.8..606.5）。C4・C5 の構造は成立。
+    偽にする手順: probe::p3 / q4。確認の文言が元より短い文言にすると左端が縮む（C4 の条件そのもの）。
+S4. 命題4 の呼び手: reset_to_default の呼び出しは app.rs:577 の 1 か所（*.rs 全体を grep。他は定義とコメント）。
+    別タブ・ショートカットから既定値へ戻す呼び出しは無い。backup.rs:440 の Config::default() はテスト内（cfg(test) :336）。
+    製品の egui-winit features に accesskit は無い（snotra-settings/Cargo.toml:19）。
+    ただし同じボタンへのキー操作は別の入力経路で、B4 のとおり。
+    偽にする手順: `git grep -n "reset_to_default\|normalized_default\|Config::default"` の各行がテスト外かを見る。
+S5. 命題5: caa16494（#129、issue #107）が SPEC の二段階押しと SolidJS 実装を入れた（13c2b423 は squash 前で HEAD の祖先ではない）。
+    4ddf6520（#133）で落ちた。意図して 1 クリックへ変えた記録は、次の範囲で見つからない: SPEC の当該節の git log -L、docs/・.claude/・各 CLAUDE.md の grep、
+    PR #133 の本文（コメント・レビュー 0 件）、issue #131/#440 と #107/#129/#439/#452/#532/#567/#1006 の本文・コメント、
+    gh search（二段階押し・resetConfirming・2回クリック・reset_to_default。上限 100。ヒットした全件の本文は開いていない）。
+    むしろ逆の記録がある: #133 が足した workspace/plan.md 165 行目「『初期設定に戻す』ボタン（2回クリック確認）」
+    （git show 4ddf6520:workspace/plan.md）。落ちたのは実装漏れと読むのが自然。
+    偽にする手順: PR のレビューコメントや口頭合意など、検索しなかった場所に記録を出す。
+S6. C3: try_run は delay==0 のときだけ継続する（egui_kittest lib.rs:491）。確認中でも try_run は Ok（実測）。
+    描き続ける実装は max_steps=4 を超えて Err になる（lib.rs:491-512 の読み。3 秒で解けて止まっても超過は Err のまま）。
+    偽にする手順: 確認中に request_repaint() を呼ぶ変異で try_run を回す（未実行）。
+S7. C1 の実機側: egui-winit が time に起動からの経過秒を入れる（egui-winit lib.rs:177, :323）。
+    Harness は time を渡さず predicted_dt 分進む（input_state/mod.rs:375、lib.rs:384）。
+    偽にする手順: 実機の i.time を trace して壁時計と比べる（未実行）。
+
+== ⚠️ 確信の持てない所見 ==
+1. 長押しの素通り（B4）の実機挙動は未確認。
+2. 幅の重なり: kittest の既定フォント・テーマで、520x360 En・未保存ラベルあり（x=160..259.8）のとき、
+   仮の確認文言 "Really reset to default settings?" は x=160.8..366.5 で状態ラベルに重なる。
+   現行の "Reset to default" も 249.2..366.5 で約 11px 重なる（既存の挙動の可能性）。製品フォント（本文 14px）・日本語は未測定。
+   確認文言を決めたら最小幅で目視が要る。偽にする手順: 実機で最小幅にして見る。
+3. host.rs の経路は実行して測っていない。Windows の移動・サイズ変更のモーダルループ中の WaitUntil も未確認。
+   偽にする手順: 実機で確認状態にし、そのまま／タイトルバーを掴んだまま 3 秒待つ。
+4. 確認状態は、仮実装の形だと 3 秒以内のタブ切り替え・保存・破棄・Backup のインポートを越えて残り、次の 1 クリックで実行される。
+   SPEC は何も書かない。#107 の計画には「他操作／タブ切り替え等で解除」の文があった（旧 plan。実装は再表示時の解除だけ）。
+   解くかどうかは判断事項。偽にする手順: 確認中に reset_until を解く操作があるかを kittest で操作して見る。
+5. B3 の「いつから既定 false か」は未確認。偽にする手順: 前の版の egui の style.rs の Default を読む。

@@ -24,6 +24,7 @@ pub(crate) enum TrKey {
     BtnSave,
     BtnDiscard,
     BtnResetDefault,
+    BtnResetDefaultConfirm,
     // Status messages
     StatusSaved,
     StatusUnsaved,
@@ -282,6 +283,7 @@ fn ja(key: TrKey) -> &'static str {
         TrKey::BtnSave => "保存",
         TrKey::BtnDiscard => "破棄",
         TrKey::BtnResetDefault => "初期設定に戻す",
+        TrKey::BtnResetDefaultConfirm => "本当に戻しますか？",
         // Status messages
         TrKey::StatusSaved => "保存しました",
         TrKey::StatusUnsaved => "未保存の変更があります",
@@ -583,6 +585,7 @@ fn en(key: TrKey) -> &'static str {
         TrKey::BtnSave => "Save",
         TrKey::BtnDiscard => "Discard",
         TrKey::BtnResetDefault => "Reset to default",
+        TrKey::BtnResetDefaultConfirm => "Really reset to default?",
         // Status messages
         TrKey::StatusSaved => "Saved",
         TrKey::StatusUnsaved => "Unsaved changes",

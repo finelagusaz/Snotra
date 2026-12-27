@@ -42,16 +42,16 @@
 
 ### フェーズ 1: テスト（Red）
 
-- [ ] `kittest_reset_to_default_makes_dirty` を 2 クリックの検査へ直す（初回で draft が不変・確認ラベル、再クリックで既定値・saved は不変・元のラベルへ戻る）
-- [ ] `kittest_reset_confirm_expires_without_input` を足す
-- [ ] `kittest_holding_a_key_does_not_confirm_reset` を足す
-- [ ] 実装前に赤になることを確かめる
+- [x] `kittest_reset_to_default_makes_dirty` を 2 クリックの検査へ直す（初回で draft が不変・確認ラベル、再クリックで既定値・saved は不変・元のラベルへ戻る）
+- [x] `kittest_reset_confirm_expires_without_input` を足す
+- [x] `kittest_holding_a_key_does_not_confirm_reset` を足す
+- [x] 実装前に赤になることを確かめる
 
 ### フェーズ 2: 実装（Green）
 
-- [ ] `i18n.rs` に文言を足す
-- [ ] `app.rs` に期限の状態と処理を足す
-- [ ] `snotra-settings/CLAUDE.md` の項を直す
+- [x] `i18n.rs` に文言を足す
+- [x] `app.rs` に期限の状態と処理を足す
+- [x] `snotra-settings/CLAUDE.md` の項を直す
 
 ### フェーズ 3: 検証
 

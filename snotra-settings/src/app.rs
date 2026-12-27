@@ -139,6 +139,9 @@ const SECTION_TABLE: &[(TabId, SectionDiff)] = &[
     }),
 ];
 
+/// 「初期設定に戻す」の確認を解くまでの秒数（SPEC.md §7.3）。
+const RESET_CONFIRM_SECS: f64 = 3.0;
+
 struct SettingsApp {
     draft: Config,
     saved: Config,
@@ -158,6 +161,8 @@ struct SettingsApp {
     /// 最後にウィンドウへ送ったタイトル。変わったときだけ送る——`send_viewport_cmd` は送るたびに
     /// 再描画を要求するので、毎フレーム送ると、何も起きていなくても描き続ける。
     sent_title: Option<String>,
+    /// 「初期設定に戻す」の確認の期限（`egui::InputState::time` の秒）。`None` は確認中でない。
+    reset_confirm_until: Option<f64>,
     tr: Tr,
     sidebar_focused: bool,
     /// 起動時の読み込みが一時的失敗（`ReadFailed`）で既定値表示中か（finding C）。
@@ -208,6 +213,7 @@ impl SettingsApp {
             hotkey_state: Default::default(),
             last_position: None,
             sent_title: None,
+            reset_confirm_until: None,
             tr,
             sidebar_focused: true,
             loaded_read_failed: load_outcome == LoadOutcome::ReadFailed,
@@ -427,6 +433,17 @@ impl SettingsApp {
             ctx.request_repaint();
         }
 
+        // 期限切れは、フッターのクリックを見る前に解く。後にすると、眠っている間に期限が過ぎたときの
+        // 最初のクリックが実行になる。予約は 1 フレーム描くと消えるので、確認中は毎フレーム出し直す。
+        let now = ctx.input(|i| i.time);
+        if let Some(until) = self.reset_confirm_until {
+            if now < until {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
+            } else {
+                self.reset_confirm_until = None;
+            }
+        }
+
         // Sidebar
         egui::Panel::left("tabs_panel")
             .resizable(false)
@@ -572,9 +589,26 @@ impl SettingsApp {
                                 self.tr = Tr(self.draft.general.language);
                             }
 
-                            // Reset to default
-                            if ui.button(self.tr.t(TrKey::BtnResetDefault)).clicked() {
-                                self.reset_to_default();
+                            // Reset to default（二段階押し・SPEC.md §7.3）
+                            let label = if self.reset_confirm_until.is_some() {
+                                TrKey::BtnResetDefaultConfirm
+                            } else {
+                                TrKey::BtnResetDefault
+                            };
+                            // egui はフォーカス中の Enter / Space のキーリピートもクリックにする。
+                            // 数えると、1 回の押しっぱなしで確認を通り抜ける。
+                            let key_repeat = ui.input(|i| {
+                                i.events
+                                    .iter()
+                                    .any(|e| matches!(e, egui::Event::Key { repeat: true, .. }))
+                            });
+                            if ui.button(self.tr.t(label)).clicked() && !key_repeat {
+                                if self.reset_confirm_until.take().is_some() {
+                                    self.reset_to_default();
+                                } else {
+                                    self.reset_confirm_until = Some(now + RESET_CONFIRM_SECS);
+                                }
+                                ctx.request_repaint();
                             }
                         });
                     }
@@ -1566,34 +1600,119 @@ mod tests {
         );
     }
 
-    // 不変条件: Reset to default で draft が normalized_default になり、
-    // saved が非既定なら has_changes() が true になる（保存が必要な状態）。
-    #[test]
-    fn kittest_reset_to_default_makes_dirty() {
-        // saved を「既定と1フィールド違う」状態にする（reset で差分が生まれるように）。
-        let default_toggle = Config::normalized_default().general.hotkey_toggle;
+    /// 既定と 1 フィールドだけ違う設定（リセットで差分が生まれる）。
+    fn non_default_config() -> Config {
         let mut config = en_config();
-        config.general.hotkey_toggle = !default_toggle;
-        let mut harness = en_harness(config);
+        config.general.hotkey_toggle = !Config::normalized_default().general.hotkey_toggle;
+        config
+    }
+
+    // 不変条件: Reset to default は二段階押しである（SPEC.md §7.3）。初回クリックは確認の文言に
+    // 変えるだけで、再クリックで draft が normalized_default になる。保存はしないので dirty になる。
+    #[test]
+    fn kittest_reset_to_default_needs_a_second_click() {
+        let mut harness = en_harness(non_default_config());
+        let saved = harness.state().saved.clone();
+        let tr = Tr(Language::En);
+
+        harness.get_by_label(tr.t(TrKey::BtnResetDefault)).click();
+        settle(&mut harness);
+        assert_eq!(
+            harness.state().draft,
+            saved,
+            "the first click must not reset"
+        );
         assert!(
-            !harness.state().has_changes(),
-            "saved==draft initially = clean"
+            harness
+                .query_by_label(tr.t(TrKey::BtnResetDefault))
+                .is_none(),
+            "the button must ask for confirmation"
         );
 
         harness
-            .get_by_label(Tr(Language::En).t(TrKey::BtnResetDefault))
+            .get_by_label(tr.t(TrKey::BtnResetDefaultConfirm))
             .click();
         settle(&mut harness);
+        assert_eq!(harness.state().draft, Config::normalized_default());
+        assert_eq!(harness.state().saved, saved, "reset must not save");
+        assert!(harness.state().has_changes());
+        // 既定の言語は OS に依存するので、実行後のラベルはアプリの `tr` で引く。
+        let label = harness.state().tr.t(TrKey::BtnResetDefault);
+        assert!(harness.query_by_label(label).is_some());
+    }
 
-        assert_eq!(
-            harness.state().draft.general.hotkey_toggle,
-            default_toggle,
-            "reset must set draft to normalized_default value"
-        );
+    // 不変条件: 確認は 3 秒で解け、操作が無くても表示が戻る。その間、描き続けない。
+    #[test]
+    fn kittest_reset_confirm_expires_without_input() {
+        let mut harness = en_harness(non_default_config());
+        let saved = harness.state().saved.clone();
+        let tr = Tr(Language::En);
+
+        harness.get_by_label(tr.t(TrKey::BtnResetDefault)).click();
+        let steps = harness.try_run();
+        assert!(steps.is_ok(), "確認中に描き続けている: {steps:?}");
         assert!(
-            harness.state().has_changes(),
-            "reset changes draft but not saved → must be dirty (needs Save)"
+            harness
+                .query_by_label(tr.t(TrKey::BtnResetDefaultConfirm))
+                .is_some()
         );
+        // `step()` は予約が無くてもフレームを回すので、起こす予約があることは別に見る。
+        let delay = harness.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        assert!(
+            delay <= std::time::Duration::from_secs_f64(RESET_CONFIRM_SECS),
+            "確認を解くフレームが予約されていない: {delay:?}"
+        );
+
+        let deadline = harness.ctx.input(|i| i.time) + RESET_CONFIRM_SECS;
+        while harness.ctx.input(|i| i.time) <= deadline {
+            harness.step();
+        }
+        harness.get_by_label(tr.t(TrKey::BtnResetDefault)).click();
+        settle(&mut harness);
+        assert_eq!(
+            harness.state().draft,
+            saved,
+            "a click after the confirmation expired must count as the first one"
+        );
+    }
+
+    // 不変条件: キーの押しっぱなしは再クリックに数えない。egui はフォーカス中の Enter / Space を
+    // クリックとして扱い、キーリピートもそこに含める。
+    #[test]
+    fn kittest_holding_a_key_does_not_confirm_reset() {
+        for key in [egui::Key::Enter, egui::Key::Space] {
+            let mut harness = en_harness(non_default_config());
+            let saved = harness.state().saved.clone();
+            let tr = Tr(Language::En);
+
+            harness.get_by_label(tr.t(TrKey::BtnResetDefault)).focus();
+            harness.step();
+            for _ in 0..4 {
+                harness.key_down(key);
+                harness.step();
+            }
+            assert_eq!(
+                harness.state().draft,
+                saved,
+                "{key:?}: holding must not reset"
+            );
+            assert!(
+                harness
+                    .query_by_label(tr.t(TrKey::BtnResetDefaultConfirm))
+                    .is_some(),
+                "{key:?}: the first press must ask for confirmation"
+            );
+
+            harness.key_up(key);
+            harness.step();
+            harness.key_down(key);
+            harness.step();
+            assert_eq!(
+                harness.state().draft,
+                Config::normalized_default(),
+                "{key:?}: a second press must reset"
+            );
+        }
     }
 
     // 不変条件: Save ボタンでバリデーションエラーがあると、ステータスにエラーが出て

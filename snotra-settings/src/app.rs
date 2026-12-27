@@ -598,9 +598,16 @@ impl SettingsApp {
                             // egui はフォーカス中の Enter / Space のキーリピートもクリックにする。
                             // 数えると、1 回の押しっぱなしで確認を通り抜ける。
                             let key_repeat = ui.input(|i| {
-                                i.events
-                                    .iter()
-                                    .any(|e| matches!(e, egui::Event::Key { repeat: true, .. }))
+                                i.events.iter().any(|e| {
+                                    matches!(
+                                        e,
+                                        egui::Event::Key {
+                                            key: egui::Key::Enter | egui::Key::Space,
+                                            repeat: true,
+                                            ..
+                                        }
+                                    )
+                                })
                             });
                             if ui.button(self.tr.t(label)).clicked() && !key_repeat {
                                 if self.reset_confirm_until.take().is_some() {
@@ -1663,10 +1670,17 @@ mod tests {
             "確認を解くフレームが予約されていない: {delay:?}"
         );
 
-        let deadline = harness.ctx.input(|i| i.time) + RESET_CONFIRM_SECS;
-        while harness.ctx.input(|i| i.time) <= deadline {
-            harness.step();
-        }
+        // 3 秒後に起きた最初のフレームで戻ること。フレームを重ねると、1 つ遅れて戻る欠陥を見逃す。
+        // 秒数は SPEC.md §7.3 の値を直に書く（定数を参照すると、定数の誤りが緑になる）。
+        let now = harness.ctx.input(|i| i.time);
+        harness.input_mut().time = Some(now + 3.0);
+        harness.step();
+        assert!(
+            harness
+                .query_by_label(tr.t(TrKey::BtnResetDefault))
+                .is_some(),
+            "the confirmation must expire in the first frame after 3 seconds"
+        );
         harness.get_by_label(tr.t(TrKey::BtnResetDefault)).click();
         settle(&mut harness);
         assert_eq!(

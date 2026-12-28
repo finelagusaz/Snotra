@@ -64,22 +64,14 @@ fn all_unavailable(paths: Vec<String>) -> Vec<(String, IconOutcome)> {
 /// **返す PNG を、挿入した後のキャッシュから引き直さない。** 取得の間に、この取得の挿入や並行する
 /// worker が、要求したものを退避しうる（#1692）。
 ///
-/// 抽出の間にキャッシュが捨てられ、別の worker が読み直していると、捨てる前の版を返しうる
-/// （受容する残余）。返すだけで、読み直したキャッシュへは入れない。
+/// 抽出の間にキャッシュが捨てられ、別の worker が読み直していると、捨てる前にキャッシュにあった
+/// 版を返しうる（受容する残余）。その版は返すだけで、読み直したキャッシュへは入れない。
 pub(crate) fn load_icon_pngs(
     state: &AppState,
     icons: &IconCacheState,
     paths: Vec<String>,
 ) -> Vec<(String, IconOutcome)> {
     load_icon_pngs_with(state, icons, paths, extract_png)
-}
-
-/// 要求 1 件ぶんの、手元にある中身。
-enum Fetched {
-    /// 取得を始めた時点でキャッシュにあった PNG の複製。
-    Hit(Vec<u8>),
-    /// この取得で抽出した結果。
-    Extracted(Result<Vec<u8>, IconFailure>),
 }
 
 /// [`load_icon_pngs`] の中身。抽出を引数で受けるのは、テストがシェルを呼ばずに、抽出の成否と、
@@ -107,15 +99,18 @@ fn load_icon_pngs_with(
             })
             .collect()
     };
-    // Step 2: 無いものだけをロック外で抽出する（rayon）。**失敗の理由も path と組で運ぶ**——
-    // 落とすと、恒久/一過性の区別が消える（#692）。
-    let fetched: Vec<(String, Fetched)> = requested
+    // Step 2: 無いものだけをロック外で抽出する（rayon）。結果は `requested` の `None` と同じ順に並ぶ。
+    // **キャッシュにあるものを rayon へ流さない**——検索や索引の構築が同じスレッドを使っていると、
+    // 抽出の要らないものまで空きを待つ。
+    let misses: Vec<&str> = requested
+        .iter()
+        .filter(|(_, hit)| hit.is_none())
+        .map(|(p, _)| p.as_str())
+        .collect();
+    let extracted: Vec<Result<Vec<u8>, IconFailure>> = misses
         .into_par_iter()
-        .map(|(p, hit)| {
-            if let Some(png) = hit {
-                return (p, Fetched::Hit(png));
-            }
-            let outcome = extract(&p);
+        .map(|p| {
+            let outcome = extract(p);
             if let Err(reason) = &outcome {
                 // #692: 失敗を握りつぶさず理由を残す。呼び出し側は「アイコンが無い」と
                 // 「一時的に取れなかった」を区別できないため、ここが唯一の観測点である。
@@ -125,29 +120,33 @@ fn load_icon_pngs_with(
                         "path": p,
                         "reason": format!("{reason:?}"),
                         "transient": reason.is_transient(),
-                        "exists": std::path::Path::new(&p).exists(),
+                        "exists": std::path::Path::new(p).exists(),
                     }),
                 );
             }
-            (p, Fetched::Extracted(outcome))
+            outcome
         })
         .collect();
     // Step 3: 抽出したものを挿入し、手元の PNG を返す（1 ロック）。
     let mut cache = icons.lock().unwrap();
     let Some(c) = cache.as_mut() else {
-        return all_unavailable(fetched.into_iter().map(|(p, _)| p).collect());
+        return all_unavailable(requested.into_iter().map(|(p, _)| p).collect());
     };
-    fetched
+    let mut extracted = extracted.into_iter();
+    requested
         .into_iter()
-        .map(|(p, fetched)| {
-            let outcome = match fetched {
-                Fetched::Hit(png) => IconOutcome::Png(png),
-                Fetched::Extracted(Ok(png)) => {
+        .map(|(p, hit)| {
+            if let Some(png) = hit {
+                return (p, IconOutcome::Png(png));
+            }
+            let outcome = match extracted.next().expect("無いものと同じ数だけ抽出した")
+            {
+                Ok(png) => {
                     c.insert(p.clone(), png.clone(), cap);
                     IconOutcome::Png(png)
                 }
                 // 抽出の間に、並行する worker が同じ path を入れていれば、それを返す。
-                Fetched::Extracted(Err(reason)) => match c.get(&p) {
+                Err(reason) => match c.get(&p) {
                     Some(png) => IconOutcome::Png(png.to_vec()),
                     None => IconOutcome::Failed(reason),
                 },
@@ -299,6 +298,21 @@ mod tests {
             keys,
             "上限を超えず、最も古いものから落とす"
         );
+    }
+
+    /// 抽出したものは、次の取得で抽出せずに返せ、`icons.bin` への保存も要求する。
+    #[test]
+    fn extracted_icon_is_cached_and_requests_a_save() {
+        let state = state_with_limit(1, true);
+        let (icons, _) = loaded_cache(0);
+
+        load_icon_pngs_with(&state, &icons, paths(&["new"]), |_| Ok(EXTRACTED.to_vec()));
+
+        assert!(icons.lock().unwrap().as_ref().unwrap().is_dirty());
+        let again = load_icon_pngs_with(&state, &icons, paths(&["new"]), |p| {
+            panic!("キャッシュにあるものを抽出した: {p}")
+        });
+        assert_eq!(again, [extracted("new")]);
     }
 
     /// 上限の式に入っていない行（instant コマンドなど）は、1 回の要求で上限を超えうる。

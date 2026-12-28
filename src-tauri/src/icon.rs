@@ -607,7 +607,7 @@ mod tests {
     #[test]
     fn invalidate_icon_cache_clears_in_memory_state() {
         // メモリ内にキャッシュがある状態で invalidate すると None になる
-        // （次の load_icon_pngs で icons.bin から再ロードされる）。
+        // （次の load_icon_pngs が、空のキャッシュから抽出し直す）。
         // bin_file=None でファイル削除はスキップ（テストは実 icons.bin に触れない）。
         let state: IconCacheState = Mutex::new(Some(IconCache {
             data: IconCacheData::default(),

@@ -398,6 +398,7 @@ mod tests {
         name_char_mask, normalize_for_match, normalize_history_query_key, to_kana,
     };
     use nucleo_matcher::chars::{normalize as nucleo_normalize, to_lower_case};
+    use rayon::iter::{IntoParallelIterator, ParallelBridge, ParallelIterator};
     use std::borrow::Cow;
 
     /// **合成しなくてよい入力は、そのまま返してバッファに触れない**（#1394）。パスクエリの全件走査は
@@ -714,16 +715,22 @@ mod tests {
     }
 
     /// 全コードポイントを、#1310 の表の文脈と空白をはさむ文脈に置いた入力。
-    fn all_codepoint_inputs() -> impl Iterator<Item = String> {
-        (0..=0x10FFFF_u32).filter_map(char::from_u32).flat_map(|c| {
-            [
-                format!("{c}"),
-                format!("a{c}"),
-                format!("A{c}x"),
-                format!("x  {c}"),
-                format!("{c} {c}"),
-            ]
-        })
+    ///
+    /// 500 万件を超えるので並列に回す。`par_bridge` は使わない——集めた失敗の順序が実行ごとに変わり、
+    /// 先頭だけを出す [`report`] の中身も変わる。
+    fn all_codepoint_inputs() -> impl ParallelIterator<Item = String> {
+        (0..=0x10FFFF_u32)
+            .into_par_iter()
+            .filter_map(char::from_u32)
+            .flat_map_iter(|c| {
+                [
+                    format!("{c}"),
+                    format!("a{c}"),
+                    format!("A{c}x"),
+                    format!("x  {c}"),
+                    format!("{c} {c}"),
+                ]
+            })
     }
 
     fn report(failures: &[String]) -> String {
@@ -755,19 +762,19 @@ mod tests {
     /// 記録時の形と食い違う。`normalize_history_query_key` も同じ性質を持つ。
     #[test]
     fn normalize_for_match_is_idempotent_on_every_codepoint() {
-        let mut failures = Vec::new();
-        for s in all_codepoint_inputs() {
-            let once = normalize_for_match(&s).into_owned();
-            let twice = normalize_for_match(&once);
-            if twice != once.as_str() || !matches!(twice, Cow::Borrowed(_)) {
-                failures.push(format!("{:?} -> {:?} -> {:?}", s, once, twice));
-            }
-            let key = normalize_history_query_key(&s).into_owned();
-            let key2 = normalize_history_query_key(&key);
-            if key2 != key.as_str() || !matches!(key2, Cow::Borrowed(_)) {
-                failures.push(format!("history {:?} -> {:?} -> {:?}", s, key, key2));
-            }
-        }
+        let failures: Vec<String> = all_codepoint_inputs()
+            .flat_map_iter(|s| {
+                let once = normalize_for_match(&s).into_owned();
+                let twice = normalize_for_match(&once);
+                let name = (twice != once.as_str() || !matches!(twice, Cow::Borrowed(_)))
+                    .then(|| format!("{:?} -> {:?} -> {:?}", s, once, twice));
+                let key = normalize_history_query_key(&s).into_owned();
+                let key2 = normalize_history_query_key(&key);
+                let history = (key2 != key.as_str() || !matches!(key2, Cow::Borrowed(_)))
+                    .then(|| format!("history {:?} -> {:?} -> {:?}", s, key, key2));
+                name.into_iter().chain(history)
+            })
+            .collect();
         assert!(failures.is_empty(), "冪等でない {}", report(&failures));
     }
 
@@ -854,7 +861,6 @@ mod tests {
             .filter_map(char::from_u32)
             .map(|c| nfd.normalize(&c.to_string()).into_owned());
         // 母集団が数百万件あるので並列に回す（debug で逐次だと 30 秒近くかかる）。
-        use rayon::iter::{ParallelBridge, ParallelIterator};
         let mut failures: Vec<String> = composing_pair_inputs()
             .chain(decomposed)
             .par_bridge()

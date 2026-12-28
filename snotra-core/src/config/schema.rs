@@ -468,8 +468,8 @@ impl Config {
     /// `ICON_CACHE_RETENTION_FACTOR` 倍。
     ///
     /// 独立した設定キーを持たず派生値とすることで「上限 ≥ ワーキングセット」が**構造的に成立**し
-    /// （検証・floor・drift が不要）、`result_limit` 変更時は上限も自動追従する。単一の
-    /// `get_icons_batch` が自己 evict することはない。倍率で再検索時の再抽出を抑えつつ無制限増加を止める。
+    /// （検証・floor・drift が不要）、`result_limit` 変更時は上限も自動追従する。
+    /// 倍率で再検索時の再抽出を抑えつつ無制限増加を止める。
     ///
     /// **この上限が対応するのは「保持」集合であって「抽出」範囲ではない。** UI がアイコン抽出を
     /// 要求するのは viewport 近傍だけだが（`src-tauri` の `egui_shell::layout::icon_prefetch_range`）、

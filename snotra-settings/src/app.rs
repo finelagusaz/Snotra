@@ -1775,6 +1775,10 @@ mod tests {
     /// 枠も `error_fg_color`（既定で同じ赤）なので、あわせて数える。
     #[cfg(debug_assertions)]
     fn red_error_rects<S>(harness: &Harness<'_, S>) -> usize {
+        assert!(
+            harness.ctx.global_style().debug.warn_if_rect_changes_id,
+            "call enable_id_change_warning first: without it a shifted id is never drawn"
+        );
         harness
             .output()
             .shapes
@@ -1785,8 +1789,8 @@ mod tests {
             .count()
     }
 
-    // `red_error_rects` が 0 件を返すことを根拠にするテストの対照。egui の既定・判定・枠の色が変わって
-    // 警告が見えなくなると、そのテストは緑のまま何も見なくなる（#1689）。
+    // `red_error_rects` が 0 件を返すことを根拠にするテストの対照。egui の判定や枠の色が変わって
+    // 警告が見えなくなると、そのテストは id の変化を緑のまま見逃す（#1689）。
     #[cfg(debug_assertions)]
     #[test]
     fn kittest_shifted_widget_id_draws_red_rect() {

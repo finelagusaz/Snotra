@@ -718,6 +718,9 @@ mod tests {
     ///
     /// 500 万件を超えるので並列に回す。`par_bridge` は使わない——集めた失敗の順序が実行ごとに変わり、
     /// 先頭だけを出す [`report`] の中身も変わる。
+    ///
+    /// 並列の中で起きた panic（`normalize_for_match` の `debug_assert!` など）の文は、失敗したテストの出力に
+    /// 出ないことがある。`--nocapture` を付けて見る。
     fn all_codepoint_inputs() -> impl ParallelIterator<Item = String> {
         (0..=0x10FFFF_u32)
             .into_par_iter()

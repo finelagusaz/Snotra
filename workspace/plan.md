@@ -44,16 +44,16 @@
 
 ### フェーズ 1: テスト（Red）
 
-- [ ] 引数の型を変え、`ensure_icon_cache_loaded_if_enabled` のテストを足して、上げる・下げるが assert で赤になることを確かめる
+- [x] 引数の型を変え、`ensure_icon_cache_loaded_if_enabled` のテストを足して、上げる・下げるが assert で赤になることを確かめる
 
 ### フェーズ 2: 実装（Green）
 
-- [ ] `cap` フィールドを消し、上限を引数で渡す
-- [ ] doc コメントと `SPEC.md` を直す
+- [x] `cap` フィールドを消し、上限を引数で渡す
+- [x] doc コメントと `SPEC.md` を直す
 
 ### フェーズ 3: 検証
 
-- [ ] `docs/build-commands.md`「変更後の検証チェックリスト」の A（snotra）を確かめる
+- [x] `docs/build-commands.md`「変更後の検証チェックリスト」の A（snotra）を確かめる
 
 ## テスト方針
 

@@ -46,11 +46,12 @@ struct IconCacheData {
 /// パスにできた場合、そのパスは索引に**在る**ので剪定は元々残していた。撤去の根拠と実測値は
 /// `PERFORMANCE.md`「撤去: アイコン剪定そのもの」が正本（**数値をここへ写さない**——再測定
 /// された日にこの行だけが古くなる）。
+///
+/// **件数の上限（`cap`）をフィールドに持たない。** 値は設定から導く
+/// （`Config::icon_cache_cap()`）ので、使う側が取得のたびに読んで渡す。読み込んだときの値を
+/// 持ち続けると、設定を変えても上限が変わらない（#1687）。
 pub struct IconCache {
     data: IconCacheData,
-    /// 最大保持件数。超過時は挿入順で最古から退避する。永続化しない runtime config
-    /// （`load(cap)` で注入。値は `Config::icon_cache_cap()` が表示ワーキングセットから派生する）。
-    cap: usize,
     dirty: bool,
 }
 
@@ -61,34 +62,30 @@ impl IconCache {
         let data = icon_bin_file()
             .and_then(|bf| bf.load::<IconCacheData>())
             .unwrap_or_default();
-        let mut cache = Self {
-            data,
-            cap,
-            dirty: false,
-        };
+        let mut cache = Self { data, dirty: false };
         // ロード時点で cap を適用。切り詰めたら dirty を立て、次回 save で永続側も頭打ちにする。
-        cache.enforce_cap();
+        cache.enforce_cap(cap);
         cache
     }
 
     /// パスに対応するキャッシュ済み PNG バイト列を返す（読み取り専用・抽出はしない）。
     /// **read-only を厳守**: アクセス順を更新しない（更新すると検索 Step1 の read lock が
-    /// write lock に変質し性能退行する）。退避は `insert` / `load`（`&mut self`）に限定する。
+    /// write lock に変質し性能退行する）。退避は [`Self::enforce_cap`]（`&mut self`）だけが行う。
     pub fn get(&self, path: &str) -> Option<&[u8]> {
         self.data.png.get(path).map(|v| v.as_slice())
     }
 
     /// Insert extracted PNG bytes into the cache, enforce the cap, and mark dirty.
-    pub fn insert(&mut self, path: String, png: Vec<u8>) {
+    pub fn insert(&mut self, path: String, png: Vec<u8>, cap: usize) {
         self.data.png.insert(path, png);
-        self.enforce_cap();
+        self.enforce_cap(cap);
         self.dirty = true;
     }
 
     /// 件数上限を適用し、超過分を挿入順で最古から一括退避する。退避した件数を返す。
     /// 退避が発生したときのみ dirty を立てる（無駄な save を避ける）。
-    fn enforce_cap(&mut self) -> usize {
-        let excess = self.data.png.len().saturating_sub(self.cap);
+    pub(crate) fn enforce_cap(&mut self, cap: usize) -> usize {
+        let excess = self.data.png.len().saturating_sub(cap);
         if excess > 0 {
             // 先頭（最古挿入）から excess 件を一括退避（O(n) 一括）。
             self.data.png.drain(0..excess);
@@ -97,7 +94,7 @@ impl IconCache {
         excess
     }
 
-    /// Save to disk if there are new entries since last save.
+    /// Save to disk if entries were added or evicted since last save.
     pub fn save_if_dirty(&mut self) {
         if !self.dirty {
             return;
@@ -107,6 +104,28 @@ impl IconCache {
         {
             self.dirty = false;
         }
+    }
+}
+
+/// 別モジュールのテストが、`icons.bin` を読まずにキャッシュを組んで中を見るための口。
+#[cfg(test)]
+impl IconCache {
+    /// `keys` をこの順に挿入済みで、保存の要求が無い（dirty でない）キャッシュ。
+    pub(crate) fn clean_with_keys(keys: &[&str]) -> Self {
+        let mut data = IconCacheData::default();
+        for key in keys {
+            data.png.insert((*key).to_string(), vec![0]);
+        }
+        Self { data, dirty: false }
+    }
+
+    /// 保持しているキー（挿入順）。
+    pub(crate) fn keys(&self) -> Vec<&str> {
+        self.data.png.keys().map(String::as_str).collect()
+    }
+
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.dirty
     }
 }
 
@@ -517,7 +536,6 @@ mod tests {
 
             let state: Arc<IconCacheState> = Arc::new(Mutex::new(Some(IconCache {
                 data: IconCacheData::default(),
-                cap: 100,
                 dirty: false,
             })));
             let s2 = Arc::clone(&state);
@@ -528,11 +546,7 @@ mod tests {
                     if g.is_none() {
                         let bf = BinFile::new_in(&dir2, ICON_MAGIC, ICON_VERSION, "icons.bin");
                         let data: IconCacheData = bf.load().unwrap_or_default();
-                        *g = Some(IconCache {
-                            data,
-                            cap: 100,
-                            dirty: false,
-                        });
+                        *g = Some(IconCache { data, dirty: false });
                         break;
                     }
                     drop(g);
@@ -575,7 +589,6 @@ mod tests {
 
         let state: IconCacheState = Mutex::new(Some(IconCache {
             data: IconCacheData::default(),
-            cap: 100,
             dirty: false,
         }));
         invalidate_icon_cache_with(
@@ -598,7 +611,6 @@ mod tests {
         // bin_file=None でファイル削除はスキップ（テストは実 icons.bin に触れない）。
         let state: IconCacheState = Mutex::new(Some(IconCache {
             data: IconCacheData::default(),
-            cap: 1000,
             dirty: false,
         }));
         invalidate_icon_cache_with(&state, None);
@@ -608,21 +620,20 @@ mod tests {
         );
     }
 
-    /// テスト用に cap 指定で空キャッシュを構築する（ファイル I/O を伴わない）。
-    fn empty_cache_with_cap(cap: usize) -> IconCache {
+    /// 空のキャッシュを構築する（ファイル I/O を伴わない）。
+    fn empty_cache() -> IconCache {
         IconCache {
             data: IconCacheData::default(),
-            cap,
             dirty: false,
         }
     }
 
     #[test]
     fn insert_evicts_oldest_when_over_cap() {
-        let mut cache = empty_cache_with_cap(2);
-        cache.insert("a".into(), vec![1]);
-        cache.insert("b".into(), vec![2]);
-        cache.insert("c".into(), vec![3]); // cap 超過 → 最古 "a" を退避
+        let mut cache = empty_cache();
+        cache.insert("a".into(), vec![1], 2);
+        cache.insert("b".into(), vec![2], 2);
+        cache.insert("c".into(), vec![3], 2); // cap 超過 → 最古 "a" を退避
 
         assert_eq!(cache.data.png.len(), 2, "cap を超えない");
         assert!(cache.get("a").is_none(), "最古挿入の a が退避される");
@@ -635,9 +646,9 @@ mod tests {
 
     #[test]
     fn insert_within_cap_keeps_all() {
-        let mut cache = empty_cache_with_cap(3);
-        cache.insert("a".into(), vec![1]);
-        cache.insert("b".into(), vec![2]);
+        let mut cache = empty_cache();
+        cache.insert("a".into(), vec![1], 3);
+        cache.insert("b".into(), vec![2], 3);
         assert_eq!(cache.data.png.len(), 2);
         assert!(cache.get("a").is_some());
         assert!(cache.get("b").is_some());
@@ -646,13 +657,13 @@ mod tests {
     #[test]
     fn enforce_cap_trims_when_over_cap_and_marks_dirty() {
         // load 経由の切り詰めをエミュレート: 3 件持つ cap=2 のキャッシュで enforce_cap。
-        let mut cache = empty_cache_with_cap(2);
+        let mut cache = empty_cache();
         cache.data.png.insert("a".into(), vec![1]);
         cache.data.png.insert("b".into(), vec![2]);
         cache.data.png.insert("c".into(), vec![3]);
         cache.dirty = false; // 直接挿入では立てていない
 
-        let evicted = cache.enforce_cap();
+        let evicted = cache.enforce_cap(2);
         assert_eq!(evicted, 1, "超過 1 件を退避");
         assert_eq!(cache.data.png.len(), 2);
         assert!(cache.get("a").is_none(), "最古 a が退避");
@@ -664,9 +675,9 @@ mod tests {
 
     /// キャッシュの状態を 1 行で組む（`Some` + 指定のキーを挿入）。
     fn state_with(keys: &[&str]) -> IconCacheState {
-        let mut cache = empty_cache_with_cap(4);
+        let mut cache = empty_cache();
         for (i, k) in keys.iter().enumerate() {
-            cache.insert((*k).to_string(), vec![i as u8]);
+            cache.insert((*k).to_string(), vec![i as u8], 4);
         }
         Mutex::new(Some(cache))
     }
@@ -699,10 +710,10 @@ mod tests {
 
     #[test]
     fn enforce_cap_noop_keeps_dirty_unchanged() {
-        let mut cache = empty_cache_with_cap(5);
+        let mut cache = empty_cache();
         cache.data.png.insert("a".into(), vec![1]);
         cache.dirty = false;
-        let evicted = cache.enforce_cap();
+        let evicted = cache.enforce_cap(5);
         assert_eq!(evicted, 0, "cap 以内なら退避なし");
         assert!(
             !cache.dirty,
@@ -712,9 +723,9 @@ mod tests {
 
     #[test]
     fn get_does_not_mutate() {
-        let mut cache = empty_cache_with_cap(3);
-        cache.insert("a".into(), vec![1]);
-        cache.insert("b".into(), vec![2]);
+        let mut cache = empty_cache();
+        cache.insert("a".into(), vec![1], 3);
+        cache.insert("b".into(), vec![2], 3);
         let before: Vec<String> = cache.data.png.keys().cloned().collect();
         let _ = cache.get("a"); // アクセスしても順序・件数は不変
         let _ = cache.get("missing");

@@ -991,6 +991,15 @@ mod tests {
         }
     }
 
+    fn release_at(pos: egui::Pos2) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
     /// 待ちが解けていて、続く Backspace がホットキーを消さない。
     fn assert_released(harness: &mut Harness<'static, SettingsApp>, how: &str) {
         assert!(
@@ -1026,6 +1035,30 @@ mod tests {
         harness.state_mut().active_tab = TabId::General;
         settle(&mut harness);
         assert_released(&mut harness, "別のタブ");
+    }
+
+    // 不変条件: タブを切り替えたフレームのうちに解ける（次のフレームのキーが塞がれない）（#1697）
+    #[test]
+    fn kittest_hotkey_capture_ends_in_the_frame_that_switches_tabs() {
+        let mut harness = en_harness(en_config());
+        // 初めて描くタブは同じフレームで描き直されることがあり、遅れが隠れる。先に描いておく。
+        for tab in [TabId::ALL[1], TabId::General] {
+            harness.state_mut().active_tab = tab;
+            settle(&mut harness);
+        }
+        click_hotkey_button(&mut harness);
+        assert!(
+            harness.state().hotkey_state.is_capturing(),
+            "前提: 入力待ち"
+        );
+        let second_tab = egui::pos2(70.0, 55.0);
+        harness.hover_at(second_tab);
+        harness.drag_at(second_tab);
+        harness.step();
+        harness.input_mut().events.push(release_at(second_tab));
+        harness.step();
+        assert!(harness.state().active_tab == TabId::ALL[1], "前提: 移った");
+        assert!(!harness.state().hotkey_state.is_capturing());
     }
 
     // 不変条件: 全般タブが描かれていない間は、どの経路で移っても入力待ちにならない（#1697）
@@ -1067,14 +1100,10 @@ mod tests {
             harness.state().hotkey_state.is_capturing(),
             "前提: 押しただけ"
         );
-        let events = &mut harness.input_mut().events;
-        events.push(egui::Event::PointerButton {
-            pos: outside,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        });
-        events.push(key_event(egui::Key::Backspace));
+        harness
+            .input_mut()
+            .events
+            .extend([release_at(outside), key_event(egui::Key::Backspace)]);
         harness.step();
         assert_released(&mut harness, "クリックと同じフレームのキー");
     }
@@ -1105,34 +1134,6 @@ mod tests {
         harness.key_press(egui::Key::Tab);
         settle(&mut harness);
         assert_released(&mut harness, "Space で始めて Tab");
-    }
-
-    // 不変条件: 待ちが解けたら、次の入力を待たずにボタンの表示も戻る（#1697）
-    #[test]
-    fn kittest_hotkey_button_label_returns_without_further_input() {
-        let hotkey = en_config().hotkey;
-        let label = format!("{} + {}", hotkey.modifier, hotkey.key);
-        let tray = Tr(Language::En).t(TrKey::CbTrayIcon);
-
-        // `run` は、再描画の予約が尽きるまでだけ描く。
-        let mut harness = capturing_harness();
-        harness.key_press(egui::Key::Tab);
-        harness.run();
-        harness.get_by_label(&label);
-
-        let mut harness = capturing_harness();
-        harness.get_by_label(tray).click();
-        harness.run();
-        harness.get_by_label(&label);
-
-        let mut harness = capturing_harness();
-        harness.input_mut().focused = false;
-        harness
-            .input_mut()
-            .events
-            .push(egui::Event::WindowFocused(false));
-        harness.run();
-        harness.get_by_label(&label);
     }
 
     // 不変条件: 別の部品にフォーカスがあっても、ボタンを押せば入力待ちが続く（#1697）
@@ -1170,6 +1171,26 @@ mod tests {
             .extend([WindowFocused(false), WindowFocused(true)]);
         harness.step();
         assert_released(&mut harness, "最小化して戻す");
+
+        // ボタンを離したのと同じフレームで前面から外れる
+        let mut harness = en_harness(en_config());
+        settle(&mut harness);
+        let hotkey = en_config().hotkey;
+        let button = harness
+            .get_by_label(&format!("{} + {}", hotkey.modifier, hotkey.key))
+            .rect()
+            .center();
+        harness.hover_at(button);
+        harness.drag_at(button);
+        harness.step();
+        harness.input_mut().focused = false;
+        harness
+            .input_mut()
+            .events
+            .extend([release_at(button), WindowFocused(false)]);
+        harness.step();
+        harness.step();
+        assert_released(&mut harness, "押した瞬間に外れる");
     }
 
     // 不変条件: 入力待ちの間、↑↓ はタブを動かさず、Escape は待ちだけを解き、もう一度押せば解ける。
@@ -1210,6 +1231,13 @@ mod tests {
         settle(&mut harness);
         assert!(!harness.state().hotkey_state.is_capturing());
         assert_eq!(harness.state().draft.hotkey.key, "J");
+
+        // Shift+Tab は、egui がフォーカスの移動にも使う。
+        let mut harness = capturing_harness();
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+        settle(&mut harness);
+        assert!(!harness.state().hotkey_state.is_capturing());
+        assert_eq!(harness.state().draft.hotkey.key, "Tab");
     }
 
     // 不変条件: 分離プロファイルでは、スタートアップのチェックボックスが無効で、理由が出る

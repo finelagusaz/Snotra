@@ -54,7 +54,16 @@ pub fn hotkey_input(
         let result = ui.input(capture_hotkey);
 
         match result {
-            CaptureResult::None => {}
+            CaptureResult::None => {
+                // キーを読んだ後に見る。Shift+Tab は、押したフレームで egui がフォーカスも動かすので、
+                // 先に見ると取り込めない。ボタンを押したフレームでは、別の部品がまだフォーカスを持つ。
+                let other_widget_focused = ui
+                    .memory(|m| m.focused())
+                    .is_some_and(|id| id != response.id);
+                if other_widget_focused && !response.clicked() {
+                    state.capturing = false;
+                }
+            }
             CaptureResult::Cancel => {
                 state.capturing = false;
             }
@@ -76,18 +85,15 @@ pub fn hotkey_input(
     changed
 }
 
-/// 操作がボタンから離れたか（外のクリック・別の部品へのキーボードフォーカス・別のウィンドウ）。
+/// ボタンの外がクリックされたか、ウィンドウが前面から外れたか。
 ///
 /// 別のタブへ移ったときは、この部品が描かれないので判定できない（`SettingsApp::ui_impl` が解く）。
 fn moved_away(ui: &egui::Ui, response: &egui::Response) -> bool {
-    let other_widget_focused = ui
-        .memory(|m| m.focused())
-        .is_some_and(|id| id != response.id);
     // 最小化の間は `host.rs` が入力を取り出さないので、元に戻すと、フォーカスの喪失と回復が
     // 同じフレームに届く。`focused` だけでは、この喪失が見えない。
     let window_lost_focus =
         ui.input(|i| !i.focused || i.events.contains(&egui::Event::WindowFocused(false)));
-    response.clicked_elsewhere() || other_widget_focused || window_lost_focus
+    response.clicked_elsewhere() || window_lost_focus
 }
 
 enum CaptureResult {

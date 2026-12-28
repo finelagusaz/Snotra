@@ -1,0 +1,119 @@
+issue #1698 の 1: research.md の反証結果
+
+方法: 読解・grep・main の CI ログ 6 回分（gh）。ビルドとテストは走らせていない。変更したのはこのファイルだけ。
+CI ログの写し: C:/Users/Eoh/AppData/Local/Temp/claude/s/300221344942/scratchpad/ci-<runId>.log
+R = C:/Users/Eoh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f
+
+============================================================
+結論
+============================================================
+壊せた: 事実6（全称の形）、「未解決の疑問: なし」
+壊せなかった: 争点1（指定の連鎖）、争点2、争点3、事実1・2・4・5・7・8、再利用パターン、技術的制約、要約（CIでも成り立つ。ただし所見Cの限定が要る）
+測れなかった: 事実3（手元の秒数。計測禁止）
+争点4「失敗・デッドロックを起こさない」: 壊せなかった
+争点4「ほかのテストの時間を乱さない」: 測れなかった（⚠️ 乱す可能性あり。所見D）
+争点5「CIでも同じ2本が終端を決める」: 壊せなかった（6/6 で冪等の1本が終端）
+争点5「プロファイルが同じ」: 壊せなかった
+争点5「手元の単独の秒数がCIの短縮幅を表す」: 壊せた（所見C）
+
+============================================================
+所見A（壊せた）: 事実6 の一般形は偽
+============================================================
+「rayon の collect::<Vec<_>>() は、par_bridge を通さない並列イテレータでは、元の順序を保つ」には反例がある。
+rayon::iter::walk_tree は par_bridge を使わないが、順序を保証しない。
+根拠: R/rayon-1.12.0/src/iter/walk_tree.rs:468 付近「This function does not guarantee any ordering」
+計画の連鎖には影響しない。「範囲の into_par_iter に filter / filter_map / flat_map_iter / map をつないだ形では保つ」へ限定すればよい。
+偽にする手順: walk_tree.rs の # Ordering 節を読み、順序を保証していると読めるなら、この所見は偽。
+
+============================================================
+所見B（壊せなかった）: 争点1 指定の連鎖の順序
+============================================================
+- RangeInclusive<u32> は end+1 があふれないので Range<u32>(0..0x110000) になる（range_inclusive.rs の convert!）。u32 は indexed_range_impl（range.rs）で、split_at は [start,mid)・[mid,end)。
+- filter_map / flat_map_iter の後は opt_len が None になり、Vec の par_extend は ListVecConsumer の枝へ入る（iter/extend.rs:569-597）。
+- 左右の結果は reducer.reduce(left_result, right_result)（iter/plumbing/mod.rs の bridge の helper）で、ListReducer は left.append(right)（extend.rs:376-380）。最後に先頭から Vec へ append する。
+- 葉の中は逐次の push/extend（flat_map_iter.rs:122-126、filter_map.rs:120-126）。full() は false で、打ち切りは無い。
+盗まれる順に依らず、連結順は木の左右で決まる。
+この判定は rayon 1.12.0 の実装の読解による。Cargo.toml は rayon = "1" なので、版が上がれば読み直しになる。iter/mod.rs の collect の doc コメント（2054 行の直前）を order で引いた範囲には、順序の約束は見つからなかった。opt_len の既定は None（iter/mod.rs:2419-2420）。
+補足: 計画の「冪等性テストは 1 入力の失敗 0〜2 件を返す」も、flat_map_iter で返せば照合用→履歴用の順を保つ。
+偽にする手順: 上の reduce が right.append(left) になる経路、または opt_len が Some になって順序を保たない経路を示す。
+
+============================================================
+所見C（争点5）: 手元の計測は、CIの時間を決めるものの一部しか写していない
+============================================================
+CIの事実（main の 6 回。rust-check の cargo test (snotra-core)）
+  run          finished in / 冪等の次に遅い照合テストの完了 / それ以外で最後の ok（incremental の path_query_reuse…）
+  52289977536  154.4 / 117.0 / 105.6
+  52280212607  157.4 / 120.6 / 108.2
+  52279985351  115.4 /  84.2 /  78.3
+  52129710756  162.1 / 125.2 / 112.7
+  51884869362  114.1 /  84.5 /  78.8
+  51523228136   81.1 /  61.0 /  56.1
+  （秒は「running 907 tests」の行からの経過。finished in はログの値）
+
+壊せなかった部分: 6回すべてで lib の終了は normalize_for_match_is_idempotent_on_every_codepoint の完了。ビルドは 17 秒前後（52289977536）、統合テストと doctest は合わせて約 0.5 秒。したがって「2本が時間を決めている」はCIでも成り立つ。
+
+限定が要る部分:
+(1) 対象2本だけが残る末尾は finished in の約 31%（25〜49秒）。うち冪等1本だけの区間が約 25%（20〜37秒）。残りの約 7 割の間は、他のテストも同じコアを取り合う。短縮幅は、手元の 26/45 秒（空いた16コアの単独計測）や 56.66 秒からは見積もれない。
+(2) 変更後に何が時間を決めるかは research に無い。候補は path_query_reuse_matches_a_fresh_engine_on_every_keystroke（自前の pool_of(4)。search/tests/incremental.rs:338）、composing_pairs（全体プール）、そして総CPU量。
+(3) CIのコア数はログで確認できていない（⚠️ 公開リポジトリの windows-latest は 4 vCPU のはず）。2本は開始の約3秒後から走り、単独ではなく競合下で 約 58〜122 秒 / 79〜159 秒かかっている。
+(4) main の 6 コミットで finished in は 81〜162 秒。近接した 2 コミット（52279985351 と 52280212607、どちらも 907 件）でも 115 秒と 157 秒。前後比較には複数回が要る（事実4のとおり）。⚠️ 同じ run の composing_pairs の完了時刻を対照にすると、ランナーの速さの差を多少は除ける（ただし変更後は composing_pairs も競合相手が変わる）。
+(5) プロファイルは手元とCIとも test（unoptimized + debuginfo）で、[profile.dev]/[profile.test] の上書きは無い。CIは CARGO_INCREMENTAL=0（⚠️ 実行時間への差は小さいと見るが未測定）。
+偽にする手順: ログで、対象2本以外の test が finished in の直前まで ok を出し続けている run を示す。
+
+============================================================
+所見D（争点4）: 壊れるテストは見つからないが、待ちは起こりうる
+============================================================
+壊せなかった:
+- snotra-core の src に recv_timeout・thread::sleep・期限付き待ちは無い。時間を assert するテストは見当たらず、計測テストは #[ignore]（search/tests/performance.rs）。
+- build_global は無い。global_allocator も lib には無い。割り当てを数えるのは別バイナリ（tests/search_allocations.rs）。
+- 新しいジョブはロックを持たず、rayon を再入しないので、デッドロックの経路は見当たらない。
+- 順序やプール幅を検査する検索テストは pool_of の自前プールを使う。
+⚠️ 時間の所見:
+- CIログ 6 回とも、開始 10 秒未満に ok が 690 件出たあと、10 秒から composing_pairs の ok（29〜60 秒）までの ok は 0 件。その直後の 5 秒で 114〜137 件が流れる。現状でも、ほかのテストはこの間まったく進んでいない。
+- 原因は 2 通りありえて、ログだけでは分けられない。(a) libtest の枠（4 と推定）が長いテスト（composing_pairs・対象2本・path_match_sides_agree_on_composing_pairs など）で埋まっている。(b) 枠の1つが、全体プールの空きを待つテストに塞がれている。
+- (b) の機構: rayon-core の find_work は local → steal → injected の順（rayon-core-1.13.0/src/registry.rs:833-842）。分割片が残る間、libtest のスレッドから投げた他のジョブ（composing_pairs の par_bridge、検索や索引構築の rayon::join / par_iter）は後回しになりうる。葉は大きい（rayon の plumbing/mod.rs:260-280）。
+- 変更後は、全体プールを分け合う長いテストが composing_pairs の 1 本から 3 本に増える。失敗にはならないが、短いテストの完了が遅れる可能性はある。
+偽にする手順: run ごとに「10 秒〜composing_pairs の ok」の間の ok 件数を数え、0 でないことを示す。(a)(b) の区別には、その区間に各枠がどのテストを走らせていたかを示すログが要る。
+
+============================================================
+所見E（⚠️）: panic の経路（「未解決の疑問: なし」への反例）
+============================================================
+並列化すると、normalize_for_match の debug_assert!（query.rs の MAX_COMPOSE_ROUNDS の確認）や判定中の panic が rayon の worker で起きる。
+- 伝播する payload は決定的と読める。join は A（左）の panic を優先し、B の完了を待つ（rayon-core-1.13.0/src/join/mod.rs の join_context と join_recover_from_panic）。
+- panic フックの出力は worker ごとに出るので、件数と順序は実行ごとに変わりうる。
+- ⚠️ 未確認: libtest の出力捕捉は spawn 先へ引き継がれる。全体プールを最初に作ったのが別のテストなら、worker の panic 文がそのテストの捕捉バッファへ入って消え、失敗したテストは FAILED とだけ出る可能性がある。rust-src で確かめていない。既存の composing_pairs にも同じ性質はある。
+- 影響する場面: 計画の変異確認のうち、収束回数（MAX_COMPOSE_ROUNDS や停止条件）を壊す変異では、report の一覧ではなく panic になる。「前後で報告が一致」の比較は、panic しない変異を選ぶ必要がある。
+範囲: 影響するのは、並列クロージャの中で起きる panic だけ。最後の assert!(failures.is_empty(), …) は libtest のスレッドで走るので、通常の失敗報告はこの経路を通らない。
+偽にする手順: 2本の中で debug_assert が発火する変異を当て、失敗テストの出力に入力つきの panic 文が出ることを確かめる（本調査では実行していない）。
+
+============================================================
+争点2・事実7（壊せなかった）
+============================================================
+- normalize_for_match / normalize_history_query_key（query.rs:30-37, 317-392）と reference_normalize（682-714）は、const の正規化器と読み取り専用の表だけを使う。
+- icu_normalizer / _data / properties / collections / provider 2.4.0、nucleo-matcher 0.3.1、zerovec、zerotrie、utf8_iter の src に、UnsafeCell・Cell・Atomic・Once・Mutex・RwLock・thread_local・static mut は0件（smallvec は tests.rs のみ）。static は不変の表だけ。
+- search/scoring.rs:83 の thread_local は、この3関数の呼び出し先ではない。
+推移依存の yoke 0.8.4・zerofrom・potential_utf・stable_deref_trait・writeable・litemap・tinystr・icu_locale_core・unicode-segmentation も grep した。該当は yoke の cfg(test) 限定の thread_local（cartable_ptr.rs:48）と、stable_deref_trait の RwLock 型への言及だけで、共有状態は無い。
+範囲外: 標準ライブラリ内部と、上に挙げていない推移依存は読んでいない。
+偽にする手順: 呼び出し先に内部可変性を持つ static を1つ示す。
+
+============================================================
+争点3・事実1・8（壊せなかった）
+============================================================
+- all_codepoint_inputs の使用は query.rs:742 と 759 だけ（定義は 717）。
+- 2本の名前の出現は、定義と query.rs:314-315 の doc だけ（.claude/worktrees 内の古いログを除く）。
+- 「全コードポイントの検知器」という概念語で依存する doc は query.rs:9, 282, 313, 367, 680, 737, 815, 847。いずれも入力の範囲・文脈・判定への依存で、1スレッドであることには依存しない。856 の「逐次だと30秒近く」は composing_pairs 自身の話。
+- formal/*.lean の「-- 対応:」は製品の関数を名指すだけで、この2本や all_codepoint_inputs は対象外（G-formal-links は関数ごとの指紋。scripts/governance/checks/G-formal-links.mjs:169）。
+- ほかの crate や formal 内の「全コードポイント」は、別の自前の検知器を指す。
+探した範囲: 2本の名前と all_codepoint はリポジトリ全体（target・node_modules・.git を除く）。「全コードポイント」は snotra-core/src・docs（design と adr を除く）・SPEC.md・PERFORMANCE.md・snotra-core/CLAUDE.md。「逐次」「1 スレッド」は query.rs・snotra-core/CLAUDE.md・SPEC.md。
+偽にする手順: 1スレッド性（thread_local の共有、実行順など）を前提にする文書か検査を1つ示す。
+
+============================================================
+残りの主張
+============================================================
+事実2（壊せなかった）: 0x110000 − 0x800 = 1,112,064。×5 = 5,560,320。
+事実3（測れなかった）: 秒数は計測禁止。issue の値（25.3 / 41.2 / 55.3、main 03cefe44）とは回もコミットも違う。「単独で26.36秒と45.03秒」は、どちらのテストの値か research に書かれていない。
+事実4（壊せなかった）: 173秒（52289977536）と93秒（51523228136）は step の所要（ビルド込み）と一致。6回では 93〜181 秒。
+事実5（壊せなかった）: snotra-core/Cargo.toml の [dependencies] に rayon。query.rs:857-860 で par_bridge。
+再利用パターン（壊せなかった）: query.rs:861-871。ただしこの形は collect の後に sort_unstable する。そのまま写すと、先頭8件の順が逐次版（コードポイント順）と変わる。
+技術的制約（壊せなかった）: report は件数と先頭8件（query.rs:729-735）。
+未解決の疑問「なし」（壊せた）: CIでの短縮幅と変更後の律速（所見C）、worker の panic 出力（所見E）が残る。

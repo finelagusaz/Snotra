@@ -27,6 +27,7 @@ pub struct OpenerRule {
 /// - `"folder:C:\\workspace"` → Some("C:\\workspace")
 /// - `"ext:.md"` → None
 /// - `"ext:.md:C:\\projects"` → Some("C:\\projects")
+/// - `"ext:.md:\\\\server\\share"` → Some("\\\\server\\share")
 pub fn extract_path_condition(target: &str) -> Option<&str> {
     if let Some(rest) = target.strip_prefix("folder:") {
         if !rest.is_empty() {
@@ -44,14 +45,7 @@ pub fn extract_ext_part(target: &str) -> &str {
         target.starts_with("ext:"),
         "extract_ext_part called on non-ext target: {target}"
     );
-    let after_ext = &target["ext:".len()..];
-    if let Some(path_cond) = extract_path_condition(target) {
-        // パス条件の直前のコロンまでが拡張子部分
-        let path_start = after_ext.len() - path_cond.len() - 1; // -1 for ':'
-        &after_ext[..path_start]
-    } else {
-        after_ext
-    }
+    split_ext_and_path(&target["ext:".len()..]).0
 }
 
 /// パスとフォルダフラグに対してマッチするツール一覧を返す。
@@ -138,7 +132,7 @@ pub fn find_matching_tools<'a>(
 ///
 /// 保存される `target` は読み込みの移行（[`normalize_opener_target`]）で合成済みだが、呼び出し側が
 /// 渡すパスは合成されていない。`rules` も読み込みを通ったものとは限らないので、照合の直前に両辺へ
-/// 当てる。合成は条件を `target` から切り出した**後**に当てる（`extract_ext_part` はバイト長で位置を出す）。
+/// 当てる。
 fn match_key(s: &str) -> String {
     lower_composed(&s.replace('/', "\\"))
 }
@@ -146,23 +140,14 @@ fn match_key(s: &str) -> String {
 /// "ext:" プレフィックスの後の部分から拡張子リストとパス条件を分離する。
 /// 例: "md,txt" → ("md,txt", None)
 /// 例: ".md:C:\\projects" → (".md", Some("C:\\projects"))
-/// ドライブレターパターン `:X:\` or `:X:/` でパス条件の開始を検出する。
+///
+/// 境目は最初の `:` である。Windows のファイル名に `:` は使えず、拡張子には現れないので、パスの形
+/// （ドライブ文字・ネットワークパス）を見分けなくてよい（#1696）。空白だけのパスは条件なしとする。
 fn split_ext_and_path(rest: &str) -> (&str, Option<&str>) {
-    let bytes = rest.as_bytes();
-    for i in 0..bytes.len().saturating_sub(2) {
-        if bytes[i] == b':'
-            && bytes[i + 1].is_ascii_alphabetic()
-            && i + 2 < bytes.len()
-            && (bytes[i + 2] == b':' || bytes[i + 2] == b'\\' || bytes[i + 2] == b'/')
-        {
-            let ext_part = &rest[..i];
-            let path_part = rest[i + 1..].trim();
-            if !path_part.is_empty() {
-                return (ext_part, Some(path_part));
-            }
-        }
+    match rest.split_once(':') {
+        Some((exts, path)) => (exts, Some(path.trim()).filter(|p| !p.is_empty())),
+        None => (rest, None),
     }
-    (rest, None)
 }
 
 fn normalize_opener_target(target: &str) -> String {
@@ -711,6 +696,64 @@ mod tests {
             split_ext_and_path(".md:D:/repos"),
             (".md", Some("D:/repos"))
         );
+    }
+
+    /// 条件つきの拡張子ルールは、書き方によらず同じ綴りへ揃い、2 度目で変わらない（#1696）。
+    #[test]
+    fn normalize_opener_target_ext_accepts_any_path_form() {
+        for (raw, expected) in [
+            (r"ext:md:\\srv\share", r"ext:.md:\\srv\share"),
+            (r"ext:txt,md:\\Srv\Share\", r"ext:.md,.txt:\\srv\share"),
+            ("ext:md://srv/share", r"ext:.md:\\srv\share"),
+            // パスの中のカンマは拡張子の区切りではない
+            (r"ext:md:\\srv\a,b", r"ext:.md:\\srv\a,b"),
+            (r"ext:md: C:\a", r"ext:.md:c:\a"),
+            // 空のパスと区切りだけのパスは、`folder:` と同じく条件なしになる
+            ("ext:md:", "ext:.md"),
+            ("ext:md:  ", "ext:.md"),
+            (r"ext:md:\", "ext:.md"),
+        ] {
+            let once = normalize_opener_target(raw);
+            assert_eq!(once, expected, "{raw}");
+            assert_eq!(normalize_opener_target(&once), once, "2 度目: {raw}");
+        }
+    }
+
+    /// ネットワークパスの条件は、その共有の下の、並べた拡張子のすべてに効き、ほかには効かない（#1696）。
+    /// 正規化を通す前の綴りでも同じである。
+    #[test]
+    fn find_matching_tools_ext_with_network_path_condition() {
+        let raw = [make_rule(r"ext:txt,md:\\srv\share", &[("T", "t.exe", "")])];
+        for rules in [normalize_openers(&raw), raw.to_vec()] {
+            let hit = |path: &str| !find_matching_tools(path, false, &rules).is_empty();
+            assert!(hit(r"\\srv\share\a.md"), "{rules:?}");
+            assert!(hit(r"\\SRV\share\dir\a.txt"), "{rules:?}");
+            assert!(!hit(r"\\srv\share\a.png"), "対象外の拡張子: {rules:?}");
+            assert!(!hit(r"\\srv\share2\a.md"), "別の共有: {rules:?}");
+            assert!(!hit(r"C:\a.md"), "共有の外: {rules:?}");
+            assert!(!hit(r"C:\a.txt"), "共有の外: {rules:?}");
+        }
+    }
+
+    /// 設定画面は、分けた 2 つを欄へ入れ、`ext:<拡張子>:<パス>` に組み直して保存する。
+    #[test]
+    fn ext_part_and_path_condition_rebuild_the_target() {
+        for target in [
+            r"ext:.md,.txt:\\srv\share",
+            r"ext:.md:c:\a",
+            r"ext:.md:\\srv\a,b",
+        ] {
+            let ext = extract_ext_part(target);
+            let path = extract_path_condition(target).unwrap();
+            assert!(!ext.contains(':'), "{target} → {ext}");
+            assert_eq!(format!("ext:{ext}:{path}"), target);
+        }
+        // パスの前後の空白は、拡張子の側の切り出しに影響しない
+        let spaced = r"ext:md: \\srv\share ";
+        assert_eq!(extract_ext_part(spaced), "md");
+        assert_eq!(extract_path_condition(spaced), Some(r"\\srv\share"));
+        assert_eq!(extract_ext_part("ext:md:"), "md");
+        assert_eq!(extract_path_condition("ext:md:"), None);
     }
 
     #[test]

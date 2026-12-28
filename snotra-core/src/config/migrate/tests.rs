@@ -494,6 +494,44 @@ fn normalize_openers_composes_and_merges_rules_saved_before_composition() {
     assert!(!config.normalize_openers());
 }
 
+/// #1696 より前の版が保存した、ネットワークパスを条件に持つ拡張子ルールの読み方。綴りはどれも旧版が
+/// 書いたものである。並べ替えで崩れた綴りは元の意図へ戻さないが、ルールは失わず、読むたびに変わりもしない。
+#[test]
+fn normalize_openers_reads_network_path_conditions_saved_before_1696() {
+    for (saved, expected, on_share, elsewhere) in [
+        (r"ext:.md:\\srv\share", r"ext:.md:\\srv\share", true, false),
+        (
+            r"ext:.md,.txt:\\srv\share",
+            r"ext:.md,.txt:\\srv\share",
+            true,
+            false,
+        ),
+        ("ext:.md://srv/share", r"ext:.md:\\srv\share", true, false),
+        (
+            r"ext:.md:\\srv\share,.txt",
+            r"ext:.md:\\srv\share,.txt",
+            false,
+            false,
+        ),
+    ] {
+        let toml = format!(
+            "[[openers]]\ntarget = '{saved}'\n[[openers.tools]]\nname = 'A'\nexe = 'a.exe'\n"
+        );
+        let mut config: Config = toml::from_str(&toml).unwrap();
+        config.apply_migrations();
+        assert_eq!(config.openers.len(), 1, "{saved}");
+        assert_eq!(config.openers[0].target, expected, "{saved}");
+        assert_eq!(config.openers[0].tools.len(), 1, "{saved}");
+        let hit = |path: &str| {
+            !crate::opener::find_matching_tools(path, false, &config.openers).is_empty()
+        };
+        assert_eq!(hit(r"\\srv\share\a.md"), on_share, "{saved}");
+        assert_eq!(hit(r"C:\a.md"), elsewhere, "{saved}");
+        assert_eq!(hit(r"C:\a.txt"), elsewhere, "{saved}");
+        assert!(!config.normalize_openers(), "2 度目で変わった: {saved}");
+    }
+}
+
 #[test]
 fn normalize_openers_returns_false_when_multiple_already_sorted() {
     let mut config = Config {

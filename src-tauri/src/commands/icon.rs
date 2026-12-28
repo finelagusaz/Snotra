@@ -300,6 +300,23 @@ mod tests {
         );
     }
 
+    /// 抽出の結果は、要求の順だけでパスと対になる。取り違えると、別のファイルのアイコンが行に出る。
+    #[test]
+    fn each_miss_gets_its_own_extraction() {
+        let state = state_with_limit(1, true);
+        let (icons, _) = loaded_cache(1);
+
+        let got = load_icon_pngs_with(&state, &icons, paths(&["a", "k0", "b"]), |p| {
+            Ok(p.as_bytes().to_vec())
+        });
+
+        let own = |key: &str| {
+            let png = IconOutcome::Png(key.as_bytes().to_vec());
+            (key.to_string(), png)
+        };
+        assert_eq!(got, [own("a"), cached("k0"), own("b")]);
+    }
+
     /// 抽出したものは、次の取得で抽出せずに返せ、`icons.bin` への保存も要求する。
     #[test]
     fn extracted_icon_is_cached_and_requests_a_save() {

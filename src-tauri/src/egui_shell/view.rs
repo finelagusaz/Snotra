@@ -23,8 +23,8 @@
 //! （`CentralPanel` / `egui::Window` 等）が 1 つも無く、書いても誰も読まない
 //! （#802）。**揃えるために書き足さないこと**——ただし
 //! **`snotra-settings` には当てはまらない**（あちらは `CentralPanel` を使うので実消費者が在り、
-//! `ctx.set_visuals` こそが正しい API である。`src-tauri/clippy.toml` の禁止が crate スコープに
-//! 閉じているのも同じ理由）。
+//! 最初のフレームより前に `ctx` の style へ書くのが正しい。`src-tauri/clippy.toml` の禁止が
+//! crate スコープに閉じているのも同じ理由）。
 //!
 //! **style を経由する 3 値（`extreme_bg_color` / `selection.bg_fill` / `weak_text_color`）と
 //! 背景色は、どちらも同じフレームに届く**（#751・経路は別）。背景色は

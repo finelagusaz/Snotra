@@ -14,7 +14,13 @@ use crate::style::{
 };
 use crate::tabs;
 
-fn apply_win11_theme(ctx: &egui::Context) {
+/// 設定画面の配色を `ctx` に登録する。OS のテーマがライトでもダークでも、同じ配色で描く。
+///
+/// **`set_visuals` ではなく `all_styles_mut` で、明暗両方の style に書く。** `set_visuals` が
+/// 書くのは、呼んだ時点のテーマの style だけである。`run()` がこれを呼ぶのは最初のフレームより前で、
+/// egui はまだ OS のテーマを知らず、ダークとみなす。OS がライトなら、最初のフレームで書いていない
+/// 側へ切り替わり、配色が消える（#1690）。
+pub(crate) fn apply_win11_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::light();
 
     // Panel backgrounds
@@ -41,14 +47,15 @@ fn apply_win11_theme(ctx: &egui::Context) {
     visuals.widgets.active.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
     visuals.widgets.active.corner_radius = CornerRadius::same(4);
 
-    // Selection color (accent)
-    visuals.selection.bg_fill = ACCENT.gamma_multiply(0.3);
+    // Selection color (accent)。選択中の項目は、この地の上に下の `stroke` の色で文字を描く。
+    // 地を濃くすると文字が読めなくなる（下限は `selected_item_text_is_readable`）。
+    visuals.selection.bg_fill = ACCENT.gamma_multiply(0.1);
     visuals.selection.stroke = Stroke::new(1.0, ACCENT);
 
     // Hyperlink color
     visuals.hyperlink_color = ACCENT;
 
-    ctx.set_visuals(visuals);
+    ctx.all_styles_mut(|style| style.visuals = visuals.clone());
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2023,5 +2030,70 @@ mod tests {
             config_error_message(&ConfigError::MigemoMinCharsZero, &tr_en()),
             "Migemo min chars must be at least 1"
         );
+    }
+
+    /// 新しい `Context` に配色を当て、`system_themes` の順に OS のテーマを流して、各フレームの
+    /// `Ui` が見る配色を返す。
+    ///
+    /// **`egui_kittest` の `Harness` を使わない**——テーマを `Dark` に固定するので、OS のテーマを
+    /// 流しても切り替わらず、片方の style にだけ書く形でも緑になる。
+    fn visuals_under(system_themes: &[Option<egui::Theme>]) -> Vec<egui::Visuals> {
+        let ctx = egui::Context::default();
+        apply_win11_theme(&ctx);
+        system_themes
+            .iter()
+            .map(|&system_theme| {
+                let input = egui::RawInput {
+                    system_theme,
+                    ..Default::default()
+                };
+                let mut seen = None;
+                let mut output = ctx.run_ui(input, |ui| seen = Some(ui.visuals().clone()));
+                output.textures_delta.clear();
+                seen.expect("1 フレーム描いた")
+            })
+            .collect()
+    }
+
+    /// 配色は、OS のテーマがどちらでも最初のフレームから効き、途中で変わっても変わらない（#1690）。
+    #[test]
+    fn win11_theme_applies_under_either_system_theme() {
+        use egui::Theme::{Dark, Light};
+        for order in [
+            [None, Some(Light), Some(Dark)],
+            [Some(Light), Some(Dark), Some(Light)],
+            [Some(Dark), Some(Light), Some(Dark)],
+        ] {
+            let frames = visuals_under(&order);
+            for (visuals, theme) in frames.iter().zip(order) {
+                assert_eq!(
+                    visuals.panel_fill, CONTENT_BG,
+                    "背景: {theme:?} / {order:?}"
+                );
+                assert_eq!(
+                    visuals.hyperlink_color, ACCENT,
+                    "リンク: {theme:?} / {order:?}"
+                );
+                assert_eq!(
+                    visuals.widgets.inactive.bg_fill, WIDGET_BG,
+                    "部品の地: {theme:?} / {order:?}"
+                );
+                assert_eq!(visuals, &frames[0], "ほかの色: {theme:?} / {order:?}");
+            }
+        }
+    }
+
+    /// 選択中の項目（サブタブ・一覧）の文字が、地の上で読める（WCAG 1.4.3 の 4.5:1）。
+    #[test]
+    fn selected_item_text_is_readable() {
+        let visuals = &visuals_under(&[None])[0];
+        let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
+        let under = CONTENT_BG.blend(visuals.selection.bg_fill);
+        let ratio = snotra_core::config::contrast::contrast_ratio(
+            rgb(visuals.selection.stroke.color),
+            rgb(under),
+        );
+        assert!(ratio >= 4.5, "比 {ratio:.2}");
+        assert_ne!(under, CONTENT_BG, "選択の地が背景と同じ色になっている");
     }
 }

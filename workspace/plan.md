@@ -19,6 +19,8 @@
 - `snotra-settings/src/tabs/visual.rs`
   - `theme_card`: 地と同じ状態（選択中・ホバー・それ以外）の枠線を、`visuals` から取って描く
   - テスト: 選んでいないカードに `WIDGET_BORDER` の枠が、選択中のカードに `ACCENT` の枠が描かれる
+- `src-tauri/src/egui_shell/view.rs`: `//!` の「設定画面では `ctx.set_visuals` が正しい API」が偽になるので直す（コードは変えない）
+- `snotra-settings/CLAUDE.md`: 配色のテストの書き方を、テスト方針の例外に足す
 
 `SPEC.md` は変えない（設定画面の配色と OS のテーマの関係を定めた記述が無く、挙動を配色の意図に合わせる修正である）。
 
@@ -37,17 +39,23 @@
 
 ### フェーズ 1: テスト（Red）
 
-- [ ] テストを足し、いまの `set_visuals` で assert が赤になることを確かめる
+- [x] テストを足し、いまの `set_visuals` で assert が赤になることを確かめる
 
 ### フェーズ 2: 実装（Green）
 
-- [ ] `apply_win11_theme` を両方の style に書く形にする
-- [ ] 選択の地を薄くし、テーマカードに枠線を描く
+- [x] `apply_win11_theme` を両方の style に書く形にする
+- [x] 選択の地を薄くし、テーマカードに枠線を描く
 
 ### フェーズ 3: 検証
 
-- [ ] `cargo test -p snotra-settings` と clippy を通す
-- [ ] カテゴリ D: 分離プロファイルで設定画面を起動し、ライトの実機で、背景・リンク・チェックボックスの色を直す前と比べる
+- [x] `cargo test -p snotra-settings` と clippy を通す
+- [x] カテゴリ D: 分離プロファイルで設定画面を起動し、ライトの実機で、背景・リンク・チェックボックスの色を直す前と比べる
+- [x] 文書の追随（`view.rs` の `//!`・`snotra-settings/CLAUDE.md`）
+
+実行の記録:
+
+- Red: 3 件とも assert で赤（選択中の文字の比 3.43・ライトで背景 248・カードの枠なし）→ Green 104 件
+- カテゴリ D: ライトの実機で前後を撮り比べた。配色が当たり、4 枚のカードの輪郭とサブタブの文字が見える。入力欄の選択範囲は薄い青だが見分けられる
 
 ## テスト方針
 

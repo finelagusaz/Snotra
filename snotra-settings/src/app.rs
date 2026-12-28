@@ -47,8 +47,8 @@ pub(crate) fn apply_win11_theme(ctx: &egui::Context) {
     visuals.widgets.active.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
     visuals.widgets.active.corner_radius = CornerRadius::same(4);
 
-    // Selection color (accent)。選択中の項目は、この地の上に下の `stroke` の色で文字を描く。
-    // 地を濃くすると文字が読めなくなる（下限は `selected_item_text_is_readable`）。
+    // 選択の色。選択中の項目は、この塗りの上に下の `stroke` の色で文字を描く。塗りを濃くすると
+    // 文字とのコントラスト比が下がる（比の下限は `selected_item_text_is_readable`）。
     visuals.selection.bg_fill = ACCENT.gamma_multiply(0.1);
     visuals.selection.stroke = Stroke::new(1.0, ACCENT);
 
@@ -2035,8 +2035,8 @@ mod tests {
     /// 新しい `Context` に配色を当て、`system_themes` の順に OS のテーマを流して、各フレームの
     /// `Ui` が見る配色を返す。
     ///
-    /// **`egui_kittest` の `Harness` を使わない**——テーマを `Dark` に固定するので、OS のテーマを
-    /// 流しても切り替わらず、片方の style にだけ書く形でも緑になる。
+    /// **`egui_kittest` の `Harness` を既定のまま使わない**——テーマを `Dark` に固定するので、OS の
+    /// テーマを流しても切り替わらず、片方の style にだけ書く形でも緑になる。
     fn visuals_under(system_themes: &[Option<egui::Theme>]) -> Vec<egui::Visuals> {
         let ctx = egui::Context::default();
         apply_win11_theme(&ctx);
@@ -2076,14 +2076,14 @@ mod tests {
                 );
                 assert_eq!(
                     visuals.widgets.inactive.bg_fill, WIDGET_BG,
-                    "部品の地: {theme:?} / {order:?}"
+                    "ウィジェットの塗り: {theme:?} / {order:?}"
                 );
                 assert_eq!(visuals, &frames[0], "ほかの色: {theme:?} / {order:?}");
             }
         }
     }
 
-    /// 選択中の項目（サブタブ・一覧）の文字が、地の上で読める（WCAG 1.4.3 の 4.5:1）。
+    /// 選択中の項目（サブタブ・一覧）の文字が、選択の塗りの上で読める（WCAG 1.4.3 の 4.5:1）。
     #[test]
     fn selected_item_text_is_readable() {
         let visuals = &visuals_under(&[None])[0];
@@ -2094,6 +2094,6 @@ mod tests {
             rgb(under),
         );
         assert!(ratio >= 4.5, "比 {ratio:.2}");
-        assert_ne!(under, CONTENT_BG, "選択の地が背景と同じ色になっている");
+        assert_ne!(under, CONTENT_BG, "選択の塗りが背景と同じ色になっている");
     }
 }

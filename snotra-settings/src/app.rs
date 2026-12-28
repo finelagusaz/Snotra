@@ -552,8 +552,8 @@ impl SettingsApp {
                     if self.active_tab != TabId::Backup {
                         // 明示 id でアクションボタン群の auto-id を status ラベルの有無から独立させる。
                         // status ラベルが dirty の切り替わりで出現/消失すると前置ウィジェット数が変わり、
-                        // 明示 id がないと RTL（矩形固定）のボタン auto-id がフレーム間で変化して egui の
-                        // `warn_if_rect_changes_id`（debug 限定の赤枠）が発火する。`push_id`/`id_salt`
+                        // 明示 id がないと RTL（矩形固定）のボタン auto-id がフレーム間で変化する（egui の
+                        // `warn_if_rect_changes_id` が見つける形）。`push_id`/`id_salt`
                         // （`IdSource::Child`）は unique_id に親カウンタを混ぜるため解消できず、
                         // `UiBuilder::scope_id`（`IdSource::Explicit`）のみがカウンタ混入を断つ（#456）。
                         // `with_layout` は `scope_builder(UiBuilder::new().layout(..), ..)` の薄いラッパ
@@ -1761,33 +1761,75 @@ mod tests {
         );
     }
 
-    // 不変条件: 「破棄」クリックの遷移フレームで egui の id 不安定性警告
-    // （`warn_if_rect_changes_id` = 赤枠 2px, debug 限定）が出ないこと（#456）。
+    /// 同じ矩形のウィジェットの id がフレーム間で変わったら、egui に赤枠を描かせる（#456）。
+    ///
+    /// egui の既定では描かれない（#1689）。`Style::debug` は `debug_assertions` のときだけある。
+    #[cfg(debug_assertions)]
+    fn enable_id_change_warning(ctx: &egui::Context) {
+        ctx.all_styles_mut(|style| style.debug.warn_if_rect_changes_id = true);
+    }
+
+    /// 直前のフレームで egui が描いた警告の赤枠の数。
+    ///
+    /// `warn_if_rect_changes_id` は `Color32::RED` を直に使う。ID の重複の警告（`check_for_id_clash`）の
+    /// 枠も `error_fg_color`（既定で同じ赤）なので、あわせて数える。
+    #[cfg(debug_assertions)]
+    fn red_error_rects<S>(harness: &Harness<'_, S>) -> usize {
+        harness
+            .output()
+            .shapes
+            .iter()
+            .filter(|cs| {
+                matches!(&cs.shape, egui::Shape::Rect(r) if r.stroke.color == egui::Color32::RED)
+            })
+            .count()
+    }
+
+    // `red_error_rects` が 0 件を返すことを根拠にするテストの対照。egui の既定・判定・枠の色が変わって
+    // 警告が見えなくなると、そのテストは緑のまま何も見なくなる（#1689）。
+    #[cfg(debug_assertions)]
+    #[test]
+    fn kittest_shifted_widget_id_draws_red_rect() {
+        let mut h = Harness::builder().build_ui_state(
+            |ui, show_prefix: &mut bool| {
+                ui.horizontal(|ui| {
+                    if *show_prefix {
+                        ui.label("prefix");
+                        ui.separator();
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let _ = ui.button("action");
+                    });
+                });
+            },
+            true,
+        );
+        enable_id_change_warning(&h.ctx);
+        h.step();
+        assert_eq!(red_error_rects(&h), 0, "a stable frame must not warn");
+
+        *h.state_mut() = false;
+        h.step();
+        assert!(
+            red_error_rects(&h) > 0,
+            "egui must draw the warning when a widget id shifts in place"
+        );
+    }
+
+    // 不変条件: 「破棄」クリックの遷移フレームで、ボタンの id が変わらないこと（#456）。
     //
     // 破棄で dirty が解消するとフッターの status ラベル（「未保存の変更があります」）が消え、
     // 前置ウィジェット数が変わる。アクションボタン群を RTL（右寄せ・矩形固定）で並べているため、
     // 明示 id を与えないと配下ボタンの auto-id がフレーム間で変化し「同矩形・別 id」警告が出る。
     // ボタン群コンテナの明示 id（`UiBuilder::scope_id`）がこれを防ぐことを保証する。
     //
-    // 検出マーカー: `warn_if_rect_changes_id` は赤 2px 枠を `Color32::RED`（egui context.rs で
-    // ハードコード）で描く。`check_for_id_clash`（ID 重複）の 1px 枠は `error_fg_color`（既定で
-    // 同じ赤）のため、`== Color32::RED` フィルタで両方の回帰を捕捉できる。
     // `.click()` は press+release を 1 step 内で処理し過渡フレームを潰すため、
     // ポインタイベントを `_step` 単位で個別に送り、各フレームで警告矩形 0 件を確認する。
+    #[cfg(debug_assertions)]
     #[test]
     fn kittest_discard_no_rect_id_instability_warning() {
-        fn red_error_rects(harness: &Harness<'static, SettingsApp>) -> usize {
-            harness
-                .output()
-                .shapes
-                .iter()
-                .filter(|cs| {
-                    matches!(&cs.shape, egui::Shape::Rect(r) if r.stroke.color == egui::Color32::RED)
-                })
-                .count()
-        }
-
         let mut h = en_harness(en_config());
+        enable_id_change_warning(&h.ctx);
         h.set_size(egui::vec2(760.0, 560.0));
 
         // dirty 化（status ラベルが出る = フッターの前置ウィジェットが増える）

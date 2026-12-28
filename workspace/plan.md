@@ -45,16 +45,16 @@
 
 ### フェーズ 1: テスト（Red）
 
-- [ ] 対照のテストを足し、赤枠が出ずに落ちることを確かめる
+- [x] 対照のテストを足し、赤枠が出ずに落ちることを確かめる
 
 ### フェーズ 2: 実装（Green）
 
-- [ ] 警告を有効にする補助を足し、2 本のテストから呼ぶ
-- [ ] コメントと `snotra-settings/CLAUDE.md` を直す
+- [x] 警告を有効にする補助を足し、2 本のテストから呼ぶ
+- [x] コメントと `snotra-settings/CLAUDE.md` を直す
 
 ### フェーズ 3: 検証
 
-- [ ] `docs/build-commands.md`「変更後の検証チェックリスト」の A（snotra-settings）と、release のコンパイルを確かめる
+- [x] `docs/build-commands.md`「変更後の検証チェックリスト」の A（snotra-settings）と、release のコンパイルを確かめる
 
 ## 未確定（実装前に潰す）
 

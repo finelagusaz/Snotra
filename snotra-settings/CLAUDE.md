@@ -40,11 +40,12 @@ egui ベースの設定・about バイナリ crate。本体（`src-tauri`）と�
 
 ### ウィジェット id のフレーム間安定性（`warn_if_rect_changes_id`）
 
-**条件付きの前置ウィジェットは、後続の auto-id ウィジェットの id をフレーム間で不安定にする**。egui は「同じ矩形位置のウィジェットがパス間で別 id を持つ」と debug 限定の警告 `warn_if_rect_changes_id`（赤の 2px 枠。色は `Color32::RED` のハードコード。🔥 テキストと 1px 枠[`error_fg_color`]を描く `check_for_id_clash`＝**ID 重複**とは別物。既定ではどちらも赤）を出す。
+**条件付きの前置ウィジェットは、後続の auto-id ウィジェットの id をフレーム間で不安定にする**。egui には「同じ矩形位置のウィジェットがパス間で別 id を持つ」ことを赤枠で示す警告 `warn_if_rect_changes_id`（赤の 2px 枠。色は `Color32::RED` のハードコード。🔥 テキストと 1px 枠[`error_fg_color`]を描く `check_for_id_clash`＝**ID 重複**とは別物。既定の色はどちらも赤）がある。**debug ビルドでも既定では出ない**（egui 0.37.0。release には設定の口も無い）ので、設定画面を目で見ても気づけない。
 
-- 例えば、出現/消失する前置ウィジェットの後ろに RTL（右寄せ・矩形固定）のウィジェットを置いた構成で発火する（矩形は同じまま id だけが変わる）。debug 限定（`cfg!(debug_assertions)`）で release 不可視（#456）。
+- 例えば、出現/消失する前置ウィジェットの後ろに RTL（右寄せ・矩形固定）のウィジェットを置いた構成で発火する（矩形は同じまま id だけが変わる・#456）。
+- **製品の debug ビルドでは有効にしない。** インデックスのサブタブの切り替え（スクロール位置を分けるための `push_id`）や、一覧の絞り込みのような正常な操作でも赤枠が出る（#1689 で実測）。
 - **id を安定させるときは `UiBuilder::new().scope_id(Id::unique(...))`（`IdSource::Explicit`。egui 0.36 までの名前は `.id(Id::new(...))`）でコンテナに明示 id を与える**——`push_id` / `id_salt` では直らない。`IdSource::Child` は `unique_id = stable_id.with(next_auto_id_salt)` と**親の auto カウンタを混ぜる**ため、前置ウィジェット数の変化が依然 id に流入する。明示 id はこのカウンタ混入を断ち、配下 auto-id が安定する。`with_layout(layout, f)` は `scope_builder(UiBuilder::new().layout(layout), f)` の薄いラッパなので、`.scope_id()` を足すだけでレイアウト・挙動は不変。
-- **この id 不安定性は egui_kittest で headless 再現し、回帰テストで固定する**: `.click()` は press+release を 1 step 内で処理し過渡フレームを潰すため、ポインタイベントを `_step` 単位で個別に送り、各フレームの `output().shapes` に `Color32::RED` の rect_stroke が出ないことを検証する（`kittest_discard_no_rect_id_instability_warning`）。**適用範囲**: この赤枠検出は `check_for_id_clash`（ID 重複）の回帰も同時に捕捉する。
+- **この id 不安定性は egui_kittest で headless 再現し、回帰テストで固定する**: `.click()` は press+release を 1 step 内で処理し過渡フレームを潰すため、ポインタイベントを `_step` 単位で個別に送り、各フレームの `output().shapes` に `Color32::RED` の rect_stroke が出ないことを検証する（`kittest_discard_no_rect_id_instability_warning`）。警告はテストが自分で有効にする（`enable_id_change_warning`）。忘れると、数えても必ず 0 件になり、緑のまま何も見ない（#1689）。**適用範囲**: この赤枠検出は `check_for_id_clash`（ID 重複）の回帰も同時に捕捉する。
 
 ### Win キーの制限
 

@@ -1,0 +1,130 @@
+反証レビュー: workspace/research.md（issue #1696）
+対象: fix/opener-unc-condition / HEAD = origin/main = 03cefe44
+方法: 読解と grep のみ。ビルド・テスト未実行。下の挙動はすべてコードを手でたどった結果（issue の表の実測とは区別する）。
+「変更後」= issue / plan.md の案（最初の ':' で分ける。パスが空ならパス条件なし）。実装はまだ無いので案からの推定。
+
+================ 壊せた項目 ================
+
+[B1] 事実 8・争点 4「順序が崩れていない保存済みの綴りは、読むだけで正しく効く」→ 偽
+ 根拠: opener.rs:186-189（パスと認識しない全体を ',' で分けて lower_composed）、
+       config/paths.rs:61-79（各要素を trim → 先頭の '.' を除去 → '.' を付ける → 空を捨てる → sort・dedup）。
+ 共有パスに ',' があると（Windows のフォルダ名では合法）、順序が入力のままでもパスが加工される。
+ a) ext:md:\\srv\x,zz    → 保存 ext:.md:\\srv\x,.zz
+    順序は崩れていないが、パスに '.' が混入。変更後の条件は \\srv\x,.zz で、x,zz には当たらない。
+ b) ext:md:\\srv\a,b     → 保存 ext:.b,.md:\\srv\a（並べ替えで断片が前へ出る）
+    変更後: 拡張子 .b,.md・条件 \\srv\a。「直らない（効かない）」ではなく、別のフォルダ \\srv\a の下で
+    .md と、入力していない .b に効き始める。
+ c) ext:md:\\srv\my, docs → 保存 ext:.docs,.md:\\srv\my
+    変更後: \\srv\my の下の .docs と .md に効く。
+ ドライブのパスではカンマは今も保たれる（ext:md:C:\a,b は ":C:" で先に分かれる）。
+ 影響: issue の「崩れた綴りは効かないまま、入れ直してもらう」は b/c を数えていない。
+ 偽にする手順: normalize_openers に a〜c を与えて target が上と違うこと、または変更後の
+ find_matching_tools が b で \\srv\a\f.md に当たらないことを示す。
+
+[B2] 争点 2「最初の ':' で分けても、効いている target の挙動は変わらない」→ 全称としては偽
+ 根拠: opener.rs:150-166（今は ':' の直後がドライブ形の位置でしか分けない。他の ':' は拡張子側に残り、
+       残りの要素は効き続ける）。
+ a) 入力 ext:a:b,md:C:\x → 保存 ext:.a:b,.md:c:\x
+    今: c:\x の下の .md に効く。変更後: 拡張子 .a・条件 b,.md:c:\x → 全部効かない。
+ b) 入力 ext:md:txt,log（区切りの打ち間違い・パス欄は空）→ 保存 ext:.log,.md:txt
+    今: .log は全域で効く。変更後: 条件 "txt" → .log も効かない。
+ 事実 4 の「ファイル名に ':' は使えない」は実ファイルについてで、ユーザーが打つ欄は ':' を受け付ける
+ （snotra-settings/src/tabs/opener.rs:339-358 は検査せず連結。config/validate.rs に opener の検査は見当たらない）。
+ issue / plan の受け入れ条件「ドライブ文字のパス条件・パス条件なしの挙動は変わらない」も a/b で破れる。
+ 現実味は低い（打ち間違いが前提）。
+ 偽にする手順: a/b を今の find_matching_tools に与え、今も効いていないことを示す。
+
+[B3] 争点 3「ext:md: はどこでも効かず、条件なしになっても困る経路は無い」→ 後半は偽
+ 前半は真（保存形 ext:.md:。ファイル名の拡張子に ':' は無い）。
+ 根拠: opener.rs:221-222（同じ target は束ねてツールを定義順に連結）、:232（安定ソート）、
+       config/io.rs:70-71（読み込みで変われば書き戻す）、launch.rs:109-110 と activation.rs:148-149
+       （先頭ツールで起動）。
+ 経路: [ext:md: → ツール A]、[ext:md → ツール B] の順で定義されていると、今は md は B で開く。
+ 変更後は ext:.md の 1 ルール [A, B] になり、Enter の既定が A に変わる。config.toml も書き換わる（戻せない）。
+ 死んでいたルールが後ろにあっても、Shift+Enter が直接起動から選択メニューに変わる（SPEC.md:920-922）。
+ 発生源: 手編集、または設定画面の拡張子欄に末尾 ':' を入れてパス欄を空にする（パス欄が空なら ':' は
+ 付かない・tabs/opener.rs:352-353）。
+ SPEC 18.2（:911「同じルールは 1 つに束ね…」）には沿う。仕様違反ではなく挙動変化。
+ 偽にする手順: 上の 2 ルールで変更後の normalize_openers が 2 ルールのままになることを示す。
+
+[B4] issue・research・plan が挙げていない同型: 区切り文字だけのパス（ext:md:\ や ext:md:/）→ 全域で有効化
+ 根拠: paths.rs:52-59（"\" は trim_end_matches で ""）、opener.rs:192-193（空ならパス条件なしへ）。
+ 今: ext:.md:\ として保存され、どこでも効かない。変更後: 読むだけで ext:.md（全域）になり、B3 の併合も起きる。
+ ext:md:\\ も同じ。folder:\ → folder（opener.rs:978 でテスト済み）とは揃うが、「効く範囲が広がる入力」。
+ plan.md が決めているのはパス空（空白のみ）の場合だけで、区切りだけの場合は書いていない。
+ 偽にする手順: 変更後の normalize_opener_target("ext:md:\\") が "ext:.md" 以外になることを示す。
+
+[B5] research「未解決の疑問: なし（崩れた設定は裁定済み）」→ 裁定の母集団が B1・B3・B4 を含まない
+ 根拠: workspace/plan.md「未確定」の問いは「順序の崩れた設定」について移行を置かないかだけ。
+       カンマ入りの共有パス（B1 b/c は別の場所で有効になる）、併合（B3）、区切りだけのパス（B4）は出てこない。
+ 同じ plan の「テスト方針」は「崩れた綴りは…共有の下にもほかの場所にも効かない（いまの扱いを固定する）」と
+ 書くが、「いまの扱い」ではない: 今の ext:.md:\\srv\share,.txt は .txt が全域で効く（issue の表 3 行目）。
+ 変更後に効かなくなるのであり、固定ではなく変化。また「ほかの場所にも効かない」は b の形
+ （ext:.b,.md:\\srv\a）では \\srv\a の下で効くので、崩れた綴り一般には言えない。
+ 偽にする手順: plan / 裁定の文面にカンマ入りパス・併合・区切りだけのパスの扱いがあることを示す。
+
+================ 壊せなかった項目 ================
+
+[要約] UNC 条件で「どこでも効かない／一部が条件なしで効く」、SPEC 18.2 に合わせるバグ修正: 同意
+  （壊れ方がきれいに 2 通りの直り方に分かれない点は B1）。
+  偽にする手順: UNC 条件が今の split_ext_and_path でパスと認識される入力を示す。
+[事実 1] opener.rs:152-163 のとおり。\\srv・//srv は当たらない。\\?\C:\x も今は当たらない。
+  偽にする手順: ':' の直後が '\\' の位置で条件が真になることを示す。
+[事実 2 / 争点 1] 製品の呼び手は opener.rs:36 と :186 だけ（private。テスト :697-714 も直接呼ぶ）。
+  .openers / .target の読み手を src-tauri・settings・egui 2 crate で grep した範囲では、target の中身を
+  読むのは find_matching_tools と extract_* の呼び出し、接頭辞 "ext:" の判定（tabs/opener.rs:59・:407、
+  :405 は "folder:"）、丸ごとの比較（:176・:368・:377・:389、format_target_label の "folder"）だけ。
+  ':' で自前分解する箇所は見当たらない。
+  偽にする手順: target を split / find する別の製品コードを出す。
+[事実 3] opener.rs:186-198。issue の表 2・3 行目の出力は手でたどって一致。
+  偽にする手順: 2 行目・3 行目の入力で別の出力が出ることを示す。
+[事実 4 前段] Windows のファイル名に ':' は使えない（ADS を除く）。反例は入力側の B2 だけ。
+  偽にする手順: 索引に載る行の拡張子に ':' が入る経路を示す。
+[事実 5] folder: は rest 全体がパス（opener.rs:173-182）。',' があっても無傷。
+  偽にする手順: \\srv 始まりの folder 条件が正規化で変質する入力を示す。
+[事実 6] migrate.rs:75、snotra-settings/src/app.rs:245、io.rs:70-71。ほかに import（tabs/backup.rs:264
+  apply_migrations）と監視の再読込（config_watcher.rs:73 の load_reporting）があるが同じ正規化を通る。
+  偽にする手順: apply_migrations を通らずに rules が照合へ渡る経路を示す。
+[事実 7] tabs/opener.rs:48-64・:401-417。組み立ては save_opener（:339-358）。
+  偽にする手順: ほかの分解箇所を出す。
+[事実 9] config.rs / config/schema.rs を "version" で grep して 0 件（下限の主張）。
+  偽にする手順: config.toml の版の欄を別の綴りで示す。
+[再利用パターン] opener.rs:172 と migrate/tests.rs:477 は実在。テストは toml::from_str → apply_migrations。
+  偽にする手順: 当該テストが apply_migrations を通らないことを示す。
+[技術的な制約] paths.rs:48-52（分離プロファイルの鍵と共有）、snotra-settings/CLAUDE.md の開発ルール。
+  偽にする手順: normalize_scan_path_key の呼び手が opener だけであることを示す。
+[争点 6] SPEC.md:902-912 は区切り位置の判定規則もドライブ限定も書いていない。formal・scripts・docs・*.md を
+  split_ext_and_path / ドライブレター / "ext: 系で grep しても、判定規則を述べる文は見当たらない
+  （snotra-settings/CLAUDE.md:122-124 は接頭辞と組み立ての説明で、偽にならない）。変更は不要。
+  ⚠️ 空・区切りだけの ext のパスが「条件なし」になること（B3/B4）は SPEC に無い。追記するかは判断。
+  別に、split_ext_and_path の doc（opener.rs:147-149「ドライブレターパターン…で検出」）は偽になる
+  （plan は改めると書いている）。
+  偽にする手順: SPEC や docs に「ドライブ形で区切る」旨の記述を示す。
+[計測環境] issue の測り方（normalize_openers + find_matching_tools）と実際の起動は同じ関数・同じ正規化を通る。
+  egui は索引の行の path / is_folder（activation.rs:565-575）、トレイは履歴（engine.rs:242。履歴キーは
+  history.rs:149 の normalize_entry_key で小文字化・'\' 統一）と is_dir（launch.rs:156-163）。
+  照合は match_key が同じ小文字化・区切り統一を当てるので、ext の条件の当たり方は変わらない。
+  偽にする手順: rules か path が別の正規化を通って照合結果が変わる起動経路を示す。
+[争点 5] 索引の行の target_path は OS の列挙 entry.path() をそのまま持つ（indexer/scan.rs:381 以降の
+  scan_directory）。canonicalize して起動パスにする箇所は見当たらない（font_stack.rs:39 はフォント用）。
+  \\srv\share を根に登録すれば \\srv\share\... で届く。//srv/share は match_key（opener.rs:142-144）が揃える。
+  ⚠️ ただし「常に \\server\share\ の形」ではない:
+   - 根を割り当てドライブ（Z:\）で登録すると Z:\... になり、UNC 条件は当たらない（folder: も同じ）。
+   - 根を \\?\UNC\srv\share と手で書くと、その形のまま届き、\\srv\share 条件は当たらない。
+   - .lnk の行の target_path は .lnk 自体のパスで（同関数の Leaf）、指し先の UNC には当たらない。
+  読解だけで実共有は未確認。今回の修正の範囲外の性質。
+  偽にする手順: UNC の根から \\srv\share で始まらない行が作られる経路（上の 3 つ以外）を示す、
+  または 3 つのどれかが照合前に UNC へ直されることを示す。
+
+================ 補足（⚠️ 含む） ================
+
+- ⚠️ extract_ext_part の長さ逆算（opener.rs:50）はパスの trim（:159）と噛み合わない。最初の ':' で分けて
+  逆算を残すと、正規化前の "ext:md: C:\x" で拡張子側に ':' が残る。plan は逆算をやめると決めている。
+  偽にする手順: 逆算を残した形で trim ありのパスでも正しい範囲が出ることを示す。
+- ⚠️ 現行はパスが空なら分割せず (rest, None) へ落ちる（:160-165）。この形を残すと ext:md: は ".md:" の
+  ままになる。plan は「パスが空なら None、拡張子に ':' を含めない」と決めており対処済み。
+  偽にする手順: 現行の空パス分岐を残しても ext:md: が ext:.md になることを示す。
+- 実設定 %APPDATA%\Snotra\config.toml の target は 'folder:c:\workspace' と "folder" の 2 件。ext: ルールは
+  無いので、現設定は今回の変更の影響を受けない。ディスク上の綴りは正規化後のもので、入力した綴りとは限らない。
+  research に実設定についての主張は無い。
+  偽にする手順: 別の保存先（SNOTRA_CONFIG_DIR。このシェルでは未設定）に ext: ルールがあることを示す。

@@ -226,7 +226,7 @@ npm test    # 必須: セーフティネット自身の回帰テスト（使い�
 npm run governance:check    # 必須: ガバナンス文書の決定的検査（参照実在・モジュール索引・SPEC 番号・コマンドマッピング。#587/#593）
 ```
 
-- ローカルでこのコマンドを実行するか、PR CI の `governance-check` job（skip-ci の対象外・常時実行）に委ねる
+- ローカルでこのコマンドを実行するか、PR CI の `governance-check` job（常時実行）に委ねる
 - 検査の実体は、`scripts/governance-check.mjs`（facade）と、`scripts/governance/checks/` 配下の各ファイルである
   - **検査の一覧は、`checks/` ディレクトリの走査が SSOT である**（`scripts/governance/registry.mjs`）。ファイルを置けばそのまま検査になり、範囲を手で書く面が無い（#812・#1088）
   - 関連する判断の在りか: config フィールドの到達性は `docs/development-principles.md`「config の値は、読まれなくても誰も気づかない」
@@ -381,15 +381,15 @@ procdump -ma <pid> snotra.dmp
 
 | 検証コマンド | workflow | トリガー |
 |---|---|---|
-| `npm test`（Vitest: hooks/githooks/scripts） | `ci.yml`（node-check=ubuntu / rust-check=windows） | PR 自動（`skip-ci` を貼ると job ごとスキップ） |
-| `npm run test:powershell`（Pester: 共有 smoke 配管 + 実バイナリ統合） | `ci.yml`（rust-check） | PR 自動（`skip-ci` を貼ると job ごとスキップ） |
+| `npm test`（Vitest: hooks/githooks/scripts） | `ci.yml`（node-check=ubuntu / rust-check=windows） | PR 自動 |
+| `npm run test:powershell`（Pester: 共有 smoke 配管 + 実バイナリ統合） | `ci.yml`（rust-check） | PR 自動 |
 | `cargo fmt --all -- --check`（#858・整形ゲート） | `ci.yml`（rust-check） | PR 自動 |
 | `cargo check` / `cargo test -p snotra-core` / `cargo test -p snotra-egui-raster` / `cargo test -p snotra-egui-runtime` / `cargo test -p snotra` / `cargo test -p snotra-settings` / `cargo clippy` | `ci.yml`（rust-check） | PR 自動 |
 | `cargo build -p snotra`（Pester 実バイナリ統合テスト用の debug 本体） | `ci.yml`（rust-check） | PR 自動 |
 | `cargo check -p snotra --features heap-trace`（ヒープ計装・既定ビルド外の feature） | `ci.yml`（rust-check） | PR 自動 |
 | `cargo doc --workspace --no-deps --document-private-items`（#562・intra-doc link 検査） | `ci.yml`（rust-check） | PR 自動 |
-| `npm run governance:check`（#587・ガバナンス文書検査） | `ci.yml`（governance-check） | PR 自動（**`skip-ci` 非対象** — if ガードを持たず常時実行） |
-| `npm run formal:check`（Lean の定理・公理・モデルの照合） | `ci.yml`（formal-check） | PR 自動（**`skip-ci` 非対象** — if ガードを持たず常時実行） |
+| `npm run governance:check`（#587・ガバナンス文書検査） | `ci.yml`（governance-check） | PR 自動 |
+| `npm run formal:check`（Lean の定理・公理・モデルの照合） | `ci.yml`（formal-check） | PR 自動 |
 | `npm run smoke:startup`（注） | `smoke.yml`（smoke-egui job） | 対象 paths を含む PR（自動）/ main への push（**全マージ**・rust-cache の warm が目的）/ 手動 dispatch |
 | `npm run smoke:egui`（egui 経路の自動回帰・注） | `smoke.yml`（smoke-egui job） | 対象 paths を含む PR（自動）/ main への push（**全マージ**・rust-cache の warm が目的）/ 手動 dispatch |
 | `npm run bench:startup`（起動内訳の観測・`continue-on-error: true`・`scripts/bench-startup.ps1` を直接実行） | `smoke.yml`（smoke-egui job） | 対象 paths を含む PR（自動）/ main への push（**全マージ**）/ 手動 dispatch |
@@ -407,16 +407,8 @@ procdump -ma <pid> snotra.dmp
   - `.githooks` / `.claude/hooks` の selftest は、実運用が Windows でだけ起きるセーフティネットである。hook の実行機構（Git-for-Windows の shebang 経由の sh 起動・パスとクォートの境界）が本番と一致する OS で、回帰を検査する
   - ubuntu 側は、実行ビットと POSIX sh の厳密性を、補う形で担保する
   - CRLF 由来の fail-open は、`.gitattributes` の `.githooks/** text eol=lf` で両 OS とも回避済みである。また dash 側の故障の形なので、windows 固有ではない
-- **`skip-ci` ラベルは、ジョブ単位で効く**
-  - node-check / rust-check の `if` が同じなので、貼ると cargo 系を含む両方がまるごとスキップされる（表の各行に個別の注記はしない）
-  - `governance-check` job は `if` ガードを持たず、`skip-ci` を貼っても走る（#587）。skip-safe と定義された Markdown だけの変更こそが検査対象なので、意図的にガードしない
-  - CI は required status check ではない（ruleset `default` に required status checks の規則が無い・実測）ので、スキップしてもマージは通る
-  - スキップした node-check / rust-check は、マージ後の main への push では必ず走る。両 job の `if` が `github.event_name == 'push' ||` で始まり、push ではラベルを評価しないためである。そのため、表のトリガー列の「PR 自動」は PR 側の記述であって、push 側を否定しない（列に push を書き足さないのは、6 行が同じ 1 つの事実の写しになるからである）
-  - `governance-check` が push で走る理由は、これとは別である。そもそも `if` を持たないことによるもので、同じ `github.event_name == 'push'` で説明してはならない
-- **`skip-ci` を貼ってよいのは、skip-safe な変更だけである**
-  - skip-safe なのは、`.claude/skills/**`・`.claude/rules/**`・`.claude/agents/**`・`docs/**`・`**/*.md` だけである（これらの決定的な検査は、skip されない governance-check が担う・#587）。ただし、貼ると実物の `.md` を読む vitest（`scripts/verify-tree.test.mjs` など）が ubuntu でも走らない。文書だけの PR では rust-check が自動で早く終わる（上）ので、貼って省けるのは node-check の数十秒だけである
-  - 貼ってはならないのは、`.claude/hooks/**`・`.githooks/**`・`scripts/**`・`.claude/settings.json` である。これらは、`npm test` が両 OS でセルフテストを回す（`vitest.config.ts` の `include`・上の #509）
-  - 「`.claude` だけの変更だから安全」と一括りにしない。同じ `.claude/` という見た目が、「Claude が読むだけの設定」と「CI が検査するセーフティネット」の 2 つの概念を担っているためである（#500）
+- **`ci.yml` の job は、PR でも main への push でも起動する。** 表のトリガー列の「PR 自動」は PR 側の記述であって、push 側を否定しない（列に push を書き足さないのは、同じ事実の写しが行ごとに増えるからである）
+- **CI は required status check ではない**（ruleset `default` に required status checks の規則が無い・実測）。CI が赤でも、GitHub はマージを止めない
 - カテゴリ C（ウィンドウ生成・ホットキー・スラッシュコマンド）に相当する変更や、依存の更新を含む PR は、対象の paths（`src-tauri/**`・`**/Cargo.toml`・`Cargo.lock`・`package.json`・`package-lock.json` 等）に当たるので、`Smoke` workflow が自動起動する。paths の外の変更で手動実行するには、`workflow_dispatch` を使う
 - **`Smoke` は main への push でも起動する。そちらは `paths` を持たず、全マージで走る。** 目的は回帰の検出ではなく、rust-cache の warm である
   - Actions のキャッシュは、`pull_request` の実行による書き込みが PR 自身のスコープに閉じる。base ブランチ（main）のスコープだけが、全 PR から読める

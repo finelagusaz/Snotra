@@ -28,7 +28,6 @@ export function run(snapshot, ctx) {
  *  **写しのずれは 1 つの性質ではなく、性質ごとに守り手が違う**（#1155 で数え直した）:
  *  - **`CLAUDE.md` を持つ member が本表と `governanceDocs()` の両方に載る** — `governance-check.test.mjs`
  *    の母集団カナリア（#701）が実 `Cargo.toml` を読んで `npm test` で強制する。**守り手は在る**
- *    （ただし `skip-ci` ラベルの付いた PR では走らない）
  *  - **本表由来の母集団が member の `src/` の外へ出ない** — 部分集合テストが見ていたが、錨の層と
  *    一緒に #1152 で撤去された。**今日の守り手はゼロである**
  *  - **母集団が黙って縮む（`exts` / `excludeTest` の狭窄）** — 錨が見ることになっていたが同じく撤去された。

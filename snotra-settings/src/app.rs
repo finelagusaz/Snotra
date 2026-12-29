@@ -414,7 +414,12 @@ impl SettingsApp {
         }
 
         // Close on Escape (skip when hotkey capture is active)
-        if !self.hotkey_state.is_capturing() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        // モーダルが開いていれば、Escape はモーダルに任せる。モーダルの入力は `has_changes()` に入らないので、
+        // ここで閉じると警告なしに失われる。
+        if !self.hotkey_state.is_capturing()
+            && ctx.memory(|m| m.top_modal_layer()).is_none()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
             if self.has_changes() {
                 self.status = self.tr.t(TrKey::StatusUnsaved).to_string();
                 self.status_timer = 3.0;
@@ -1789,6 +1794,49 @@ mod tests {
                 button.rect()
             );
         }
+    }
+
+    // 不変条件: モーダルを開いている間の Escape はモーダルだけを閉じ、もう一度押すと設定画面を閉じる。
+    #[test]
+    fn kittest_escape_closes_the_modal_before_the_window() {
+        let press_escape = |harness: &mut Harness<'static, SettingsApp>| {
+            harness.key_down(egui::Key::Escape);
+            harness.step();
+            let close = harness.output().viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close);
+            harness.key_up(egui::Key::Escape);
+            settle(harness);
+            close
+        };
+        let tr = Tr(Language::En);
+        let mut harness = index_harness();
+        open_sub_tab(&mut harness, IndexSubTab::Exclusions);
+        harness.get_by_label(tr.t(TrKey::BtnAdd)).click();
+        settle(&mut harness);
+        let input = modal_text_input(&harness);
+        input.focus();
+        input.type_text("abc");
+        settle(&mut harness);
+        assert!(
+            !harness.state().has_changes(),
+            "前提: モーダルの入力は未保存の変更に数えない"
+        );
+
+        assert!(
+            !press_escape(&mut harness),
+            "モーダルを閉じる Escape で設定画面まで閉じた"
+        );
+        assert!(
+            harness
+                .query_by_label(tr.t(TrKey::ModalAddExclusion))
+                .is_none(),
+            "モーダルが残った"
+        );
+        assert!(
+            press_escape(&mut harness),
+            "対照: モーダルが無ければ Escape で閉じる"
+        );
     }
 
     // 不変条件: 除外のモーダルは、読めない値では保存せず閉じない。直せば保存して閉じる。

@@ -97,7 +97,7 @@ index / opener / instant の3タブが共通して使うモーダルの状態機
 - `ModalMode::Create`: `open_create()`（フィールドを `F::default()` に初期化）→ モーダル表示 → Save で `common::save_entry` が Vec に `push`。複製は `open_create_with(fields)`
 - `ModalMode::Edit`: `open_edit(index, fields)` で既存値をコピー → モーダル表示 → Save で `common::save_entry` がインデックス指定で上書き。Delete ボタンも表示（`common::delete_entry`）
 - **インデックス陳腐化ガード: モーダルの境界チェックは `save_entry` / `delete_entry` に任せ、各タブで書かない**: Edit モードで保持する `editing` はモーダルを開いた時点のスナップショット。モーダル表示中に外部で行が削除されるケース（このアプリでは発生しないが）に備え、両者が境界チェックを内蔵する（範囲外は no-op）。**適用範囲**: opener はネスト `(rule, tool)` のため Save/Delete の境界チェックのみ固有ロジック（`save_opener` / Delete ハンドラ）に残る
-- **モーダルを足したら、`ModalResponse::should_close()` が true のときに閉じる**: モーダルが開いている間、設定画面は Escape を受け取らない（「Escape キー」）。呼ばないと Escape がどこにも効かなくなる
+- **モーダルを足したら、`ModalResponse::should_close()` が true のときに閉じる**: モーダルが開いている間、設定画面は Escape を受け取らない（「Escape キー」）。呼ばないと、モーダルも設定画面も Escape で閉じられなくなる
 - モーダルの egui 描画（`show_modal` の `ui.xxx()` 列）はタブごとに固有のまま各タブに残す。共通化するのは状態遷移・境界チェックだけ
 
 ## 非同期ファイルピッカーパターン

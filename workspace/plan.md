@@ -22,6 +22,12 @@
 - [x] `git grep` で残りが ADR だけであることを確かめる
 - [x] `ci.yml` の差分が、`if` とコメントだけであることを確かめる
 
+- [x] （レビューで判明）`docs/build-commands.md` の E 節に、`.claude/settings.json` もこのカテゴリに当たることを足す。消した項目にしか書かれていなかった
+
+### ラウンドの記録
+
+- ラウンド 1: 11007940 / ツール E・F green（警告: 手元の node_modules が lock より古い） / 指摘 3 件（Medium 1・Low 2）、直した 2 件（settings.json・merge:pr が止めること）、残した 1 件は挙動を変えない言い回し / 変異 7 件はすべて assert で赤、生き残り 0 / CI の job の起動は複製で回せない（PR で確かめる）
+
 ## 不変条件と異常系
 
 - ラベルの無い PR と main への push では、起動する job が今と変わらない

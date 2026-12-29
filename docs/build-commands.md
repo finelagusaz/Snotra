@@ -215,6 +215,7 @@ npm test    # 必須: セーフティネット自身の回帰テスト（使い�
 **母集団の正本は、`vitest.config.ts` の `include` である。** `npm test` が何を走らせるかは、`include` だけが決める。このカテゴリの見出しに挙げた 3 つは索引であり、`include` から写した一覧ではない。テスト対象のツリーが増減したら、見出しではなく `include` を見る。
 
 - **`scripts/**` は、このカテゴリでしか拾われない**（#1220）。ほかのカテゴリの引き金に当たらないので、このカテゴリを飛ばすと、ガバナンス検査自身の回帰テストが一度も走らない。`governance:check` は代わりにならない。リポジトリの現状を照合するだけなので、判定を壊しても、現行のツリーがたまたま緑なら通る
+- **`.claude/settings.json` だけを変えたときも、このカテゴリに当たる。** `.claude/hooks/` のテストが実物を読んで、hook の配線を照合する
 - **`scripts/lib/**` の PowerShell を触ったら、`npm run test:powershell` も打つ**（母集団は、`scripts/run-pester.ps1` が `scripts/lib` を見て決める）。`npm test` の vitest は `.ps1` を見ない
 - `.githooks/` は、main 保護のローカル層である。commit / merge / rebase / push の各操作で git が直接呼ぶので、ツール・シェル・worktree・`git -C` のどれにも依存しない
 - **bootstrap**: `npm install` / `npm ci` が、`prepare` スクリプトで `git config core.hooksPath .githooks` を実行する。worktree は `.git/config` を共有するので、一度で全 worktree に効く
@@ -408,7 +409,7 @@ procdump -ma <pid> snotra.dmp
   - ubuntu 側は、実行ビットと POSIX sh の厳密性を、補う形で担保する
   - CRLF 由来の fail-open は、`.gitattributes` の `.githooks/** text eol=lf` で両 OS とも回避済みである。また dash 側の故障の形なので、windows 固有ではない
 - **`ci.yml` の job は、PR でも main への push でも起動する。** 表のトリガー列の「PR 自動」は PR 側の記述であって、push 側を否定しない（列に push を書き足さないのは、同じ事実の写しが行ごとに増えるからである）
-- **CI は required status check ではない**（ruleset `default` に required status checks の規則が無い・実測）。CI が赤でも、GitHub はマージを止めない
+- **CI は required status check ではない**（ruleset `default` に required status checks の規則が無い・実測）。CI が赤でも GitHub はマージを止めず、止めるのは `npm run merge:pr` である（`mergeStateStatus` が `CLEAN` であることを求める）
 - カテゴリ C（ウィンドウ生成・ホットキー・スラッシュコマンド）に相当する変更や、依存の更新を含む PR は、対象の paths（`src-tauri/**`・`**/Cargo.toml`・`Cargo.lock`・`package.json`・`package-lock.json` 等）に当たるので、`Smoke` workflow が自動起動する。paths の外の変更で手動実行するには、`workflow_dispatch` を使う
 - **`Smoke` は main への push でも起動する。そちらは `paths` を持たず、全マージで走る。** 目的は回帰の検出ではなく、rust-cache の warm である
   - Actions のキャッシュは、`pull_request` の実行による書き込みが PR 自身のスコープに閉じる。base ブランチ（main）のスコープだけが、全 PR から読める

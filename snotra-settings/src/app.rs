@@ -413,12 +413,25 @@ impl SettingsApp {
             }
         }
 
-        // Close on Escape (skip when hotkey capture is active)
-        // モーダルが開いていれば、Escape はモーダルに任せる。モーダルの入力は `has_changes()` に入らないので、
-        // ここで閉じると警告なしに失われる。
-        if !self.hotkey_state.is_capturing()
+        // 入力待ちかモーダルの間は、Escape をそちらに任せる。モーダルの入力は `has_changes()` に入らないので、
+        // ここで閉じると警告なしに失われる。キーリピートを数えると、それらを閉じた Escape を押し続けただけで
+        // 設定画面まで閉じる。
+        let escape_pressed = ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key {
+                        key: egui::Key::Escape,
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    }
+                )
+            })
+        });
+        if escape_pressed
+            && !self.hotkey_state.is_capturing()
             && ctx.memory(|m| m.top_modal_layer()).is_none()
-            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
         {
             if self.has_changes() {
                 self.status = self.tr.t(TrKey::StatusUnsaved).to_string();
@@ -1837,6 +1850,32 @@ mod tests {
             press_escape(&mut harness),
             "対照: モーダルが無ければ Escape で閉じる"
         );
+    }
+
+    // 不変条件: モーダルか入力待ちを閉じた Escape を押し続けても、設定画面は閉じない。
+    #[test]
+    fn kittest_holding_escape_does_not_close_the_window() {
+        let mut modal = index_harness();
+        open_sub_tab(&mut modal, IndexSubTab::Exclusions);
+        modal
+            .get_by_label(Tr(Language::En).t(TrKey::BtnAdd))
+            .click();
+        settle(&mut modal);
+
+        for (what, mut harness) in [("モーダル", modal), ("入力待ち", capturing_harness())]
+        {
+            for frame in 0..6 {
+                // 離さずに送り続けると、egui が 2 回目以降をキーリピートと数える。
+                harness.key_down(egui::Key::Escape);
+                harness.step();
+                assert!(
+                    !harness.output().viewport_output[&egui::ViewportId::ROOT]
+                        .commands
+                        .contains(&egui::ViewportCommand::Close),
+                    "{what}: 押し続けた {frame} フレーム目で設定画面まで閉じた"
+                );
+            }
+        }
     }
 
     // 不変条件: 除外のモーダルは、読めない値では保存せず閉じない。直せば保存して閉じる。

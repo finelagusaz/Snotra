@@ -24,9 +24,6 @@ jobs:
   # 実行ビット・POSIX sh 厳密性を rust-check（windows）と相補的に担保する（#509）。
   # ただし、変更が .md だけの PR では windows 側の npm test は走らない（#1508）。
   node-check:
-    if: >-
-      github.event_name == 'push' ||
-      !contains(join(github.event.pull_request.labels.*.name, ','), 'skip-ci')
     runs-on: ubuntu-latest
 
     steps:
@@ -45,10 +42,8 @@ jobs:
       - name: "Run tests (vitest: .claude/hooks + .githooks + scripts)"
         run: npm test
 
-  # #587: ガバナンス文書の決定的検査。skip-ci ガードを意図的に付けない —
-  # skip-safe と定義された変更（docs/rules/skills/*.md）こそが本検査の対象であり、
-  # ガードを付けると Markdown-only PR が再び未検査に戻る。paths フィルタも付けない
-  # （依存ゼロ・数秒で完了するため常時実行し、「走らなかった」経路を作らない）。
+  # #587: ガバナンス文書の決定的検査。対象が文書なので、変更が .md だけの PR でも走らせる。
+  # paths フィルタは付けない（依存ゼロ・数秒で完了するため常時実行し、「走らなかった」経路を作らない）。
   governance-check:
     runs-on: ubuntu-latest
     permissions:
@@ -68,7 +63,7 @@ jobs:
 
   # `formal/` の Lean の定理を組み、標準の公理しか使っていないことと、モデルが Rust の値と合うことを確かめる（規則は `formal/CLAUDE.md`）。
   # Rust の対応する関数が変わったことは、ここではなく governance-check の G-formal-links が見る。
-  # governance-check と同じく skip-ci ガードも paths フィルタも付けない（組むのは数秒）。
+  # governance-check と同じく paths フィルタを付けない（組むのは数秒）。
   # toolchain は `formal/lean-toolchain` の版の linux 版を配布元から毎回取って展開する（elan のインストーラは使わない）。
   # キャッシュしない: 取得と展開は 7 秒で、キャッシュの保存（10 秒）より安く、展開後の約 600 MB を
   # Rust のキャッシュと同じ容量に載せずに済む（#1589 の初回の run で実測）。
@@ -110,9 +105,6 @@ jobs:
   # 受容する残余: 文書だけの PR では、実物の .md を読む vitest（`scripts/verify-tree.test.mjs` など）が windows で
   # 走らない。windows 固有の壊れ方（CRLF など）は、マージ後の main への push で見える。
   rust-check:
-    if: >-
-      github.event_name == 'push' ||
-      !contains(join(github.event.pull_request.labels.*.name, ','), 'skip-ci')
     runs-on: windows-latest
 
     steps:

@@ -235,8 +235,8 @@ function New-SnotraVerificationProfile {
         [int]$WindowWidth = 600,
         # アイコンを判定に使わない検査は $false を渡す。$false なら `results_view.rs` の
         # `request_icons_for_results` がすぐ return し、icon worker も `SHGetFileInfoW` も走らない。
-        # CI の runner では `SHGetFileInfoW` が `ShellQueryFailed(1008)` を返し、一時的な失敗として
-        # 再要求され続けるので、観測時間が延びるだけになる（#872）。
+        # CI の runner では `SHGetFileInfoW` が `ShellQueryFailed(1008)` を返すので（#872）、
+        # 有効にしてもアイコンは得られず、起動後の準備と取得の負荷だけが測定に混ざる。
         [bool]$ShowIcons = $true
     )
 

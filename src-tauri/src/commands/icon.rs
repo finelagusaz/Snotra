@@ -40,6 +40,12 @@ pub(crate) fn prepare_icons() {
                             crate::icon::prime_icon_worker();
                         }
                     });
+                    // `Once` や broadcast の中に置くと、届いた要求が完了まで待たされる。
+                    pool.spawn(|| {
+                        if ICON_COM.with(|c| c.get_or_init(init_icon_com).is_ok()) {
+                            crate::icon::prime_icon_link();
+                        }
+                    });
                 }
             });
     });

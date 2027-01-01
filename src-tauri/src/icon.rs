@@ -170,31 +170,39 @@ impl IconFailure {
 
 // 初回の並行呼び出しが HICON を取りこぼすため、実在のパスに触れずに一度だけ通す。
 pub(crate) fn prime_icon_shell() {
+    static FIRST: std::sync::Once = std::sync::Once::new();
+    FIRST.call_once(|| prime_icon_by_name(windows::core::w!("snotra.exe")));
+}
+
+// `.lnk` だけが通るシェルの経路に、プロセスで 1 回の費用がある (#1699)。
+pub(crate) fn prime_icon_link() {
+    prime_icon_by_name(windows::core::w!("snotra.lnk"));
+}
+
+// 名前と属性だけで尋ねるので、ファイルもリンク先も要らない。共有上のフルパスを渡すと、属性だけでもサーバーへ触れうる (#1699)。
+fn prime_icon_by_name(name: windows::core::PCWSTR) {
     use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
     use windows::Win32::UI::Shell::SHGFI_USEFILEATTRIBUTES;
-    static FIRST: std::sync::Once = std::sync::Once::new();
-    FIRST.call_once(|| {
-        let mut info = SHFILEINFOW::default();
-        // SAFETY: 名前は終端付きで、info は呼び出し中有効。受け取った HICON はここで破棄する。
-        unsafe {
-            let result = SHGetFileInfoW(
-                windows::core::w!("snotra.exe"),
-                FILE_ATTRIBUTE_NORMAL,
-                Some(&mut info),
-                std::mem::size_of::<SHFILEINFOW>() as u32,
-                SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES,
+    let mut info = SHFILEINFOW::default();
+    // SAFETY: 名前は終端付きで、info は呼び出し中有効。受け取った HICON はここで破棄する。
+    unsafe {
+        let result = SHGetFileInfoW(
+            name,
+            FILE_ATTRIBUTE_NORMAL,
+            Some(&mut info),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES,
+        );
+        if result == 0 || info.hIcon.is_invalid() {
+            crate::commands::trace_command(
+                "icon:prime_failed",
+                serde_json::json!({"name":name.display().to_string(),"result":result}),
             );
-            if result == 0 || info.hIcon.is_invalid() {
-                crate::commands::trace_command(
-                    "icon:prime_failed",
-                    serde_json::json!({"result":result}),
-                );
-            }
-            if !info.hIcon.is_invalid() {
-                let _ = DestroyIcon(info.hIcon);
-            }
         }
-    });
+        if !info.hIcon.is_invalid() {
+            let _ = DestroyIcon(info.hIcon);
+        }
+    }
 }
 
 // 各 STA の初回を、ネットワーク上にもありうる検索結果ではなく読み込み済みのシステム DLL で済ませる。

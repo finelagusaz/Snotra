@@ -30,6 +30,7 @@ fn init_icon_com() -> Result<(), IconFailure> {
 pub(crate) fn prepare_icons() {
     static START: std::sync::Once = std::sync::Once::new();
     START.call_once(|| {
+        crate::trace::spike::mark("focus", 0, 0);
         let _ = std::thread::Builder::new()
             .name("icon-prepare".to_owned())
             .spawn(|| {
@@ -40,11 +41,17 @@ pub(crate) fn prepare_icons() {
                             crate::icon::prime_icon_worker();
                         }
                     });
+                    crate::trace::spike::mark("prep_done", 0, 0);
+                    if !crate::trace::spike::lnk_enabled() {
+                        return;
+                    }
                     // `Once` や broadcast の中に置くと、届いた要求が完了まで待たされる。
                     pool.spawn(|| {
+                        crate::trace::spike::mark("lnk_start", 0, 0);
                         if ICON_COM.with(|c| c.get_or_init(init_icon_com).is_ok()) {
                             crate::icon::prime_icon_link();
                         }
+                        crate::trace::spike::mark("lnk_done", 0, 0);
                     });
                 }
             });

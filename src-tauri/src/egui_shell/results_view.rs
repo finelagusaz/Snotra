@@ -251,6 +251,7 @@ impl ResultsView {
         // すべて引けて空だった世代でも、後でスクロールやリサイズで積む最初の分は迂回させる。それでも
         // 迂回は世代の変わり目の数で抑えられる（条件は `icon_wake_bypass_pending` の doc）。
         let bypass_gate = std::mem::take(&mut self.icon_wake_bypass_pending);
+        crate::trace::spike::mark("request", wanted.len() as i64, 0);
         self.spawn_icon_load(wanted, ctx.clone(), bypass_gate);
     }
 
@@ -339,6 +340,33 @@ impl ResultsView {
         }
     }
 
+    /// 計測用。マージしない。表示行のうちアイコンを描いた行の数を記録する。
+    fn mark_drawn(
+        &self,
+        snapshot: &RowsSnapshot,
+        out: &egui::scroll_area::ScrollAreaOutput<Option<usize>>,
+        row_height: f32,
+        generation_changed: bool,
+    ) {
+        use crate::trace::spike::mark;
+        let first = (out.state.clamped_offset().y / row_height).floor() as usize;
+        let n = (out.inner_rect.height() / row_height).round() as usize;
+        let rows: Vec<&SearchResult> = snapshot.rows.iter().skip(first).take(n).collect();
+        let ext = |e: &str| {
+            rows.iter()
+                .filter(|r| r.path.to_ascii_lowercase().ends_with(e))
+                .count() as i64
+        };
+        if generation_changed {
+            mark("rows", ext(".lnk"), ext(".exe"));
+        }
+        let drawn = rows
+            .iter()
+            .filter(|r| crate::egui_shell::icon_for_row(&self.icon_textures, r).is_some())
+            .count();
+        mark("drawn", drawn as i64, rows.len() as i64);
+    }
+
     /// 現結果集合の未取得アイコンを別スレッドで抽出し IconMsg を channel へ送る（#532）。folder の
     /// per-nav thread パターン踏襲。token は載せない（staleness はアイコンキーで無害）。
     /// show_icons=false 時は呼ばない（呼び出し側でガード）。worker の wake は、`bypass_gate` が偽なら
@@ -380,6 +408,7 @@ impl ResultsView {
                     // パス固有の失敗ではないので再試行してよい。
                     IconOutcome::Unavailable => IconMsg::Missing(path, true),
                 };
+                crate::trace::spike::mark("got", matches!(msg, IconMsg::Loaded(..)) as i64, 0);
                 if tx.send(msg).is_err() {
                     return;
                 }
@@ -888,6 +917,7 @@ impl snotra_egui_runtime::EguiView for ResultsView {
         if do_scroll {
             self.last_scrolled_selected = Some(snapshot.selected);
         }
+        self.mark_drawn(&snapshot, &list_out, row_height, generation_changed);
         // アイコン: 可視集合（このフレームで実際に描画した rows）に頭打ちして drop（メモリ境界・
         // #532）。この一連の処理は update() 冒頭の早期 return（rows 空 = 非表示）を通過した
         // フレーム、すなわち results 可視中にしか走らない（隠れている間は先読みしない）。

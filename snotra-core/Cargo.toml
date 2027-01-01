@@ -26,7 +26,7 @@ uuid = { version = "1", features = ["v4"] }
 [target.'cfg(windows)'.dependencies]
 # フォントファイルをメモリマップして積む（#1449・`font_file.rs`）。
 memmap2 = "0.9"
-windows = { version = "0.62.2", features = [
+windows = { version = "0.101.0", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Environment",
     "Win32_System_Registry",

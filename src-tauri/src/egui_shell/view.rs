@@ -1151,6 +1151,9 @@ impl EguiView for SearchWindowView {
         // SPEC §11 は「指定したつもりで届かない経路」とだけ述べ、機序は本コメントを正本に
         // 指す・#888）。片方を直してもう片方を放置しない。
         // 入力欄の色・寸法は `search_bar_ui` が `visual` から詰める（#1649）。
+        if pre.focused && visual.show_icons {
+            crate::commands::prepare_icons();
+        }
         let input_id = ui.make_persistent_id("search_input");
         // **hint の分岐が読む `buf` は、`search_bar_ui` が `&mut` で借りるので先に測る。**
         // hint が計算されるのは `TextEdit` の構築より前ゆえ、ここで測った値と同じである。

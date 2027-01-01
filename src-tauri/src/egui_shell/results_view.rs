@@ -262,8 +262,8 @@ impl ResultsView {
     /// **`IconCacheState` のロックを待たない**——worker の `ensure_icon_cache_loaded_if_enabled` は
     /// icons.bin のロードをロックの中で行う。取れなければこのフレームは引かず、引き済みにも入れない
     /// （次のフレームで引き直す。来なければ worker の経路が拾う）。ロックを持つのは PNG のバイト列を
-    /// 複製する間だけで、decode と `load_texture` はロックの外で行う（`load_icon_pngs` の 3 段ロック
-    /// 規律と同じ趣旨）。キャッシュが未ロード（`None`）なら引かない——ロードは worker の仕事のまま。
+    /// 複製する間だけで、decode と `load_texture` はロックの外で行う。
+    /// キャッシュが未ロード（`None`）なら引かない——ロードは worker の仕事のまま。
     ///
     /// **`icon_attempts` と `icon_pending` には触らない。** in-flight のキーも引く（理由は
     /// `cached_icon_candidates` の doc）。worker の結果が後から届けば、テクスチャを差し替えるだけである。
@@ -357,8 +357,8 @@ impl ResultsView {
             ) else {
                 return;
             };
-            let loaded = crate::commands::load_icon_pngs(&state, &icons, paths);
-            for (path, outcome) in loaded {
+            let bypass = std::sync::atomic::AtomicBool::new(bypass_gate);
+            crate::commands::load_icon_pngs(&state, &icons, paths, |path, outcome| {
                 // **「取れなかった」を 1 つに潰さない**（#692）。`retryable=false` は
                 // 「このパスにアイコンは無い」に近い恒久的失敗で、driver は即座に打ち切る。
                 let msg = match outcome {
@@ -380,15 +380,16 @@ impl ResultsView {
                     // パス固有の失敗ではないので再試行してよい。
                     IconOutcome::Unavailable => IconMsg::Missing(path, true),
                 };
-                let _ = tx.send(msg);
-            }
-            // イベント駆動 runtime を起こす（folder/main と同理由）。下限間隔を待つと、抽出が 1 ms で
-            // 終わっても取り込みまで 14 ms かかっていた（120 Hz・#1666 の計測）。
-            if bypass_gate {
-                crate::egui_shell::wake_results_bypassing_gate(&app);
-            } else {
-                egui_ctx.request_repaint();
-            }
+                if tx.send(msg).is_err() {
+                    return;
+                }
+                // 完了を待たずに起こす。下限間隔の迂回は世代の最初の通知だけ (#1666)。
+                if bypass.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    crate::egui_shell::wake_results_bypassing_gate(&app);
+                } else {
+                    egui_ctx.request_repaint();
+                }
+            });
         });
     }
 }

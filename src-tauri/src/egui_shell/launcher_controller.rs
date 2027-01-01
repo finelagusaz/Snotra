@@ -141,7 +141,7 @@ impl LauncherController {
     /// worker で走るので、毎打鍵の発行でもフレームは止まらない。溜まった要求は worker が最新の 1 つに
     /// 畳む）。発行の間隔より詰めて打った打鍵は trailing で発行の間隔の後に出る。
     /// **armed の窓は縮める前の長さのまま**にしてある——armed を読むアイコンのゲートは、続けて打つ間に
-    /// アイコン抽出を積まないためのもので、抽出は検索と同じ rayon のプールを使う。測った値と CPU の
+    /// 専用プールにすぐ古くなる結果のアイコン抽出を積まないためのもの。打鍵時の応答と CPU の
     /// 測定は `PERFORMANCE.md`「採用: 検索 debounce の窓を縮める（#1599）」にある。
     fn new_search_debounce() -> Debouncer {
         Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true)

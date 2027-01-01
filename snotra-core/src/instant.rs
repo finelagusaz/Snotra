@@ -380,9 +380,7 @@ fn icon_source_of(action: &InstantAction, env_expand: &impl Fn(&str) -> String) 
     match action {
         InstantAction::Exec { exe, .. } => IconSource::Explicit(env_expand(exe)),
         // URL も Legacy（移行済みゆえ実運用では到達しない）も、`path` に載るのは
-        // ファイルを指さない文字列である。**取りにいかない**——シェル問い合わせは失敗するが
-        // `IconFailure::ShellQueryFailed` は `is_transient() == true` ゆえ恒久失敗として
-        // latch されず、行が見えている限り上限まで再試行される（#1133 で実機実測）。
+        // ファイルを指さない文字列である。最初から抽出を省き、シェルへの無駄な問い合わせを避ける。
         InstantAction::Url { .. } | InstantAction::Legacy { .. } => IconSource::Skip,
     }
 }

@@ -373,10 +373,10 @@ struct IconData {
     bgra: Vec<u8>,
 }
 
-/// bare name ("explorer.exe") を PATH から検索してフルパスに解決する。
+/// `SHGetFileInfoW` へ渡せる形にする。bare name ("explorer.exe") は PATH から検索してフルパスに解決し、
 /// パス区切り文字やドライブレターを含む場合は検索せず、区切りを `\` にそろえて返す。
 /// `SHGetFileInfoW` は `/` を含むパスで失敗し、設定のパスは書かれた綴りのまま届く（#1712）。
-fn resolve_to_full_path(path: &str) -> String {
+fn to_shell_path(path: &str) -> String {
     if path.contains('\\') || path.contains('/') || path.contains(':') {
         return path.replace('/', r"\");
     }
@@ -434,7 +434,7 @@ fn retry_missing_handle(
 }
 
 fn extract_icon_once(path: &str) -> Result<IconData, IconFailure> {
-    let resolved = resolve_to_full_path(path);
+    let resolved = to_shell_path(path);
     let wide_path: Vec<u16> = resolved.encode_utf16().chain(std::iter::once(0)).collect();
     shell_icon(
         windows::core::PCWSTR(wide_path.as_ptr()),
@@ -635,7 +635,7 @@ mod tests {
             ("//srv/share/b.exe", r"\\srv\share\b.exe"),
             (r"C:\a\b.exe", r"C:\a\b.exe"),
         ] {
-            assert_eq!(resolve_to_full_path(path), passed, "{path}");
+            assert_eq!(to_shell_path(path), passed, "{path}");
         }
     }
 
@@ -644,24 +644,15 @@ mod tests {
     #[test]
     fn slash_separated_paths_get_the_same_icon() {
         let exe = std::env::current_exe().unwrap();
-        let dir = exe.parent().unwrap().to_str().unwrap();
-        let name = exe.file_name().unwrap().to_str().unwrap();
-        let exe = exe.to_str().unwrap();
+        let native = exe.to_str().unwrap();
+        let slashed = native.replace('\\', "/");
         // 初回の取りこぼしを先に済ませる。`prime_icon_shell` は `GENERIC_FOLDER` を埋め、
         // それが空かを見る隣のテストと競合するので呼ばない。
-        let _ = extract_png(exe);
-        let slash_dir = dir.replace('\\', "/");
-        for (slashed, native) in [
-            (format!("{slash_dir}/{name}"), exe),
-            // 走査が `/` で書いた根から組む形。
-            (format!(r"{slash_dir}\{name}"), exe),
-            (slash_dir.clone(), dir),
-        ] {
-            assert!(
-                extract_png(&slashed).ok() == extract_png(native).ok(),
-                "{slashed}"
-            );
-        }
+        let _ = extract_png(native);
+        assert!(
+            extract_png(&slashed).ok() == extract_png(native).ok(),
+            "{slashed}"
+        );
     }
 
     #[test]

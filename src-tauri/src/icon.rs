@@ -16,7 +16,9 @@ use windows::Win32::Graphics::Gdi::{
     DeleteObject, GetDIBits, SelectObject,
 };
 use windows::Win32::Storage::FileSystem::{FILE_FLAGS_AND_ATTRIBUTES, SearchPathW};
-use windows::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_SMALLICON, SHGetFileInfoW};
+use windows::Win32::UI::Shell::{
+    SHFILEINFOW, SHGFI_FLAGS, SHGFI_ICON, SHGFI_SMALLICON, SHGetFileInfoW,
+};
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 
 /// 抽出するアイコンのテクスチャの一辺（px）。results の行はテクスチャをこの一辺のまま描く
@@ -169,6 +171,7 @@ impl IconFailure {
 }
 
 // 初回の並行呼び出しが HICON を取りこぼすため、実在のパスに触れずに一度だけ通す。
+// 標準のフォルダの絵もここで取る。同じ直列化に乗せ、抜けた呼び出し側が必ず結果を見られるようにする。
 pub(crate) fn prime_icon_shell() {
     use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
     use windows::Win32::UI::Shell::SHGFI_USEFILEATTRIBUTES;
@@ -194,7 +197,79 @@ pub(crate) fn prime_icon_shell() {
                 let _ = DestroyIcon(info.hIcon);
             }
         }
+        load_generic_folder();
     });
+}
+
+static GENERIC_FOLDER: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+
+/// 標準のフォルダの絵（PNG）。用意が済むまでと、用意に失敗したプロセスでは `None`。
+pub(crate) fn generic_folder_png() -> Option<&'static [u8]> {
+    GENERIC_FOLDER.get().map(Vec::as_slice)
+}
+
+fn load_generic_folder() {
+    let png = retry_missing_handle(extract_generic_folder_once)
+        .and_then(|data| bgra_to_png(&data).ok_or(IconFailure::PngEncodeFailed));
+    match png {
+        Ok(png) => {
+            let _ = GENERIC_FOLDER.set(png);
+        }
+        Err(reason) => crate::commands::trace_command(
+            "icon:generic_folder_failed",
+            serde_json::json!({"reason":format!("{reason:?}")}),
+        ),
+    }
+}
+
+/// 実在のパスに触れず、フォルダの属性だけから絵を取る。
+fn extract_generic_folder_once() -> Result<IconData, IconFailure> {
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
+    use windows::Win32::UI::Shell::SHGFI_USEFILEATTRIBUTES;
+    shell_icon(
+        windows::core::w!("folder"),
+        FILE_ATTRIBUTE_DIRECTORY,
+        SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES,
+    )
+}
+
+/// フォルダの行を標準の絵のままにしてよいか。偽なら個別に取る。標準の絵が無ければ常に偽。
+///
+/// 属性を読めないフォルダ（もう無い・共有が応答しない）も真にする。シェルへ問い合わせ直しても
+/// 絵は取れず、応答しない共有では待ちが二重になる (#1699)。
+pub(crate) fn uses_generic_folder(path: &str) -> bool {
+    generic_folder_png().is_some() && may_look_generic(path) && {
+        use windows::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
+        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: wide は終端付きで、呼び出し中有効。
+        let attrs = unsafe { GetFileAttributesW(windows::core::PCWSTR(wide.as_ptr())) };
+        attrs == INVALID_FILE_ATTRIBUTES || are_generic_folder_attributes(attrs)
+    }
+}
+
+/// 属性に現れない理由で別の絵になるもの（ドライブ自身・共有のルート・名前が `.{CLSID}` で終わる
+/// フォルダ）を除く。
+fn may_look_generic(path: &str) -> bool {
+    let trimmed = path.trim_end_matches(['\\', '/']);
+    let name = trimmed.rsplit(['\\', '/']).next().unwrap_or(trimmed);
+    let is_share_root = path
+        .strip_prefix(r"\\")
+        .is_some_and(|rest| rest.trim_end_matches('\\').split('\\').count() <= 2);
+    !trimmed.ends_with(':') && !is_share_root && !(name.contains(".{") && name.ends_with('}'))
+}
+
+/// 許す属性を並べる。知らない属性は個別に取る側へ倒す。独自アイコンは READONLY か SYSTEM、
+/// 圧縮のフォルダは COMPRESSED が立つ（規則の実測は `PERFORMANCE.md`「採用: フォルダの行を最初から標準の絵で描く」）。
+fn are_generic_folder_attributes(attrs: u32) -> bool {
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN,
+        FILE_ATTRIBUTE_NOT_CONTENT_INDEXED,
+    };
+    let allowed = FILE_ATTRIBUTE_DIRECTORY
+        | FILE_ATTRIBUTE_ARCHIVE
+        | FILE_ATTRIBUTE_HIDDEN
+        | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
+    attrs & FILE_ATTRIBUTE_DIRECTORY.0 != 0 && attrs & !allowed.0 == 0
 }
 
 // 各 STA の初回を、ネットワーク上にもありうる検索結果ではなく読み込み済みのシステム DLL で済ませる。
@@ -217,70 +292,6 @@ pub(crate) fn prime_icon_worker() {
             serde_json::json!({"reason":format!("{reason:?}")}),
         );
     }
-}
-
-static GENERIC_FOLDER: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
-
-/// 汎用フォルダの PNG。[`load_generic_folder`] が終わるまで、または失敗したときは `None`。
-pub(crate) fn generic_folder_png() -> Option<&'static [u8]> {
-    GENERIC_FOLDER.get()?.as_deref()
-}
-
-/// 実在のパスに触れず、属性だけから汎用フォルダの絵を取る。COM を初期化したスレッドで呼ぶ。
-pub(crate) fn load_generic_folder() {
-    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
-    use windows::Win32::UI::Shell::SHGFI_USEFILEATTRIBUTES;
-    GENERIC_FOLDER.get_or_init(|| {
-        let mut info = SHFILEINFOW::default();
-        // SAFETY: 名前は終端付きで、info は呼び出し中有効。受け取った HICON はここで破棄する。
-        let data = unsafe {
-            let result = SHGetFileInfoW(
-                windows::core::w!("folder"),
-                FILE_ATTRIBUTE_DIRECTORY,
-                Some(&mut info),
-                std::mem::size_of::<SHFILEINFOW>() as u32,
-                SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES,
-            );
-            if result == 0 || info.hIcon.is_invalid() {
-                return None;
-            }
-            let data = hicon_to_bgra(info.hIcon);
-            let _ = DestroyIcon(info.hIcon);
-            data
-        };
-        bgra_to_png(&data.ok()?)
-    });
-}
-
-/// 汎用の絵でよいフォルダか。偽なら個別に取る（独自アイコン・圧縮・reparse point など）。
-pub(crate) fn is_plain_folder(path: &str) -> bool {
-    use windows::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
-    if !may_be_plain_folder_name(path) {
-        return false;
-    }
-    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: wide は終端付きで、呼び出し中有効。
-    let attrs = unsafe { GetFileAttributesW(windows::core::PCWSTR(wide.as_ptr())) };
-    attrs != INVALID_FILE_ATTRIBUTES && are_plain_folder_attributes(attrs)
-}
-
-/// ドライブ自身と、名前が `.{CLSID}` で終わるフォルダを除く。
-fn may_be_plain_folder_name(path: &str) -> bool {
-    let trimmed = path.trim_end_matches(['\\', '/']);
-    let name = trimmed.rsplit(['\\', '/']).next().unwrap_or(trimmed);
-    !trimmed.ends_with(':') && !(name.contains(".{") && name.ends_with('}'))
-}
-
-fn are_plain_folder_attributes(attrs: u32) -> bool {
-    use windows::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN,
-        FILE_ATTRIBUTE_NOT_CONTENT_INDEXED,
-    };
-    let allowed = FILE_ATTRIBUTE_DIRECTORY.0
-        | FILE_ATTRIBUTE_ARCHIVE.0
-        | FILE_ATTRIBUTE_HIDDEN.0
-        | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED.0;
-    attrs & FILE_ATTRIBUTE_DIRECTORY.0 != 0 && attrs & !allowed == 0
 }
 
 /// Extract PNG bytes for a path without holding any lock.
@@ -394,33 +405,51 @@ fn resolve_to_full_path(path: &str) -> String {
 /// リトライしないと呼び出し側が「アイコンが無い」と解釈して恒久的に latch し、その行は
 /// グレーのプレースホルダのままになる（本 issue の症状）。
 fn extract_icon(path: &str) -> Result<IconData, IconFailure> {
+    retry_missing_handle(|| extract_icon_once(path))
+}
+
+fn retry_missing_handle(
+    extract: impl Fn() -> Result<IconData, IconFailure>,
+) -> Result<IconData, IconFailure> {
     // 3 回まで（= リトライ 2 回）。実測では 2 回目でほぼ全て成功するが、並列負荷下の
     // run によっては 1 リトライ後も数件残ったため 1 回ぶん余裕を持たせる。**待ち時間は
     // 置かない**（0ms リトライで回復することを実測済み・待っても回復率は変わらない）。
     // リトライするのは `NoIconHandle` だけ——`ShellQueryFailed`（パス不在）は何度呼んでも
     // 同じで、無駄なシェル問い合わせを増やすだけである（実測: 6 回試しても回復しない）。
-    let mut last = extract_icon_once(path);
+    let mut last = extract();
     for _ in 0..2 {
         if !matches!(last, Err(IconFailure::NoIconHandle)) {
             break;
         }
-        last = extract_icon_once(path);
+        last = extract();
     }
     last
 }
 
 fn extract_icon_once(path: &str) -> Result<IconData, IconFailure> {
     let resolved = resolve_to_full_path(path);
-    unsafe {
-        let wide_path: Vec<u16> = resolved.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide_path: Vec<u16> = resolved.encode_utf16().chain(std::iter::once(0)).collect();
+    shell_icon(
+        windows::core::PCWSTR(wide_path.as_ptr()),
+        FILE_FLAGS_AND_ATTRIBUTES(0),
+        SHGFI_ICON | SHGFI_SMALLICON,
+    )
+}
 
+/// `path` は終端付きで、呼び出し中有効なこと。
+fn shell_icon(
+    path: windows::core::PCWSTR,
+    attributes: FILE_FLAGS_AND_ATTRIBUTES,
+    flags: SHGFI_FLAGS,
+) -> Result<IconData, IconFailure> {
+    unsafe {
         let mut shfi = SHFILEINFOW::default();
         let result = SHGetFileInfoW(
-            windows::core::PCWSTR(wide_path.as_ptr()),
-            FILE_FLAGS_AND_ATTRIBUTES(0),
+            path,
+            attributes,
             Some(&mut shfi),
             std::mem::size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | SHGFI_SMALLICON,
+            flags,
         );
 
         if result == 0 {
@@ -558,20 +587,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn plain_folder_rule_sends_special_folders_to_the_shell() {
-        for path in [r"C:\a", r"C:\a\", r"C:\a.b", r"C:\x.{1}\a"] {
-            assert!(may_be_plain_folder_name(path), "{path}");
+    fn folders_that_can_look_different_are_extracted_individually() {
+        for path in [
+            r"C:\a",
+            r"C:\a\",
+            r"C:\a.b",
+            r"C:\x.{1}\a",
+            r"\\server\share\a",
+        ] {
+            assert!(may_look_generic(path), "{path}");
         }
-        for path in [r"C:\", "C:", r"C:\a.{2227A280-3AEA-1069-A2DE-08002B30309D}"] {
-            assert!(!may_be_plain_folder_name(path), "{path}");
+        for path in [
+            r"C:\",
+            "C:",
+            r"\\server\share",
+            r"\\server\share\",
+            r"C:\a.{2227A280-3AEA-1069-A2DE-08002B30309D}",
+        ] {
+            assert!(!may_look_generic(path), "{path}");
         }
-        for attrs in [0x10, 0x10 | 0x20, 0x10 | 0x2, 0x10 | 0x2000] {
-            assert!(are_plain_folder_attributes(attrs), "{attrs:#x}");
+        // DIRECTORY だけと、それに ARCHIVE・HIDDEN・NOT_CONTENT_INDEXED を足したもの。
+        for attrs in [0x10, 0x30, 0x12, 0x2010] {
+            assert!(are_generic_folder_attributes(attrs), "{attrs:#x}");
         }
         // ファイル・READONLY・SYSTEM・reparse point・圧縮・暗号化。
         for attrs in [0x20, 0x11, 0x14, 0x410, 0x810, 0x4010] {
-            assert!(!are_plain_folder_attributes(attrs), "{attrs:#x}");
+            assert!(!are_generic_folder_attributes(attrs), "{attrs:#x}");
         }
+    }
+
+    #[test]
+    fn unreadable_folder_keeps_the_generic_icon_only_when_it_exists() {
+        let dir = std::env::temp_dir().join(format!("snotra_generic_{}", std::process::id()));
+        let path = dir.to_str().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        if GENERIC_FOLDER.get().is_none() {
+            assert!(!uses_generic_folder(path), "標準の絵が無ければ個別に取る");
+        }
+        let _ = GENERIC_FOLDER.set(vec![0]);
+        assert!(uses_generic_folder(path), "もう無いフォルダ");
+        std::fs::write(&dir, b"").unwrap();
+        assert!(!uses_generic_folder(path), "フォルダでないもの");
+        std::fs::remove_file(&dir).unwrap();
     }
 
     /// 計測列のパーセンタイル（`p` は 0.0..=1.0）。空なら 0。

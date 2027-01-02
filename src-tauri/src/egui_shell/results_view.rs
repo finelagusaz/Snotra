@@ -195,7 +195,7 @@ pub(crate) struct ResultsView {
     /// 「配送の規律（フレームスケジューリング契約）」）——スクロールで積まれる 2 回目以降の要求まで
     /// 迂回させると、ホイールの洪水に比例する。
     icon_wake_bypass_pending: bool,
-    /// 汎用フォルダの絵。フォルダ行は、個別の絵が届くまでこれを描く。
+    /// 標準のフォルダの絵。用意が済むまで `None`。
     folder_icon: Option<egui::TextureHandle>,
 }
 
@@ -254,8 +254,17 @@ impl ResultsView {
         // すべて引けて空だった世代でも、後でスクロールやリサイズで積む最初の分は迂回させる。それでも
         // 迂回は世代の変わり目の数で抑えられる（条件は `icon_wake_bypass_pending` の doc）。
         let bypass_gate = std::mem::take(&mut self.icon_wake_bypass_pending);
-        crate::trace::spike::mark("request", wanted.len() as i64, 0);
-        self.spawn_icon_load(wanted, ctx.clone(), bypass_gate);
+        let folders = crate::egui_shell::folder_icon_keys(rows, &wanted);
+        self.spawn_icon_load(wanted, folders, ctx.clone(), bypass_gate);
+    }
+
+    /// 標準のフォルダの絵を、用意が済んでいればテクスチャにする。
+    fn load_folder_icon(&mut self, ctx: &egui::Context) {
+        if self.folder_icon.is_none() {
+            self.folder_icon = crate::icon::generic_folder_png()
+                .and_then(crate::egui_shell::png_to_color_image)
+                .map(|img| ctx.load_texture("generic-folder", img, egui::TextureOptions::LINEAR));
+        }
     }
 
     /// icons.bin にあるアイコンを、描く前に UI スレッドで decode してテクスチャにする（#1666）。
@@ -343,37 +352,18 @@ impl ResultsView {
         }
     }
 
-    /// 計測用。マージしない。表示行のうち、何かの絵を描いた行（`drawn`）と、個別の確認まで済んだ
-    /// 絵を描いた行（`confirmed`）の数を記録する。
-    fn mark_drawn(
-        &self,
-        snapshot: &RowsSnapshot,
-        out: &egui::scroll_area::ScrollAreaOutput<Option<usize>>,
-        row_height: f32,
-        generation_changed: bool,
-    ) {
-        use crate::trace::spike::mark;
-        let first = (out.state.clamped_offset().y / row_height).floor() as usize;
-        let n = (out.inner_rect.height() / row_height).round() as usize;
-        let rows: Vec<&SearchResult> = snapshot.rows.iter().skip(first).take(n).collect();
-        let count = |f: &dyn Fn(&SearchResult) -> bool| rows.iter().filter(|r| f(r)).count() as i64;
-        if generation_changed {
-            mark("rows", count(&|r| r.is_folder), rows.len() as i64);
-        }
-        let own =
-            |r: &SearchResult| crate::egui_shell::icon_for_row(&self.icon_textures, r).is_some();
-        let generic = self.folder_icon.is_some();
-        let drawn = count(&|r| own(r) || (generic && r.is_folder && !r.is_error));
-        mark("drawn", drawn, rows.len() as i64);
-        mark("confirmed", count(&own), count(&|r| r.is_folder && own(r)));
-    }
-
     /// 現結果集合の未取得アイコンを別スレッドで抽出し IconMsg を channel へ送る（#532）。folder の
     /// per-nav thread パターン踏襲。token は載せない（staleness はアイコンキーで無害）。
     /// show_icons=false 時は呼ばない（呼び出し側でガード）。worker の wake は、`bypass_gate` が偽なら
     /// clone した results の ctx の `request_repaint()`（#646）、真なら下限間隔を迂回する wake である。
     /// 真にしてよい条件は `icon_wake_bypass_pending` の doc にある（#1666）。
-    fn spawn_icon_load(&self, paths: Vec<String>, egui_ctx: egui::Context, bypass_gate: bool) {
+    fn spawn_icon_load(
+        &self,
+        paths: Vec<String>,
+        folders: HashSet<String>,
+        egui_ctx: egui::Context,
+        bypass_gate: bool,
+    ) {
         if paths.is_empty() {
             return;
         }
@@ -387,7 +377,7 @@ impl ResultsView {
                 return;
             };
             let bypass = std::sync::atomic::AtomicBool::new(bypass_gate);
-            crate::commands::load_icon_pngs(&state, &icons, paths, |path, outcome| {
+            crate::commands::load_icon_pngs(&state, &icons, paths, &folders, |path, outcome| {
                 // **「取れなかった」を 1 つに潰さない**（#692）。`retryable=false` は
                 // 「このパスにアイコンは無い」に近い恒久的失敗で、driver は即座に打ち切る。
                 let msg = match outcome {
@@ -404,23 +394,19 @@ impl ResultsView {
                             }
                         }
                     }
-                    IconOutcome::PlainFolder => IconMsg::PlainFolder(path),
+                    IconOutcome::GenericFolder => IconMsg::GenericFolder(path),
                     IconOutcome::Failed(reason) => IconMsg::Missing(path, reason.is_transient()),
                     // キャッシュ自体が使えなかった（show_icons=false / 無効化と競合）。
                     // パス固有の失敗ではないので再試行してよい。
                     IconOutcome::Unavailable => IconMsg::Missing(path, true),
                 };
-                let kind = match msg {
-                    IconMsg::Loaded(..) => 1,
-                    IconMsg::PlainFolder(..) => 2,
-                    IconMsg::Missing(..) => 0,
-                };
-                crate::trace::spike::mark("got", kind, 0);
+                let changes_picture = !matches!(msg, IconMsg::GenericFolder(_));
                 if tx.send(msg).is_err() {
                     return;
                 }
-                // 完了を待たずに起こす。下限間隔の迂回は世代の最初の通知だけ (#1666)。
-                if bypass.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                // 完了を待たずに起こす。下限間隔の迂回は世代の最初の通知だけ (#1666)。標準の絵の
+                // ままという通知に使うと、後から届く個別の絵が下限間隔を待つ。
+                if changes_picture && bypass.swap(false, std::sync::atomic::Ordering::Relaxed) {
                     crate::egui_shell::wake_results_bypassing_gate(&app);
                 } else {
                     egui_ctx.request_repaint();
@@ -693,8 +679,7 @@ pub(crate) fn results_list_ui(
                     sel,
                     scroll_directive(sel, do_scroll, generation_changed),
                     generation_changed,
-                    crate::egui_shell::icon_for_row(icons, result)
-                        .or(folder_icon.filter(|_| result.is_folder && !result.is_error)),
+                    crate::egui_shell::icon_for_row(icons, folder_icon, result),
                     show_icons,
                     theme,
                     row_height,
@@ -852,13 +837,7 @@ impl snotra_egui_runtime::EguiView for ResultsView {
         // TextureHandle はウィンドウの Context 従属のため、行描画と同じウィンドウに置く（#646）。
         let icon_ctx = ui.ctx().clone();
         let mut icon_arrived = false;
-        if self.folder_icon.is_none() {
-            self.folder_icon = crate::icon::generic_folder_png()
-                .and_then(crate::egui_shell::png_to_color_image)
-                .map(|img| {
-                    icon_ctx.load_texture("generic-folder", img, egui::TextureOptions::LINEAR)
-                });
-        }
+        self.load_folder_icon(&icon_ctx);
         while let Ok(msg) = self.icon_rx.try_recv() {
             match msg {
                 IconMsg::Loaded(path, img) => {
@@ -867,11 +846,18 @@ impl snotra_egui_runtime::EguiView for ResultsView {
                     self.icon_textures.insert(path, handle);
                     icon_arrived = true;
                 }
-                IconMsg::PlainFolder(path) => {
+                IconMsg::GenericFolder(path) => {
                     self.icon_pending.remove(&path);
-                    if let Some(tex) = &self.folder_icon {
-                        self.icon_textures.insert(path, tex.clone());
-                        icon_arrived = true;
+                    // 用意は、フレーム冒頭の読みとこの通知の間にも済みうる。
+                    self.load_folder_icon(&icon_ctx);
+                    match &self.folder_icon {
+                        Some(tex) => {
+                            self.icon_textures.insert(path, tex.clone());
+                        }
+                        // decode できない絵は何度試しても同じなので、再要求を止める。
+                        None => {
+                            self.icon_attempts.insert(path, ICON_MAX_ATTEMPTS);
+                        }
                     }
                 }
                 IconMsg::Missing(path, retryable) => {
@@ -941,7 +927,6 @@ impl snotra_egui_runtime::EguiView for ResultsView {
         if do_scroll {
             self.last_scrolled_selected = Some(snapshot.selected);
         }
-        self.mark_drawn(&snapshot, &list_out, row_height, generation_changed);
         // アイコン: 可視集合（このフレームで実際に描画した rows）に頭打ちして drop（メモリ境界・
         // #532）。この一連の処理は update() 冒頭の早期 return（rows 空 = 非表示）を通過した
         // フレーム、すなわち results 可視中にしか走らない（隠れている間は先読みしない）。

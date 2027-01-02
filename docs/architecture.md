@@ -120,6 +120,7 @@ egui の 1 フレームの出力（テクスチャの更新と三角形）を CP
 
 - `SHGetFileInfoW` → HICON → BGRA → PNG で抽出し、件数上限で頭打ちするキャッシュとして `icons.bin` へ遅延ロードする（退避方式は `src-tauri/src/icon.rs` が正本）
 - egui へは `commands::load_icon_pngs`（worker スレッド）→ ColorImage decode → `load_texture`（`egui_shell/icon_textures.rs`・#532 SU4）。`icons.bin` にあるものは、その前に results の UI スレッドが描く前に引く（`ResultsView::draw_cached_icons`・#1666）
+- フォルダの行は、標準のフォルダの絵（`src-tauri/src/icon.rs` の `generic_folder_png`）で最初から描き、違う絵になりうるものだけ worker が抽出して差し替える（規則は `SPEC.md` §3.4）
 - 行ごとのアイコンキー（既定は `path`・規則は `SPEC.md` §3.4）で stale 無害・in-flight 重複 spawn 防止・clear-on-hide でメモリ境界
 
 ### 多言語対応（3層）

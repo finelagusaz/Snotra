@@ -30,9 +30,18 @@ fn init_icon_com() -> Result<(), IconFailure> {
 pub(crate) fn prepare_icons() {
     static START: std::sync::Once = std::sync::Once::new();
     START.call_once(|| {
+        crate::trace::spike::mark("focus", 0, 0);
         let _ = std::thread::Builder::new()
             .name("icon-prepare".to_owned())
             .spawn(|| {
+                if crate::trace::spike::folder_enabled() && init_icon_com().is_ok() {
+                    crate::icon::prime_icon_shell();
+                    crate::icon::load_generic_folder();
+                    // SAFETY: このスレッドで成功した初期化と対にする。
+                    unsafe { windows::Win32::System::Com::CoUninitialize() };
+                    let ready = crate::icon::generic_folder_png().is_some();
+                    crate::trace::spike::mark("folder_ready", ready as i64, 0);
+                }
                 if let Ok(pool) = &*ICON_POOL {
                     pool.broadcast(|_| {
                         if ICON_COM.with(|c| c.get_or_init(init_icon_com).is_ok()) {
@@ -40,6 +49,7 @@ pub(crate) fn prepare_icons() {
                             crate::icon::prime_icon_worker();
                         }
                     });
+                    crate::trace::spike::mark("prep_done", 0, 0);
                 }
             });
     });
@@ -85,6 +95,8 @@ pub(crate) fn ensure_icon_cache_loaded_if_enabled(
 pub(crate) enum IconOutcome {
     /// PNG バイト列（キャッシュヒットまたは抽出成功）。
     Png(Vec<u8>),
+    /// 汎用の絵でよいフォルダ。キャッシュにも `icons.bin` にも入れない。
+    PlainFolder,
     /// 抽出が失敗した。`IconFailure::is_transient` が再試行の可否を示す。
     Failed(IconFailure),
     /// キャッシュ自体が使えなかった（`show_icons=false`、または無効化と競合）。
@@ -150,6 +162,9 @@ fn load_icon_pngs_with(
         return;
     }
     let extract_one = |p: String, com: Result<(), IconFailure>| {
+        if crate::icon::generic_folder_png().is_some() && crate::icon::is_plain_folder(&p) {
+            return emit(p, IconOutcome::PlainFolder);
+        }
         let outcome = com.and_then(|_| extract(&p));
         if let Err(reason) = &outcome {
             // 失敗した共有へ、記録のためだけに再度アクセスしない。

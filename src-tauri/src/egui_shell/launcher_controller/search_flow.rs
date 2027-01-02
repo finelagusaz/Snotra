@@ -91,6 +91,7 @@ impl LauncherController {
                         }
                         let query = self.state.query().to_string();
                         let seq = self.state.issue_search(self.last_input_at, Instant::now());
+                        crate::trace::spike::mark("issue", seq as i64, 0);
                         // 送信できたなら**結果が届くまで前の行を保つ**（folder cache 未着分岐と同じ扱い）。
                         if self
                             .search_tx
@@ -208,6 +209,7 @@ impl LauncherController {
                 );
                 continue;
             };
+            crate::trace::spike::mark("settled", seq as i64, 0);
             crate::trace::trace(
                 "egui_search:settled",
                 serde_json::json!({
@@ -235,6 +237,7 @@ impl LauncherController {
         keystroke_at: Option<Instant>,
         ctx: &egui::Context,
     ) {
+        crate::trace::spike::mark("input", buf.chars().count() as i64, 0);
         if crate::trace::trace_enabled() {
             // #840 の実機回帰検査用。入力文字列そのものは診断ログへ残さず、変更前後の
             // 文字数と「旧文字列を prefix に持つ増加か」だけで末尾追記を観測する。

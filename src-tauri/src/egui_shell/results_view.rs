@@ -195,6 +195,8 @@ pub(crate) struct ResultsView {
     /// 「配送の規律（フレームスケジューリング契約）」）——スクロールで積まれる 2 回目以降の要求まで
     /// 迂回させると、ホイールの洪水に比例する。
     icon_wake_bypass_pending: bool,
+    /// 汎用フォルダの絵。フォルダ行は、個別の絵が届くまでこれを描く。
+    folder_icon: Option<egui::TextureHandle>,
 }
 
 impl ResultsView {
@@ -213,6 +215,7 @@ impl ResultsView {
             icon_cache_probed: HashSet::new(),
             last_list_offset_y: 0.0,
             icon_wake_bypass_pending: false,
+            folder_icon: None,
         }
     }
 
@@ -251,6 +254,7 @@ impl ResultsView {
         // すべて引けて空だった世代でも、後でスクロールやリサイズで積む最初の分は迂回させる。それでも
         // 迂回は世代の変わり目の数で抑えられる（条件は `icon_wake_bypass_pending` の doc）。
         let bypass_gate = std::mem::take(&mut self.icon_wake_bypass_pending);
+        crate::trace::spike::mark("request", wanted.len() as i64, 0);
         self.spawn_icon_load(wanted, ctx.clone(), bypass_gate);
     }
 
@@ -339,6 +343,31 @@ impl ResultsView {
         }
     }
 
+    /// 計測用。マージしない。表示行のうち、何かの絵を描いた行（`drawn`）と、個別の確認まで済んだ
+    /// 絵を描いた行（`confirmed`）の数を記録する。
+    fn mark_drawn(
+        &self,
+        snapshot: &RowsSnapshot,
+        out: &egui::scroll_area::ScrollAreaOutput<Option<usize>>,
+        row_height: f32,
+        generation_changed: bool,
+    ) {
+        use crate::trace::spike::mark;
+        let first = (out.state.clamped_offset().y / row_height).floor() as usize;
+        let n = (out.inner_rect.height() / row_height).round() as usize;
+        let rows: Vec<&SearchResult> = snapshot.rows.iter().skip(first).take(n).collect();
+        let count = |f: &dyn Fn(&SearchResult) -> bool| rows.iter().filter(|r| f(r)).count() as i64;
+        if generation_changed {
+            mark("rows", count(&|r| r.is_folder), rows.len() as i64);
+        }
+        let own =
+            |r: &SearchResult| crate::egui_shell::icon_for_row(&self.icon_textures, r).is_some();
+        let generic = self.folder_icon.is_some();
+        let drawn = count(&|r| own(r) || (generic && r.is_folder && !r.is_error));
+        mark("drawn", drawn, rows.len() as i64);
+        mark("confirmed", count(&own), count(&|r| r.is_folder && own(r)));
+    }
+
     /// 現結果集合の未取得アイコンを別スレッドで抽出し IconMsg を channel へ送る（#532）。folder の
     /// per-nav thread パターン踏襲。token は載せない（staleness はアイコンキーで無害）。
     /// show_icons=false 時は呼ばない（呼び出し側でガード）。worker の wake は、`bypass_gate` が偽なら
@@ -375,11 +404,18 @@ impl ResultsView {
                             }
                         }
                     }
+                    IconOutcome::PlainFolder => IconMsg::PlainFolder(path),
                     IconOutcome::Failed(reason) => IconMsg::Missing(path, reason.is_transient()),
                     // キャッシュ自体が使えなかった（show_icons=false / 無効化と競合）。
                     // パス固有の失敗ではないので再試行してよい。
                     IconOutcome::Unavailable => IconMsg::Missing(path, true),
                 };
+                let kind = match msg {
+                    IconMsg::Loaded(..) => 1,
+                    IconMsg::PlainFolder(..) => 2,
+                    IconMsg::Missing(..) => 0,
+                };
+                crate::trace::spike::mark("got", kind, 0);
                 if tx.send(msg).is_err() {
                     return;
                 }
@@ -623,6 +659,7 @@ pub(crate) fn results_list_ui(
     generation_changed: bool,
     do_scroll: bool,
     icons: &HashMap<String, egui::TextureHandle>,
+    folder_icon: Option<&egui::TextureHandle>,
     show_icons: bool,
     theme: &RowTheme,
     scrollbar: ScrollbarColors,
@@ -656,7 +693,8 @@ pub(crate) fn results_list_ui(
                     sel,
                     scroll_directive(sel, do_scroll, generation_changed),
                     generation_changed,
-                    crate::egui_shell::icon_for_row(icons, result),
+                    crate::egui_shell::icon_for_row(icons, result)
+                        .or(folder_icon.filter(|_| result.is_folder && !result.is_error)),
                     show_icons,
                     theme,
                     row_height,
@@ -814,6 +852,13 @@ impl snotra_egui_runtime::EguiView for ResultsView {
         // TextureHandle はウィンドウの Context 従属のため、行描画と同じウィンドウに置く（#646）。
         let icon_ctx = ui.ctx().clone();
         let mut icon_arrived = false;
+        if self.folder_icon.is_none() {
+            self.folder_icon = crate::icon::generic_folder_png()
+                .and_then(crate::egui_shell::png_to_color_image)
+                .map(|img| {
+                    icon_ctx.load_texture("generic-folder", img, egui::TextureOptions::LINEAR)
+                });
+        }
         while let Ok(msg) = self.icon_rx.try_recv() {
             match msg {
                 IconMsg::Loaded(path, img) => {
@@ -821,6 +866,13 @@ impl snotra_egui_runtime::EguiView for ResultsView {
                     let handle = icon_ctx.load_texture(&path, img, egui::TextureOptions::LINEAR);
                     self.icon_textures.insert(path, handle);
                     icon_arrived = true;
+                }
+                IconMsg::PlainFolder(path) => {
+                    self.icon_pending.remove(&path);
+                    if let Some(tex) = &self.folder_icon {
+                        self.icon_textures.insert(path, tex.clone());
+                        icon_arrived = true;
+                    }
                 }
                 IconMsg::Missing(path, retryable) => {
                     self.icon_pending.remove(&path); // in-flight 解除（thread pileup 対策）
@@ -877,6 +929,7 @@ impl snotra_egui_runtime::EguiView for ResultsView {
             generation_changed,
             do_scroll,
             &self.icon_textures,
+            self.folder_icon.as_ref(),
             show_icons,
             theme,
             visual.scrollbar,
@@ -888,6 +941,7 @@ impl snotra_egui_runtime::EguiView for ResultsView {
         if do_scroll {
             self.last_scrolled_selected = Some(snapshot.selected);
         }
+        self.mark_drawn(&snapshot, &list_out, row_height, generation_changed);
         // アイコン: 可視集合（このフレームで実際に描画した rows）に頭打ちして drop（メモリ境界・
         // #532）。この一連の処理は update() 冒頭の早期 return（rows 空 = 非表示）を通過した
         // フレーム、すなわち results 可視中にしか走らない（隠れている間は先読みしない）。
@@ -1031,6 +1085,7 @@ mod tests {
                         false,
                         false,
                         &icons,
+                        None,
                         true,
                         &theme,
                         TEST_SCROLLBAR,
@@ -1075,6 +1130,7 @@ mod tests {
                         false,
                         false,
                         &icons,
+                        None,
                         true,
                         &theme,
                         TEST_SCROLLBAR,
@@ -1205,6 +1261,7 @@ mod tests {
                         false,
                         false,
                         &icons,
+                        None,
                         false,
                         &theme,
                         TEST_SCROLLBAR,
@@ -1388,6 +1445,7 @@ mod tests {
                 false,
                 false,
                 icons,
+                None,
                 show_icons,
                 &theme,
                 TEST_SCROLLBAR,

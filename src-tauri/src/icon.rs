@@ -219,6 +219,70 @@ pub(crate) fn prime_icon_worker() {
     }
 }
 
+static GENERIC_FOLDER: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+
+/// 汎用フォルダの PNG。[`load_generic_folder`] が終わるまで、または失敗したときは `None`。
+pub(crate) fn generic_folder_png() -> Option<&'static [u8]> {
+    GENERIC_FOLDER.get()?.as_deref()
+}
+
+/// 実在のパスに触れず、属性だけから汎用フォルダの絵を取る。COM を初期化したスレッドで呼ぶ。
+pub(crate) fn load_generic_folder() {
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
+    use windows::Win32::UI::Shell::SHGFI_USEFILEATTRIBUTES;
+    GENERIC_FOLDER.get_or_init(|| {
+        let mut info = SHFILEINFOW::default();
+        // SAFETY: 名前は終端付きで、info は呼び出し中有効。受け取った HICON はここで破棄する。
+        let data = unsafe {
+            let result = SHGetFileInfoW(
+                windows::core::w!("folder"),
+                FILE_ATTRIBUTE_DIRECTORY,
+                Some(&mut info),
+                std::mem::size_of::<SHFILEINFOW>() as u32,
+                SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES,
+            );
+            if result == 0 || info.hIcon.is_invalid() {
+                return None;
+            }
+            let data = hicon_to_bgra(info.hIcon);
+            let _ = DestroyIcon(info.hIcon);
+            data
+        };
+        bgra_to_png(&data.ok()?)
+    });
+}
+
+/// 汎用の絵でよいフォルダか。偽なら個別に取る（独自アイコン・圧縮・reparse point など）。
+pub(crate) fn is_plain_folder(path: &str) -> bool {
+    use windows::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
+    if !may_be_plain_folder_name(path) {
+        return false;
+    }
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: wide は終端付きで、呼び出し中有効。
+    let attrs = unsafe { GetFileAttributesW(windows::core::PCWSTR(wide.as_ptr())) };
+    attrs != INVALID_FILE_ATTRIBUTES && are_plain_folder_attributes(attrs)
+}
+
+/// ドライブ自身と、名前が `.{CLSID}` で終わるフォルダを除く。
+fn may_be_plain_folder_name(path: &str) -> bool {
+    let trimmed = path.trim_end_matches(['\\', '/']);
+    let name = trimmed.rsplit(['\\', '/']).next().unwrap_or(trimmed);
+    !trimmed.ends_with(':') && !(name.contains(".{") && name.ends_with('}'))
+}
+
+fn are_plain_folder_attributes(attrs: u32) -> bool {
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN,
+        FILE_ATTRIBUTE_NOT_CONTENT_INDEXED,
+    };
+    let allowed = FILE_ATTRIBUTE_DIRECTORY.0
+        | FILE_ATTRIBUTE_ARCHIVE.0
+        | FILE_ATTRIBUTE_HIDDEN.0
+        | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED.0;
+    attrs & FILE_ATTRIBUTE_DIRECTORY.0 != 0 && attrs & !allowed == 0
+}
+
 /// Extract PNG bytes for a path without holding any lock.
 pub fn extract_png(path: &str) -> Result<Vec<u8>, IconFailure> {
     let icon_data = extract_icon(path)?;
@@ -492,6 +556,23 @@ fn bgra_to_png(data: &IconData) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_folder_rule_sends_special_folders_to_the_shell() {
+        for path in [r"C:\a", r"C:\a\", r"C:\a.b", r"C:\x.{1}\a"] {
+            assert!(may_be_plain_folder_name(path), "{path}");
+        }
+        for path in [r"C:\", "C:", r"C:\a.{2227A280-3AEA-1069-A2DE-08002B30309D}"] {
+            assert!(!may_be_plain_folder_name(path), "{path}");
+        }
+        for attrs in [0x10, 0x10 | 0x20, 0x10 | 0x2, 0x10 | 0x2000] {
+            assert!(are_plain_folder_attributes(attrs), "{attrs:#x}");
+        }
+        // ファイル・READONLY・SYSTEM・reparse point・圧縮・暗号化。
+        for attrs in [0x20, 0x11, 0x14, 0x410, 0x810, 0x4010] {
+            assert!(!are_plain_folder_attributes(attrs), "{attrs:#x}");
+        }
+    }
 
     /// 計測列のパーセンタイル（`p` は 0.0..=1.0）。空なら 0。
     /// **両プローブが共有する**——測る対象（全区間 vs 区間別）は別だが、この算法は

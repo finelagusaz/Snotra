@@ -10,6 +10,8 @@ use std::collections::{HashMap, HashSet};
 /// 構造的に無害（遅延到着 texture は現行行のキーでしか引かれない・#532）。
 pub(crate) enum IconMsg {
     Loaded(String, egui::ColorImage),
+    /// 汎用の絵でよいフォルダだった。
+    PlainFolder(String),
     /// 取得できなかった。**第 2 引数は「再試行してよいか」**（#692）——一過性の失敗
     /// （シェルのアイコンキャッシュがコールドな場合など）を恒久的な欠落と同じ扱いにすると、その行は
     /// 可視である限りグレーのプレースホルダのまま戻らない。

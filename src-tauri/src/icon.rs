@@ -643,11 +643,13 @@ mod tests {
     /// その環境でも文字列の側は `slash_separated_paths_are_passed_with_backslashes` が見る。
     #[test]
     fn slash_separated_paths_get_the_same_icon() {
-        prime_icon_shell();
         let exe = std::env::current_exe().unwrap();
         let dir = exe.parent().unwrap().to_str().unwrap();
         let name = exe.file_name().unwrap().to_str().unwrap();
         let exe = exe.to_str().unwrap();
+        // 初回の取りこぼしを先に済ませる。`prime_icon_shell` は `GENERIC_FOLDER` を埋め、
+        // それが空かを見る隣のテストと競合するので呼ばない。
+        let _ = extract_png(exe);
         let slash_dir = dir.replace('\\', "/");
         for (slashed, native) in [
             (format!("{slash_dir}/{name}"), exe),

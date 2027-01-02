@@ -41,7 +41,7 @@
 ## テスト方針
 
 - `slash_separated_paths_are_passed_with_backslashes`: `resolve_to_full_path` の戻り値を比べる。シェルに依らないので CI でも検出する。入力は `C:/a/b.exe`・`C:/a\b.exe`・`//srv/share/b.exe`・`C:\a\b.exe`（変わらない）
-- `slash_separated_paths_get_the_same_icon`（`#[ignore]` にしない）: `prime_icon_shell()` を先に呼び、`std::env::current_exe()` のファイル（すべて `/`・最後の区切りだけ `\`）と親フォルダ（すべて `/`）で、`extract_png(<変えた綴り>).ok()` が `extract_png(<元の綴り>).ok()` と等しいことを assert する。シェルが絵を返さない環境（CI の runner に記録がある・#872）では両辺が `None` になり、何も検出しない。その分は上のテストが守る。ローカルでは Red で赤くなることが、絵が返っている証拠になる
+- `slash_separated_paths_get_the_same_icon`（`#[ignore]` にしない）: 先に 1 回抽出して初回の取りこぼしを済ませ（`prime_icon_shell()` は `GENERIC_FOLDER` を埋めて隣のテストと競合するので呼ばない）、`std::env::current_exe()` のファイル（すべて `/`・最後の区切りだけ `\`）と親フォルダ（すべて `/`）で、`extract_png(<変えた綴り>).ok()` が `extract_png(<元の綴り>).ok()` と等しいことを assert する。シェルが絵を返さない環境（CI の runner に記録がある・#872）では両辺が `None` になり、何も検出しない。その分は上のテストが守る。ローカルでは Red で赤くなることが、絵が返っている証拠になる
 
 | 境界 | 検証 |
 |---|---|

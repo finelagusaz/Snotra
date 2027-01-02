@@ -921,7 +921,7 @@ impl snotra_egui_runtime::EguiView for ResultsView {
         //
         // **世代交代フレームだけで足りる**（毎フレームやらない）。世代内で 3 つの map/set に
         // 入る path は先読み範囲 ⊆ `snapshot.rows` ゆえ必ず `visible` に含まれ、retain は
-        // 構造的に no-op である。刈る必要が生じるのは rows が入れ替わった瞬間だけで、それは
+        // no-op である（例外は、刈った後に届いた前の世代の応答。次の世代交代で刈られる）。刈る必要が生じるのは rows が入れ替わった瞬間だけで、それは
         // `rows_generation` が必ず進む——`search_state.rs` の `rows_generation` の doc が
         // 「`self.results` へ代入・`clear` するメソッドは、必ずここを進める」と定めており、
         // 代入・`clear` の 6 箇所すべてで成立している（逆向きに数え上げて確認済み）。

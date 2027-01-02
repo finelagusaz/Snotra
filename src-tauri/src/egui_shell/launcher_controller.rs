@@ -140,9 +140,9 @@ impl LauncherController {
     /// 過ぎていれば次の打鍵は leading になり、続けて打つ間も見える遅れは検索の正味だけになる（検索は
     /// worker で走るので、毎打鍵の発行でもフレームは止まらない。溜まった要求は worker が最新の 1 つに
     /// 畳む）。発行の間隔より詰めて打った打鍵は trailing で発行の間隔の後に出る。
-    /// **armed の窓は縮める前の長さのまま**である。読み手は Enter の flush と folder 突入の未反映の判定で、
-    /// アイコンの取得は読まない。打鍵時の応答と CPU の測定は
-    /// `PERFORMANCE.md`「採用: 検索 debounce の窓を縮める（#1599）」にある。
+    /// **armed の窓を 50 ms に保つ積極的な理由は無い**——分けた理由だったアイコンの要求のゲートは撤去した。
+    /// 長すぎる害は、反映済みの行への Enter に同期の検索が 1 回乗ることで、縮めるかは未検討である。
+    /// 打鍵時の応答と CPU の測定は `PERFORMANCE.md`「採用: 検索 debounce の窓を縮める（#1599）」にある。
     fn new_search_debounce() -> Debouncer {
         Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true)
     }

@@ -110,7 +110,7 @@ pub(crate) fn wanted_icon_keys<V>(
 /// - `prefetch`: 前フレームのスクロール位置から導いた先読みの範囲（世代内のスクロールを覆う）
 /// - 選択行の上下 `rows_in_view` 行（世代交代で選択行へ飛ぶ先を覆う）
 ///
-/// 外れた行は失うものが無い——worker の経路（ゲートの後）がこれまでどおり拾う。
+/// 外れた行は失うものが無い——worker の経路が拾う。
 pub(crate) fn cached_icon_rows(
     prefetch: std::ops::Range<usize>,
     selected: usize,
@@ -134,10 +134,9 @@ pub(crate) fn cached_icon_rows(
 /// `icon_cache_probed`）。諦めたキーを引かないのは、icons.bin のバイト列が decode できないキーを
 /// 世代ごとに decode し直さないためである。
 ///
-/// **worker が抽出中（in-flight）のキーは除かない。** worker は 1 回の要求の全件がそろってから
-/// 送るので、icons.bin にあるキーでも、同じ要求の中の遅い抽出を待って in-flight のまま残る。除くと、
-/// その間に来た新しい世代でそのキーが描かれない。worker の結果が後から届いても、テクスチャを
-/// 差し替えるだけで害は無い。
+/// **worker が抽出中（in-flight）のキーは除かない。** キャッシュに入ったキーも、
+/// 応答を取り込むまでは in-flight のまま残る。除くと、その間に来た新しい世代でそのキーが描かれない。
+/// worker の結果が後から届いても、テクスチャを差し替えるだけで害は無い。
 /// キーの導出は [`wanted_icon_keys`] と同じく `SearchResult::icon_key` ただ 1 つである。
 pub(crate) fn cached_icon_candidates<V>(
     rows: &[SearchResult],

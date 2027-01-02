@@ -1,0 +1,146 @@
+#1712 調査メモ(workspace/research.md)の反証  2027-01-02
+治具(scratchpad = <scratchpad>/):
+  shgfi.ps1・shexec.ps1(既存、無改変で再実行)、adv.ps1(製品の呼び順を再現)、adv2.ps1(SearchPathW)、adv3.ps1(GetFullPathName)
+  いずれも pwsh -NoProfile -STA -File。adv.ps1 は新しい STA スレッドで、属性 prime → フォルダ → kernel32 → 対象の順。
+
+================ 壊せた項目 ================
+
+B1. 「`\` へ置き換えるだけで成功する」は一般には偽(争点1の後半)
+ 根拠: adv.ps1 で raw=False かつ replaced=False
+   C://Windows, C:/Windows//System32\notepad.exe, C:/Windows/\notepad.exe, C:\Windows/\notepad.exe, C:/Windows//
+   C:/Windows/System32/../notepad.exe, C:/Windows/./notepad.exe
+   /Windows/notepad.exe(ドライブ無しのルート相対。プロセス cwd=C:\Windows でも失敗。`\` で書いても失敗)
+   (相対の System32/notepad.exe と ./notepad.exe は、cwd を SetCurrentDirectory で合わせると置換後に成功。
+    当初 Set-Location だけで測った「相対も失敗」は誤測定だったので取り下げた)
+   \\?\C:/Windows/notepad.exe, //?/C:/..., //./C:/...
+   先頭が空白・引用符付き
+   adv2.ps1: `\` だけの C:\Windows\System32\..\notepad.exe, C:\Windows\.\notepad.exe も False
+ 意味: 失敗の原因は `/` だけではなく、`\` の重複・`.`/`..`・ドライブ無しルート相対も失敗する。
+   「`\` で書いたときと同じ」という要件は置き換えで満たせる(上の形は `\` で書いても失敗する)。言い切りの範囲を絞るべき。
+   ただし root を `C:/Windows//` と書くと子は `C:/Windows//x` になり、置き換え後も失敗する。
+ 偽にする手順: 上の入力の `/`→`\` 版で SHGetFileInfoW が非0を返すのを示す。
+
+B2. 「issue の範囲外」とした `\` 重複は、この PC で現に起きうる(争点2の周辺)
+ 根拠: User PATH に `…\nvm\\.nodejs`。実 config は include_path_env = true。
+   adv.ps1: ...\nvm\\.nodejs\node.exe → False、...\nvm\.nodejs\node.exe → True(どちらも `\` のみ)。
+   path_env.rs enumerate_path_candidates は entry.path()(書かれた綴りに連ねる)を target_path にし、
+   seen の鍵 normalize_entry_key は `\\` を畳まない。
+ ⚠️ 実アプリの結果にこの行が出てアイコンが欠けることは、本体を起動していないので未確認。
+ 偽にする手順: 本体で node を検索してアイコンが出る/索引にこの綴りが無いことを示す。
+
+B3. 「項目のアイコンがすべて失敗する」はフォルダの行には当たらない(issue 要約の言い方)
+ 根拠: commands/icon.rs:693 はフォルダ行で is_generic が真なら抽出せず GenericFolder。
+   icon.rs uses_generic_folder は GetFileAttributesW を使い、adv.ps1 で `/` 入りでも属性が読めた(\\?\ 付きを除く)。
+   通常のフォルダは現状でも標準の絵が出る。失敗するのはファイル行と、特殊属性(READONLY/SYSTEM 等)・ドライブ自身・共有ルート。
+   例: C:/Users(attr 0x11)、C:/ → raw=False / replaced=True。
+   同じ理由で、事実表の `C:/Windows → 0` は通常のフォルダ行が通らない分岐を測っている(attr 0x10 のフォルダなら抽出しない)。
+ 偽にする手順: `/` 根の include_folders=true の通常フォルダ行が placeholder になることを本体で示す。
+
+B4. 「キーの出所」の表が 1 つ欠けている(争点2)
+ 根拠: src-tauri/src/egui_shell/search_state.rs:431-440 enter_tool が path: t.exe.clone(), icon: FromPath の行を作る
+   → [[openers.tools]] の exe も抽出キー。`/` で書けば同じ症状。
+   修正位置(extract_icon_once)はこれも覆うので、案2の結論は変わらない。「4 つ」という数え上げが偽。
+ ⚠️ 付随: この行は exe を env 展開せずキーにする。%VAR% 形の exe はアイコンが出ないはず(コード読みのみ。
+   起動側 launch_with_tool_core(launch.rs:65)も展開していないので、起動自体も失敗すると読める)。#1712 の範囲外。
+ 偽にする手順: ツール選択の行がアイコン要求を出さないことを示す。
+
+B5. 案の比較に第3の案が無い(⚠️ 提案を含む。測ったのは .NET の Path.GetFullPath で、
+    GetFullPathNameW や Rust の std::path::absolute そのものではない)
+ 根拠: adv3.ps1: Path.GetFullPath は C:/Windows//System32\notepad.exe と
+   C:/Windows/System32/../notepad.exe を直し、icon=True。`/`・`\` 重複・`..` をまとめて扱える。
+   欠点: ::{CLSID} を ::\{...} に壊す(元々 False)、相対は cwd 基準に解決する、`\\?\` は直さない。
+ 結論を覆すものではない。#1712 の範囲なら置き換えで足りる。
+ 偽にする手順: Rust の std::path::absolute がこの 2 入力を直さないことを示す。
+
+B6. 未解決の疑問にあるテスト方針「`\` で書いたときと同じ結果を比べる」には穴がある
+ 根拠: IconFailure::ShellQueryFailed(u32) は GetLastError を抱えて PartialEq を持つ。実測の err は 0/2/6/234/1008 と
+   揺れる(shgfi.ps1)。両方失敗する環境では Result の比較が揺れて赤になるか、揃えば何も確かめず緑になる。
+   文字列変換を純関数にして単体で固定し、実 API の比較は `\` 側が Ok のときに限る形が安全。
+ 偽にする手順: 失敗時の GetLastError が常に一定であることを示す(緑の空振りは残る)。
+
+B7. 「CI の Windows ランナーで絵が返るかは測っていない」(未解決の疑問)は偽。リポジトリに記録がある
+ 根拠: scripts/lib/SnotraSmoke.psm1:237-239「CI の runner では SHGetFileInfoW が ShellQueryFailed(1008) を返す(#872)」。
+   あわせて src-tauri/src/icon.rs:953 のコメントは「SHGetFileInfoW はファイルパスにバックスラッシュを要求する」と
+   既に書いており、原因は既知の知見。メモはどちらも引いていない。
+ 影響: 実 API を比べるテストは CI では両方失敗し、`/` の修正を何も確かめない(B6 と合わせて、純関数のテストが要る)。
+ ⚠️ 記録は smoke の実行環境のもの。cargo test の CI で同じかは未測定。
+ 偽にする手順: CI の cargo test で extract_png(r"C:\Windows\System32\notepad.exe") が Ok になるのを示す。
+
+B8. 「同じパスを受け取るほかの API」の列挙に CreateProcess が無い
+ 根拠: launch.rs:239(exec の exe)と :66-69(opener の exe、行の path を引数に渡す)は std::process::Command。
+   案2 は項目のパスを混在のまま残すので、{path} 引数として explorer 等の外部ツールへ混在パスが渡り続ける
+   (実 config の Explorer は args="" で、path が末尾に付く)。
+ 測った範囲: adv4.ps1(.NET Process、UseShellExecute=false。Rust の Command ではない)
+   C:/Windows/System32\cmd.exe /c exit 7 → exit=7、C:/Windows/System32/cmd.exe → exit=1(起動はするが挙動が違う。
+   cmd 固有のコマンドライン解釈と推定。⚠️)。
+ ⚠️ explorer.exe が混在パス引数で目的のフォルダを開くかは未測定(窓を開くため)。手順:
+   `explorer.exe C:/Windows\System32` を実行して開いた場所を見る。アイコン(#1712)の範囲外。
+ 偽にする手順: メモの列挙が CreateProcess 経路を含む、または混在引数が外部ツールへ渡らないことを示す。
+
+================ 壊せなかった項目 ================
+
+H1. `/` が 1 つでもあると失敗する(争点1の前半)。戻り値 0 と確認したのは shgfi.ps1 の 11 入力だけ。
+    adv.ps1 は「戻り値 0」と「HICON 無し」を区別せず raw=False にまとめる
+ 試した: shgfi.ps1 2周(メモの 9 入力は一致。表に無い `C:\Windows\` は ret=1、`C:\nope.exe` は ret=0 err=2)、
+   adv.ps1 の `/` 入り全形式(UNC、//?/、//./、.lnk、WindowsApps の wt.exe、URL、末尾 `/`、末尾空白)で raw=True は 0 件。
+ 射程: この PC(Win11 26300)と試した入力に限る。
+ 偽にする手順: `/` を含み SHGetFileInfoW が非0になる入力を 1 つ示す。
+
+H2. 設定・環境由来のパスの抽出はすべて extract_icon_once を通る(争点2の前半)
+ 試した: git grep -nE 'SHGetFileInfo|ExtractIcon|SHGetImageList|IShellItemImageFactory|ExtractAssociatedIcon|
+   SHGetStockIconInfo|SHDefExtractIcon|IExtractIcon'(追跡ファイル全体)。呼び出しは icon.rs と tray.rs のみ。
+   extract_png の呼び出し元も確認。
+   他の SHGetFileInfoW は固定文字列(prime・標準フォルダ)。prime_icon_worker は kernel32 の実パス。
+   ExtractIconW は platform/tray.rs:502 の current_exe のみ。IconSource の生成元(scoring/folder/instant/enter_tool)を列挙。
+   recent_history も索引の result_at を通る(search.rs:599-634)。
+ 抽出より前の段: may_look_generic は両区切り対応、キャッシュ・テクスチャ・pending は icon_key の綴りで一貫。
+   index_tree の組み立ては原文を保つ(push_separator は `\` のときだけ分割)。`/` が原因で欠ける別経路は見つからず。
+ 裸の exe 名: adv2.ps1 で PATH の項目が `/`・`\\`・末尾 `/` でも SearchPathW は `\` に整えて返し、成功。
+ 偽にする手順: extract_icon_once を通らずに設定由来パスの絵を取る呼び出しを示す。
+
+H3. 失敗は永続化されず、直した版で取り直される(争点3)
+ 試した: commands/icon.rs:708-721 insert は Ok のみ。GenericFolder は入れない。index.bin は原文の綴りで、
+   抽出直前の置換なら無効化不要。メモリの打ち切り(icon_attempts=ICON_MAX_ATTEMPTS)はプロセス内だけ
+   (results_view.rs:827-835)。版の入れ替えは再起動を伴う。
+ ⚠️ 実プロファイルは show_icons=true だが icons.bin が無い。走査時の invalidate 後に終了時保存が走らなかった等が
+   考えられる。%APPDATA%/Snotra ディレクトリの mtime は index.bin と同じ 11-18 15:30:24 で、
+   走査する再構築が icons.bin を消す(SPEC 3.4)ことと矛盾しない(推定。争点3には影響しない)。
+ 偽にする手順: 失敗を icons.bin / index.bin / history.bin に書く経路を示す。
+
+H4. 設定側でそろえる案は index.bin を無効にし、config.toml を書き戻し、exe と PATH を覆わない(争点4)
+ 試した: cache.rs:320-332 は path を綴りのまま hash、io.rs:70-72 は apply_migrations が真なら save_to_dir、
+   paths.rs normalize_scan_paths は scan のみ。
+ 補足: history の鍵は normalize_entry_key が `/`→`\` にするので、綴りを変えても履歴は失われない(メモに記載なし)。
+   「覆うのは走査の根だけ」は、その根から派生する行(フォルダ展開・最近使った)は含めて読むべき。
+ 偽にする手順: `/`→`\` で compute_config_hash が変わらないことを示す。
+
+H5. 置き換えで壊れる入力は無い(争点5)
+ 試した: adv.ps1 の URL(http/https/file:)、mailto:、ms-settings:、shell:、::{CLSID}、\\?\、\\.\、UNC、
+   C:notepad.exe、相対、.lnk、WindowsApps。raw=True かつ replaced=False の入力は 0 件。
+   URL のインスタントコマンドは IconSource::Skip で抽出しない(instant.rs:379-386)。
+ 射程: 試した入力に限る。置換は resolve_to_full_path の前後どちらでも結果は同じ(上の H2 の SearchPathW)。
+ 偽にする手順: 現状成功し、置換後に失敗する入力を 1 つ示す。
+
+H6. ShellExecuteW は `/` の .cmd を起動できる
+ 試した: shexec.ps1 再実行、3 形すべて ret=42 ran=True。引数は launch_item_core(launch.rs:199-206)と同じ
+   "open"・dir null(show は 0 と SW_SHOWNORMAL で異なる)。
+ ⚠️ .cmd 以外(.exe/.lnk/フォルダ)は未測定(窓を開くため試していない)。
+ 偽にする手順: `/` を含む .lnk かフォルダを ShellExecuteW(open) して失敗するのを示す。
+
+H7. GetFileAttributesW は `/` を受け付け、may_look_generic は両区切りを扱う
+ adv.ps1 の attr 列で確認。例外は \\?\ 付き(INVALID → 標準の絵)。
+ 偽にする手順: 非 verbatim の / パスで実在するのに INVALID になる例を示す。
+
+================ 未確認(⚠️) ================
+U1. 製品(Rust)側の失敗の種類が ShellQueryFailed であることは直接観測していない。pwsh の治具からの推定。
+    %APPDATA%/Snotra に trace は無く、issue の 40/40 の記録も読めていない。本体起動と cargo は実行していない。
+    Rust 製品との差(マニフェスト・comctl32 v6)は未検証。どちらの失敗でもキャッシュには Ok しか入らないので
+    争点3の結論は変わらない。
+    偽にする手順: 本体の trace(icon:extract_failed)で別の reason を示す。
+U2. 実 config の走査根はすべて `\`、SNOTRA_* の env は無し。issue の実測は今の実プロファイルの状態ではない
+    (一時的な編集か別プロファイル)。調査の前提と矛盾はしないが、再現はこの設定ではできない。
+    偽にする手順: 実 config.toml に `/` の根があることを示す。
+U3. cargo test を走らせる CI で絵が返るかは、今回は測っていない(B7 の記録は smoke 側)。
+    偽にする手順: その job のログで抽出結果を示す。
+
+リポジトリの変更: このファイルのみ(workspace/ は元から未追跡)。実 %APPDATA%/Snotra は読み取りのみ。

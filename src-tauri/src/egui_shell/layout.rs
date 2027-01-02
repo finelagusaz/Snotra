@@ -670,7 +670,7 @@ impl FrameTimer {
 /// 次の入力はまた leading になれる。
 /// 次の入力が leading になるかは入力の時刻で決まり、間にフレームが走ったかには依らない。
 /// **armed の窓**（`armed_for`）は、[`Self::is_armed`] が真である長さで、最後の入力から数える。
-/// armed の読み手（`LauncherController::is_search_armed` と `search_debounce.is_armed()` の呼び出し点）は
+/// armed の読み手（`search_debounce.is_armed()` の呼び出し点）は
 /// 打鍵の続きを窓の長さで測っているので、発行を詰めてもこの長さは変えないために分けてある。
 /// - on_input: 入力フレーム。前の入力からの経過を受け取る。leading なら true を返し、以後 armed。
 /// - poll: 各フレーム。発行の間隔を過ぎたら trailing を撃ち（予約していれば）、armed の窓を過ぎたら disarm する。
@@ -1039,8 +1039,8 @@ mod tests {
         assert!(d.is_armed(), "armed の窓の内");
     }
 
-    /// armed の窓は、発行の間隔とは別に、最後の入力から窓の長さまで続く（#1599）。アイコンの
-    /// ゲート・Enter の flush・folder 突入が読む armed は、この窓である。
+    /// armed の窓は、発行の間隔とは別に、最後の入力から窓の長さまで続く（#1599）。
+    /// Enter の flush・folder 突入が読む armed は、この窓である。
     #[test]
     fn armed_window_outlasts_fire_interval() {
         let mut d = Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true);

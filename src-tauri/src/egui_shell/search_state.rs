@@ -655,10 +655,7 @@ impl SearchState {
     /// クリアまで構造で付いてくる（上段が `armed` について警告している懸念は当たらない）。
     ///
     /// **否定形で置いたのは呼び出し点に `!` を出さないためである**（#1039 の issue 本文が想定する
-    /// 肯定形 `is_settled()` とは極性が逆。極性を反転すると
-    /// [`crate::egui_shell::results_view::RowsSnapshot::input_idle`] の doc が持つ導出——
-    /// 食い違うのは `armed == false` かつ残る 2 つの disjunct のいずれかが立つとき——を
-    /// 式ごと書き直す必要が生じる）。
+    /// 肯定形 `is_settled()` とは極性が逆）。
     pub fn is_unsettled(&self, armed: bool) -> bool {
         armed || self.dispatch.pending_seq() != 0 || self.restored_rows_stale
     }

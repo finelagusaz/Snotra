@@ -34,12 +34,6 @@ pub(crate) struct RowsSnapshot {
     /// 偶然 0 のまま」を検出できないため、この世代番号で ResultsView の scroll gate を
     /// 独立にリセットする。Default=0（PartialEq 比較にも自然に入る）。
     pub generation: u64,
-    /// main の `search_debounce` が**armed でない**かどうか（最後の打鍵から armed の窓が過ぎたか、`cancel` されたか。[`crate::egui_shell::layout::Debouncer::is_armed`] の**否定**）。連打中は icon worker を積まない perf 最適化のゲートで（**控えるのは worker の抽出だけである**。icons.bin にあるアイコンは、ゲートによらず描く前に引く・`ResultsView::draw_cached_icons`・#1666）、`ResultsView` は `search_debounce` を持てないため、main が代わりに live 値を snapshot に載せて運ぶ（#532・#646）。Default=false（PartialEq 比較にも自然に入る。armed → 非 armed の遷移だけで snapshot 差分が生まれ wake が 1 回走るのは「打鍵停止後にアイコン要求を起こす」という意図どおりの信号）。
-    ///
-    /// **「打鍵が止まった」より広い**（#1074）——`armed` は [`crate::egui_shell::layout::Debouncer::cancel`] でも下りるため、Enter の flush 経路を通った直後もここは真になる。名前が言うのは**debounce が armed でないこと**であって、ユーザーが打鍵を止めたことではない。
-    ///
-    /// **これは perf ヒューリスティックであって正しさの述語ではない。** [`crate::egui_shell::search_state::SearchState::is_unsettled`]（最終クエリの結果が未反映か）とは別概念であり、否定の関係にも無い——食い違うのは `armed == false` かつ、あちらの残る disjunct のいずれかが立つときである（#1079 で `pending != 0` に「folder の往復を跨いで運ばれた未反映」が加わったため、**式ではなく `is_unsettled` の doc を正本として指す**）。**同じ修正を当ててはならない**（worker 走査中のアイコン取得が遅れて悪化する）。
-    pub input_idle: bool,
 }
 
 impl RowsSnapshot {
@@ -62,18 +56,13 @@ impl RowsSnapshot {
         rows: &std::sync::Arc<[SearchResult]>,
         selected: usize,
         generation: u64,
-        input_idle: bool,
     ) -> bool {
         let Self {
             rows: cur_rows,
             selected: cur_selected,
             generation: cur_generation,
-            input_idle: cur_input_idle,
         } = self;
-        *cur_generation == generation
-            && *cur_selected == selected
-            && *cur_input_idle == input_idle
-            && cur_rows == rows
+        *cur_generation == generation && *cur_selected == selected && cur_rows == rows
     }
 }
 
@@ -113,24 +102,22 @@ impl ResultsShared {
     /// （呼び出し側が results を wake する。wake を中に持たないのは、ここを `AppHandle` 無しで
     /// テストするため）。
     ///
-    /// 行は `Arc::clone` で共有し、複製しない（#1279）——選択の移動や `input_idle` の反転だけの
-    /// フレームでも、行の所有者が持つバッファをそのまま指す。
+    /// 行は `Arc::clone` で共有し、複製しない（#1279）——選択の移動だけのフレームでも、
+    /// 行の所有者が持つバッファをそのまま指す。
     pub(crate) fn publish(
         &self,
         rows: &std::sync::Arc<[SearchResult]>,
         selected: usize,
         generation: u64,
-        input_idle: bool,
     ) -> bool {
         let mut guard = self.snapshot.lock().unwrap();
-        if guard.matches(rows, selected, generation, input_idle) {
+        if guard.matches(rows, selected, generation) {
             return false;
         }
         *guard = RowsSnapshot {
             rows: std::sync::Arc::clone(rows),
             selected,
             generation,
-            input_idle,
         };
         true
     }
@@ -181,7 +168,7 @@ pub(crate) struct ResultsView {
     icon_tx: Sender<IconMsg>,
     icon_rx: Receiver<IconMsg>,
     /// この世代で、描く前に icons.bin から引き済みのキー（#1666）。**世代交代で空にする**——
-    /// 空にしないと、新しい世代で同じキーを引かず、worker の経路（ゲートの後）まで待つ。
+    /// 空にしないと、新しい世代で同じキーを引かず、worker の経路まで待つ。
     /// 引けなかったキー（icons.bin に無い・decode に失敗）も入る（毎フレーム引き直さないため）。
     /// 世代内のスクロールでは増えるだけで、上限は `snapshot.rows` の件数である。
     icon_cache_probed: HashSet<String>,
@@ -219,7 +206,7 @@ impl ResultsView {
         }
     }
 
-    /// 渡された行の未取得アイコンを worker に積む（[`RowsSnapshot::input_idle`] 相当）。**`rows` は結果全件ではなく `layout::icon_prefetch_range` で絞った viewport 範囲である**——呼び出し側がそのフレームで実際に描いた `ScrollArea` の状態から導く（絞る理由と実測は同関数の doc）。ゆえに**描画より後に呼ぶ**（範囲がスクロール状態に依存するため）。in-flight（icon_pending）の path は除外し、抽出中の repaint（マウス移動・カーソル点滅等）による同一 path 集合への重複 spawn を防ぐ（thread pileup 対策）。spawn した path は icon_pending へ積み、drain で remove する。wanted が空なら insert も spawn もしない。
+    /// 渡された行の未取得アイコンを worker に積む。打鍵が続いている間も積む。**`rows` は結果全件ではなく `layout::icon_prefetch_range` で絞った viewport 範囲である**——呼び出し側がそのフレームで実際に描いた `ScrollArea` の状態から導く（絞る理由と実測は同関数の doc）。ゆえに**描画より後に呼ぶ**（範囲がスクロール状態に依存するため）。in-flight（icon_pending）の path は除外し、抽出中の repaint（マウス移動・カーソル点滅等）による同一 path 集合への重複 spawn を防ぐ（thread pileup 対策）。spawn した path は icon_pending へ積み、drain で remove する。wanted が空なら insert も spawn もしない。
     fn request_icons_for_results(
         &mut self,
         rows: &[SearchResult],
@@ -270,7 +257,7 @@ impl ResultsView {
     /// icons.bin にあるアイコンを、描く前に UI スレッドで decode してテクスチャにする（#1666）。
     /// 引く行は [`crate::egui_shell::cached_icon_rows`]、引くキーは
     /// [`crate::egui_shell::cached_icon_candidates`] が決める。icons.bin に無いものは、
-    /// worker の経路（`request_icons_for_results`・ゲートの後）がこれまでどおり抽出する。
+    /// worker の経路（`request_icons_for_results`）が抽出する。
     ///
     /// **`IconCacheState` のロックを待たない**——worker の `ensure_icon_cache_loaded_if_enabled` は
     /// icons.bin のロードをロックの中で行う。取れなければこのフレームは引かず、引き済みにも入れない
@@ -896,9 +883,7 @@ impl snotra_egui_runtime::EguiView for ResultsView {
         // 行の描画は `results_list_ui`（`AppHandle` 非依存の自由関数）へ出してある——
         // 行ピッチとウィンドウ高の対を kittest が実コードのまま測れるようにするため（同関数の doc）。
         let row_height = metrics.row_height as f32;
-        // icons.bin にあるアイコンは、描く前に引いてこのフレームで一緒に描く（#1666）。抽出ゲート
-        // （`snapshot.input_idle`）の外である——ゲートが控えるのは worker の抽出（シェルへの問い合わせ）
-        // であって、icons.bin からの decode ではない。
+        // icons.bin にあるアイコンは、描く前に引いてこのフレームで一緒に描く（#1666）。
         if show_icons {
             self.draw_cached_icons(
                 &snapshot.rows,
@@ -951,36 +936,31 @@ impl snotra_egui_runtime::EguiView for ResultsView {
             // 扱いのまま `needs_extraction` を検出されずに通れず、その行のアイコンは戻らない。
             self.icon_pending.retain(|p| visible.contains(p));
         }
-        // snapshot.input_idle は連打中は icon worker を積まない perf 最適化のゲートである（#532）。
-        // main の search_debounce は ResultsView から参照できないため、live 値を snapshot 経由で
-        // 運ぶ（#646）。
-        if snapshot.input_idle {
-            // **抽出だけを viewport 範囲へ絞る**（描画・テクスチャ保持は全件のまま）。
-            // `snapshot.rows` は可視行数ではなく `effective_result_limit`（既定 200）ゆえ、
-            // 絞らなければ画面に出る 8 個のために 200 回シェルへ問い合わせる
-            // （実測 105ms／settle。内訳と却下した代替は `layout::icon_prefetch_range` の doc）。
-            //
-            // **範囲は「この描画の結果として次に見えることになる行」である**——`state` の offset は
-            // `ScrollArea::end()` が `scroll_to_me` の行き先を適用した**後**の値で（egui 0.37
-            // `scroll_area.rs` の `show_viewport_dyn` は content closure の後に `end()` を呼び、
-            // その戻り値を `ScrollAreaOutput.state` に載せる）、`inner_rect` は `begin()` が
-            // 決めた矩形である。両者は厳密には別の時点の値だが、**この混成は利点である**：
-            // 世代交代フレーム（`RowScroll::Instant`）で「飛び先の行」を同じフレームのうちに
-            // 先読みでき、追加の repaint を待たない。
-            //
-            // **`ScrollArea::show_viewport` へ移してはならない**——あれが渡す `Rect` は
-            // `begin()` 由来ゆえ `scroll_to_me` 適用前で、飛び先ではなく元の位置を先読みする。
-            //
-            // **`clamped_offset` を読む**——0.37 で入った端の跳ね返り（rubber-band）の間、
-            // `unclamped_offset` は有効範囲の外へ出る。先読みするのは実在する行だけでよい。
-            let range = crate::egui_shell::layout::icon_prefetch_range(
-                list_out.state.clamped_offset().y,
-                list_out.inner_rect.height(),
-                row_height,
-                snapshot.rows.len(),
-            );
-            self.request_icons_for_results(&snapshot.rows[range], show_icons, &icon_ctx);
-        }
+        // **抽出だけを viewport 範囲へ絞る**（描画・テクスチャ保持は全件のまま）。
+        // `snapshot.rows` は可視行数ではなく `effective_result_limit`（既定 200）ゆえ、
+        // 絞らなければ画面に出る 8 個のために 200 回シェルへ問い合わせる
+        // （実測 105ms／settle。内訳と却下した代替は `layout::icon_prefetch_range` の doc）。
+        //
+        // **範囲は「この描画の結果として次に見えることになる行」である**——`state` の offset は
+        // `ScrollArea::end()` が `scroll_to_me` の行き先を適用した**後**の値で（egui 0.37
+        // `scroll_area.rs` の `show_viewport_dyn` は content closure の後に `end()` を呼び、
+        // その戻り値を `ScrollAreaOutput.state` に載せる）、`inner_rect` は `begin()` が
+        // 決めた矩形である。両者は厳密には別の時点の値だが、**この混成は利点である**：
+        // 世代交代フレーム（`RowScroll::Instant`）で「飛び先の行」を同じフレームのうちに
+        // 先読みでき、追加の repaint を待たない。
+        //
+        // **`ScrollArea::show_viewport` へ移してはならない**——あれが渡す `Rect` は
+        // `begin()` 由来ゆえ `scroll_to_me` 適用前で、飛び先ではなく元の位置を先読みする。
+        //
+        // **`clamped_offset` を読む**——0.37 で入った端の跳ね返り（rubber-band）の間、
+        // `unclamped_offset` は有効範囲の外へ出る。先読みするのは実在する行だけでよい。
+        let range = crate::egui_shell::layout::icon_prefetch_range(
+            list_out.state.clamped_offset().y,
+            list_out.inner_rect.height(),
+            row_height,
+            snapshot.rows.len(),
+        );
+        self.request_icons_for_results(&snapshot.rows[range], show_icons, &icon_ctx);
         // クリック逆流(#646): 共有スロットへ積み、main を起こして起動処理させる。
         // ToastAction と同じ遅延 dispatch 型——起動ロジックは main の一箇所に保つ。
         if let Some(i) = clicked {
@@ -1170,8 +1150,8 @@ mod tests {
     fn publish_shares_rows_when_only_selection_changes() {
         let shared = super::ResultsShared::default();
         let rows: std::sync::Arc<[SearchResult]> = rows_for_test(200).into();
-        assert!(shared.publish(&rows, 0, 1, true));
-        assert!(shared.publish(&rows, 1, 1, true), "選択の移動は発行する");
+        assert!(shared.publish(&rows, 0, 1));
+        assert!(shared.publish(&rows, 1, 1), "選択の移動は発行する");
         let published = shared.snapshot.lock().unwrap().rows.clone();
         assert!(
             std::sync::Arc::ptr_eq(&published, &rows),
@@ -1185,10 +1165,10 @@ mod tests {
     fn publish_skips_when_nothing_changed() {
         let shared = super::ResultsShared::default();
         let rows: std::sync::Arc<[SearchResult]> = rows_for_test(8).into();
-        assert!(shared.publish(&rows, 2, 5, false));
-        assert!(!shared.publish(&rows, 2, 5, false));
+        assert!(shared.publish(&rows, 2, 5));
+        assert!(!shared.publish(&rows, 2, 5));
         let same_content: std::sync::Arc<[SearchResult]> = rows_for_test(8).into();
-        assert!(!shared.publish(&same_content, 2, 5, false));
+        assert!(!shared.publish(&same_content, 2, 5));
     }
 
     /// 表示ゲートが閉じたフレームは、世代を進めずに空の行を発行する（`view.rs` の
@@ -1197,8 +1177,8 @@ mod tests {
     fn publish_hides_rows_without_generation_change() {
         let shared = super::ResultsShared::default();
         let rows: std::sync::Arc<[SearchResult]> = rows_for_test(8).into();
-        assert!(shared.publish(&rows, 0, 3, true));
-        assert!(shared.publish(&std::sync::Arc::default(), 0, 3, true));
+        assert!(shared.publish(&rows, 0, 3));
+        assert!(shared.publish(&std::sync::Arc::default(), 0, 3));
         assert!(shared.snapshot.lock().unwrap().rows.is_empty());
     }
 

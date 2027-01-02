@@ -168,9 +168,6 @@ fn load_icon_pngs_with(
         return;
     }
     let extract_one = |p: String, com: Result<(), IconFailure>| {
-        if crate::trace::spike::is_stale(&p) {
-            return;
-        }
         // `is_generic` は、もう無いファイルにも真を返す。フォルダの行以外に当てない。
         if com.is_ok() && folders.contains(&p) && is_generic(&p) {
             return emit(p, IconOutcome::GenericFolder);

@@ -433,6 +433,11 @@ fn retry_missing_handle(
 }
 
 fn extract_icon_once(path: &str) -> Result<IconData, IconFailure> {
+    if crate::trace::spike::bind_enabled()
+        && let Some(result) = known_link::icon(path)
+    {
+        return result;
+    }
     let resolved = resolve_to_full_path(path);
     let wide_path: Vec<u16> = resolved.encode_utf16().chain(std::iter::once(0)).collect();
     shell_icon(
@@ -442,7 +447,102 @@ fn extract_icon_once(path: &str) -> Result<IconData, IconFailure> {
     )
 }
 
-/// `path` は終端付きで、呼び出し中有効なこと。
+/// 試作。`.lnk` の有無と情報を先に調べ、シェルに途中のフォルダを 1 つずつ調べさせない。
+mod known_link {
+    use super::{IconData, IconFailure, shell_icon};
+    use std::cell::Cell;
+    use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_PATH_NOT_FOUND, WIN32_ERROR};
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_FLAGS_AND_ATTRIBUTES, FindClose, FindFirstFileW,
+        WIN32_FIND_DATAW,
+    };
+    use windows::Win32::System::Com::{CoTaskMemFree, CreateBindCtx};
+    use windows::Win32::UI::Shell::{
+        IFileSystemBindData, IFileSystemBindData_Impl, SHGFI_ICON, SHGFI_PIDL, SHGFI_SMALLICON,
+        SHParseDisplayName, STR_FILE_SYS_BIND_DATA,
+    };
+    use windows::core::{PCWSTR, implement};
+
+    #[implement(IFileSystemBindData)]
+    struct Known(Cell<WIN32_FIND_DATAW>);
+
+    impl IFileSystemBindData_Impl for Known_Impl {
+        fn SetFindData(&self, data: *const WIN32_FIND_DATAW) -> windows::core::Result<()> {
+            // SAFETY: シェルが有効なポインタを渡す契約。
+            self.0.set(unsafe { *data });
+            Ok(())
+        }
+        fn GetFindData(&self, data: *mut WIN32_FIND_DATAW) -> windows::core::Result<()> {
+            // SAFETY: シェルが有効なポインタを渡す契約。
+            unsafe { *data = self.0.get() };
+            Ok(())
+        }
+    }
+
+    /// 末尾の空白や点、相対パス、ワイルドカードは、`FindFirstFileW` とシェルで解釈が違う。
+    pub(super) fn applies(path: &str) -> bool {
+        let b = path.as_bytes();
+        let absolute = (b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\')
+            || path.starts_with(r"\\");
+        absolute
+            && b.len() > 4
+            && b[b.len() - 4..].eq_ignore_ascii_case(b".lnk")
+            && !path.contains(['*', '?', '/'])
+    }
+
+    /// `None` は、いまの呼び方に任せるという意味。
+    pub(super) fn icon(path: &str) -> Option<Result<IconData, IconFailure>> {
+        if !applies(path) {
+            return None;
+        }
+        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        let name = PCWSTR(wide.as_ptr());
+        let mut data = WIN32_FIND_DATAW::default();
+        // SAFETY: name は終端付きで、data とともに呼び出し中有効。見つかったハンドルは閉じる。
+        match unsafe { FindFirstFileW(name, &mut data) } {
+            Ok(found) => unsafe {
+                let _ = FindClose(found);
+            },
+            Err(e) => {
+                let code = WIN32_ERROR::from_error(&e).unwrap_or_default();
+                crate::trace::spike::mark("bind_miss", code.0 as i64, 0);
+                // 長いパスと、一覧の権利が無いフォルダは、シェルなら開ける。ほかの失敗で任せると、
+                // 応答しない共有をもう一度待つ。
+                return (code != ERROR_PATH_NOT_FOUND && code != ERROR_ACCESS_DENIED)
+                    .then_some(Err(IconFailure::ShellQueryFailed(code.0)));
+            }
+        }
+        if data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
+            return None;
+        }
+        // SAFETY: COM はこのスレッドで初期化済み。pidl は使い終えたら 1 回だけ解放する。
+        unsafe {
+            let known: IFileSystemBindData = Known(Cell::new(data)).into();
+            let mut pidl = std::ptr::null_mut();
+            let parsed = CreateBindCtx(0)
+                .and_then(|ctx| {
+                    ctx.RegisterObjectParam(STR_FILE_SYS_BIND_DATA, &known)?;
+                    SHParseDisplayName(name, &ctx, &mut pidl, 0, None)
+                })
+                .is_ok()
+                && !pidl.is_null();
+            crate::trace::spike::mark("bind", parsed as i64, 0);
+            if !parsed {
+                return None;
+            }
+            let result = shell_icon(
+                PCWSTR(pidl as *const u16),
+                FILE_FLAGS_AND_ATTRIBUTES(0),
+                SHGFI_ICON | SHGFI_SMALLICON | SHGFI_PIDL,
+            );
+            CoTaskMemFree(Some(pidl as *const _));
+            Some(result)
+        }
+    }
+}
+
+/// `path` は終端付きで、呼び出し中有効なこと。[`SHGFI_PIDL`](windows::Win32::UI::Shell::SHGFI_PIDL)
+/// を渡すときは、代わりに有効な絶対 PIDL を指すこと。
 fn shell_icon(
     path: windows::core::PCWSTR,
     attributes: FILE_FLAGS_AND_ATTRIBUTES,
@@ -825,6 +925,30 @@ mod tests {
     }
 
     /// 空のキャッシュを構築する（ファイル I/O を伴わない）。
+    #[test]
+    fn known_link_takes_only_absolute_links() {
+        for p in [r"C:\a\b.lnk", r"c:\b.LNK", r"\\s\x\b.lnk", r"C:\あ\い.lnk"] {
+            assert!(known_link::applies(p), "{p}");
+        }
+        for p in [
+            "b.lnk",
+            r"a\b.lnk",
+            r"C:b.lnk",
+            r"C:\b.lnk ",
+            r"C:\b.lnk.",
+            r"C:\b.lnk\",
+            r"C:\*.lnk",
+            r"\\?\C:\b.lnk",
+            "C:/b.lnk",
+            r"C:\b.exe",
+            ".lnk",
+            "",
+            "あlnk",
+        ] {
+            assert!(!known_link::applies(p), "{p}");
+        }
+    }
+
     fn empty_cache() -> IconCache {
         IconCache {
             data: IconCacheData::default(),

@@ -408,6 +408,25 @@ pub fn icon_prefetch_range(
     start..end
 }
 
+/// 計測用。マージしない。[`icon_prefetch_range`] から先読みの分と余分の 1 行を除いた、見えている行。
+pub(crate) fn icon_visible_range(
+    offset_y: f32,
+    viewport_h: f32,
+    row_height: f32,
+    total_rows: usize,
+) -> std::ops::Range<usize> {
+    let pitch = row_height.round_ui();
+    if !row_height.is_finite() || pitch <= 0.0 {
+        return 0..total_rows;
+    }
+    let top = offset_y.max(0.0) / pitch;
+    // 丸めの誤差で、見えていない次の行まで数えない。
+    let bottom = top + viewport_h.max(0.0) / pitch - 0.05;
+    let first = (top.floor() as usize).min(total_rows);
+    let end = (bottom.max(0.0).ceil() as usize).clamp(first, total_rows);
+    first..end
+}
+
 /// results ウィンドウの**物理**高さ（#945）。論理高を**切り上げて**物理 px にする。
 ///
 /// **`round` ではなく `ceil` である。** ウィンドウの物理高は整数 px、論理高は連続量であり、
@@ -895,6 +914,22 @@ mod tests {
         ] {
             assert!(r.start <= r.end, "start <= end");
             assert!(r.end <= 50, "total を超えない");
+        }
+    }
+
+    #[test]
+    fn icon_visible_range_covers_only_rows_on_screen() {
+        assert_eq!(icon_visible_range(0.0, 272.0, 34.0, 200), 0..8);
+        assert_eq!(icon_visible_range(17.0, 272.0, 34.0, 200), 0..9);
+        assert_eq!(icon_visible_range(34.0 * 195.0, 272.0, 34.0, 200), 195..200);
+        for r in [
+            icon_visible_range(0.0, 272.0, 34.0, 0),
+            icon_visible_range(f32::NAN, 272.0, 34.0, 50),
+            icon_visible_range(0.0, f32::INFINITY, 34.0, 50),
+            icon_visible_range(0.0, 0.0, 34.0, 50),
+            icon_visible_range(9999.0, 272.0, 34.0, 50),
+        ] {
+            assert!(r.start <= r.end && r.end <= 50, "{r:?}");
         }
     }
 

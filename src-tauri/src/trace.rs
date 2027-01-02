@@ -44,45 +44,6 @@ pub(crate) fn trace_enabled() -> bool {
     *ENABLED.get_or_init(|| env_flag("SNOTRA_TRACE"))
 }
 
-/// 計測用。マージしない。撤去: 試作の採否が決まったら、ブランチごと消す。`SNOTRA_SPIKE_LOG` のときだけ、時刻を溜めて [`spike::dump`] が 1 行で書く。
-pub(crate) mod spike {
-    use std::sync::{LazyLock, Mutex};
-    use std::time::Instant;
-
-    type Mark = (u64, &'static str, i64, i64);
-    static ON: LazyLock<bool> = LazyLock::new(|| super::env_flag("SNOTRA_SPIKE_LOG"));
-    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
-    static LOG: Mutex<Vec<Mark>> = Mutex::new(Vec::new());
-
-    /// `.lnk` の情報を先に調べてシェルへ渡すか。
-    pub(crate) fn bind_enabled() -> bool {
-        static BIND: LazyLock<bool> = LazyLock::new(|| super::env_flag("SNOTRA_SPIKE_BIND"));
-        *BIND
-    }
-
-    /// 見えている行を先に取るか。
-    pub(crate) fn visible_first() -> bool {
-        static FIRST: LazyLock<bool> =
-            LazyLock::new(|| super::env_flag("SNOTRA_SPIKE_VISIBLE_FIRST"));
-        *FIRST
-    }
-
-    pub(crate) fn mark(name: &'static str, a: i64, b: i64) {
-        if *ON {
-            let start = *START;
-            let us = start.elapsed().as_micros() as u64;
-            LOG.lock().unwrap().push((us, name, a, b));
-        }
-    }
-
-    pub(crate) fn dump() {
-        if *ON {
-            let marks = std::mem::take(&mut *LOG.lock().unwrap());
-            super::trace("spike:log", serde_json::json!({ "marks": marks }));
-        }
-    }
-}
-
 /// Emit one `[trace]` JSON line to stderr, in a single write, if `SNOTRA_TRACE` is enabled.
 /// `seq` is a single process-wide monotonic counter shared by every call
 /// site (both `main.rs` and `commands/`), so trace lines from both sides

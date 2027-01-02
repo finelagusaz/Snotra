@@ -4419,7 +4419,6 @@ dependencies = [
  "tauri-plugin-updater",
  "ttf-parser",
  "windows",
- "windows-core",
 ]
 
 [[package]]

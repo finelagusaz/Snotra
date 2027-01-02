@@ -605,7 +605,6 @@ pub(crate) fn hide_egui_main(app: &tauri::AppHandle, el: &snotra_egui_runtime::E
     crate::working_set::trim_idle_working_set();
     // **この trace は関数の最後の文である。** hidden 区間の開始をここで区切っており、
     // trace 不変条件（`scripts/lib/SnotraTraceInvariants.psm1` の H1）が区間の判定に使う。
-    crate::trace::spike::dump();
     crate::trace_main("egui_hide:done", serde_json::json!({}));
 }
 

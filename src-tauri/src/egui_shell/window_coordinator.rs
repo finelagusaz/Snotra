@@ -681,7 +681,8 @@ pub(crate) fn wake_main_bypassing_gate(app: &tauri::AppHandle) {
 
 /// `wake_results` の、配送の下限間隔（gate）を待たない版（#1612）。呼び手は、snapshot を発行した
 /// フレーム（`ResultsShared::publish` が真を返したとき）と、結果の世代ごとに最初の 1 回のアイコン
-/// 抽出の完了（`ResultsView::spawn_icon_load`・#1666）である（呼び手の一覧の正本は、この関数の参照）。
+/// 抽出の完了（`ResultsView::spawn_icon_load`・#1666）と、標準のフォルダの絵の用意が済んだとき
+/// （`commands::prepare_icons`。プロセスで 1 回）である（呼び手の一覧の正本は、この関数の参照）。
 ///
 /// snapshot は行・選択・世代・`input_idle` が変わったときだけ発行され、ポインタ移動・ホバー・
 /// スクロール・キャレットの点滅では変わらない。抽出の完了で迂回するのも世代ごとに 1 回で、スクロールで

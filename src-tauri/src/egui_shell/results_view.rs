@@ -174,7 +174,7 @@ pub(crate) struct ResultsView {
     icon_attempts: HashMap<String, u8>,
     /// worker へ渡し済みだが IconMsg 未 drain の path（in-flight）。request_icons_for_results の
     /// wanted 収集から除外し、同一 settle に対する repaint 毎の重複 spawn を防ぐ（thread pileup
-    /// 対策）。drain 時（Loaded/Missing）に remove する。show=false 時の明示 clear は行わない
+    /// 対策）。drain 時に remove する。show=false 時の明示 clear は行わない
     /// ——retain_visible が空 rows で textures/missing を自然に刈るのに合わせ、pending も次の
     /// request_icons_for_results 呼び出し（wanted 収集）で自然に収束する（#646）。
     icon_pending: HashSet<String>,
@@ -195,6 +195,8 @@ pub(crate) struct ResultsView {
     /// 「配送の規律（フレームスケジューリング契約）」）——スクロールで積まれる 2 回目以降の要求まで
     /// 迂回させると、ホイールの洪水に比例する。
     icon_wake_bypass_pending: bool,
+    /// 標準のフォルダの絵。用意が済むまで `None`。
+    folder_icon: Option<egui::TextureHandle>,
 }
 
 impl ResultsView {
@@ -213,10 +215,11 @@ impl ResultsView {
             icon_cache_probed: HashSet::new(),
             last_list_offset_y: 0.0,
             icon_wake_bypass_pending: false,
+            folder_icon: None,
         }
     }
 
-    /// 渡された行の未取得アイコンを worker に積む（[`RowsSnapshot::input_idle`] 相当）。**`rows` は結果全件ではなく `layout::icon_prefetch_range` で絞った viewport 範囲である**——呼び出し側がそのフレームで実際に描いた `ScrollArea` の状態から導く（絞る理由と実測は同関数の doc）。ゆえに**描画より後に呼ぶ**（範囲がスクロール状態に依存するため）。in-flight（icon_pending）の path は除外し、抽出中の repaint（マウス移動・カーソル点滅等）による同一 path 集合への重複 spawn を防ぐ（thread pileup 対策）。spawn した path は icon_pending へ積み、drain（Loaded/Missing）で remove する。wanted が空なら insert も spawn もしない。
+    /// 渡された行の未取得アイコンを worker に積む（[`RowsSnapshot::input_idle`] 相当）。**`rows` は結果全件ではなく `layout::icon_prefetch_range` で絞った viewport 範囲である**——呼び出し側がそのフレームで実際に描いた `ScrollArea` の状態から導く（絞る理由と実測は同関数の doc）。ゆえに**描画より後に呼ぶ**（範囲がスクロール状態に依存するため）。in-flight（icon_pending）の path は除外し、抽出中の repaint（マウス移動・カーソル点滅等）による同一 path 集合への重複 spawn を防ぐ（thread pileup 対策）。spawn した path は icon_pending へ積み、drain で remove する。wanted が空なら insert も spawn もしない。
     fn request_icons_for_results(
         &mut self,
         rows: &[SearchResult],
@@ -251,7 +254,17 @@ impl ResultsView {
         // すべて引けて空だった世代でも、後でスクロールやリサイズで積む最初の分は迂回させる。それでも
         // 迂回は世代の変わり目の数で抑えられる（条件は `icon_wake_bypass_pending` の doc）。
         let bypass_gate = std::mem::take(&mut self.icon_wake_bypass_pending);
-        self.spawn_icon_load(wanted, ctx.clone(), bypass_gate);
+        let folders = crate::egui_shell::folder_icon_keys(rows, &wanted);
+        self.spawn_icon_load(wanted, folders, ctx.clone(), bypass_gate);
+    }
+
+    /// 標準のフォルダの絵を、用意が済んでいればテクスチャにする。
+    fn load_folder_icon(&mut self, ctx: &egui::Context) {
+        if self.folder_icon.is_none() {
+            self.folder_icon = crate::icon::generic_folder_png()
+                .and_then(crate::egui_shell::png_to_color_image)
+                .map(|img| ctx.load_texture("generic-folder", img, egui::TextureOptions::LINEAR));
+        }
     }
 
     /// icons.bin にあるアイコンを、描く前に UI スレッドで decode してテクスチャにする（#1666）。
@@ -344,7 +357,13 @@ impl ResultsView {
     /// show_icons=false 時は呼ばない（呼び出し側でガード）。worker の wake は、`bypass_gate` が偽なら
     /// clone した results の ctx の `request_repaint()`（#646）、真なら下限間隔を迂回する wake である。
     /// 真にしてよい条件は `icon_wake_bypass_pending` の doc にある（#1666）。
-    fn spawn_icon_load(&self, paths: Vec<String>, egui_ctx: egui::Context, bypass_gate: bool) {
+    fn spawn_icon_load(
+        &self,
+        paths: Vec<String>,
+        folders: HashSet<String>,
+        egui_ctx: egui::Context,
+        bypass_gate: bool,
+    ) {
         if paths.is_empty() {
             return;
         }
@@ -358,7 +377,7 @@ impl ResultsView {
                 return;
             };
             let bypass = std::sync::atomic::AtomicBool::new(bypass_gate);
-            crate::commands::load_icon_pngs(&state, &icons, paths, |path, outcome| {
+            crate::commands::load_icon_pngs(&state, &icons, paths, &folders, |path, outcome| {
                 // **「取れなかった」を 1 つに潰さない**（#692）。`retryable=false` は
                 // 「このパスにアイコンは無い」に近い恒久的失敗で、driver は即座に打ち切る。
                 let msg = match outcome {
@@ -375,16 +394,19 @@ impl ResultsView {
                             }
                         }
                     }
+                    IconOutcome::GenericFolder => IconMsg::GenericFolder(path),
                     IconOutcome::Failed(reason) => IconMsg::Missing(path, reason.is_transient()),
                     // キャッシュ自体が使えなかった（show_icons=false / 無効化と競合）。
                     // パス固有の失敗ではないので再試行してよい。
                     IconOutcome::Unavailable => IconMsg::Missing(path, true),
                 };
+                let changes_picture = !matches!(msg, IconMsg::GenericFolder(_));
                 if tx.send(msg).is_err() {
                     return;
                 }
-                // 完了を待たずに起こす。下限間隔の迂回は世代の最初の通知だけ (#1666)。
-                if bypass.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                // 完了を待たずに起こす。下限間隔の迂回は世代の最初の通知だけ (#1666)。標準の絵の
+                // ままという通知に使うと、後から届く個別の絵が下限間隔を待つ。
+                if changes_picture && bypass.swap(false, std::sync::atomic::Ordering::Relaxed) {
                     crate::egui_shell::wake_results_bypassing_gate(&app);
                 } else {
                     egui_ctx.request_repaint();
@@ -623,6 +645,7 @@ pub(crate) fn results_list_ui(
     generation_changed: bool,
     do_scroll: bool,
     icons: &HashMap<String, egui::TextureHandle>,
+    folder_icon: Option<&egui::TextureHandle>,
     show_icons: bool,
     theme: &RowTheme,
     scrollbar: ScrollbarColors,
@@ -656,7 +679,7 @@ pub(crate) fn results_list_ui(
                     sel,
                     scroll_directive(sel, do_scroll, generation_changed),
                     generation_changed,
-                    crate::egui_shell::icon_for_row(icons, result),
+                    crate::egui_shell::icon_for_row(icons, folder_icon, result),
                     show_icons,
                     theme,
                     row_height,
@@ -814,6 +837,7 @@ impl snotra_egui_runtime::EguiView for ResultsView {
         // TextureHandle はウィンドウの Context 従属のため、行描画と同じウィンドウに置く（#646）。
         let icon_ctx = ui.ctx().clone();
         let mut icon_arrived = false;
+        self.load_folder_icon(&icon_ctx);
         while let Ok(msg) = self.icon_rx.try_recv() {
             match msg {
                 IconMsg::Loaded(path, img) => {
@@ -821,6 +845,20 @@ impl snotra_egui_runtime::EguiView for ResultsView {
                     let handle = icon_ctx.load_texture(&path, img, egui::TextureOptions::LINEAR);
                     self.icon_textures.insert(path, handle);
                     icon_arrived = true;
+                }
+                IconMsg::GenericFolder(path) => {
+                    self.icon_pending.remove(&path);
+                    // 用意は、フレーム冒頭の読みとこの通知の間にも済みうる。
+                    self.load_folder_icon(&icon_ctx);
+                    match &self.folder_icon {
+                        Some(tex) => {
+                            self.icon_textures.insert(path, tex.clone());
+                        }
+                        // decode できない絵は何度試しても同じなので、再要求を止める。
+                        None => {
+                            self.icon_attempts.insert(path, ICON_MAX_ATTEMPTS);
+                        }
+                    }
                 }
                 IconMsg::Missing(path, retryable) => {
                     self.icon_pending.remove(&path); // in-flight 解除（thread pileup 対策）
@@ -877,6 +915,7 @@ impl snotra_egui_runtime::EguiView for ResultsView {
             generation_changed,
             do_scroll,
             &self.icon_textures,
+            self.folder_icon.as_ref(),
             show_icons,
             theme,
             visual.scrollbar,
@@ -1031,6 +1070,7 @@ mod tests {
                         false,
                         false,
                         &icons,
+                        None,
                         true,
                         &theme,
                         TEST_SCROLLBAR,
@@ -1075,6 +1115,7 @@ mod tests {
                         false,
                         false,
                         &icons,
+                        None,
                         true,
                         &theme,
                         TEST_SCROLLBAR,
@@ -1205,6 +1246,7 @@ mod tests {
                         false,
                         false,
                         &icons,
+                        None,
                         false,
                         &theme,
                         TEST_SCROLLBAR,
@@ -1388,6 +1430,7 @@ mod tests {
                 false,
                 false,
                 icons,
+                None,
                 show_icons,
                 &theme,
                 TEST_SCROLLBAR,

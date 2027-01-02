@@ -10,6 +10,8 @@ use std::collections::{HashMap, HashSet};
 /// 構造的に無害（遅延到着 texture は現行行のキーでしか引かれない・#532）。
 pub(crate) enum IconMsg {
     Loaded(String, egui::ColorImage),
+    /// 標準の絵のままでよいフォルダだった。
+    GenericFolder(String),
     /// 取得できなかった。**第 2 引数は「再試行してよいか」**（#692）——一過性の失敗
     /// （シェルのアイコンキャッシュがコールドな場合など）を恒久的な欠落と同じ扱いにすると、その行は
     /// 可視である限りグレーのプレースホルダのまま戻らない。
@@ -174,13 +176,27 @@ pub(crate) fn visible_icon_keys(rows: &[SearchResult]) -> HashSet<String> {
         .collect()
 }
 
-/// 行に対応するテクスチャを引く（描画側）。**`path` で引いてはならない**——
+/// `keys` のうち、フォルダの行のキー。
+pub(crate) fn folder_icon_keys(rows: &[SearchResult], keys: &[String]) -> HashSet<String> {
+    rows.iter()
+        .filter(|r| r.is_folder)
+        .filter_map(|r| r.icon_key())
+        .filter(|key| keys.iter().any(|k| k == key))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// 行に対応するテクスチャを引く（描画側）。フォルダの行は、キーの絵が無い間 `folder_icon` を引く。**`path` で引いてはならない**——
 /// [`snotra_core::ui_types::IconSource::Explicit`] の行は表示文字列とキーが別物である。
 pub(crate) fn icon_for_row<'a, V>(
     icons: &'a HashMap<String, V>,
+    folder_icon: Option<&'a V>,
     row: &SearchResult,
 ) -> Option<&'a V> {
-    icons.get(row.icon_key()?)
+    let key = row.icon_key()?;
+    icons
+        .get(key)
+        .or_else(|| folder_icon.filter(|_| row.is_folder))
 }
 
 #[cfg(test)]
@@ -429,14 +445,14 @@ mod tests {
         let mut stale: HashMap<String, u32> = HashMap::new();
         stale.insert(r"C:\Windows".into(), 1);
         assert!(
-            super::icon_for_row(&stale, &err).is_none(),
+            super::icon_for_row(&stale, Some(&0), &err).is_none(),
             "剪定を経ずにテクスチャが残っている状態で、エラー行が絵を引いた"
         );
 
         // (d) Explicit のエラー行も同じ
         stale.insert(r"C:\Windows\notepad.exe".into(), 2);
         assert!(
-            super::icon_for_row(&stale, &explicit_err).is_none(),
+            super::icon_for_row(&stale, Some(&0), &explicit_err).is_none(),
             "Explicit のエラー行が絵を引いた"
         );
     }
@@ -481,6 +497,35 @@ mod tests {
     }
 
     #[test]
+    fn folder_row_uses_the_generic_icon_until_its_own_arrives() {
+        use snotra_core::ui_types::IconSource;
+        let folder = SearchResult {
+            is_folder: true,
+            ..row(r"C:\d", IconSource::FromPath)
+        };
+        let file = row(r"C:\a.exe", IconSource::FromPath);
+        let error = SearchResult {
+            is_error: true,
+            ..folder.clone()
+        };
+        let mut icons: HashMap<String, u32> = HashMap::new();
+        assert_eq!(super::icon_for_row(&icons, Some(&1), &folder), Some(&1));
+        assert_eq!(super::icon_for_row(&icons, None, &folder), None);
+        assert_eq!(super::icon_for_row(&icons, Some(&1), &file), None);
+        assert_eq!(super::icon_for_row(&icons, Some(&1), &error), None);
+        icons.insert(r"C:\d".into(), 2);
+        assert_eq!(super::icon_for_row(&icons, Some(&1), &folder), Some(&2));
+
+        let keys = [r"C:\d".to_string(), r"C:\a.exe".to_string()];
+        let rows = [folder, file, error];
+        assert_eq!(
+            super::folder_icon_keys(&rows, &keys),
+            HashSet::from([r"C:\d".to_string()])
+        );
+        assert!(super::folder_icon_keys(&rows, &keys[1..]).is_empty());
+    }
+
+    #[test]
     fn icon_for_row_looks_up_by_key_not_by_path() {
         use snotra_core::ui_types::IconSource;
         let mut icons: HashMap<String, u32> = HashMap::new();
@@ -489,11 +534,11 @@ mod tests {
             r"C:\Windows\notepad.exe {query}",
             IconSource::Explicit(r"C:\Windows\notepad.exe".into()),
         );
-        assert_eq!(super::icon_for_row(&icons, &r), Some(&7));
+        assert_eq!(super::icon_for_row(&icons, None, &r), Some(&7));
         // Skip の行は、たとえ `path` に一致するキーが在っても引かない。
         icons.insert("https://example.com".into(), 9);
         let s = row("https://example.com", IconSource::Skip);
-        assert_eq!(super::icon_for_row(&icons, &s), None);
+        assert_eq!(super::icon_for_row(&icons, None, &s), None);
     }
 
     /// アイコン抽出ゲートが [`crate::egui_shell::results_view::RowsSnapshot::input_idle`] の

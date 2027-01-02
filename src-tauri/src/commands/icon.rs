@@ -27,16 +27,22 @@ fn init_icon_com() -> Result<(), IconFailure> {
 }
 
 // 初めて入力欄がフォーカスを得たときに開始する。UI はプールの生成もシェルも待たない。
-pub(crate) fn prepare_icons() {
+pub(crate) fn prepare_icons(app: &tauri::AppHandle) {
     static START: std::sync::Once = std::sync::Once::new();
     START.call_once(|| {
+        let app = app.clone();
         let _ = std::thread::Builder::new()
             .name("icon-prepare".to_owned())
-            .spawn(|| {
+            .spawn(move || {
                 if let Ok(pool) = &*ICON_POOL {
+                    let woken = std::sync::atomic::AtomicBool::new(false);
                     pool.broadcast(|_| {
                         if ICON_COM.with(|c| c.get_or_init(init_icon_com).is_ok()) {
                             crate::icon::prime_icon_shell();
+                            // 先に描かれた結果は、起こさないとフォルダの絵が無いまま残る。
+                            if !woken.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                                crate::egui_shell::wake_results_bypassing_gate(&app);
+                            }
                             crate::icon::prime_icon_worker();
                         }
                     });
@@ -85,6 +91,8 @@ pub(crate) fn ensure_icon_cache_loaded_if_enabled(
 pub(crate) enum IconOutcome {
     /// PNG バイト列（キャッシュヒットまたは抽出成功）。
     Png(Vec<u8>),
+    /// 標準の絵のままでよいフォルダ。パスごとの絵を持たないので、キャッシュに入れない。
+    GenericFolder,
     /// 抽出が失敗した。`IconFailure::is_transient` が再試行の可否を示す。
     Failed(IconFailure),
     /// キャッシュ自体が使えなかった（`show_icons=false`、または無効化と競合）。
@@ -93,16 +101,24 @@ pub(crate) enum IconOutcome {
 }
 
 /// ヒットは抽出前、ミスは完了ごとに 1 件ずつ渡す。通知・デコード中は錠を持たない。
+/// `folders` は `paths` のうちフォルダの行のもの。標準の絵でよいかを調べるのはこれだけである。
 pub(crate) fn load_icon_pngs(
     state: &AppState,
     icons: &IconCacheState,
     paths: Vec<String>,
+    folders: &std::collections::HashSet<String>,
     emit: impl Fn(String, IconOutcome) + Sync,
 ) {
     load_icon_pngs_with(
         state,
         icons,
         paths,
+        folders,
+        |path| {
+            // 標準の絵の用意より先に判定すると、標準のフォルダまで個別に取ってキャッシュに入れる。
+            crate::icon::prime_icon_shell();
+            crate::icon::uses_generic_folder(path)
+        },
         |path| {
             crate::icon::prime_icon_shell();
             extract_png(path)
@@ -115,6 +131,8 @@ fn load_icon_pngs_with(
     state: &AppState,
     icons: &IconCacheState,
     paths: Vec<String>,
+    folders: &std::collections::HashSet<String>,
+    is_generic: impl Fn(&str) -> bool + Sync,
     extract: impl Fn(&str) -> Result<Vec<u8>, IconFailure> + Sync,
     emit: impl Fn(String, IconOutcome) + Sync,
 ) {
@@ -150,6 +168,10 @@ fn load_icon_pngs_with(
         return;
     }
     let extract_one = |p: String, com: Result<(), IconFailure>| {
+        // `is_generic` は、もう無いファイルにも真を返す。フォルダの行以外に当てない。
+        if com.is_ok() && folders.contains(&p) && is_generic(&p) {
+            return emit(p, IconOutcome::GenericFolder);
+        }
         let outcome = com.and_then(|_| extract(&p));
         if let Err(reason) = &outcome {
             // 失敗した共有へ、記録のためだけに再度アクセスしない。
@@ -220,9 +242,17 @@ mod tests {
         extract: impl Fn(&str) -> Result<Vec<u8>, IconFailure> + Sync,
     ) -> Vec<(String, IconOutcome)> {
         let (tx, rx) = std::sync::mpsc::channel();
-        load_icon_pngs_with(state, icons, paths.clone(), extract, move |p, result| {
-            tx.send((p, result)).unwrap();
-        });
+        load_icon_pngs_with(
+            state,
+            icons,
+            paths.clone(),
+            &Default::default(),
+            |_| false,
+            extract,
+            move |p, result| {
+                tx.send((p, result)).unwrap();
+            },
+        );
         let mut got: Vec<_> = rx.into_iter().collect();
         assert_eq!(got.len(), paths.len());
         paths
@@ -242,6 +272,37 @@ mod tests {
     }
 
     #[test]
+    fn only_generic_folders_skip_extraction_and_cache() {
+        let state = state_with_limit(1, true);
+        let (icons, mut keys) = loaded_cache(1);
+        let got = std::sync::Mutex::new(Vec::new());
+        load_icon_pngs_with(
+            &state,
+            &icons,
+            paths(&["k0", "folder", "file"]),
+            &paths(&["k0", "folder"]).into_iter().collect(),
+            |_| true,
+            |p| {
+                assert_eq!(p, "file", "標準のフォルダは抽出しない");
+                Ok(EXTRACTED.to_vec())
+            },
+            |p, result| got.lock().unwrap().push((p, result)),
+        );
+        let mut got = got.into_inner().unwrap();
+        assert_eq!(got.remove(0), cached("k0"), "キャッシュにある絵が先に立つ");
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            got,
+            [
+                extracted("file"),
+                ("folder".to_owned(), IconOutcome::GenericFolder)
+            ]
+        );
+        keys.push("file".to_owned());
+        assert_eq!(keys_of(&icons), keys);
+    }
+
+    #[test]
     fn hit_and_fast_miss_arrive_while_one_path_is_blocked() {
         use std::sync::mpsc;
         use std::time::Duration;
@@ -258,6 +319,8 @@ mod tests {
                 &state,
                 &icons,
                 paths(&["slow", "fast", "k0"]),
+                &Default::default(),
+                |_| false,
                 |p| {
                     if p == "slow" {
                         started.send(()).unwrap();

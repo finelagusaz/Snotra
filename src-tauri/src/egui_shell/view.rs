@@ -1152,7 +1152,7 @@ impl EguiView for SearchWindowView {
         // 指す・#888）。片方を直してもう片方を放置しない。
         // 入力欄の色・寸法は `search_bar_ui` が `visual` から詰める（#1649）。
         if pre.focused && visual.show_icons {
-            crate::commands::prepare_icons();
+            crate::commands::prepare_icons(self.controller.app());
         }
         let input_id = ui.make_persistent_id("search_input");
         // **hint の分岐が読む `buf` は、`search_bar_ui` が `&mut` で借りるので先に測る。**

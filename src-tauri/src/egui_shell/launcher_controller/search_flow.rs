@@ -273,8 +273,7 @@ impl LauncherController {
                     // leading の判定（打鍵の間隔）だけは、打鍵の時刻の差で行う（#1617）。フレームの時刻の差で
                     // 判定すると、打鍵のフレームが subclass の受信の後に（配送の gate などで）遅れたぶん間隔が
                     // 縮んで見え、発行の間隔より空いた打鍵が trailing に回って結果が出ないことがある。armed の窓と
-                    // trailing の期限まで打鍵の時刻から数えると、フレームが大きく遅れたときに入力のフレームの中で
-                    // armed が切れるので、そちらはフレームの時刻のまま数える。打鍵の時刻は前回より前になりうる
+                    // trailing の期限はフレームの時刻から数える（理由は `debounce_input_at` の doc）。打鍵の時刻は前回より前になりうる
                     // （前回がフレームの時刻に落ちた後の打鍵）ので、後退させない。
                     let input_at = keystroke_at
                         .unwrap_or(self.last_input_at)

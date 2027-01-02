@@ -160,8 +160,9 @@ pub(crate) struct ResultsView {
     /// 恒久的な失敗（パス不在・decode 不能）は `ICON_MAX_ATTEMPTS` を直接入れて即打ち切る。
     icon_attempts: HashMap<String, u8>,
     /// worker へ渡し済みだが IconMsg 未 drain の path（in-flight）。request_icons_for_results の
-    /// wanted 収集から除外し、同一 settle に対する repaint 毎の重複 spawn を防ぐ（thread pileup
-    /// 対策）。drain 時に remove する。show=false 時の明示 clear は行わない
+    /// wanted 収集から除外し、同じ結果に対する repaint 毎の重複 spawn と、続く
+    /// 結果にも残る行の二重の要求を防ぐ（thread pileup 対策）。drain 時に remove する。show=false 時の
+    /// 明示 clear は行わない
     /// ——retain_visible が空 rows で textures/missing を自然に刈るのに合わせ、pending も次の
     /// request_icons_for_results 呼び出し（wanted 収集）で自然に収束する（#646）。
     icon_pending: HashSet<String>,
@@ -207,19 +208,7 @@ impl ResultsView {
     }
 
     /// 渡された行の未取得アイコンを worker に積む。打鍵が続いている間も積む。**`rows` は結果全件ではなく `layout::icon_prefetch_range` で絞った viewport 範囲である**——呼び出し側がそのフレームで実際に描いた `ScrollArea` の状態から導く（絞る理由と実測は同関数の doc）。ゆえに**描画より後に呼ぶ**（範囲がスクロール状態に依存するため）。in-flight（icon_pending）の path は除外し、抽出中の repaint（マウス移動・カーソル点滅等）による同一 path 集合への重複 spawn を防ぐ（thread pileup 対策）。spawn した path は icon_pending へ積み、drain で remove する。wanted が空なら insert も spawn もしない。
-    fn request_icons_for_results(
-        &mut self,
-        rows: &[SearchResult],
-        show_icons: bool,
-        ctx: &egui::Context,
-    ) {
-        // **ここで config を読み直さない**（#673）。 呼び出し側（update()）が
-        // フレーム冒頭で読んだ値を渡す——同一フレーム内で 2 度読むと、間に config_watcher の
-        // 適用が挟まったとき「アイコンを積むかどうか」と「アイコン枠を描くかどうか」が
-        // 食い違う（枠は描いたのに抽出は走らない、の 1 フレーム）。
-        if !show_icons {
-            return;
-        }
+    fn request_icons_for_results(&mut self, rows: &[SearchResult], ctx: &egui::Context) {
         // **キーの導出は `SearchResult::icon_key` ただ 1 つである**（#1133 / #1134）——要求
         // （`wanted_icon_keys`）・引き（`icon_for_row`）・剪定（`visible_icon_keys`）が同じ導出を
         // 通ることだけが、「抽出したものを引ける」「列挙失敗行が絵を引かない」の根拠である。
@@ -267,9 +256,6 @@ impl ResultsView {
     ///
     /// **`icon_attempts` と `icon_pending` には触らない。** in-flight のキーも引く（理由は
     /// `cached_icon_candidates` の doc）。worker の結果が後から届けば、テクスチャを差し替えるだけである。
-    ///
-    /// `generation_changed` のフレームでは、前フレームのスクロール位置を使わない——前の世代の位置で
-    /// あり、新しい世代は選択行へ飛ぶので、その位置の行は描かれない。
     fn draw_cached_icons(
         &mut self,
         rows: &[SearchResult],
@@ -281,23 +267,13 @@ impl ResultsView {
         // 描画より前の、このウィンドウの中身の高さ。results ウィンドウは行の領域そのものなので、
         // `ScrollArea` の表示高と同じになる。
         let viewport_h = ui.available_height();
-        let prefetch = if generation_changed {
-            0..0
-        } else {
-            crate::egui_shell::layout::icon_prefetch_range(
-                self.last_list_offset_y,
-                viewport_h,
-                row_height,
-                rows.len(),
-            )
-        };
-        let rows_in_view = if row_height > 0.0 && viewport_h.is_finite() {
-            (viewport_h.max(0.0) / row_height).ceil() as usize + 1
-        } else {
-            0
-        };
-        let ranges =
-            crate::egui_shell::cached_icon_rows(prefetch, selected, rows_in_view, rows.len());
+        let ranges = crate::egui_shell::cached_icon_rows(
+            (!generation_changed).then_some(self.last_list_offset_y),
+            viewport_h,
+            row_height,
+            selected,
+            rows.len(),
+        );
         let keys = crate::egui_shell::cached_icon_candidates(
             rows,
             &ranges,
@@ -920,11 +896,9 @@ impl snotra_egui_runtime::EguiView for ResultsView {
         // 受容する（#646）。
         //
         // **世代交代フレームだけで足りる**（毎フレームやらない）。世代内で 3 つの map/set に
-        // 入る path は先読み範囲 ⊆ `snapshot.rows` ゆえ必ず `visible` に含まれ、retain は
-        // no-op である（例外は、刈った後に届いた前の世代の応答。次の世代交代で刈られる）。刈る必要が生じるのは rows が入れ替わった瞬間だけで、それは
-        // `rows_generation` が必ず進む——`search_state.rs` の `rows_generation` の doc が
-        // 「`self.results` へ代入・`clear` するメソッドは、必ずここを進める」と定めており、
-        // 代入・`clear` の 6 箇所すべてで成立している（逆向きに数え上げて確認済み）。
+        // 入る path は先読み範囲 ⊆ `snapshot.rows` ゆえ必ず `visible` に含まれる。行が差し替われば
+        // `rows_generation` は必ず進む（正本は `SearchState::put_rows` の doc）。刈った後に届いた
+        // 前の世代の応答だけは `visible` の外に入るが、次の世代交代で刈られる。
         // 毎フレームやると、可視集合の構築だけで結果件数ぶんの `String` 確保を
         // 払う（`result_limit` は既定 200・設定次第で 1000）。
         if generation_changed {
@@ -936,31 +910,33 @@ impl snotra_egui_runtime::EguiView for ResultsView {
             // 扱いのまま `needs_extraction` を検出されずに通れず、その行のアイコンは戻らない。
             self.icon_pending.retain(|p| visible.contains(p));
         }
-        // **抽出だけを viewport 範囲へ絞る**（描画・テクスチャ保持は全件のまま）。
-        // `snapshot.rows` は可視行数ではなく `effective_result_limit`（既定 200）ゆえ、
-        // 絞らなければ画面に出る 8 個のために 200 回シェルへ問い合わせる
-        // （実測 105ms／settle。内訳と却下した代替は `layout::icon_prefetch_range` の doc）。
-        //
-        // **範囲は「この描画の結果として次に見えることになる行」である**——`state` の offset は
-        // `ScrollArea::end()` が `scroll_to_me` の行き先を適用した**後**の値で（egui 0.37
-        // `scroll_area.rs` の `show_viewport_dyn` は content closure の後に `end()` を呼び、
-        // その戻り値を `ScrollAreaOutput.state` に載せる）、`inner_rect` は `begin()` が
-        // 決めた矩形である。両者は厳密には別の時点の値だが、**この混成は利点である**：
-        // 世代交代フレーム（`RowScroll::Instant`）で「飛び先の行」を同じフレームのうちに
-        // 先読みでき、追加の repaint を待たない。
-        //
-        // **`ScrollArea::show_viewport` へ移してはならない**——あれが渡す `Rect` は
-        // `begin()` 由来ゆえ `scroll_to_me` 適用前で、飛び先ではなく元の位置を先読みする。
-        //
-        // **`clamped_offset` を読む**——0.37 で入った端の跳ね返り（rubber-band）の間、
-        // `unclamped_offset` は有効範囲の外へ出る。先読みするのは実在する行だけでよい。
-        let range = crate::egui_shell::layout::icon_prefetch_range(
-            list_out.state.clamped_offset().y,
-            list_out.inner_rect.height(),
-            row_height,
-            snapshot.rows.len(),
-        );
-        self.request_icons_for_results(&snapshot.rows[range], show_icons, &icon_ctx);
+        // `show_icons` はフレーム冒頭で読んだ値である。ここで config を読み直すと、枠の描画と要求が
+        // 食い違いうる（#673）。
+        if show_icons {
+            // **抽出だけを viewport 範囲へ絞る**（描画・テクスチャ保持は全件のまま。理由と実測は
+            // `layout::icon_prefetch_range` の doc）。
+            //
+            // **範囲は「この描画の結果として次に見えることになる行」である**——`state` の offset は
+            // `ScrollArea::end()` が `scroll_to_me` の行き先を適用した**後**の値で（egui 0.37
+            // `scroll_area.rs` の `show_viewport_dyn` は content closure の後に `end()` を呼び、
+            // その戻り値を `ScrollAreaOutput.state` に載せる）、`inner_rect` は `begin()` が
+            // 決めた矩形である。両者は厳密には別の時点の値だが、**この混成は利点である**：
+            // 世代交代フレーム（`RowScroll::Instant`）で「飛び先の行」を同じフレームのうちに
+            // 先読みでき、追加の repaint を待たない。
+            //
+            // **`ScrollArea::show_viewport` へ移してはならない**——あれが渡す `Rect` は
+            // `begin()` 由来ゆえ `scroll_to_me` 適用前で、飛び先ではなく元の位置を先読みする。
+            //
+            // **`clamped_offset` を読む**——0.37 で入った端の跳ね返り（rubber-band）の間、
+            // `unclamped_offset` は有効範囲の外へ出る。先読みするのは実在する行だけでよい。
+            let range = crate::egui_shell::layout::icon_prefetch_range(
+                list_out.state.clamped_offset().y,
+                list_out.inner_rect.height(),
+                row_height,
+                snapshot.rows.len(),
+            );
+            self.request_icons_for_results(&snapshot.rows[range], &icon_ctx);
+        }
         // クリック逆流(#646): 共有スロットへ積み、main を起こして起動処理させる。
         // ToastAction と同じ遅延 dispatch 型——起動ロジックは main の一箇所に保つ。
         if let Some(i) = clicked {

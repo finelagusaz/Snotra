@@ -107,23 +107,32 @@ pub(crate) fn wanted_icon_keys<V>(
 /// **描画より前には、このフレームのスクロール位置が分からない**——`scroll_to_me` の行き先は
 /// `ScrollArea::end()` が描画の後に決める（`layout::icon_prefetch_range` の呼び出し点の注記）。
 /// ゆえに 2 つの近似の和を取る:
-/// - `prefetch`: 前フレームのスクロール位置から導いた先読みの範囲（世代内のスクロールを覆う）
-/// - 選択行の上下 `rows_in_view` 行（世代交代で選択行へ飛ぶ先を覆う）
+/// - `last_offset_y`（前フレームのスクロール位置）から導いた先読みの範囲。世代内のスクロールを覆う。
+///   世代交代のフレームは `None` を渡す——前の世代の位置であり、その位置の行は描かれない
+/// - 選択行の上下。世代交代で選択行へ飛ぶ先を覆う
+///
+/// **世代交代のフレームで worker へ頼む範囲（飛んだ先での `icon_prefetch_range`）を、必ず含む。**
+/// 狭いと、icons.bin にある絵まで結果が替わるたびに worker へ頼む。選択行は飛んだ先で見えているので、
+/// 先頭での範囲の長さ（見える行と下の先読み）を上下に取れば足りる。
 ///
 /// 外れた行は失うものが無い——worker の経路が拾う。
 pub(crate) fn cached_icon_rows(
-    prefetch: std::ops::Range<usize>,
+    last_offset_y: Option<f32>,
+    viewport_h: f32,
+    row_height: f32,
     selected: usize,
-    rows_in_view: usize,
     total_rows: usize,
 ) -> [std::ops::Range<usize>; 2] {
-    let clamp = |r: std::ops::Range<usize>| {
-        let end = r.end.min(total_rows);
-        r.start.min(end)..end
+    let prefetch_at = |offset_y| {
+        crate::egui_shell::layout::icon_prefetch_range(offset_y, viewport_h, row_height, total_rows)
     };
-    let around = selected.saturating_sub(rows_in_view)
-        ..selected.saturating_add(rows_in_view).saturating_add(1);
-    [clamp(prefetch), clamp(around)]
+    let margin = prefetch_at(0.0).len();
+    let end = selected
+        .saturating_add(margin)
+        .saturating_add(1)
+        .min(total_rows);
+    let around = selected.saturating_sub(margin).min(end)..end;
+    [last_offset_y.map_or(0..0, prefetch_at), around]
 }
 
 /// [`cached_icon_rows`] の範囲の行のうち、描く前に icons.bin から引くべきキー（重複排除済み）。
@@ -291,16 +300,44 @@ mod tests {
 
     #[test]
     fn cached_icon_rows_unions_prefetch_and_the_selected_neighbourhood() {
-        // 前フレームの範囲と、選択行の上下 rows_in_view 行。
-        assert_eq!(super::cached_icon_rows(0..10, 30, 8, 200), [0..10, 22..39]);
-        // 選択行が先頭: 下側だけ。
-        assert_eq!(super::cached_icon_rows(0..10, 0, 8, 200), [0..10, 0..9]);
-        // 末尾でクランプする（前フレームの範囲が新しい世代の件数を超えても落ちない）。
-        assert_eq!(super::cached_icon_rows(150..180, 3, 8, 5), [5..5, 0..5]);
+        // 行高 30・高さ 240 なら、見える行は端数の 1 行を足して 9、先頭での先読みは 0..18。
+        let rows =
+            |offset, selected, total| super::cached_icon_rows(offset, 240.0, 30.0, selected, total);
+        assert_eq!(rows(Some(0.0), 30, 200), [0..18, 12..49]);
+        // 世代交代: 前の位置は使わない。選択行が先頭なら下側だけ。
+        assert_eq!(rows(None, 0, 200), [0..0, 0..19]);
+        // 前の位置が新しい件数を超えても落ちない。
+        assert_eq!(rows(Some(4500.0), 3, 5), [0..5, 0..5]);
         // 行が無い。
-        assert_eq!(super::cached_icon_rows(0..10, 0, 8, 0), [0..0, 0..0]);
-        // rows_in_view = 0 でも選択行そのものは引く。
-        assert_eq!(super::cached_icon_rows(0..0, 4, 0, 10), [0..0, 4..5]);
+        assert_eq!(rows(Some(0.0), 0, 0), [0..0, 0..0]);
+    }
+
+    /// 世代交代のフレームで描く前に引く範囲が、同じフレームの最後に worker へ頼む範囲を含むこと。
+    /// 落ちると、icons.bin にある絵まで、結果が替わるたびに worker へ頼む。
+    #[test]
+    fn cached_icon_rows_cover_the_request_after_a_jump() {
+        use crate::egui_shell::layout::icon_prefetch_range;
+        for (row_height, viewport_h) in [(30.0_f32, 240.0_f32), (33.6, 268.8), (30.0, 250.0)] {
+            let pitch = row_height.round();
+            for total in [1_usize, 8, 20, 60] {
+                let max_offset = (total as f32 * pitch - viewport_h).max(0.0);
+                for selected in 0..total {
+                    let [_, around] =
+                        super::cached_icon_rows(None, viewport_h, row_height, selected, total);
+                    // 選択行の全体が見えるスクロール位置をすべて試す。
+                    let top = selected as f32 * pitch;
+                    let mut offset = (top + pitch - viewport_h).max(0.0);
+                    while offset <= top.min(max_offset) {
+                        let asked = icon_prefetch_range(offset, viewport_h, row_height, total);
+                        assert!(
+                            around.start <= asked.start && asked.end <= around.end,
+                            "{around:?} が {asked:?} を含まない（選択 {selected}・{total} 件）"
+                        );
+                        offset += 1.0;
+                    }
+                }
+            }
+        }
     }
 
     #[test]

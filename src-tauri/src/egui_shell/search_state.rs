@@ -654,8 +654,7 @@ impl SearchState {
     /// 場所もこの型の内側にあり、[`SearchState::reset`] が `put_rows` を通ることで show を跨ぐ
     /// クリアまで構造で付いてくる（上段が `armed` について警告している懸念は当たらない）。
     ///
-    /// **否定形で置いたのは呼び出し点に `!` を出さないためである**（#1039 の issue 本文が想定する
-    /// 肯定形 `is_settled()` とは極性が逆）。
+    /// **否定形で置いたのは呼び出し点に `!` を出さないためである**（#1039）。
     pub fn is_unsettled(&self, armed: bool) -> bool {
         armed || self.dispatch.pending_seq() != 0 || self.restored_rows_stale
     }

@@ -684,8 +684,8 @@ pub(crate) fn wake_main_bypassing_gate(app: &tauri::AppHandle) {
 /// 抽出の完了（`ResultsView::spawn_icon_load`・#1666）と、標準のフォルダの絵の用意が済んだとき
 /// （`commands::prepare_icons`。プロセスで 1 回）である（呼び手の一覧の正本は、この関数の参照）。
 ///
-/// snapshot は行・選択・世代が変わったときだけ発行され、ポインタ移動・ホバー・
-/// スクロール・キャレットの点滅では変わらない。抽出の完了で迂回するのも世代ごとに 1 回で、スクロールで
+/// snapshot の発行（条件は `RowsSnapshot::matches`）は、ポインタ移動・ホバー・スクロール・
+/// キャレットの点滅では起きない。抽出の完了で迂回するのも世代ごとに 1 回で、スクロールで
 /// 積まれる 2 回目以降の要求は迂回しない。迂回してよい条件は `wake_main_bypassing_gate` と同じ。
 pub(crate) fn wake_results_bypassing_gate(app: &tauri::AppHandle) {
     if let Some(sh) = app.try_state::<EguiShellState>() {

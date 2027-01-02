@@ -370,7 +370,7 @@ const ICON_PREFETCH_SCREENS: usize = 1;
 /// 既定 scan paths の 133 件）: `SHGetFileInfoW` → GDI の区間が 1 件あたり p50 **3048us** を
 /// 占め、PNG encode（114us）・decode（12us）は合計しても 0.5% に届かない。133 件を rayon 並列で
 /// 一括抽出した実時間は **87.8ms**。`snapshot.rows` は `visible_rows`（既定 8）ではなく
-/// `effective_result_limit`（既定 **200**・設定次第で 1000）ゆえ、絞らなければ 1 回の settle が
+/// `effective_result_limit`（既定 **200**・設定次第で 1000）ゆえ、絞らなければ結果が替わるたびに
 /// この規模を丸ごと払う——画面に出る 8 個のために全件シェルへ問い合わせることになる。
 /// **支配項は呼び出し回数であり、呼び出し 1 回の中身ではない。**
 ///
@@ -670,8 +670,8 @@ impl FrameTimer {
 /// 次の入力はまた leading になれる。
 /// 次の入力が leading になるかは入力の時刻で決まり、間にフレームが走ったかには依らない。
 /// **armed の窓**（`armed_for`）は、[`Self::is_armed`] が真である長さで、最後の入力から数える。
-/// 2 つを分けてあるので、発行を詰めても armed の長さは変わらない（いまの長さの理由は
-/// `LauncherController::new_search_debounce` の doc）。
+/// 2 つを分けてあるので、発行を詰めても armed の長さは変わらない（長さの正本は
+/// `LauncherController::new_search_debounce`）。
 /// - on_input: 入力フレーム。前の入力からの経過を受け取る。leading なら true を返し、以後 armed。
 /// - poll: 各フレーム。発行の間隔を過ぎたら trailing を撃ち（予約していれば）、armed の窓を過ぎたら disarm する。
 pub struct Debouncer {
@@ -856,7 +856,7 @@ mod tests {
 
     /// 抽出範囲が**結果全件ではなく viewport 近傍に収まる**こと——この検査が落ちるときは
     /// 「画面に出る 8 個のために 200 回シェルへ問い合わせる」状態へ戻っている
-    /// （実測 105ms／settle・`icon_prefetch_range` の doc）。
+    /// （額は `icon_prefetch_range` の doc）。
     #[test]
     fn icon_prefetch_range_is_bounded_by_viewport_not_row_count() {
         // 既定相当: 行高 34、可視 8 行ぶんの viewport（272px）、結果 200 件、先頭。

@@ -174,7 +174,7 @@ pub(crate) struct ResultsView {
     icon_attempts: HashMap<String, u8>,
     /// worker へ渡し済みだが IconMsg 未 drain の path（in-flight）。request_icons_for_results の
     /// wanted 収集から除外し、同一 settle に対する repaint 毎の重複 spawn を防ぐ（thread pileup
-    /// 対策）。drain 時（Loaded/Missing）に remove する。show=false 時の明示 clear は行わない
+    /// 対策）。drain 時に remove する。show=false 時の明示 clear は行わない
     /// ——retain_visible が空 rows で textures/missing を自然に刈るのに合わせ、pending も次の
     /// request_icons_for_results 呼び出し（wanted 収集）で自然に収束する（#646）。
     icon_pending: HashSet<String>,
@@ -219,7 +219,7 @@ impl ResultsView {
         }
     }
 
-    /// 渡された行の未取得アイコンを worker に積む（[`RowsSnapshot::input_idle`] 相当）。**`rows` は結果全件ではなく `layout::icon_prefetch_range` で絞った viewport 範囲である**——呼び出し側がそのフレームで実際に描いた `ScrollArea` の状態から導く（絞る理由と実測は同関数の doc）。ゆえに**描画より後に呼ぶ**（範囲がスクロール状態に依存するため）。in-flight（icon_pending）の path は除外し、抽出中の repaint（マウス移動・カーソル点滅等）による同一 path 集合への重複 spawn を防ぐ（thread pileup 対策）。spawn した path は icon_pending へ積み、drain（Loaded/Missing）で remove する。wanted が空なら insert も spawn もしない。
+    /// 渡された行の未取得アイコンを worker に積む（[`RowsSnapshot::input_idle`] 相当）。**`rows` は結果全件ではなく `layout::icon_prefetch_range` で絞った viewport 範囲である**——呼び出し側がそのフレームで実際に描いた `ScrollArea` の状態から導く（絞る理由と実測は同関数の doc）。ゆえに**描画より後に呼ぶ**（範囲がスクロール状態に依存するため）。in-flight（icon_pending）の path は除外し、抽出中の repaint（マウス移動・カーソル点滅等）による同一 path 集合への重複 spawn を防ぐ（thread pileup 対策）。spawn した path は icon_pending へ積み、drain で remove する。wanted が空なら insert も spawn もしない。
     fn request_icons_for_results(
         &mut self,
         rows: &[SearchResult],

@@ -113,12 +113,16 @@ pub(crate) fn load_icon_pngs(
         state,
         icons,
         paths,
+        folders,
         |path| {
             // 標準の絵の用意より先に判定すると、標準のフォルダまで個別に取ってキャッシュに入れる。
             crate::icon::prime_icon_shell();
-            folders.contains(path) && crate::icon::uses_generic_folder(path)
+            crate::icon::uses_generic_folder(path)
         },
-        extract_png,
+        |path| {
+            crate::icon::prime_icon_shell();
+            extract_png(path)
+        },
         emit,
     )
 }
@@ -127,6 +131,7 @@ fn load_icon_pngs_with(
     state: &AppState,
     icons: &IconCacheState,
     paths: Vec<String>,
+    folders: &std::collections::HashSet<String>,
     is_generic: impl Fn(&str) -> bool + Sync,
     extract: impl Fn(&str) -> Result<Vec<u8>, IconFailure> + Sync,
     emit: impl Fn(String, IconOutcome) + Sync,
@@ -163,7 +168,8 @@ fn load_icon_pngs_with(
         return;
     }
     let extract_one = |p: String, com: Result<(), IconFailure>| {
-        if com.is_ok() && is_generic(&p) {
+        // `is_generic` は、もう無いファイルにも真を返す。フォルダの行以外に当てない。
+        if com.is_ok() && folders.contains(&p) && is_generic(&p) {
             return emit(p, IconOutcome::GenericFolder);
         }
         let outcome = com.and_then(|_| extract(&p));
@@ -240,6 +246,7 @@ mod tests {
             state,
             icons,
             paths.clone(),
+            &Default::default(),
             |_| false,
             extract,
             move |p, result| {
@@ -265,28 +272,34 @@ mod tests {
     }
 
     #[test]
-    fn generic_folder_is_neither_extracted_nor_cached() {
+    fn only_generic_folders_skip_extraction_and_cache() {
         let state = state_with_limit(1, true);
-        let (icons, keys) = loaded_cache(1);
+        let (icons, mut keys) = loaded_cache(1);
         let got = std::sync::Mutex::new(Vec::new());
         load_icon_pngs_with(
             &state,
             &icons,
-            paths(&["k0", "folder"]),
+            paths(&["k0", "folder", "file"]),
+            &paths(&["k0", "folder"]).into_iter().collect(),
             |_| true,
-            |p| panic!("抽出した: {p}"),
+            |p| {
+                assert_eq!(p, "file", "標準のフォルダは抽出しない");
+                Ok(EXTRACTED.to_vec())
+            },
             |p, result| got.lock().unwrap().push((p, result)),
         );
+        let mut got = got.into_inner().unwrap();
+        assert_eq!(got.remove(0), cached("k0"), "キャッシュにある絵が先に立つ");
+        got.sort_by(|a, b| a.0.cmp(&b.0));
         assert_eq!(
-            got.into_inner().unwrap(),
+            got,
             [
-                cached("k0"),
+                extracted("file"),
                 ("folder".to_owned(), IconOutcome::GenericFolder)
-            ],
-            "キャッシュにある絵が先に立つ"
+            ]
         );
+        keys.push("file".to_owned());
         assert_eq!(keys_of(&icons), keys);
-        assert!(!icons.lock().unwrap().as_ref().unwrap().is_dirty());
     }
 
     #[test]
@@ -306,6 +319,7 @@ mod tests {
                 &state,
                 &icons,
                 paths(&["slow", "fast", "k0"]),
+                &Default::default(),
                 |_| false,
                 |p| {
                     if p == "slow" {

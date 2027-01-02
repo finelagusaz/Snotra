@@ -252,13 +252,19 @@ pub(crate) fn uses_generic_folder(path: &str) -> bool {
 fn may_look_generic(path: &str) -> bool {
     let trimmed = path.trim_end_matches(['\\', '/']);
     let name = trimmed.rsplit(['\\', '/']).next().unwrap_or(trimmed);
-    let is_share_root = path
-        .strip_prefix(r"\\")
-        .is_some_and(|rest| rest.trim_end_matches('\\').split('\\').count() <= 2);
+    let plain = trimmed.replace('/', r"\");
+    let is_share_root = plain
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| {
+            plain
+                .strip_prefix(r"\\")
+                .filter(|rest| !rest.starts_with('?'))
+        })
+        .is_some_and(|rest| rest.split('\\').count() <= 2);
     !trimmed.ends_with(':') && !is_share_root && !(name.contains(".{") && name.ends_with('}'))
 }
 
-/// 許す属性を並べる。知らない属性は個別に取る側へ倒す。独自アイコンは READONLY か SYSTEM、
+/// 許す属性を並べる。知らない属性が立っていれば個別に取る。独自アイコンは READONLY か SYSTEM、
 /// 圧縮のフォルダは COMPRESSED が立つ（規則の実測は `PERFORMANCE.md`「採用: フォルダの行を最初から標準の絵で描く」）。
 fn are_generic_folder_attributes(attrs: u32) -> bool {
     use windows::Win32::Storage::FileSystem::{
@@ -594,6 +600,8 @@ mod tests {
             r"C:\a.b",
             r"C:\x.{1}\a",
             r"\\server\share\a",
+            r"\\?\UNC\server\share\a",
+            r"\\?\C:\a",
         ] {
             assert!(may_look_generic(path), "{path}");
         }
@@ -602,6 +610,8 @@ mod tests {
             "C:",
             r"\\server\share",
             r"\\server\share\",
+            "//server/share",
+            r"\\?\UNC\server\share",
             r"C:\a.{2227A280-3AEA-1069-A2DE-08002B30309D}",
         ] {
             assert!(!may_look_generic(path), "{path}");
@@ -617,7 +627,7 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_folder_keeps_the_generic_icon_only_when_it_exists() {
+    fn generic_icon_stays_for_ordinary_and_missing_folders() {
         let dir = std::env::temp_dir().join(format!("snotra_generic_{}", std::process::id()));
         let path = dir.to_str().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
@@ -626,6 +636,9 @@ mod tests {
         }
         let _ = GENERIC_FOLDER.set(vec![0]);
         assert!(uses_generic_folder(path), "もう無いフォルダ");
+        std::fs::create_dir(&dir).unwrap();
+        assert!(uses_generic_folder(path), "ふつうのフォルダ");
+        std::fs::remove_dir(&dir).unwrap();
         std::fs::write(&dir, b"").unwrap();
         assert!(!uses_generic_folder(path), "フォルダでないもの");
         std::fs::remove_file(&dir).unwrap();

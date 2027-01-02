@@ -26,9 +26,9 @@
 
 ## 実装の順序
 
-- [ ] テスト 2 本を足し、どちらも assert で赤くなることを確かめる
-- [ ] `resolve_to_full_path` を直し、緑にする
-- [ ] `icon_extract_cost_probe` の偽になるコメント行を消す
+- [x] テスト 2 本を足し、どちらも assert で赤くなることを確かめる
+- [x] `resolve_to_full_path` を直し、緑にする
+- [x] `icon_extract_cost_probe` の偽になるコメント行を消す
 - [ ] 検証コマンドを通す
 
 ## 不変条件と異常系

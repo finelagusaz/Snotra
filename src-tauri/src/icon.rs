@@ -374,10 +374,11 @@ struct IconData {
 }
 
 /// bare name ("explorer.exe") を PATH から検索してフルパスに解決する。
-/// パス区切り文字やドライブレターを含む場合はそのまま返す。
+/// パス区切り文字やドライブレターを含む場合は検索せず、区切りを `\` にそろえて返す。
+/// `SHGetFileInfoW` は `/` を含むパスで失敗し、設定のパスは書かれた綴りのまま届く（#1712）。
 fn resolve_to_full_path(path: &str) -> String {
     if path.contains('\\') || path.contains('/') || path.contains(':') {
-        return path.to_string();
+        return path.replace('/', r"\");
     }
     unsafe {
         let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
@@ -623,6 +624,41 @@ mod tests {
         // ファイル・READONLY・SYSTEM・reparse point・圧縮・暗号化。
         for attrs in [0x20, 0x11, 0x14, 0x410, 0x810, 0x4010] {
             assert!(!are_generic_folder_attributes(attrs), "{attrs:#x}");
+        }
+    }
+
+    #[test]
+    fn slash_separated_paths_are_passed_with_backslashes() {
+        for (path, passed) in [
+            ("C:/a/b.exe", r"C:\a\b.exe"),
+            (r"C:/a\b.exe", r"C:\a\b.exe"),
+            ("//srv/share/b.exe", r"\\srv\share\b.exe"),
+            (r"C:\a\b.exe", r"C:\a\b.exe"),
+        ] {
+            assert_eq!(resolve_to_full_path(path), passed, "{path}");
+        }
+    }
+
+    /// 回帰テスト（#1712）: シェルが絵を返さない環境では両辺が `None` になり、何も検出しない。
+    /// その環境でも文字列の側は `slash_separated_paths_are_passed_with_backslashes` が見る。
+    #[test]
+    fn slash_separated_paths_get_the_same_icon() {
+        prime_icon_shell();
+        let exe = std::env::current_exe().unwrap();
+        let dir = exe.parent().unwrap().to_str().unwrap();
+        let name = exe.file_name().unwrap().to_str().unwrap();
+        let exe = exe.to_str().unwrap();
+        let slash_dir = dir.replace('\\', "/");
+        for (slashed, native) in [
+            (format!("{slash_dir}/{name}"), exe),
+            // 走査が `/` で書いた根から組む形。
+            (format!(r"{slash_dir}\{name}"), exe),
+            (slash_dir.clone(), dir),
+        ] {
+            assert!(
+                extract_png(&slashed).ok() == extract_png(native).ok(),
+                "{slashed}"
+            );
         }
     }
 
@@ -950,7 +986,6 @@ mod tests {
         use std::time::Instant;
 
         // 代表パス: exe（大半のヒット）・folder・doc・.lnk（対象解決）。
-        // SHGetFileInfoW はファイルパスにバックスラッシュを要求する（indexer 由来の実パスと同形）。
         let exes = [
             r"C:\Windows\System32\notepad.exe",
             r"C:\Windows\System32\calc.exe",

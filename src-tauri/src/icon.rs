@@ -373,11 +373,12 @@ struct IconData {
     bgra: Vec<u8>,
 }
 
-/// bare name ("explorer.exe") を PATH から検索してフルパスに解決する。
-/// パス区切り文字やドライブレターを含む場合はそのまま返す。
-fn resolve_to_full_path(path: &str) -> String {
+/// `SHGetFileInfoW` へ渡せる形にする。bare name ("explorer.exe") は PATH から検索してフルパスに解決し、
+/// パス区切り文字やドライブレターを含む場合は検索せず、区切りを `\` にそろえて返す。
+/// `SHGetFileInfoW` は `/` を含むパスで失敗し、設定のパスは書かれた綴りのまま届く（#1712）。
+fn to_shell_path(path: &str) -> String {
     if path.contains('\\') || path.contains('/') || path.contains(':') {
-        return path.to_string();
+        return path.replace('/', r"\");
     }
     unsafe {
         let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
@@ -433,7 +434,7 @@ fn retry_missing_handle(
 }
 
 fn extract_icon_once(path: &str) -> Result<IconData, IconFailure> {
-    let resolved = resolve_to_full_path(path);
+    let resolved = to_shell_path(path);
     let wide_path: Vec<u16> = resolved.encode_utf16().chain(std::iter::once(0)).collect();
     shell_icon(
         windows::core::PCWSTR(wide_path.as_ptr()),
@@ -624,6 +625,34 @@ mod tests {
         for attrs in [0x20, 0x11, 0x14, 0x410, 0x810, 0x4010] {
             assert!(!are_generic_folder_attributes(attrs), "{attrs:#x}");
         }
+    }
+
+    #[test]
+    fn slash_separated_paths_are_passed_with_backslashes() {
+        for (path, passed) in [
+            ("C:/a/b.exe", r"C:\a\b.exe"),
+            (r"C:/a\b.exe", r"C:\a\b.exe"),
+            ("//srv/share/b.exe", r"\\srv\share\b.exe"),
+            (r"C:\a\b.exe", r"C:\a\b.exe"),
+        ] {
+            assert_eq!(to_shell_path(path), passed, "{path}");
+        }
+    }
+
+    /// 回帰テスト（#1712）: シェルが絵を返さない環境では両辺が `None` になり、何も検出しない。
+    /// その環境でも文字列の側は `slash_separated_paths_are_passed_with_backslashes` が見る。
+    #[test]
+    fn slash_separated_paths_get_the_same_icon() {
+        let exe = std::env::current_exe().unwrap();
+        let native = exe.to_str().unwrap();
+        let slashed = native.replace('\\', "/");
+        // 初回の取りこぼしを先に済ませる。`prime_icon_shell` は `GENERIC_FOLDER` を埋め、
+        // それが空かを見る隣のテストと競合するので呼ばない。
+        let _ = extract_png(native);
+        assert!(
+            extract_png(&slashed).ok() == extract_png(native).ok(),
+            "{slashed}"
+        );
     }
 
     #[test]
@@ -950,7 +979,6 @@ mod tests {
         use std::time::Instant;
 
         // 代表パス: exe（大半のヒット）・folder・doc・.lnk（対象解決）。
-        // SHGetFileInfoW はファイルパスにバックスラッシュを要求する（indexer 由来の実パスと同形）。
         let exes = [
             r"C:\Windows\System32\notepad.exe",
             r"C:\Windows\System32\calc.exe",

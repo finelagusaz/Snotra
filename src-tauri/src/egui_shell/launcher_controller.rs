@@ -74,6 +74,8 @@ pub(super) struct LauncherController {
     last_input_at: Instant,
     /// 前の打鍵を subclass が受けた時刻（#1617）。検索の debounce の leading の判定（打鍵の間隔）にだけ使う。
     /// armed の窓と trailing の期限は `last_input_at`（フレームの時刻・`since_key_us` の始点）から数える。
+    /// 打鍵の時刻から数えると、打鍵のフレームが遅れたとき、その入力のフレームの `poll` が trailing を
+    /// すぐに撃ったり、armed を切ったりする。
     debounce_input_at: Instant,
     // emit dedup は共有 EguiShellState.hide_pending（show がクリア・#532）。view-local には持たない。
     folder_tx: Sender<FolderMsg>,
@@ -140,9 +142,9 @@ impl LauncherController {
     /// 過ぎていれば次の打鍵は leading になり、続けて打つ間も見える遅れは検索の正味だけになる（検索は
     /// worker で走るので、毎打鍵の発行でもフレームは止まらない。溜まった要求は worker が最新の 1 つに
     /// 畳む）。発行の間隔より詰めて打った打鍵は trailing で発行の間隔の後に出る。
-    /// **armed の窓は縮める前の長さのまま**にしてある——armed を読むアイコンのゲートは、続けて打つ間に
-    /// 専用プールにすぐ古くなる結果のアイコン抽出を積まないためのもの。打鍵時の応答と CPU の
-    /// 測定は `PERFORMANCE.md`「採用: 検索 debounce の窓を縮める（#1599）」にある。
+    /// **armed の窓は長いほど、反映済みの行への Enter に余分な同期の検索が乗る**（未反映の判定は
+    /// `SearchState::is_unsettled`）。2 つの長さの由来と測定は `PERFORMANCE.md`
+    /// 「採用: 検索 debounce の窓を縮める（#1599）」にある。
     fn new_search_debounce() -> Debouncer {
         Debouncer::new(Duration::from_millis(15), Duration::from_millis(50), true)
     }
@@ -173,11 +175,6 @@ impl LauncherController {
     /// in-flight 起動があるか（入力欄の非対話化と「起動中…」表示・段 21/24）。
     pub(super) fn is_launching(&self) -> bool {
         self.launching.is_some()
-    }
-
-    /// 検索 debounce が armed か（snapshot の [`crate::egui_shell::results_view::RowsSnapshot::input_idle`] の材料・段 30）。連打中は results 側が icon worker を積まないためのゲートで、live 値を snapshot 経由で運ぶ。
-    pub(super) fn is_search_armed(&self) -> bool {
-        self.search_debounce.is_armed()
     }
 
     /// 表示中の行が instant 候補なら Some（表示ゲートの連言②・段 29）。来歴 snapshot の

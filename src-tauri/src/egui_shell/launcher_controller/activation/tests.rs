@@ -914,8 +914,8 @@ fn on_input_changed_passes_the_elapsed_time_before_updating_it() {
         body.contains(".max(self.debounce_input_at)"),
         "on_input_changed が、打鍵の時刻を `debounce_input_at` より後退させうる（`.max` が無い）"
     );
-    // armed の窓と trailing の期限は、打鍵の時刻ではなくフレームの時刻から数える（#1617）。打鍵の時刻から
-    // 数えると、打鍵のフレームが大きく遅れたとき、入力のフレームの中で armed が切れる。
+    // armed の窓と trailing の期限は、打鍵の時刻ではなくフレームの時刻から数える（#1617。
+    // 理由は `LauncherController::debounce_input_at` の doc）。
     assert!(
         body.contains(".next_deadline(Duration::ZERO)"),
         "on_input_changed の期限の再要求が、入力のフレームを起点にしていない"
@@ -924,8 +924,7 @@ fn on_input_changed_passes_the_elapsed_time_before_updating_it() {
 
 /// trailing の `poll` と再要求が、`last_input_at`（打鍵を処理したフレームの時刻）から経過を数えることを
 /// 固定する（#1617）。`debounce_input_at`（打鍵の時刻）は leading の判定にだけ使う。どちらも `Instant` なので、
-/// 取り違えても型もテストも通る。打鍵の時刻から数える形にすると、打鍵のフレームが armed の窓（50 ms）より
-/// 遅れたとき、入力のフレームの中で armed が切れ、アイコン抽出のゲートが打鍵の途中で開く。
+/// 取り違えても型は通る（取り違えたときの害は `LauncherController::debounce_input_at` の doc）。
 ///
 /// **見ているのは綴りの部分一致であって、値の流れではない**（上の検査と同じ限界）。
 #[test]

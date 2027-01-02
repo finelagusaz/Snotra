@@ -1403,15 +1403,7 @@ impl EguiView for SearchWindowView {
                 &hidden
             };
             let selected = self.controller.state().selected();
-            // icon request ゲート（連打中は icon worker を積まない・perf 最適化）の入力。
-            // ResultsView は search_debounce を持てないため、live 値を snapshot 経由で運ぶ（#646）。
-            let input_idle = !self.controller.is_search_armed();
-            if shared.publish(
-                rows,
-                selected,
-                self.controller.state().rows_generation(),
-                input_idle,
-            ) {
+            if shared.publish(rows, selected, self.controller.state().rows_generation()) {
                 // 下限間隔を待たない（#1612）。後続の drive_results_window の wake との畳み方は
                 // snotra-egui-runtime の DispatchSlot の doc にある。
                 crate::egui_shell::wake_results_bypassing_gate(&app);

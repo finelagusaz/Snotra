@@ -107,23 +107,32 @@ pub(crate) fn wanted_icon_keys<V>(
 /// **描画より前には、このフレームのスクロール位置が分からない**——`scroll_to_me` の行き先は
 /// `ScrollArea::end()` が描画の後に決める（`layout::icon_prefetch_range` の呼び出し点の注記）。
 /// ゆえに 2 つの近似の和を取る:
-/// - `prefetch`: 前フレームのスクロール位置から導いた先読みの範囲（世代内のスクロールを覆う）
-/// - 選択行の上下 `rows_in_view` 行（世代交代で選択行へ飛ぶ先を覆う）
+/// - `last_offset_y`（前フレームのスクロール位置）から導いた先読みの範囲。世代内のスクロールを覆う。
+///   世代交代のフレームは `None` を渡す——前の世代の位置であり、その位置の行は描かれない
+/// - 選択行の上下。世代交代で選択行へ飛ぶ先を覆う
 ///
-/// 外れた行は失うものが無い——worker の経路（ゲートの後）がこれまでどおり拾う。
+/// **世代交代のフレームで worker へ頼む範囲（飛んだ先での `icon_prefetch_range`）を、必ず含む。**
+/// 狭いと、icons.bin にある絵まで結果が替わるたびに worker へ頼む。選択行は飛んだ先で見えているので、
+/// 先頭での範囲の長さ（見える行と下の先読み）を上下に取れば足りる。
+///
+/// 外れた行は失うものが無い——worker の経路が拾う。
 pub(crate) fn cached_icon_rows(
-    prefetch: std::ops::Range<usize>,
+    last_offset_y: Option<f32>,
+    viewport_h: f32,
+    row_height: f32,
     selected: usize,
-    rows_in_view: usize,
     total_rows: usize,
 ) -> [std::ops::Range<usize>; 2] {
-    let clamp = |r: std::ops::Range<usize>| {
-        let end = r.end.min(total_rows);
-        r.start.min(end)..end
+    let prefetch_at = |offset_y| {
+        crate::egui_shell::layout::icon_prefetch_range(offset_y, viewport_h, row_height, total_rows)
     };
-    let around = selected.saturating_sub(rows_in_view)
-        ..selected.saturating_add(rows_in_view).saturating_add(1);
-    [clamp(prefetch), clamp(around)]
+    let margin = prefetch_at(0.0).len();
+    let end = selected
+        .saturating_add(margin)
+        .saturating_add(1)
+        .min(total_rows);
+    let around = selected.saturating_sub(margin).min(end)..end;
+    [last_offset_y.map_or(0..0, prefetch_at), around]
 }
 
 /// [`cached_icon_rows`] の範囲の行のうち、描く前に icons.bin から引くべきキー（重複排除済み）。
@@ -134,10 +143,9 @@ pub(crate) fn cached_icon_rows(
 /// `icon_cache_probed`）。諦めたキーを引かないのは、icons.bin のバイト列が decode できないキーを
 /// 世代ごとに decode し直さないためである。
 ///
-/// **worker が抽出中（in-flight）のキーは除かない。** worker は 1 回の要求の全件がそろってから
-/// 送るので、icons.bin にあるキーでも、同じ要求の中の遅い抽出を待って in-flight のまま残る。除くと、
-/// その間に来た新しい世代でそのキーが描かれない。worker の結果が後から届いても、テクスチャを
-/// 差し替えるだけで害は無い。
+/// **worker が抽出中（in-flight）のキーは除かない。** キャッシュに入ったキーも、
+/// 応答を取り込むまでは in-flight のまま残る。除くと、その間に来た新しい世代でそのキーが描かれない。
+/// worker の結果が後から届いても、テクスチャを差し替えるだけで害は無い。
 /// キーの導出は [`wanted_icon_keys`] と同じく `SearchResult::icon_key` ただ 1 つである。
 pub(crate) fn cached_icon_candidates<V>(
     rows: &[SearchResult],
@@ -292,16 +300,44 @@ mod tests {
 
     #[test]
     fn cached_icon_rows_unions_prefetch_and_the_selected_neighbourhood() {
-        // 前フレームの範囲と、選択行の上下 rows_in_view 行。
-        assert_eq!(super::cached_icon_rows(0..10, 30, 8, 200), [0..10, 22..39]);
-        // 選択行が先頭: 下側だけ。
-        assert_eq!(super::cached_icon_rows(0..10, 0, 8, 200), [0..10, 0..9]);
-        // 末尾でクランプする（前フレームの範囲が新しい世代の件数を超えても落ちない）。
-        assert_eq!(super::cached_icon_rows(150..180, 3, 8, 5), [5..5, 0..5]);
+        // 行高 30・高さ 240 なら、見える行は端数の 1 行を足して 9、先頭での先読みは 0..18。
+        let rows =
+            |offset, selected, total| super::cached_icon_rows(offset, 240.0, 30.0, selected, total);
+        assert_eq!(rows(Some(0.0), 30, 200), [0..18, 12..49]);
+        // 世代交代: 前の位置は使わない。選択行が先頭なら下側だけ。
+        assert_eq!(rows(None, 0, 200), [0..0, 0..19]);
+        // 前の位置が新しい件数を超えても落ちない。
+        assert_eq!(rows(Some(4500.0), 3, 5), [0..5, 0..5]);
         // 行が無い。
-        assert_eq!(super::cached_icon_rows(0..10, 0, 8, 0), [0..0, 0..0]);
-        // rows_in_view = 0 でも選択行そのものは引く。
-        assert_eq!(super::cached_icon_rows(0..0, 4, 0, 10), [0..0, 4..5]);
+        assert_eq!(rows(Some(0.0), 0, 0), [0..0, 0..0]);
+    }
+
+    /// 世代交代のフレームで描く前に引く範囲が、同じフレームの最後に worker へ頼む範囲を含むこと。
+    /// 落ちると、icons.bin にある絵まで、結果が替わるたびに worker へ頼む。
+    #[test]
+    fn cached_icon_rows_cover_the_request_after_a_jump() {
+        use crate::egui_shell::layout::icon_prefetch_range;
+        for (row_height, viewport_h) in [(30.0_f32, 240.0_f32), (33.6, 268.8), (30.0, 250.0)] {
+            let pitch = row_height.round();
+            for total in [1_usize, 8, 20, 60] {
+                let max_offset = (total as f32 * pitch - viewport_h).max(0.0);
+                for selected in 0..total {
+                    let [_, around] =
+                        super::cached_icon_rows(None, viewport_h, row_height, selected, total);
+                    // 選択行の全体が見えるスクロール位置をすべて試す。
+                    let top = selected as f32 * pitch;
+                    let mut offset = (top + pitch - viewport_h).max(0.0);
+                    while offset <= top.min(max_offset) {
+                        let asked = icon_prefetch_range(offset, viewport_h, row_height, total);
+                        assert!(
+                            around.start <= asked.start && asked.end <= around.end,
+                            "{around:?} が {asked:?} を含まない（選択 {selected}・{total} 件）"
+                        );
+                        offset += 1.0;
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -539,58 +575,5 @@ mod tests {
         icons.insert("https://example.com".into(), 9);
         let s = row("https://example.com", IconSource::Skip);
         assert_eq!(super::icon_for_row(&icons, None, &s), None);
-    }
-
-    /// アイコン抽出ゲートが [`crate::egui_shell::results_view::RowsSnapshot::input_idle`] の
-    /// **意味論のまま**立っていることを、**ソーステキストで**固定する（#1133）。
-    ///
-    /// **述語のテストでは呼び出し点の脱落を検出できない**（この規範の正本は
-    /// `launcher_controller/activation/tests.rs` の
-    /// `activation_entry_points_consult_the_display_gate` の doc）。
-    /// `input_idle` が運ぶのは「main の `search_debounce` が armed でないか」だけで、
-    /// `ResultsView` にはテスト席が無い（構築が `AppHandle` を要求する）——ソーステキスト検査は
-    /// そのどちらも要らない。
-    ///
-    /// **この検査が `view.rs` にも `results_view.rs` にも住めない理由**（移設してはならない）:
-    /// 探す綴りは assert 自身の文字列リテラルとして**この検査のソースに書かれている**。検査を
-    /// 被検査ファイルへ置くと `include_str!` の母集団に needle が混入し、**本物のゲートを消しても
-    /// 自分自身のリテラルが見つかって緑のまま通る**——永久に落ちない不動点になる。#1133 で、
-    /// 実際に `results_view.rs` へ置いた版がゲートの削除の変異では検出されなかった。
-    /// **両方のファイルから独立した第三の場所に置くことが、この検査の成立条件である。**
-    ///
-    /// **これが落ちたとき失うもの**: instant 行のアイコンを出さない仕様（`SPEC.md` §3.4 / §19.5）を
-    /// **キー側ではなくこのゲート側で**表現すると、`input_idle` は「打鍵が止まった」より広い述語
-    /// なので、**worker 走査中のアイコン取得まで一緒に遅れる**退行が入る（`RowsSnapshot::input_idle`
-    /// の doc が `is_unsettled` について「同じ修正を当ててはならない」と名指ししている・#1074）。
-    /// しかも**絵は正しく見える**ため、挙動テストでは検出されない。
-    ///
-    /// **残る死角は 2 つある。**
-    /// 1. 測っているのは部分文字列一致であって呼び出しではない。ゲートを別ヘルパーへ移しても、
-    ///    本体にこの綴りが残れば緑のまま通る。
-    /// 2. **より踏みやすい迂回がある**——`view.rs` が呼ぶ `is_search_armed()` の**中身**へ instant の
-    ///    条件を足せば、同じ害を、ここが見ている `view.rs` の 1 行を 1 文字も変えずに達成できる。
-    ///    **そこまで綴りで縛る形は採らない**——正当なリファクタリングまで赤にする検知器は無視される
-    ///    ようになる（#1133 のユーザー裁定「必要な分だけ縛る」）。
-    ///
-    /// **icons.bin からの描画（`ResultsView::draw_cached_icons`）はこのゲートの外にある**（#1666）。
-    /// ゲートが控えるのはシェルへの問い合わせ（worker の抽出）であって、icons.bin からの decode では
-    /// ない。この検査はゲートの綴りを見るだけで、その外に何があるかは見ない。
-    ///
-    /// **存在形の assert だけで書く**（否定形は母集団が消えたときに沈黙する）。`include_str!` の
-    /// 母集団は実ファイル全体なので空になりえない。
-    #[test]
-    fn icon_gate_keeps_input_idle_semantics() {
-        let view = include_str!("view.rs");
-        assert!(
-            view.contains("let input_idle = !self.controller.is_search_armed();"),
-            "view.rs の input_idle が search_debounce の armed 以外を材料にしている——\
-             instant のスキップをこのゲートで表現すると worker 走査中のアイコン取得まで遅れる（#1074 / #1133）"
-        );
-        let results_view = include_str!("results_view.rs");
-        assert!(
-            results_view.contains("if snapshot.input_idle {"),
-            "アイコン抽出要求が input_idle ゲートの内側に無い——連打中に icon worker を積む\
-             perf 退行が戻る（#532 SU4 の系譜）"
-        );
     }
 }

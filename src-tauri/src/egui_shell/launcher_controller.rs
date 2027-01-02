@@ -177,6 +177,10 @@ impl LauncherController {
 
     /// 検索 debounce が armed か（snapshot の [`crate::egui_shell::results_view::RowsSnapshot::input_idle`] の材料・段 30）。連打中は results 側が icon worker を積まないためのゲートで、live 値を snapshot 経由で運ぶ。
     pub(super) fn is_search_armed(&self) -> bool {
+        // 計測用。アイコンのゲートだけを短くする。Enter とフォルダが読む armed は変えない。
+        if let Some(wait) = crate::trace::spike::icon_wait() {
+            return self.search_debounce.is_armed() && self.last_input_at.elapsed() < wait;
+        }
         self.search_debounce.is_armed()
     }
 

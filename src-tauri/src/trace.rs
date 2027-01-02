@@ -46,8 +46,9 @@ pub(crate) fn trace_enabled() -> bool {
 
 /// 計測用。マージしない。撤去: 試作の採否が決まったら、ブランチごと消す。`SNOTRA_SPIKE_LOG` のときだけ、時刻を溜めて [`spike::dump`] が 1 行で書く。
 pub(crate) mod spike {
+    use std::collections::HashSet;
     use std::sync::{LazyLock, Mutex};
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     type Mark = (u64, &'static str, i64, i64);
     static ON: LazyLock<bool> = LazyLock::new(|| super::env_flag("SNOTRA_SPIKE_LOG"));
@@ -65,6 +66,45 @@ pub(crate) mod spike {
         static FIRST: LazyLock<bool> =
             LazyLock::new(|| super::env_flag("SNOTRA_SPIKE_VISIBLE_FIRST"));
         *FIRST
+    }
+
+    /// アイコンの要求を、最後の入力から何 ms 待つか。0 か 15 だけを使う（15 はフレームが必ず来る
+    /// 検索の発行の間隔と同じ）。無ければ、いまの製品の動作にする。
+    pub(crate) fn icon_wait() -> Option<Duration> {
+        static WAIT: LazyLock<Option<Duration>> = LazyLock::new(|| {
+            let ms = std::env::var("SNOTRA_SPIKE_ICON_WAIT").ok()?;
+            ms.parse().ok().map(Duration::from_millis)
+        });
+        *WAIT
+    }
+
+    /// いまの結果に無くなったアイコンの取得を、始める前にやめるか。
+    fn drop_stale() -> bool {
+        static DROP: LazyLock<bool> = LazyLock::new(|| super::env_flag("SNOTRA_SPIKE_DROP_STALE"));
+        *DROP
+    }
+
+    static CURRENT: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+    /// いまの結果のアイコンキーをすべて渡す。取得待ちの記録（`icon_pending`）を刈る集合と同じ
+    /// ものを渡すので、やめた取得の記録は残らない。
+    pub(crate) fn set_current(keys: impl Iterator<Item = String>) {
+        if drop_stale() {
+            *CURRENT.lock().unwrap() = Some(keys.collect());
+        }
+    }
+
+    pub(crate) fn is_stale(key: &str) -> bool {
+        let stale = drop_stale()
+            && CURRENT
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|keys| !keys.contains(key));
+        if stale {
+            mark("skip", 0, 0);
+        }
+        stale
     }
 
     pub(crate) fn mark(name: &'static str, a: i64, b: i64) {

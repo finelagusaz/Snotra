@@ -977,6 +977,7 @@ impl snotra_egui_runtime::EguiView for ResultsView {
         // 払う（`result_limit` は既定 200・設定次第で 1000）。
         if generation_changed {
             let visible = crate::egui_shell::visible_icon_keys(&snapshot.rows);
+            crate::trace::spike::set_current(visible.iter().map(|k| k.to_string()));
             retain_visible(&mut self.icon_textures, &visible);
             self.icon_attempts.retain(|p, _| visible.contains(p));
             // **pending も可視集合で刈る**（#692）。worker が 1 通も送らずに終わる経路
